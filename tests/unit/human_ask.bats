@@ -9,23 +9,19 @@ setup() {
   LIB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/.local/lib/human-ask.sh"
 }
 
-FROMS=(human item:x session ask:1)
 TAGS=("" "requested" "#requested" "a requested b" "unrequested" "#requestedx" "red")
 
-# agree <lib> -> each (from, tags) answered the same by shell human_work and jq human_work, and by
-# requested_tag and the jq `requested` def; prints each difference.
+# agree <lib> -> each tags answered the same by shell requested_tag and the jq `requested` def (human_work
+# is from human or requested_tag); prints each difference.
 agree() {
   local out
   out=$(
     . "$1"
-    for f in "${FROMS[@]}"; do for t in "${TAGS[@]}"; do
-      sh=false; human_work "$f" "$t" && sh=true
+    for t in "${TAGS[@]}"; do
       sr=false; requested_tag "$t" && sr=true
-      jw=$(jq -nr --arg f "$f" --arg t "$t" "$HUMAN_ASK_JQ"'{from: $f, tags: $t} | human_work')
       jr=$(jq -nr --arg t "$t" "$HUMAN_ASK_JQ"'{tags: $t} | requested')
-      [ "$sh" = "$jw" ] || echo "human_work: shell $sh, jq $jw for from=$f tags='$t'"
       [ "$sr" = "$jr" ] || echo "requested: shell $sr, jq $jr for tags='$t'"
-    done; done
+    done
   )
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
@@ -37,12 +33,12 @@ agree() {
 }
 
 @test "human_ask: negative control, a jq def that drifts from the shell test fails the agreement" {
-  sed 's/^def human_work: human_from or requested;/def human_work: human_from;/' "$LIB" > "$BATS_TEST_TMPDIR/lib.sh"
+  sed 's/test(" #?requested ")/test(" #requested ")/' "$LIB" > "$BATS_TEST_TMPDIR/lib.sh"
   run agree "$BATS_TEST_TMPDIR/lib.sh"
-  assert_output --partial 'human_work: shell true, jq false for from=item:x tags='"'requested'"
+  assert_output --partial "requested: shell true, jq false for tags='requested'"
 }
 
-# jq <item json> <expr> -> the expr over one item, with the defs
+# jq_item <item json> <expr> -> the expr over one item, with the defs
 jq_item() { . "$LIB"; jq -c "$HUMAN_ASK_JQ"" $2" <<<"$1"; }
 
 @test "human_ask: an agent's #requested follow-up is no ask, the human's is" {

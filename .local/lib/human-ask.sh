@@ -19,9 +19,10 @@
 #                   No asker (a row the record does not reach, or an item from before it) keeps the tag's word.
 #   human_urgent_item  an urgent item the human queued
 #   human_plan_item    a phase of a plan the human queued (agent-queue admits no machine filer's plan as approved)
-#   human_work      the work the human asked for, as agent-queue's cancel guard protects it: human_from or any
-#                   #requested row, the asker not read. Wider than human_ask on purpose: a guard errs toward
-#                   keeping the work, a priority rule toward not promoting an agent's follow-up.
+#   human_work      (shell only) the work the human asked for, as agent-queue's cancel guard protects it: from
+#                   human, or any #requested row, the asker not read. Wider than human_ask on purpose: a guard
+#                   errs toward keeping the work, a priority rule toward not promoting an agent's follow-up. It
+#                   reads an item with no `from` as not the human's, where human_from reads it as the human's.
 #   fresh_ask($now; $h)  a human_ask whose row was asked in the last $h hours: `asked:` is the row's own created
 #                   date (the board feed's `since`), stamped at promote, so its asked day ends inside the window.
 #                   Not `queued`: the requested floor promotes week-old rows, which would read as asked today.
@@ -37,7 +38,6 @@ def human_from: (.from // "human") == "human";
 def human_ask: requested and (.asker // "") != "agent";
 def human_urgent_item: .priority == "urgent" and human_from;
 def human_plan_item: (.plan // "") != "" and human_from;
-def human_work: human_from or requested;
 def fresh_ask($now; $h): ((.asked // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
   | $h > 0 and $t != null and ($t + 86400) > ($now - $h * 3600) and human_ask;'
 
@@ -68,9 +68,9 @@ hand_caller() {
 
 # human_at_hand <from> -- the human filed this, by hand or through a session they sit in: from human,
 # no dispatched session's $AGENT_QUEUE_ITEM (a hand_caller whose item is the human's own session is not
-# at hand), and a hand_caller otherwise. A hand start skips the load and run-unit gates, so a machine
+# at hand), and not a headless run. A hand start skips the load and run-unit gates, so a machine
 # filer, or an unattended session that took the default from, waits for a dispatch pass.
-human_at_hand() { [ "$1" = human ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && hand_caller "$1" "$1"; }
+human_at_hand() { [ "$1" = human ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && ! headless_run; }
 
 # human_session -- the caller is an interactive Claude session (a headless `claude -p` sets another entrypoint).
 human_session() { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ]; }
