@@ -120,7 +120,7 @@ impl Paths {
             catalog: var("DEPARTMENTS_CATALOG")
                 .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),
             agents: home.join(".config/agentctl/agents"),
-            state: var("AGENTCTL_STATE_DIR").unwrap_or_else(|| home.join(".local/state/agentctl")),
+            state: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl"),
             skills: home.join(".claude/skills"),
             bin: home.join(".local/bin"),
             ci: crate::schedules::state_path(&home.to_string_lossy()),
