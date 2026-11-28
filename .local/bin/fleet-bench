@@ -8372,8 +8372,8 @@ canary_matrix_text() {
 }
 
 # canary_dream [--days N] [--json] -> one row per model dream's sweeps ran on over the last N days
-# (default 14), from agentctl-dream's trial.tsv (date, project, model, session, cost column unused,
-# verdict, lessons added, memory refused), the cost joined by session id from fleet_cost: sweeps, cost and lessons added per sweep, the share with a memory
+# (default 14), from agentctl-dream's trial.tsv (date, project, model, session, `-`, verdict,
+# lessons added, memory refused; the cost joins from fleet_cost by session id): sweeps, cost and lessons added per sweep, the share with a memory
 # refused, the share FAILED or STALLED. No file yet is an empty answer, so the writer can land later.
 canary_dream() {
   local days=14 json="" since
@@ -8386,21 +8386,25 @@ canary_dream() {
   done
   [ -r "$DREAM_TRIAL" ] || { say "canary dream: no sweeps recorded yet ($DREAM_TRIAL)"; return 0; }
   since="$(date -u -d "@$(( $(now) - days * 86400 ))" +%F)"
-  local snaps=() f d
-  for f in "$BENCH_TOKENS_DIR"/[0-9]*.json; do
+  local snaps="" f d
+  for f in "$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json; do
     [ -e "$f" ] || continue
-    d="${f##*/}"; [[ "${d%.json}" < "$since" ]] || snaps+=("$f")
+    d="${f##*/}"; [[ "${d%.json}" < "$since" ]] && continue
+    # one read per file, so an unreadable snapshot costs its own day only and is named
+    snaps+="$(jq -c '(.fleet_cost.by_session // [])[] | {sid, usd}' "$f" 2>/dev/null)"$'\n' || true
+    jq -e . "$f" >/dev/null 2>&1 || say "canary dream: unreadable snapshot $f, its day has no cost"
   done
-  # cost: the sweep's session in fleet_cost's by_session rows (the base of the hub Costs figure): the nightly
-  # token-usage snapshots first, the live fleet-cost.json for a sweep no snapshot holds yet (the live 24h overlaps
-  # yesterday's snapshot, so it never adds to one). trial.tsv's own cost column is not read.
+  # cost: the sweep's session in fleet_cost's by_session rows (the base of the hub Costs figure): its snapshot days
+  # added up, or the live 24h row when that is larger (a sweep across midnight is split over a day the snapshot
+  # lacks; each part undercounts, so the larger is nearer). trial.tsv's own cost column is not read.
   jq -Rnc --arg since "$since" \
-     --slurpfile snap <([ "${#snaps[@]}" -eq 0 ] || jq -c '(.fleet_cost.by_session // [])[] | {sid, usd}' "${snaps[@]}" 2>/dev/null) \
+     --slurpfile snap <(printf '%s' "$snaps") \
      --slurpfile live <(jq -c '(.by_session // [])[] | {sid, usd}' "$BENCH_FLEET_COST_FILE" 2>/dev/null) "$JQ_LIB"'
     def by_sid: group_by(.sid) | map({key: .[0].sid, value: (map(.usd) | add)}) | from_entries;
     ($snap | by_sid) as $s | ($live | by_sid) as $l
-    | [inputs | split("\t") | select(length >= 8 and .[0] >= $since)
-     | {model: .[2], cost: ($s[.[3]] // $l[.[3]]), verdict: .[5],
+    | def best($k): [$s[$k], $l[$k]] | map(select(. != null)) | max;
+    [inputs | split("\t") | select(length >= 8 and .[0] >= $since)
+     | {model: .[2], cost: best(.[3]), verdict: .[5],
         lessons: ((.[6] | tonumber?) // 0), refused: ((.[7] | tonumber?) // 0)}]
     | group_by(.model) | map(
         (map(.cost | select(. != null))) as $c

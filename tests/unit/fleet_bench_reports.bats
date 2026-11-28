@@ -5121,16 +5121,22 @@ esac'
   jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 1.5}, {sid: "s9", usd: 7}]}}' > "$BENCH_TOKENS_DIR/2026-11-18.json"
   jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 0.5}, {sid: "s2", usd: 1.0}]}}' > "$BENCH_TOKENS_DIR/2026-11-19.json"
   jq -nc '{fleet_cost: {by_session: [{sid: "s0", usd: 50}]}}' > "$BENCH_TOKENS_DIR/2026-10-01.json"
-  # the live 24h overlaps the 11-19 snapshot: s2 is read from the snapshot, never added to it
-  jq -nc '{by_session: [{sid: "s2", usd: 40}, {sid: "s3", usd: 0.5}]}' > "$BENCH_FLEET_COST_FILE"
+  # a stray file that is no day's snapshot is not read
+  jq -nc '{fleet_cost: {by_session: [{sid: "s2", usd: 500}]}}' > "$BENCH_TOKENS_DIR/2026-11-19-rerun.json"
+  # the live 24h overlaps the snapshots, so the larger of the two is the cost: s2's live 0.4 is under its snapshot 1.0,
+  # s1's live 3.0 covers a sweep the snapshots split across days (2.0 added)
+  jq -nc '{by_session: [{sid: "s2", usd: 0.4}, {sid: "s1", usd: 3.0}, {sid: "s3", usd: 0.5}]}' > "$BENCH_FLEET_COST_FILE"
   run "$SUBJECT" canary dream --json
   assert_success
-  assert_equal "$(jq -sc . <<<"$output")" '[{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":1.5,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5},{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}]'
+  assert_equal "$(jq -sc . <<<"$output")" '[{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":2,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5},{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}]'
+  # a truncated snapshot costs its own day only, and is named on stderr
+  printf '{' > "$BENCH_TOKENS_DIR/2026-11-17.json"
   run "$SUBJECT" canary dream
+  assert_output --partial 'unreadable snapshot'
   assert_line $'sonnet\t2 sweeps\t$0.5/sweep over 1\tlessons/sweep 0.5\trefused 0\tfailed or stalled 0.5'
   # Negative control: the old row is outside 14 days and counts only when asked, with its snapshot's cost
   run "$SUBJECT" canary dream --days 90 --json
-  assert_equal "$(jq -s 'map(select(.model == "sonnet")) | .[0] | [.sweeps, .costed, .cost_per_sweep]' -c <<<"$output")" '[3,2,25.25]'
+  assert_equal "$(grep '^{' <<<"$output" | jq -s 'map(select(.model == "sonnet")) | .[0] | [.sweeps, .costed, .cost_per_sweep]' -c)" '[3,2,25.25]'
   run "$SUBJECT" canary dream --days x
   assert_failure 2
 }
