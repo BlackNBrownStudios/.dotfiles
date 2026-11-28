@@ -16,7 +16,7 @@ use crate::host_history::{self, HostHistory};
 use crate::host_now::{self, HostNow};
 use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
-use crate::machines::Machine;
+use crate::machines::{Machine, DISK_LOW, MEM_HIGH};
 use crate::run_detail;
 use crate::session_page::Part;
 use crate::table::{Row, Val};
@@ -66,11 +66,6 @@ pub(crate) fn short(v: f64) -> String {
 pub(crate) fn whole(v: f64) -> String {
     format!("{:.0}", v.round())
 }
-
-/// The Space line's amber: free disk under this share (the Machines disk cell's amber line),
-/// memory at or past this share used.
-const DISK_LOW: f64 = 0.2;
-const MEM_HIGH: f64 = 0.9;
 
 /// `ws-unity-2` before `ws-unity-10`: a name's trailing number sorts as a number.
 fn natural(name: &str) -> (&str, u64) {
@@ -330,7 +325,7 @@ fn when(epoch: i64) -> String {
         .map_or("?".into(), |t| t.format("%b %d %H:%M").to_string())
 }
 
-/// Its row as labelled parts: Now, Space, CI, Up since, Grafana.
+/// Its row as labelled parts: Now, CI, Up since, Grafana.
 fn parts(m: &Machine, split: Option<&HostSplit>, grafana: Option<&str>, at: u64) -> Vec<Part> {
     let mut out = vec![];
     let now = match m.cpu {
@@ -642,13 +637,12 @@ mod tests {
         );
         assert!(p.parts[0].warn);
         // No reading, so no other or idle: only its runner, which requests nothing.
-        let p = page(&i, "aws-burst-1", "", &[]);
         let slots: Vec<(&str, &str)> = p
             .slots
             .iter()
             .map(|x| (x.slot.as_str(), x.now.as_str()))
             .collect();
-        assert_eq!(slots, [("burst-1", "off")]);
+        assert_eq!(slots, [("mini-1", "idle")]);
         assert_eq!(p.slots[0].cores_text(), "");
     }
 
@@ -659,6 +653,10 @@ mod tests {
         let now = &p.parts[0];
         assert!(now.text.starts_with("cpu 62%, "), "{}", now.text);
         assert!(now.text.contains("71C"));
+        assert!(p
+            .parts
+            .iter()
+            .all(|x| x.label != "Governor" && x.label != "Power"));
         let g = p.parts.iter().find(|x| x.label == "Grafana").unwrap();
         assert_eq!(
             g.link,

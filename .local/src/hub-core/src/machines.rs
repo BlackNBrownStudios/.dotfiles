@@ -18,11 +18,34 @@ use crate::links::{Kind, Link};
 use crate::prom::Series;
 use crate::reading::NO_DATA;
 use crate::table::{Row, Val};
+use crate::vocab::{pass_level, Level};
 
 /// The job kind a machine's local Unity gates count under.
 pub const LOCAL_POOL: &str = "gates";
 /// Its name before 2026-11-18, still accepted by the pool page.
 pub const LOCAL_POOL_OLD: &str = "unity-local";
+
+/// Where a reading turns amber (red for the disk's last tenth): the one judgement both surfaces
+/// draw, so a cell is the same hue in `hub` and in agent-web. A disk under `DISK_LOW` free is the
+/// NodeDiskLow alert's line and under `DISK_CRIT` NodeDiskCritical's (home-config).
+pub const CPU_HOT: f64 = 0.9;
+pub const MEM_HIGH: f64 = 0.9;
+pub const DISK_LOW: f64 = 0.2;
+pub const DISK_CRIT: f64 = 0.1;
+/// Load past this many times its cores.
+pub const LOAD_PER_CORE: f64 = 1.5;
+
+/// The hue of each judged cell of a machine row (`Machine::levels`). `Ok` is plain, `Neutral` a
+/// reading nobody takes (muted), `Warn` amber and `Bad` red.
+#[derive(Serialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Levels {
+    pub cpu: Level,
+    pub mem: Level,
+    pub load: Level,
+    pub temp: Level,
+    pub disk: Level,
+    pub booked: Level,
+}
 
 /// One machine: anything Prometheus has readings for, or a CI runner or gate names.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
@@ -70,9 +93,47 @@ pub struct Machine {
     pub split: Vec<String>,
     /// When it last booted, unix seconds.
     pub boot: Option<f64>,
+    /// The hue of each cell, judged once (`levels`, set by `build`).
+    pub level: Levels,
 }
 
 impl Machine {
+    /// The hue of each cell. Disk is red under `DISK_CRIT` free, amber under `DISK_LOW`; a cloud
+    /// machine with no disk reading is amber, since the AWS hosts are never scraped and nothing
+    /// alerts on their disks, and any other with none is muted.
+    pub fn levels(&self) -> Levels {
+        let over = |v: Option<f64>, line: f64| match v.is_some_and(|v| v > line) {
+            true => Level::Warn,
+            false => Level::Ok,
+        };
+        Levels {
+            cpu: over(self.cpu, CPU_HOT),
+            mem: match self.mem.is_some_and(|m| m >= MEM_HIGH) {
+                true => Level::Warn,
+                false => Level::Ok,
+            },
+            load: match (self.load, self.cores) {
+                (Some(l), Some(c)) if l > c * LOAD_PER_CORE => Level::Warn,
+                _ => Level::Ok,
+            },
+            temp: match self.temp.is_some_and(|t| t >= crate::host_now::HOT_C) {
+                true => Level::Warn,
+                false => Level::Ok,
+            },
+            disk: match self.disk {
+                None if self.place == "cloud" => Level::Warn,
+                None => Level::Neutral,
+                Some(f) if f < DISK_CRIT => Level::Bad,
+                Some(f) if f < DISK_LOW => Level::Warn,
+                Some(_) => Level::Ok,
+            },
+            booked: match self.off > 0 || self.booked.is_some_and(|b| b.share() >= 1.0) {
+                true => Level::Warn,
+                false => Level::Ok,
+            },
+        }
+    }
+
     /// It is a CI node, has a fixed slot, or runs a job.
     pub fn carries_ci(&self) -> bool {
         self.booked.is_some() || self.slots > 0 || !self.running.is_empty()
@@ -129,6 +190,8 @@ pub struct Pool {
     /// workflow (`cc:pool_run_seconds_24h`). None for the local gates and before it reports.
     pub usual: Option<f64>,
     pub pass: Option<f64>,
+    /// Its pass rate's hue (`vocab::pass_level`), set by `pools`.
+    pub pass_level: Level,
     /// The machines running its jobs now, the most first.
     pub machines: Vec<Seat>,
 }
@@ -371,17 +434,17 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
                 c.sort_by(|a, b| a.0.cmp(&b.0));
                 mm.core_busy = c.into_iter().map(|(_, v)| v).collect();
             }
-            mm.state = if [mm.cpu, mm.load, mm.cores, mm.mem]
-                .iter()
-                .any(Option::is_some)
-            {
-                "up".into()
-            } else {
-                NO_DATA.into()
+            mm.state = match node_state.get(&h) {
+                Some(n) => n.clone(),
+                None if [mm.cpu, mm.load, mm.cores, mm.mem]
+                    .iter()
+                    .any(Option::is_some) =>
+                {
+                    "up".into()
+                }
+                None => NO_DATA.into(),
             };
-            if let Some(n) = node_state.get(&h) {
-                mm.state = n.clone();
-            }
+            mm.level = mm.levels();
             mm
         })
         .collect();
@@ -455,6 +518,7 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             done: get("cc:pool_done_24h", &p),
             usual: get("cc:pool_run_seconds_24h", &p),
             pass: get("cc:pool_pass_ratio_24h", &p),
+            pass_level: Level::Neutral,
             machines: seats(
                 running
                     .get(p.as_str())
@@ -507,6 +571,9 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             machines: seats(gates.iter().map(|(h, n)| (h, *n))),
             ..Default::default()
         });
+    }
+    for p in &mut out {
+        p.pass_level = pass_level(p.pass);
     }
     // `other` is the exporter's bucket for a job no kind's label names: a kind only while
     // something waits there, since its few finished jobs say nothing to act on.
@@ -581,9 +648,8 @@ pub(crate) mod tests {
         i.instant.insert("job_kind", series(kind));
     }
 
-    /// The workstation as Prometheus names it, its runners by its hostname, a cloud burst host
-    /// with its runner offline, a Pi with readings and no CI, and a mac-mini with a runner and no
-    /// exporter.
+    /// The workstation as Prometheus names it and its runners by its hostname, a Pi with
+    /// readings and no CI, and a mac-mini with a runner and no exporter.
     pub(crate) fn fleet() -> Infra {
         let mut i = Infra {
             ok: true,
@@ -626,7 +692,6 @@ pub(crate) mod tests {
                     "home",
                 ),
                 ("cachyos-x8664-main", "ws-unity-2", "idle", "unity", "home"),
-                ("aws-burst-1", "burst-1", "offline", "unity", "cloud"),
                 ("mac-mini", "mini-1", "idle", "macos", "home"),
             ],
         );
@@ -646,9 +711,9 @@ pub(crate) mod tests {
         let ws = machine(&ms, "workstation");
         assert_eq!(ws.place, "local");
         assert_eq!(ws.state, "up");
-        // One running runner and one idle one, each a slot; the idle one says nothing.
+        // One running runner and one idle; a local gate is no slot.
         assert_eq!((ws.busy, ws.slots, ws.off), (1, 2, 0));
-        assert_eq!(ws.running, ["[unity]"]);
+        assert_eq!(ws.running, ["[unity]"], "an idle slot says nothing");
         // A standing Forgejo seat is a slot of its own; its job says forgejo, the kind the
         // exporter gives a busy Forgejo seat.
         let mut f = fleet();
@@ -710,20 +775,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_cloud_host_and_one_without_an_exporter_still_get_a_row() {
-        let (ms, _) = build(&fleet());
+    fn a_cloud_runner_and_a_host_without_an_exporter_still_get_a_row() {
+        let mut f = fleet();
+        let mut rows = f.get("runners").to_vec();
+        rows.extend(series(vec![json!({"__name__": "github_runner_state",
+            "host": "aws-burst-1", "name": "burst-1", "state": "offline", "site": "cloud", "v": "1"})]));
+        f.instant.insert("runners", rows);
+        // An offline runner is on the Down list, its machine's off.
+        f.down = series(vec![json!({"__name__": "github_runner_state",
+            "host": "aws-burst-1", "name": "burst-1", "state": "offline", "v": "1"})]);
+        let (ms, _) = build(&f);
         let burst = machine(&ms, "aws-burst-1");
         assert_eq!(
             (burst.place.as_str(), burst.state.as_str()),
             ("cloud", NO_DATA)
         );
-        // Its runner is offline but not on the Down list here, so not off.
-        assert_eq!((burst.busy, burst.slots, burst.off), (0, 0, 0));
-        // A runner on the Down list is its machine's off.
-        let mut f = fleet();
-        f.down = series(vec![json!({"__name__": "github_runner_state",
-            "host": "mac-mini", "name": "mini-2", "state": "offline", "v": "1"})]);
-        assert_eq!(machine(&build(&f).0, "mac-mini").off, 1);
+        assert_eq!((burst.busy, burst.slots, burst.off), (0, 0, 1));
         let mini = machine(&ms, "mac-mini");
         assert_eq!(mini.state, NO_DATA);
         assert!(mini.running.is_empty());
@@ -736,7 +803,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_gate_is_no_slot_and_runs_in_the_local_kind() {
+    fn a_gate_is_no_slot() {
         let mut i = fleet();
         let gate = json!({"__name__": "cc:host_local_gate", "host": "raspberrypi", "v": "5"});
         i.instant.insert("gates", series(vec![gate]));
@@ -750,7 +817,12 @@ pub(crate) mod tests {
 
     #[test]
     fn the_machine_table_has_its_chips_facets_and_links() {
-        let (ms, _) = build(&fleet());
+        let mut f = fleet();
+        let mut rows = f.get("runners").to_vec();
+        rows.extend(series(vec![json!({"__name__": "github_runner_state",
+            "host": "aws-burst-1", "name": "burst-1", "state": "offline", "site": "cloud", "v": "1"})]));
+        f.instant.insert("runners", rows);
+        let (ms, _) = build(&f);
         let (rows, s) = View::new::<Machine>("", "", "", "").summary(&ms);
         assert_eq!(rows.len(), 4);
         let chip = |n: &str| s.states.iter().find(|c| c.name == n).map(|c| c.n);
@@ -758,6 +830,7 @@ pub(crate) mod tests {
         assert_eq!(chip("idle"), Some(1));
         assert_eq!(chip(NO_DATA), Some(2));
         assert_eq!(chip("cloud"), Some(1));
+        assert!(s.states.iter().all(|c| c.name != "governed"));
         let facet = |k: &str| -> Vec<String> {
             let f = s.facets.iter().find(|f| f.key == k).unwrap();
             f.values.iter().map(|v| v.value.clone()).collect()
@@ -773,7 +846,7 @@ pub(crate) mod tests {
             cloud.iter().map(|m| m.host.as_str()).collect::<Vec<_>>(),
             ["aws-burst-1"]
         );
-        let (found, _) = View::new::<Machine>("burst", "", "", "").summary(&ms);
+        let (found, _) = View::new::<Machine>("unity", "", "", "").summary(&ms);
         assert_eq!(found.len(), 1);
     }
 
@@ -792,6 +865,58 @@ pub(crate) mod tests {
         );
         assert_eq!(m(None, None, Some(482.0 * g)).space(), "482G free");
         assert_eq!(m(None, None, None).space(), NO_DATA);
+    }
+
+    #[test]
+    fn a_machine_row_judges_each_cell_once() {
+        let calm = Machine {
+            cpu: Some(0.5),
+            mem: Some(0.5),
+            load: Some(3.0),
+            cores: Some(4.0),
+            temp: Some(60.0),
+            disk: Some(0.5),
+            ..Machine::default()
+        };
+        assert_eq!(calm.levels(), Levels::default());
+        let hot = Machine {
+            cpu: Some(0.95),
+            mem: Some(0.9),
+            load: Some(6.1),
+            temp: Some(85.0),
+            disk: Some(0.15),
+            off: 1,
+            ..calm.clone()
+        };
+        let l = hot.levels();
+        assert_eq!(
+            [l.cpu, l.mem, l.load, l.temp, l.disk, l.booked],
+            [Level::Warn; 6]
+        );
+        let full = Machine {
+            disk: Some(0.09),
+            ..calm.clone()
+        };
+        assert_eq!(full.levels().disk, Level::Bad);
+        // No disk reading: amber for a cloud host nothing scrapes, muted for any other.
+        let none = Machine {
+            disk: None,
+            ..calm.clone()
+        };
+        assert_eq!(none.levels().disk, Level::Neutral);
+        let cloud = Machine {
+            place: "cloud".into(),
+            ..none
+        };
+        assert_eq!(cloud.levels().disk, Level::Warn);
+    }
+
+    #[test]
+    fn a_built_row_carries_its_levels_and_a_pool_its_pass_hue() {
+        let mut i = fleet();
+        i.derive();
+        assert!(i.machines.iter().all(|m| m.level == m.levels()));
+        assert!(i.pools.iter().all(|p| p.pass_level == pass_level(p.pass)));
     }
 
     #[test]
@@ -820,7 +945,7 @@ pub(crate) mod tests {
         let names: Vec<&str> = ps.iter().map(|p| p.pool.as_str()).collect();
         assert_eq!(names, ["unity", LOCAL_POOL, "macos"]);
         let seats = |p: &Pool| p.val("machines");
-        // ws-unity-1 runs a unity job; the idle ws-unity-2 and the offline burst-1 run none.
+        // ws-unity-1 runs a unity job; the idle ws-unity-2 runs none.
         assert_eq!(seats(&ps[0]), Val::word("workstation 1"));
         let local = &ps[1];
         assert_eq!(seats(local), Val::word("workstation 1"));
@@ -828,6 +953,7 @@ pub(crate) mod tests {
             (local.running, local.waiting, local.pass),
             (Some(1.0), None, Some(0.5))
         );
+        // Only unity waits: the local gates read no waiting.
         let (rows, s) = View::new::<Pool>("", "waiting", "", "").summary(&ps);
         assert_eq!(rows.len(), 1);
         assert_eq!(s.links[0]["pool"], "#infra/pools/unity");

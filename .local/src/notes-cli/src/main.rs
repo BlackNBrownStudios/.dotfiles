@@ -573,7 +573,7 @@ enum Cmd {
         /// `fleet-bench chain` sets against the live inbox as chain_inbox_drift
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
-        /// One line's whole path, from the record's 30 days: the events whose words hold WORDS
+        /// One line's whole path, from the record's week: the events whose words hold WORDS
         /// (or whose row is the id WORDS), then every event of the rows it was filed as and of
         /// the queue items they became, to the merge. For "where did my line go?"
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps"])]
@@ -745,6 +745,10 @@ enum PtaskCmd {
         /// and, when the text names no priority, the reason's own
         #[arg(long, value_name = "SLUG")]
         why: Option<String>,
+        /// The title prefix the filer keys this row by and dedupes on itself (fleet-bench's
+        /// board_upsert): a near twin is then only a row under the same key
+        #[arg(long, value_name = "PREFIX")]
+        key: Option<String>,
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
@@ -797,7 +801,7 @@ enum PtaskCmd {
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
     /// either lane, so `--agent` is not needed
     Reopen {
-        /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps about 30 days); the row keeps no trace of it
+        /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
         /// The row's id, as `ar-142`
@@ -1370,6 +1374,7 @@ fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest::Op> {
             origin: None,
             checked,
             why: None,
+            key: None,
             text,
         }) if detail.is_empty() && checked.is_empty() => playtest::Op::Add {
             game,
@@ -1609,6 +1614,43 @@ fn ptask_tag(
 }
 
 /// All of stdin as text, for the commands that take their body there.
+/// `notes ptask <name> add ...`: the row as its flags give it, written by this process's writer.
+fn ptask_add(
+    prof: &config::Profile,
+    log: &logging::Logger,
+    name: &str,
+    lane: Lane,
+    add: PtaskCmd,
+) -> Result<i32> {
+    let PtaskCmd::Add {
+        to,
+        game,
+        pr,
+        detail,
+        want,
+        origin,
+        checked,
+        why,
+        key,
+        text,
+    } = add
+    else {
+        unreachable!("ptask_add takes the add verb only");
+    };
+    refuse_playtest_flags(game.as_ref(), pr.as_ref())?;
+    project_tasks::add(
+        prof,
+        log,
+        name,
+        &reasons::add_text(&text, why.as_deref())?,
+        &detail,
+        to.as_deref(),
+        want.as_deref(),
+        lane,
+        &project_tasks::Writer::from_env(origin.as_deref(), checked).keyed(key),
+    )
+}
+
 /// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z])`.
 #[allow(clippy::too_many_arguments)]
 fn ptask_move(
@@ -1823,30 +1865,7 @@ fn main() -> Result<()> {
                 Some(PtaskCmd::List { version, all }) => {
                     project_tasks::list(&prof, &name, version.as_deref(), all, lane)?
                 }
-                Some(PtaskCmd::Add {
-                    to,
-                    game,
-                    pr,
-                    detail,
-                    want,
-                    origin,
-                    checked,
-                    why,
-                    text,
-                }) => {
-                    refuse_playtest_flags(game.as_ref(), pr.as_ref())?;
-                    project_tasks::add(
-                        &prof,
-                        &log,
-                        &name,
-                        &reasons::add_text(&text, why.as_deref())?,
-                        &detail,
-                        to.as_deref(),
-                        want.as_deref(),
-                        lane,
-                        &project_tasks::Writer::from_env(origin.as_deref(), checked),
-                    )?
-                }
+                Some(add @ PtaskCmd::Add { .. }) => ptask_add(&prof, &log, &name, lane, add)?,
                 Some(PtaskCmd::Move { to, project, query }) => ptask_move(
                     &prof,
                     &log,

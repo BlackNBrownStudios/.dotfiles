@@ -242,6 +242,127 @@ load 'agent_queue/common'
   assert_failure; assert_output --partial "nothing active with slug nope"
 }
 
+# ar-6144: a failed chain phase left every item after it in a dead hold for good. settle-after returns
+# them to their rows (the row of the failed item runs again) or files one ask for the chain.
+# settle_fd <tries>: the fleet-dispatch stub, which answers row-tries with <tries> (none: it prints nothing).
+settle_fd() {
+  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$1" != row-tries ] || cat "%s/row-tries" 2>/dev/null\n' "$SANDBOX" > "$SANDBOX/bin/fleet-dispatch"
+  chmod +x "$SANDBOX/bin/fleet-dispatch"
+  [ -z "${1:-}" ] || echo "$1" > "$SANDBOX/row-tries"
+}
+asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
+
+@test "a failed phase with tries left returns each item after it, transitively, to its row, still after the failed row (ar-6144)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" add --project game --from shepherd --slug fz "unrelated"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  "$AQ" move fa running >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_ITEM=reaper run "$AQ" move fa done --status failed --end timeout
+  assert_success
+  assert_called "fleet-dispatch row-tries game agent gm-1 fa"
+  for s in fb fc; do
+    f="$(done_item $s)"
+    [ "$(field "$f" status)" = cancelled ]
+    [ "$(field "$f" end_reason)" = returned ]
+    [ "$(field "$f" cancel_cause)" = "returned with fa, which closed failed (end timeout)" ]
+  done
+  # Each row waits again on the row before it, the failed one included, and goes back un-started.
+  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --agent tag --add after/gm-2 gm-3"
+  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --agent unstart gm-3"
+  assert_called "--by reaper --why returned: fa failed"
+  [ -z "$(asks)" ]
+  run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
+  assert_output "fz "
+}
+
+@test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug ha "a"
+  legacy hb "after: ha" --project game "b"
+  "$AQ" set ha row=game:gm-1; "$AQ" set hb row=game:gm-2
+  run "$AQ" move ha done --status failed
+  assert_success
+  assert_output --partial "asked "
+  [ "$(asks | wc -l)" = 1 ]
+  a="$(asks)"; id="$(basename "$a" .md)"
+  grep -q "ha failed" "$a"
+  grep -q "hb" "$a"
+  grep -q "hb is work the human asked for" "$a"
+  [ -n "$(item queued hb)" ]
+  [ "$(field "$(item queued hb)" dead_ask)" = "$id" ]
+  # The guard and a second settle file no second ask while it is pending.
+  run "$AQ" settle-after --all
+  assert_success
+  run "$AQ" settle-after ha
+  assert_success
+  [ "$(asks | wc -l)" = 1 ]
+  [ -n "$(item queued hb)" ]
+  # Answered return, its resume sends hb back to its row, after the failed one.
+  "$SANDBOX/bin/agent-ask" answer "$id" return >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after ha "$id"
+  assert_success
+  [ "$(field "$(done_item hb)" end_reason)" = returned ]
+  [ "$(field "$(done_item hb)" cancel_why)" = "ha failed (ask $id)" ]
+  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --agent unstart gm-2"
+}
+
+@test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
+  settle_fd 0
+  "$AQ" add --project game --from shepherd --slug ta "a"
+  legacy tb "after: ta" --project game --from shepherd "b"
+  "$AQ" set ta row=game:gm-1; "$AQ" set tb row=game:gm-2
+  "$AQ" move ta done --status failed >/dev/null
+  [ -n "$(item queued tb)" ]
+  grep -q "its row gm-1 has no tries left" "$(asks)"
+  grep -q "^recommend: return" "$(asks)"
+  # No row to run again: the items keep or drop, nothing is returned.
+  "$AQ" add --project game --from shepherd --slug na "a"
+  legacy nb "after: na" --project game --from shepherd "b"
+  "$AQ" set nb row=game:gm-3
+  "$AQ" move na done --status failed >/dev/null
+  [ -n "$(item queued nb)" ]
+  [ "$(asks | wc -l)" = 2 ]
+  # The sandbox path has a space: grep the directory, never an unquoted list of files.
+  grep -rlq "na has no board row to run again" "$HOME/.agent/asks"
+}
+
+@test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug da "a"
+  "$AQ" set da row=game:gm-1
+  "$AQ" move da done --status failed >/dev/null
+  # An item queued behind it before settle-after existed, and one behind an ok close.
+  legacy db "after: da" --project game --from shepherd "b"
+  "$AQ" set db row=game:gm-2
+  "$AQ" add --project game --from shepherd --slug oa "a"
+  legacy ob "after: oa" --project game --from shepherd "b"
+  "$AQ" move oa done --status ok >/dev/null
+  run bash -c "'$AQ' show db --json | jq -r .hold"
+  assert_output --partial "after da closed failed, dead"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(field "$(done_item db)" end_reason)" = returned ]
+  assert_called "ptask game --agent unstart gm-2"
+  # NEGATIVE CONTROL: the item after an ok close is released and left alone.
+  [ -n "$(item queued ob)" ]
+  [ -z "$("$AQ" show ob --json | jq -r '.hold // ""')" ]
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  [ -z "$(asks)" ]
+}
+
 @test "add --plan resumes a chain an earlier add left part way, and still refuses a chain already whole" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   printf '# pp\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/pp.md"
@@ -1106,6 +1227,16 @@ EOF
   assert_output --partial "skipped open sub-phase(s) 1b"
   assert_line --regexp '^would queue sub-p2	phases 2	after -$'
   refute_output --partial "sub-p1b"
+  # A `P3a` / `P3b` label is a sub-phase too (ar-4970): by position the open P3b was 4, the same as
+  # the P4 after it, and the add refused the whole plan with "two phases carry the same number".
+  # NEGATIVE CONTROL: before the fix this list read [1,2,3,4,4] and the add below failed.
+  printf '## Phases\n\n- [x] P1 One (#1)\n- [ ] P2 Two\n- [x] P3a Three A (#2)\n- [ ] P3b Three B\n- [ ] P4 Four\n' > "$SANDBOX/letter.md"
+  [ "$(plan_phase_list "$SANDBOX/letter.md" | jq -c 'map(.n)')" = '[1,2,"3a","3b",4]' ]
+  run "$AQ" add --plan "$SANDBOX/letter.md" --project game --slug letter --dry-run
+  assert_success
+  assert_output --partial "skipped open sub-phase(s) 3b"
+  assert_line --regexp '^would queue letter-p2	phases 2	after -$'
+  assert_line --regexp '^would queue letter-p4	phases 4	after letter-p2$'
   # A stub's phase N is the line numbered N, not the Nth line.
   printf 'Phase 2 of %s/my-plan.md\n' "$SANDBOX" > "$SANDBOX/stub.md"
   [ "$(plan_session_phases "$SANDBOX/stub.md" | jq -c 'map(.name)')" = '["2. Second thing: details"]' ]
@@ -1474,6 +1605,31 @@ notes --profile work ptask level run lv-8'
   assert_output 0
 }
 
+@test "a row two active items name closes with the last of them, not under the other (ar-6417)" {
+  story_notes
+  "$AQ" add --project game --from board:game:gm-8 --running --slug first-apply "chore(x): apply one" >/dev/null
+  "$AQ" add --project game --from board:game:gm-8 --running --slug second-apply "chore(x): apply two" >/dev/null
+  "$AQ" add --project game --from board:game:gm-8 --running --slug third-apply "chore(x): apply three" >/dev/null
+  "$AQ" move third-apply waiting >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move first-apply done --status ok
+  assert_success
+  assert_line 'first-apply: board row gm-8 left open, second-apply still works it'
+  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # an item waiting on the human still works the row
+  run "$AQ" move second-apply done --status ok
+  assert_success
+  assert_line 'second-apply: board row gm-8 left open, third-apply still works it'
+  # NEGATIVE CONTROL: the last one closes it
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move third-apply done --status ok
+  assert_success
+  assert_line 'third-apply: board row gm-8 closed'
+  run grep ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-8 --proof item:third-apply'
+}
+
 @test "a row already closed stays quiet on an ok close; one the close missed, or a board that cannot be read, is named on stderr" {
   story_notes
   touch "$NOTES_FIXTURE/done.rc"
@@ -1625,24 +1781,9 @@ notes --profile work ptask level run lv-8'
 
 @test "add writes its story row with the queue lock free, and a slug or a cause owner queued meanwhile stops it (ar-5606)" {
   story_notes
-  # The stub notes the call when the queue lock is held; a race file makes its row write queue the slug first.
-  # The item's own event record is written under the lock by every writer (item_event), so it is not counted.
-  # lock-holders names who held the queue lock when the stub saw it held, so a failure says which add and which process.
-  # Only a conflict (flock -E 75) counts: before the first lock the queue dir, and so .lock, may not exist yet, and flock exits 66 on a file it cannot open.
-  cat > "$SANDBOX/bin/lock-holders" <<'EOS'
-#!/usr/bin/env bash
-# <caller pid>: the caller's command line, the kernel's locks on .lock's inode and every fd open on it.
-ino=$(stat -c %i "$AGENT_QUEUE_DIR/.lock")
-printf ' caller=[%s] locks=[%s] fds=[' "$(tr '\0' ' ' < "/proc/$1/cmdline" | cut -c1-120)" "$(grep ":$ino " /proc/locks | tr '\n' ';')"
-for fd in /proc/[0-9]*/fd/*; do
-  [ "$(stat -L -c %i "$fd" 2>/dev/null)" = "$ino" ] || continue
-  p=${fd#/proc/}; p=${p%%/*}
-  printf ' %s:%s' "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | cut -c1-120)"
-done
-printf ']'
-EOS
-  chmod +x "$SANDBOX/bin/lock-holders"
-  sed -i '2i [ "$1 $2" = "ingest record" ] || { flock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ]; } || printf "locked %s:%s\\n" "$*" "$(lock-holders $PPID)" >> "$NOTES_FIXTURE/underlock.log"\ncase " $* " in *" add "*) [ ! -e "$NOTES_FIXTURE/race" ] || { mkdir -p "$AGENT_QUEUE_DIR/queued"; printf "slug: raced\\nproject: level\\ntags: red cause:abc12345\\n---\\nx\\n" > "$AGENT_QUEUE_DIR/queued/20260101-000000-raced.md"; } ;; esac' "$SANDBOX/bin/notes"
+  notes_lock_probe
+  # A race file makes the stub's row write queue the slug first.
+  sed -i '3i case " $* " in *" add "*) [ ! -e "$NOTES_FIXTURE/race" ] || { mkdir -p "$AGENT_QUEUE_DIR/queued"; printf "slug: raced\\nproject: level\\ntags: red cause:abc12345\\n---\\nx\\n" > "$AGENT_QUEUE_DIR/queued/20260101-000000-raced.md"; } ;; esac' "$SANDBOX/bin/notes"
   run "$AQ" add --project level --slug free "feat(menu): free"
   assert_success
   assert_line "story lv-9 on the level agent board"
@@ -1665,6 +1806,37 @@ EOS
   [ -z "$(find "$AGENT_QUEUE_DIR" -name '*-owner2.md')" ]
   # NEGATIVE CONTROL: the stub does see a held lock.
   flock -x "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/bin/notes" ptask level --agent board >/dev/null
+  [ "$(grep -c '^locked ' "$NOTES_FIXTURE/underlock.log")" = 1 ]
+}
+
+@test "move, set and claim write the board row with the queue lock free, so a notes waiting on its ptask.lock holds no queue writer (ar-3025)" {
+  story_notes
+  notes_lock_probe
+  "$AQ" add --project level --slug moved "feat(menu): moved" >/dev/null
+  [ "$(field "$(item queued moved)" row)" = level:lv-9 ]
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" set moved priority=normal
+  assert_success
+  grep -q -- '--agent tag --add normal lv-9' "$NOTES_FIXTURE/calls.log"
+  # A session's claim of a queued item moves it under its own hold of the lock, and marks the row after.
+  CLAUDE_CODE_SESSION_ID=claim-sess run "$AQ" claim moved
+  assert_success
+  grep -q -- '--agent run lv-9' "$NOTES_FIXTURE/calls.log"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move moved queued
+  assert_success
+  grep -q -- '--agent start lv-9' "$NOTES_FIXTURE/calls.log"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move moved running
+  assert_success
+  grep -q -- '--agent run lv-9' "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move moved done --status ok
+  assert_success
+  assert_line "moved: board row lv-9 closed"
+  grep -q -- '--agent done lv-9' "$NOTES_FIXTURE/calls.log"
+  [ ! -s "$NOTES_FIXTURE/underlock.log" ] || fail "notes ran with the queue lock held: $(cat "$NOTES_FIXTURE/underlock.log")"
+  # NEGATIVE CONTROL: the stub does see a held lock.
+  flock -x "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/bin/notes" ptask level --agent run lv-9 >/dev/null
   [ "$(grep -c '^locked ' "$NOTES_FIXTURE/underlock.log")" = 1 ]
 }
 
@@ -2904,6 +3076,24 @@ already"
   assert_equal "$(st)" "pending|after ar-2 (open)|"
 }
 
+@test "a plan phase is not stacked on an open PR in another project's repo: its worktree has no such commit, so it holds for the close (ar-5124)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base open_pr=Org/app#7
+  legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"
+  assert_output "after base none"
+  # The add under way has no file yet: the same rule holds it.
+  run "$AQ" add --project game --slug third --running --after base "Phase 3 of the plan $SANDBOX/p.md: c"
+  assert_failure
+  assert_output --partial "waits on after base"
+  # NEGATIVE CONTROL: the same PR number in the project's own repo stacks.
+  "$AQ" set base open_pr=Org/game#7
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"[\\(.hold // \"\")] \\(.stacked_on)\"'"
+  assert_output "[] base=Org/game#7"
+}
+
 @test "an after: on two items that each have an open PR stays held: one worktree has one base (ar-3852)" {
   stack_gh
   echo OPEN > "$SANDBOX/pr-8"
@@ -2919,7 +3109,7 @@ already"
 @test "fm_get and fm_body given no file return at once, never reading the caller's stdin (ar-3455)" {
   # An awk operand of "" reads stdin, and a tool shell's stdin never closes: a lookup that came back empty hung a local run.
   # The stand-in is a fifo held open for read and write on fd 4: no writer process to outlive the test or hold bats' fd 3.
-  fns="$(sed -n '/^fm_get() {/,/^}/p; /^fm_body() {/p' "$AQ")"
+  fns="$(sed -n '/^fm_get() {/,/^}/p' "$REPO_ROOT/.local/lib/frontmatter.sh"; sed -n '/^fm_body() {/p' "$AQ")"
   mkfifo "$BATS_TEST_TMPDIR/open-stdin"
   exec 4<>"$BATS_TEST_TMPDIR/open-stdin"
   run timeout 10 bash -c "$fns"'; declare -F fm_get fm_body >/dev/null && [ -z "$(fm_get "" slug)" ] && [ -z "$(fm_body "")" ]' <&4

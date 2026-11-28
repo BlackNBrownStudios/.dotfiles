@@ -512,25 +512,20 @@ prs_fixture() {
 @test "prs reads the open PRs of the Forgejo repos in the PR store, with checks mapped and mergeable unknown (ar-4470)" {
   items_stub
   export BENCH_PRS_CMD=prs_forgejo BENCH_NOW=$T0
-  export SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync"
-  cat > "$SCHEDULES_SYNC" <<SS
-#!/usr/bin/env bash
-case "\$1" in
-  repos) echo '[{"forge":"github","repo":"o/gh"},{"forge":"forgejo","host":"git.example","repo":"o/fj"}]' ;;
-  prs) [ "\$2 \$3 \$4 \$5" = "git.example/o/fj --state open --checks" ] || exit 2
-    # #7 is the owner's; #8 is a bot's, which is not the fleet's to land and so never listed
-    printf '[{"number":7,"author":"o","branch":"fix/x","title":"bump x","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"FAIL"},{"number":8,"author":"renovate","branch":"renovate/y","title":"bump y","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' \
-      "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" \
-      "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" ;;
-  *) exit 2 ;;
-esac
-SS
-  chmod +x "$SCHEDULES_SYNC"
+  # #7 is the owner's; #8 is a bot's, which is not the fleet's to land and so never listed
+  ss_answer repos.out '[{"forge":"github","repo":"o/gh"},{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
+  ss_answer prs.rc 2
+  ss_answer prs.git.example_o_fj.rc 0
+  printf '[{"number":7,"author":"o","branch":"fix/x","title":"bump x","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"FAIL"},{"number":8,"author":"renovate","branch":"renovate/y","title":"bump y","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' \
+    "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" \
+    "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
   run "$SUBJECT" prs --json
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .idle_h, .checks, .mergeable, .class]]' <<<"$output")" = '[["o/fj#7",300,"FAILURE","UNKNOWN","stranded"]]' ]
   # a store that cannot be read is unreadable, never an empty list
-  printf '#!/usr/bin/env bash\n[ "$1" = repos ] && echo "[{\\"forge\\":\\"forgejo\\",\\"host\\":\\"h\\",\\"repo\\":\\"o/fj\\"}]" || exit 1\n' > "$SCHEDULES_SYNC"
+  rm -f "$SS_FIXTURE"/ss.prs.*
+  ss_answer repos.out '[{"forge":"forgejo","host":"h","repo":"o/fj"}]'
+  ss_answer prs.rc 1
   run "$SUBJECT" prs --check aged
   assert_failure 2
   assert_output --partial 'unreadable:'
@@ -563,12 +558,12 @@ SS
   git -C "$clone" update-ref refs/remotes/origin/merged main
   printf '{"paths":{"%s":"r"}}\n' "$clone" > "$SANDBOX/map.json"
   export BENCH_PROJECT_MAP="$SANDBOX/map.json" BENCH_BRANCHES_CMD=prs_branches
-  export SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync"
   # o/r is a Forgejo repo here: the store names it host/owner/repo, so asking for o/r would read as unsynced
-  printf '#!/usr/bin/env bash\n[ "$1" = repos ] && { echo "[{\\"forge\\":\\"forgejo\\",\\"host\\":\\"git.example\\",\\"repo\\":\\"o/r\\"}]"; exit 0; }\n[ "$1 $2" = "prs git.example/o/r" ] || exit 3\njq -cn --arg s "%s" %s\n' \
-    "$(git -C "$clone" rev-parse refs/remotes/origin/squashed)" \
-    "'[{branch: \"owned\", state: \"OPEN\", head_sha: \"x\"}, {branch: \"squashed\", state: \"MERGED\", head_sha: \$s}]'" > "$SCHEDULES_SYNC"
-  chmod +x "$SCHEDULES_SYNC"
+  ss_answer repos.out '[{"forge":"forgejo","host":"git.example","repo":"o/r"}]'
+  ss_answer prs.rc 3
+  ss_answer prs.git.example_o_r.rc 0
+  jq -cn --arg s "$(git -C "$clone" rev-parse refs/remotes/origin/squashed)" \
+    '[{branch: "owned", state: "OPEN", head_sha: "x"}, {branch: "squashed", state: "MERGED", head_sha: $s}]' > "$SS_FIXTURE/ss.prs.git.example_o_r.out"
   run "$SUBJECT" prs --check branches
   assert_failure 1
   assert_line '2 unowned branches'
@@ -579,7 +574,9 @@ SS
   refute_output --partial 'r merged'
   refute_output --partial 'r squashed'
   # a repo the PR store does not sync lists nothing: without its PRs every branch would read unowned
-  printf '#!/usr/bin/env bash\n[ "$1" = repos ] && { echo "[]"; exit 0; }\nexit 3\n' > "$SCHEDULES_SYNC"
+  rm -f "$SS_FIXTURE"/ss.prs.*
+  ss_answer repos.out '[]'
+  ss_answer prs.rc 3
   run "$SUBJECT" prs --check branches
   assert_success
   assert_output ''
@@ -1367,6 +1364,29 @@ fired() { eval_at "$@"; open_at "$@"; }
   assert_output human
 }
 
+# live_samples <n>: n WORKING samples for the project, 10 minutes apart, ending at 14:20
+live_samples() {
+  local k
+  for ((k = 0; k < $1; k++)); do
+    printf '{"epoch":%s,"project":"unity-core-playground","bucket":"WORKING"}\n' "$(( $(clock 14:20) - 600 * k ))"
+  done > "$FLEET_BENCH_DIR/progress.jsonl"
+}
+
+@test "findings: under one live session in the window raises no throughput-drop, though 0.1 clears the ratio of a 24h average near 0" {
+  use_fixture
+  live_samples 1
+  run fired 14:20
+  refute_output --partial 'throughput-drop'
+  refute_output --partial 'blind'
+}
+
+@test "findings: one session live for the whole window, less a missed sampler tick, still raises throughput-drop" {
+  use_fixture
+  live_samples 11
+  run fired 14:20
+  assert_output --partial 'throughput-drop unity-core-playground'
+}
+
 @test "findings: the quiet morning after raises no starved or throughput-drop" {
   use_fixture
   for t in 00:30 01:30 02:30 03:30 04:30 05:30; do
@@ -1407,28 +1427,21 @@ fired() { eval_at "$@"; open_at "$@"; }
   assert_output '["unity-core-playground"]'
 }
 
-@test "findings: a starved kind's slots taken are the governor's units, never its own jobs running" {
+@test "findings: a starved kind's slots taken are the fleet's pool slots, never its own jobs running" {
   use_fixture
   # ar-3729: heavy runs no job while every heavy slot runs unity, so busy 0 of 6 read as labels.
-  # The governor's units (two hosts, 6 of 6 taken) say the slots are full, whatever the kind's jobs.
-  { grep -v '^cc:pool_busy	unity\|^ci_governor_' "$FX/prom.tsv"
-    printf 'cc:pool_busy\tunity\t%s\t0\n' "$(clock 09:30)"
-    printf 'ci_governor_capacity_units\tdeskslim-1\t%s\t3\nci_governor_capacity_units\tdeskslim-2\t%s\t3\n' "$(clock 09:30)" "$(clock 09:30)"
-    printf 'ci_governor_busy_units\tdeskslim-1\t%s\t3\nci_governor_busy_units\tdeskslim-2\t%s\t3\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  # The fleet's slots (another pool, 6 of 6 taken) say the slots are full, whatever the kind's jobs.
+  { grep -v '^cc:pool_busy	unity\|^cc:pool_slots	unity' "$FX/prom.tsv"
+    printf 'cc:pool_busy\tunity\t%s\t0\ncc:pool_slots\tunity\t%s\t0\n' "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_slots\theavy\t%s\t6\ncc:pool_busy\theavy\t%s\t6\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output "capacity oldest job waited 1.1h with 6/6 slots busy: demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
-  # Every unit free with the matching slots unread: the fleet total covers hosts that cannot take the job, so it never says labels.
-  sed 's/^\(ci_governor_busy_units\t[a-z0-9-]*\t[0-9]*\t\)3$/\10/' "$SANDBOX/prom.tsv" > "$SANDBOX/free.tsv"
-  BENCH_PROM_TSV="$SANDBOX/free.tsv" eval_at 09:30
-  run jq -r 'select(.scope == "pool:unity") | .bind' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output capacity
-  rm "$FLEET_BENCH_DIR/findings.jsonl"
-  # No governor series: the rule is blind and says so, never a guess from the kind's jobs.
-  grep -v '^ci_governor_' "$FX/prom.tsv" > "$SANDBOX/nogov.tsv"
-  BENCH_PROM_TSV="$SANDBOX/nogov.tsv" run fired 09:30
-  assert_output --partial 'blind prom:ci_governor_capacity_units'
+  # No pool slots series: the rule is blind and says so, never a guess from the kind's jobs.
+  grep -v '^cc:pool_slots	' "$FX/prom.tsv" > "$SANDBOX/noslots.tsv"
+  BENCH_PROM_TSV="$SANDBOX/noslots.tsv" run fired 09:30
+  assert_output --partial 'blind prom:cc:pool_slots'
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {
@@ -1451,7 +1464,7 @@ fired() { eval_at "$@"; open_at "$@"; }
     printf 'cc:pool_match_labels\tother/host-razer-laptop\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/pinned.tsv"
   BENCH_PROM_TSV="$SANDBOX/pinned.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:other") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "labels oldest job waited 2h with 2/2 slots busy among those matching its labels (host-razer-laptop), 5/6 in the fleet: the jobs are pinned to a host, so the slots of the pin bind, not the pool"
+  assert_output "labels oldest job waited 2h with 2/2 slots busy among those matching its labels (host-razer-laptop), 7/8 in the fleet: the jobs are pinned to a host, so the slots of the pin bind, not the pool"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # A pin that also asks for runner labels is still a pin.
   sed 's|other/host-razer-laptop|other/host-razer-laptop,linux,self-hosted|' "$SANDBOX/pinned.tsv" > "$SANDBOX/pinned-more.tsv"
@@ -1513,7 +1526,7 @@ fired() { eval_at "$@"; open_at "$@"; }
     printf 'cc:pool_match_labels\tunity/unity,unity-gate\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.evidence.numbers.runners) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "admission 13 oldest job waited 1.1h with 3/3 slots busy among those matching its labels (unity,unity-gate), 5/6 in the fleet: only 3 of the 13 runners with its labels are admitted, the rest withheld, parked or offline: admission or host health binds, not demand"
+  assert_output "admission 13 oldest job waited 1.1h with 3/3 slots busy among those matching its labels (unity,unity-gate), 5/6 in the fleet: only 3 of the 13 runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # One pinned slot out of 13 (the workstation under machine-mode) is still demand over capacity.
   sed 's/^\(cc:pool_match_slots\tunity\t[0-9]*\t\)3$/\112/; s/^\(cc:pool_match_busy\tunity\t[0-9]*\t\)3$/\112/' "$SANDBOX/prom.tsv" > "$SANDBOX/most.tsv"
@@ -1720,6 +1733,63 @@ SH
   assert_failure 2
 }
 
+@test "sources: a points series younger than the window reads points_days and points_short, and the table marks its points and ratios; a full series is unmarked" {
+  sources_fixture
+  echo '{"slug":"a","account":"main","status":"ok","pr":"o/r#1","outcome":"landed"}' > "$ITEMS"
+  run "$SUBJECT" sources --json
+  assert_success
+  assert_equal "$(jq -c '[.read.points_start, (.sources[] | select(.name == "main" or .name == "alt") | [.name, .points_days, .points_short])]' <<<"$output")" \
+    '[true,["main",7,false],["alt",null,false]]'
+  run "$SUBJECT" sources
+  assert_line '| main | claude | 40% | - | 10 | $50 list | 1 | $5 | 0.1 | 10 | - |'
+  SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" sources --json
+  assert_equal "$(jq -c '.sources[] | select(.name == "main" or .name == "bnb") | [.name, .points, .points_days, .points_short]' <<<"$output")" \
+    '["main",10,2.6,true]
+["bnb",4,7,false]'
+  SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" sources
+  assert_line '| main | claude | 40% | - | 10 (2.6d of 7) | $50 list | 1 | $5 (2.6d of 7) | 0.1 (2.6d of 7) | 10 (2.6d of 7) | - |'
+  assert_line '| bnb | claude | 20% | - | 4 | $30 list | 0 | $7.5 | 0 | - | - |'
+  # the same series covers a 2-day window whole
+  BENCH_QUEUE_DAYS=2 SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" sources --json
+  assert_equal "$(jq -c '.sources[] | select(.name == "main") | [.points_days, .points_short]' <<<"$output")" '[2,false]'
+  # a gateway key's dollars are its points of its budget, so a short series marks them too
+  SRC_FIRST_RESERVE=$((T0 - 224640)) run "$SUBJECT" sources
+  assert_line '| reserve | litellm-key | 50% | - | 5 (2.6d of 7) | $10 gateway (2.6d of 7) | 0 | $2 (2.6d of 7) | 0 (2.6d of 7) | - | lazer |'
+}
+
+@test "sources: a first-sample read that fails leaves points_days null and nothing marked, and the rest of the table reads" {
+  sources_fixture
+  stub_vm 'case "$*" in
+  *tfirst_over_time*) exit 7 ;;
+  *week_used_percent*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"account\":\"main\"},\"value\":[1,\"10\"]}]}}" ;;
+  *) exit 7 ;;
+esac'
+  run "$SUBJECT" sources --json
+  assert_success
+  assert_equal "$(jq -c '[.read.points, .read.points_start, (.sources[] | select(.name == "main") | [.points, .points_days, .points_short])]' <<<"$output")" \
+    '[true,false,[10,null,false]]'
+  run "$SUBJECT" sources
+  assert_line '- points window: ? (first-sample read failed, so a short series is not marked)'
+}
+
+@test "scorecard: the KPI table marks points_per_pr when a Claude source's points cover fewer days than the window, and leaves it bare when they cover it" {
+  kpi_setup; sources_fixture
+  {
+    echo '{"slug":"a","account":"main","status":"ok","pr":"o/r#1","outcome":"landed"}'
+    echo '{"slug":"b","account":".claude-bnb","status":"ok","pr":"o/r#2","outcome":"landed"}'
+  } > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -c '.points_per_pr | [.["7d"], .short_days]' <<<"$output")" '[7,null]'
+  SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" kpi --json
+  assert_equal "$(jq -c '.points_per_pr | [.["7d"], .short_days]' <<<"$output")" '[7,2.6]'
+  SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" kpi
+  assert_line '| points_per_pr (now) | 7 (2.6d of 7) | - | - | - |'
+  run "$SUBJECT" kpi
+  assert_line '| points_per_pr (now) | 7 | - | - | - |'
+  BENCH_QUEUE_DAYS=2 SRC_FIRST_MAIN=$((T0 - 224640)) run "$SUBJECT" kpi
+  assert_line --regexp '^\| points_per_pr \(now\) \| [0-9.]+ \| - \| - \| - \|$'
+}
+
 @test "sources: a source a provider refusal holds shows its hold beside its used percent, json and table; an unreadable hold read leaves every source unheld" {
   sources_fixture
   : > "$ITEMS"
@@ -1866,7 +1936,7 @@ live_merges() {
   stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/slots.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
-  assert_line 'pool unity: 0 waiting, 0 running, finished jobs waited p50 0m, p90 40m (24h)'
+  assert_line 'pool unity: now 0 waiting, 0 running; finished jobs waited p50 0m, p90 40m (24h)'
   assert_line 'wait unity-gate: finished jobs waited p50 0m, p90 10m (24h)'
   assert_line 'wait unity-full: finished jobs waited p50 7m, p90 1.7h (24h)'
   refute_line --partial 'wait unity:'
@@ -1878,6 +1948,41 @@ live_merges() {
   assert_line 'pool and hosts: prometheus unreadable'
   assert_line 'wait unity-gate: finished jobs waited p50 0m, p90 10m (24h)'
   assert_line 'wait unity: finished jobs waited p50 0m, p90 40m (24h)'
+}
+
+@test "throughput: the hosted pool, with no slot row, prints its live waiting count beside its 24h wait on one line (ar-5963)" {
+  live_merges
+  jq -n '{status: "success", data: {result: ([["cc:pool_slots", "unity", "20"], ["cc:pool_waiting", "github-hosted", "5"],
+    ["cc:pool_oldest_wait_seconds", "github-hosted", "720"], ["cc:pool_done_24h", "github-hosted", "40"], ["cc:pool_done_24h", "unity", "9"]]
+    | map({metric: {__name__: .[0], pool: .[1]}, value: [1, .[2]]}))}}' > "$SANDBOX/snap.json"
+  jq -n '{status: "success", data: {result: [["github-hosted", "0.5", "2"], ["github-hosted", "0.9", "147"], ["unity", "0.5", "0"],
+    ["unity", "0.9", "2400"], ["unity-gate", "0.5", "0"], ["unity-gate", "0.9", "600"]]
+    | map({metric: {pool: .[0], quantile: .[1]}, value: [1, .[2]]})}}' > "$SANDBOX/queue.json"
+  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/snap.json' ;; esac"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput
+  assert_success
+  # live waiting first, labelled now; the quantile over finished jobs after it, labelled 24h. No running
+  # count: cc:pool_busy has no hosted row, and a 0 there would be a second contradiction.
+  assert_line 'pool github-hosted: now 5 waiting, oldest 12m; finished jobs waited p50 0m, p90 2m (24h)'
+  assert_line 'pool unity: now 0 waiting, 0 running; finished jobs waited p50 0m, p90 40m (24h)'
+  assert_line 'wait unity-gate: finished jobs waited p50 0m, p90 10m (24h)'
+  refute_line --partial 'wait github-hosted'
+  # with --to the snapshot is of that moment, never labelled now
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --from $((T0 - 3600)) --to "$T0"
+  assert_success
+  assert_line --regexp '^pool github-hosted: at [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} 5 waiting, oldest 12m; finished jobs waited p50 0m, p90 2m \(24h\)$'
+  # idle, the hosted pool keeps its line from the jobs it ran in 24h, and reads 0 waiting rather than vanishing
+  jq '.data.result |= map(select(.metric.__name__ | test("waiting|oldest") | not))' "$SANDBOX/snap.json" > "$SANDBOX/idle.json"
+  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/idle.json' ;; esac"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput
+  assert_success
+  assert_line 'pool github-hosted: now 0 waiting; finished jobs waited p50 0m, p90 2m (24h)'
+  # Prometheus snapshot unreadable: still exit 0, and the exporter wait prints on its own line
+  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput
+  assert_success
+  assert_line 'pool and hosts: prometheus unreadable'
+  assert_line 'wait github-hosted: finished jobs waited p50 0m, p90 2m (24h)'
 }
 
 @test "findings: a repo that cannot be fetched is blind, its old refs are not read as no merges" {
@@ -1913,7 +2018,7 @@ live_merges() {
   assert_success
   assert_line --partial 'local runs: 37/h, 58% not passed'
   assert_line 'merges/h: unity-core-playground 1.5'
-  assert_line 'pool unity: 29 waiting, 7 running, oldest 5.4h'
+  assert_line 'pool unity: now 29 waiting, 7 running, oldest 5.4h'
   assert_line --partial 'razer-laptop 1.4x'
 }
 
@@ -1925,6 +2030,14 @@ live_merges() {
   assert_success
   assert_output --partial 'local runs: none recorded'
   assert_output --partial 'merges: none'
+}
+
+@test "throughput: a host with no run ledger says unread, not none recorded (ar-4609)" {
+  use_fixture
+  BENCH_RUNS_TSV="$SANDBOX/absent/runs.tsv" run "$SUBJECT" throughput
+  assert_success
+  assert_line 'local runs unread: the run ledger is missing on this host'
+  refute_output --partial 'none recorded'
 }
 
 @test "throughput: a multi-day window with over 128 KB of merge rows still reads (ar-2446)" {
@@ -1943,7 +2056,6 @@ live_merges() {
 stub_breakdown() {
   stub_prom 'case "$*" in
   *pool_waiting*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"300\"]},{\"metric\":{\"pool\":\"macos\"},\"value\":[1,\"0\"]}]}}" ;;
-  *backlog_units*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"kind\":\"local\"},\"value\":[1,\"96\"]}]}}" ;;
   *under_low_water*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"topic\":\"agents_w_summary_dispatch\"},\"value\":[1,\"4.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
@@ -1981,9 +2093,8 @@ scorecard_with_data() {
   scorecard_with_data
   run sed -n '/^## Bottlenecks/,/^## Where/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_line --index 4 '| Pool queue: unity | 300 | job-hours | jobs waiting, sampled every 10 minutes |'
-  assert_line --index 5 --partial '| Local queue | 96 |'
-  assert_line --index 6 '| Queue under low water | 4.5 | hours | runnable under DISPATCH_LOW_WATER, sampled every 10 minutes |'
-  assert_line --index 7 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
+  assert_line --index 5 '| Queue under low water | 4.5 | hours | runnable under DISPATCH_LOW_WATER, sampled every 10 minutes |'
+  assert_line --index 6 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
   assert_output --partial '| Sessions stalled | 0.2 | session-hours | lab/game-agent-1:1 0.2h |'
   refute_output --partial 'macos'
   assert_output --partial '| feat/a | 1 | 2 |'
@@ -2048,10 +2159,20 @@ scorecard_with_data() {
   scorecard_with_data
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   jq -cn '{session_id: "s1", prs_merged: 2, edits: 3, hard_errors: {tool_errors: 5},
-    activity: {tool_calls: 50, test_runs: 12, ci_polls: 4, api_messages: 60, tokens: 4000000, tokens_after_last_edit: 1000000}}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+    activity: {tool_calls: 50, edit_calls: 2, test_runs: 12, ci_polls: 4, api_messages: 60, tokens: 4000000, tokens_after_last_edit: 1000000}}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
   BENCH_NOW=$((T0 + 3600)) "$SUBJECT" scorecard >/dev/null
   run grep '^| lab/game-agent-1:1 | 12 ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output '| lab/game-agent-1:1 | 12 | 6 | 4 | 50 | 10% | 60 | 4 | 25% |'
+}
+
+@test "breakdown: no edit call prints '-' in Spent after last edit, whatever the registry edits says" {
+  scorecard_with_data
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  jq -cn '{session_id: "s1", prs_merged: 2, edits: 3, hard_errors: {tool_errors: 5},
+    activity: {tool_calls: 50, edit_calls: 0, test_runs: 12, ci_polls: 4, api_messages: 60, tokens: 4000000, tokens_after_last_edit: 1000000}}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  BENCH_NOW=$((T0 + 3600)) "$SUBJECT" scorecard >/dev/null
+  run grep '^| lab/game-agent-1:1 | 12 ' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output '| lab/game-agent-1:1 | 12 | 6 | 4 | 50 | 10% | 60 | 4 | - |'
 }
 
 @test "breakdown: a session the nightly has not seen is not reported as idle" {
@@ -3379,7 +3500,7 @@ canary_fixture() {
   cat > "$SANDBOX/bin/cq-stub" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  show) [ -f "$CQ/$2.json" ] && cat "$CQ/$2.json" ;;
+  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
   list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
   set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
   add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
@@ -3841,7 +3962,8 @@ STUB
   assert_line 'canary'
   assert_line "canary-greet-$week"
   assert_line --partial 'Run `fleet-bench canary start greet` here'
-  assert_line --partial "agent-queue move canary-greet-$week done --status ok"
+  assert_line --partial "fleet-dispatch canary-close canary-greet-$week"
+  refute_output --partial "agent-queue move canary-greet-$week done"
   refute_output --partial '/one-shot'
   run "$SUBJECT" canary queue
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week"
@@ -3973,7 +4095,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   long="canary-di-$(printf dispatch-requested-night | sha1sum | cut -c1-4)-$week-codex-gpt-5-6-sol"
   assert_equal "${#long}" 40
   assert_equal "$(jq -r .model "$CQ/$long.json")" gpt-5.6-sol
-  grep -q "agent-queue move $long done" "$CQ/add.log"
+  grep -q "fleet-dispatch canary-close $long" "$CQ/add.log"
   run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
   assert_output "fleet-bench: canary: 0 queued, 2 already queued for $week (codex/gpt-5.6-sol)"
   # Two ids that shorten to one prefix keep two slugs: in 2026w47 dispatch-load-hold and
@@ -4255,12 +4377,12 @@ echo "$2: room"; exit 0
   CODEX_THREAD_ID=cx-hi AGENT_QUEUE_ITEM=cx3 run "$SUBJECT" canary score greet
   assert_success
   run jq -c '[.run, .session_id, .harness, .model, .effort, .pass]' "$FLEET_BENCH_DIR/canary.jsonl"
-  assert_output $'["cx","cx-thread","codex","sol",null,true]\n["cx2","cx-own","codex","sol",null,true]\n["cl","cl1","claude",null,null,true]\n["cx3","cx-hi","codex","sol","high",true]'
+  assert_output $'["cx","cx-thread","codex","sol",null,true]\n["cx2","cx-own","codex","sol",null,true]\n["cl","cl1","claude","opus",null,true]\n["cx3","cx-hi","codex","sol","high",true]'
   # Each effort is its own lane in the comparison.
   run "$SUBJECT" canary list --by harness,model --json
   assert_success
   run jq -sc 'map([.harness, .model, .effort, .runs])' <<<"$output"
-  assert_output '[["claude",null,null,1],["codex","sol",null,2],["codex","sol","high",1]]'
+  assert_output '[["claude","opus",null,1],["codex","sol",null,2],["codex","sol","high",1]]'
   run "$SUBJECT" canary list --by harness,model
   assert_line --partial $'codex/sol@high\t1 runs'
 }
@@ -4381,6 +4503,42 @@ echo "$2: room"; exit 0
   run "$SUBJECT" kpi --json
   run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
   assert_output '[1,1]'
+}
+
+@test "canary score: a queue item's row records its harness and model, the launcher's own when the item has none yet; an item with no model is refused before the oracle runs; verdict reads the run's row" {
+  kpi_setup; kpi_fixture; canary_fixture
+  git -C "$CREPO" worktree add -q --detach "$SANDBOX/wt" "$CBASE"
+  cd "$SANDBOX/wt"
+  # A run that ended in seconds scores before the start records agent and model on its item: the tail's own are the row's.
+  jq -n '{slug: "r1"}' > "$CQ/r1.json"
+  echo 'echo hello' > greet.sh
+  BENCH_CANARY_HARNESS=go BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=r1 run "$SUBJECT" canary score greet
+  assert_success
+  # Negative control: an item that names no model, with no launcher, is refused with the tree as the run left it.
+  jq -n '{slug: "r2", agent: "go"}' > "$CQ/r2.json"
+  echo 'echo hello' > greet.sh
+  AGENT_QUEUE_ITEM=r2 run "$SUBJECT" canary score greet
+  assert_failure 1
+  assert_output --partial 'r2 records no model'
+  assert_equal "$(cat greet.sh)" 'echo hello'
+  run jq -c '[.run, .harness, .model]' "$FLEET_BENCH_DIR/canary.jsonl"
+  assert_output '["r1","go","glm"]'
+  # Once the item has a model the same run scores.
+  jq -n '{slug: "r2", agent: "go", model: "kimi"}' > "$CQ/r2.json"
+  AGENT_QUEUE_ITEM=r2 run "$SUBJECT" canary score greet
+  assert_success
+  # verdict: what the run came to, graded as every reader does; no row is a failure, not a pass.
+  run "$SUBJECT" canary verdict r2
+  assert_output pass
+  jq -cn --argjson t "$T0" '{epoch: $t, run: "v-fail", id: "greet", harness: "go", model: "glm", rc: 1, pass: false},
+    {epoch: $t, run: "v-nr", id: "greet", harness: "go", model: "glm", rc: 1, pass: null, end_reason: "provider"},
+    {epoch: $t, run: "v-127", id: "greet", harness: "go", model: "glm", rc: 127, pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary verdict v-fail; assert_output fail
+  run "$SUBJECT" canary verdict v-nr; assert_output not-run
+  run "$SUBJECT" canary verdict v-127; assert_output instrument
+  run "$SUBJECT" canary verdict nope
+  assert_failure 1
+  assert_output --partial 'nope has no score'
 }
 
 @test "canary matrix: each kind by stack and each mode for one harness, from canary scores, its own items and its unclaimed sessions; unrated ends do not fail a cell" {
@@ -4979,16 +5137,14 @@ esac'
   refute_line --regexp '^check\(watch\): plain .*system'
 }
 
-# alert_setup: the aggregate Alertmanager watch tripped, its evidence one alert a line, no pins
+# alert_setup: the aggregate Alertmanager watch tripped, its evidence one alert a line
 alert_setup() {
   log_triage_setup
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
-  export TRIAGE_PINS_CMD=pins-stub; echo '{"data":{}}' > "$SANDBOX/pins.json"
-  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/pins.json" > "$SANDBOX/bin/pins-stub"; chmod +x "$SANDBOX/bin/pins-stub"
   watch alertmanager-fleet TRIP -25200 high
   # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row
-  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' \
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' \
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
 }
 
@@ -5010,23 +5166,59 @@ alert_setup() {
   assert_output --partial '4 queued as red fixes'
 }
 
-@test "triage: an alert a human's pin explains is intended, not a row; its old row closes" {
+@test "triage: each alert's red loads its rule's system skills, else the watch's system" {
   alert_setup
-  echo '{"data":{"deskslim-1.slots":"{\"slots\":0,\"by\":\"human: moving the deskslims\"}","razer-laptop.slots":"{\"slots\":0,\"by\":\"machine-mode open\"}"}}' > "$SANDBOX/pins.json"
-  printf 'board.md\t1\tcheck(alert): convergencedrift deskslim-1 firing, x\t- [ ] check(alert): ConvergenceDrift deskslim-1 firing, x #high\n' >> "$BOARD"
+  export BENCH_SKILLS_DIR="$SANDBOX/skills"
+  mkdir -p "$BENCH_SKILLS_DIR"/{fix-red,k8s-ops,ci-failures,sentinel}
+  printf -- '---\nname: fix-red\nmetadata:\n  system: [any]\n---\n' > "$BENCH_SKILLS_DIR/fix-red/SKILL.md"
+  printf -- '---\nname: k8s-ops\nmetadata:\n  system: [deploy]\n---\n' > "$BENCH_SKILLS_DIR/k8s-ops/SKILL.md"
+  printf -- '---\nname: ci-failures\nmetadata:\n  system: [ci]\n---\n' > "$BENCH_SKILLS_DIR/ci-failures/SKILL.md"
+  printf -- '---\nname: sentinel\nmetadata:\n  system: [telemetry]\n---\n' > "$BENCH_SKILLS_DIR/sentinel/SKILL.md"
+  printf 'system: telemetry\n' >> "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   run "$SUBJECT" triage --dry-run
   assert_success
-  refute_output --partial 'ConvergenceDrift deskslim-1 firing, alertmanager'
-  assert_output --partial 'ConvergenceDrift deskslim-1 is intended'
-  assert_output --partial 'retire: check(alert): convergencedrift deskslim-1 firing'
-  # a machine-mode pin says nothing about one host: its alert stays red
-  assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
+  # a label naming two ids loads both systems' skills
+  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing, .*; system ci deploy: load fix-red and ci-failures, k8s-ops #high'
+  # an id that is not lowercase is dropped, so that alert falls back to the watch's own system
+  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, .*; system telemetry: load fix-red and sentinel #high'
+  # negative control: no systems line and no watch system names none
+  sed -i '/^systems: /d' "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"; sed -i '/^system:/d' "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
+  refute_line --regexp '^check\(alert\): .*system'
 }
 
-@test "triage: a cleared alert's row closes while the others stay; an unreadable pin list hides nothing" {
+@test "triage: an alert row files at the trip's level, not the watch's fixed severity" {
+  alert_setup
+  printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#normal \(agent\)$'
+  refute_output --partial '#high'
+  # negative control: a level word outside the four is no level, so the manifest's high stands
+  printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
+  run "$SUBJECT" triage --dry-run
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#high \(agent\)$'
+}
+
+@test "triage: a trip's level sets the row's priority, not its patience, which stays the manifest's severity" {
+  log_triage_setup
+  # 20 minutes in: past the 15m a high watch waits, short of the 30m a normal one does
+  watch paged TRIP -1200 high
+  printf 'low' > "$TRIAGE_WATCH_STATE/paged.level"
+  watch quiet TRIP -1200 normal
+  printf 'high' > "$TRIAGE_WATCH_STATE/quiet.level"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): paged tripped since .*#low'
+  refute_output --partial 'check(watch): quiet'
+}
+
+@test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
   printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\nboard.md\t2\tcheck(alert): convergencedrift razer-laptop firing, x\t- [ ] check(alert): ConvergenceDrift razer-laptop firing, x #high\n' >> "$BOARD"
-  export TRIAGE_PINS_CMD=false
   run "$SUBJECT" triage --dry-run
   assert_success
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'

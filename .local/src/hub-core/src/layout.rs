@@ -293,8 +293,7 @@ pub const TABS: [Tab; 13] = [
             "quarantine",
             "jobs",
         ],
-        // What is red and its fixes moved to Alerts (MOVED); the cloud hosts are a chip of
-        // Machines. Runners keeps the `ci` section id
+        // What is red and its fixes moved to Alerts (MOVED). Runners keeps the `ci` section id
         // (the CI head), so `#ci`, `#infra/ci` and `hub --tab ci` still land on it; then the
         // jobs waiting for a runner and the local Unity gate's failures. Runs is every run of 30
         // days (`hub_core::builds`), Pipelines each repo's workflows (`hub_core::pipelines`),
@@ -538,8 +537,9 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("infra", "red", "alerts", "firing"),
     ("infra", "fixes", "alerts", "fixes"),
     ("infra", "reds", "alerts", "fixes"),
-    // Infra's Cloud tab: the cloud hosts are a chip of Machines (2026-11-11). agent-web opens
-    // it filtered.
+    // Infra's Governor panel and Cloud tab, gone with the governor (hc-955): an old link opens
+    // Machines, the cloud one under its chip.
+    ("infra", "governor", "infra", "machines"),
     ("infra", "cloud", "infra", "machines"),
     // Releases' Builds and Tests inner tabs: CI that ships no release is the machinery's
     // question; Releases keeps the runs tied to a release (2026-11-12, P5 of
@@ -1026,12 +1026,17 @@ mod tests {
             Some(("queue", "running")),
             "Home's Running list is the Queue's Running section"
         );
-        assert_eq!(
-            moved("infra", "cloud").map(|(t, s)| (t.id, s)),
-            Some(("infra", "machines"))
-        );
-        // Each opens Machines under its chip, a chip the table has.
-        assert_eq!(moved_chip("Infra", " Cloud "), Some(("machines", "cloud")));
+        for old in ["governor", "cloud"] {
+            assert_eq!(
+                moved("infra", old).map(|(t, s)| (t.id, s)),
+                Some(("infra", "machines")),
+                "{old}"
+            );
+        }
+        // The cloud one opens Machines under its chip, a chip the table has; the governor one
+        // plain.
+        assert_eq!(moved_chip("Infra", " Governor "), None);
+        assert_eq!(moved_chip("infra", " Cloud "), Some(("machines", "cloud")));
         assert_eq!(moved_chip("infra", "machines"), None);
         for (_, old, table, chip) in MOVED_CHIPS {
             assert!(MOVED.iter().any(|m| m.1 == *old && m.3 == *table), "{old}");

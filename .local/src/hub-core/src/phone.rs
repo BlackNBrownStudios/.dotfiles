@@ -1266,16 +1266,15 @@ mod tests {
             p.rows.iter().find(|r| r.head == "ci").unwrap().level,
             Level::Red
         );
-        // With the offline host gone from the roster, nothing is down.
-        let inf = infra(vec![("runners", runners[2..].to_vec())]);
-        let p = phone(&state(), None, Some(&inf));
-        assert_eq!(texts(&p, "ci"), ["CI: 6 running, 1/1 up"]);
         // Every runner up and a job nobody can take: red, and the row says so.
         let mut inf = inf;
         inf.ci.red = vec!["Build desktop needs [unity-build]".into()];
         inf.ci.glance.alert = Level::Red;
         let p = phone(&state(), None, Some(&inf));
-        assert_eq!(texts(&p, "ci"), ["CI: 6 running, 1/1 up, 1 no runner"]);
+        assert_eq!(
+            texts(&p, "ci"),
+            ["CI: 6 running, 1/3 up, aws-burst-1 offline, 1 no runner"]
+        );
         // No runner read: what runs still shows, at no verdict, and nothing at all is no row.
         let mut inf = infra(vec![]);
         let p = phone(&state(), None, Some(&inf));

@@ -19,7 +19,7 @@
 # title's, `-` on no CI node), RUNNING (each job by kind and repo: a pod's scale set or
 # ScaledJob, a Unity slot's pool) and NEXT (the oldest waiting job that fits it, how long it has
 # waited). A machine's name and booking are red when its load per core is past HOT_RATIO (the
-# load chip's own line). Then the cloud hosts that are off on one line, the job pods no node has
+# load chip's own line). Then the job pods no node has
 # room for, the runners that are down, the jobs running long, WAITING (the first waiting jobs,
 # where each fits and about when it starts) and where every runner is listed.
 # A failed read shows `CI: prom down`, never the last numbers.

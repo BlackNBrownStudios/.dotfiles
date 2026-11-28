@@ -188,58 +188,44 @@ fn parts(infra: &Infra, p: &Pool, waiting: &[Queued]) -> Vec<Part> {
     out
 }
 
-/// The running and waiting queries for `pool`: its `cc:pool_*` series (`cc:pool_busy` counts
-/// its jobs running, `ci_runner_job` by kind), or the local gates counted from the gate series,
-/// which queue nowhere a series reads, so they have no waiting query.
-fn queries(pool: &str) -> Result<[(&'static str, Option<String>); 2], String> {
+/// The running and waiting queries for `pool`: its `cc:pool_*` series, or the local gates
+/// counted from the gate series, with no waiting query: no series counts a waiting gate.
+fn queries(pool: &str) -> Result<(String, Option<String>), String> {
     if pool == LOCAL_POOL {
-        return Ok([
-            (
-                "running",
-                Some("count(cc:host_local_gate) or vector(0)".into()),
-            ),
-            ("waiting", None),
-        ]);
+        return Ok(("count(cc:host_local_gate) or vector(0)".into(), None));
     }
     if !host_history::valid_host(pool) {
         return Err(format!("{pool:?} is not a pool name"));
     }
-    let q = |rule: &str| Some(format!(r#"max(cc:pool_{rule}{{pool="{pool}"}})"#));
-    Ok([("running", q("busy")), ("waiting", q("waiting"))])
+    let q = |rule: &str| format!(r#"max(cc:pool_{rule}{{pool="{pool}"}})"#);
+    Ok((q("busy"), Some(q("waiting"))))
 }
 
 /// Ask Prometheus for a pool's last `DAYS` days. A series that fails is an error line; the rest
 /// still read.
 pub fn history(pool: &str, now: u64) -> Result<PoolHistory, String> {
-    let qs = queries(pool)?;
+    let (running_q, waiting_q) = queries(pool)?;
     let base = prom::base()?;
     let from = now.saturating_sub(DAYS * 86_400);
     // The two are independent, so they are asked at once: the page waits for the slowest.
-    let read = std::thread::scope(|sc| {
-        qs.map(|(name, q)| {
-            let base = &base;
-            (
-                name,
-                sc.spawn(move || match q {
-                    Some(q) => host_history::range(base, q, from, now),
-                    None => Ok(vec![]),
-                }),
-            )
-        })
-        .map(|(name, h)| {
-            (
-                name,
-                h.join().unwrap_or_else(|_| Err("the read panicked".into())),
-            )
-        })
+    let (running, waiting) = std::thread::scope(|sc| {
+        let ask = |q: String| sc.spawn(|| host_history::range(&base, q, from, now));
+        let join = |h: std::thread::ScopedJoinHandle<'_, Result<Vec<Series>, String>>| {
+            h.join().unwrap_or_else(|_| Err("the read panicked".into()))
+        };
+        let w = waiting_q.map(ask);
+        let r = join(ask(running_q));
+        (r, w.map(join))
     });
     let mut errors = vec![];
-    let [running, waiting] = read.map(|(name, r)| {
+    let mut part = |name: &str, r: Result<Vec<Series>, String>| {
         r.unwrap_or_else(|e| {
             errors.push(format!("{name}: {e}"));
             vec![]
         })
-    });
+    };
+    let running = part("running", running);
+    let waiting = waiting.map_or_else(Vec::new, |w| part("waiting", w));
     let mut h = fold(pool, &running, &waiting, from, now);
     h.errors = errors;
     Ok(h)
@@ -394,17 +380,15 @@ mod tests {
     #[test]
     fn a_bad_pool_name_is_never_queried() {
         assert!(queries("unity\"} or vector(1)").is_err());
-        let [(_, running), _] = queries("unity").unwrap();
+        let (running, waiting) = queries("unity").unwrap();
+        assert_eq!(running, r#"max(cc:pool_busy{pool="unity"})"#);
         assert_eq!(
-            running.as_deref(),
-            Some(r#"max(cc:pool_busy{pool="unity"})"#)
+            waiting.as_deref(),
+            Some(r#"max(cc:pool_waiting{pool="unity"})"#)
         );
-        let [(_, running), (_, waiting)] = queries(LOCAL_POOL).unwrap();
-        assert_eq!(
-            running.as_deref(),
-            Some("count(cc:host_local_gate) or vector(0)")
-        );
-        assert_eq!(waiting, None);
+        let (running, waiting) = queries(LOCAL_POOL).unwrap();
+        assert_eq!(running, "count(cc:host_local_gate) or vector(0)");
+        assert_eq!(waiting, None, "no series counts a waiting gate");
     }
 
     fn range(points: &[(u64, f64)]) -> Series {

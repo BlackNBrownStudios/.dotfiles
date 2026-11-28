@@ -369,6 +369,32 @@ load 'fleet_dispatch/common'
   assert_equal "$(agent-queue show gm-1 --json | jq -r .state)" running
 }
 
+# 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
+@test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
+  project game beta "$SANDBOX/repos/game"
+  # the ok close closes its row (close_row_on_item); the row is written after it, as one whose close failed
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
+  agent-queue move gm-1 done --status ok >/dev/null 2>&1
+  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [/] tidy the loader <!-- id:gm-1 -->'
+  assert_failure
+  assert_output --partial 'row no longer open: gm-1'
+  [ -z "$(qitem queued gm-1)" ] || fail "a promote without --restart filed an item for a started row"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] tidy the loader <!-- id:gm-1 -->'
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "no fresh item for the row"
+  grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
+  # negative control: an ok item that records a PR is the orphan pass's (land_orphan), never restarted
+  agent-queue add --project game --slug gm-2 --from board:game:gm-2 'fix the saver' >/dev/null
+  agent-queue move gm-2 done --status ok >/dev/null 2>&1
+  agent-queue set gm-2 pr=o/r#5 >/dev/null
+  row game agent gm-2 '- [/] fix the saver <!-- id:gm-2 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] fix the saver <!-- id:gm-2 -->'
+  assert_failure
+  assert_output --partial 'queue item gm-2 is done ok, so no fresh item is filed'
+  [ -z "$(qitem queued gm-2)" ] || fail "restarted a row whose item records a PR"
+}
+
 # 2026-11-19: a start of an open agent row without --agent was told "row no longer open".
 @test "start --brief without --agent finds an agent row on the agent board; a row on neither board is named as missing" {
   project game beta "$SANDBOX/repos/game"
@@ -964,9 +990,10 @@ load 'fleet_dispatch/common'
   # The canary oracle runs before and the score after, outside the sandbox; the run's line starts from env -i.
   # A start that fails skips the run and the score (the tree is not at base); the settings go either way.
   [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; fleet-bench canary start c-7 && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
+  # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
-  [[ "$line" == *"; fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
+  [[ "$line" == *"; fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu "*"XDG_DATA_HOME=$qr/data "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "opencode is not inside srt: $line"
   # The config is named by its target, which the sandbox re-allows; a link inside a masked dir would not resolve.
   [[ "$line" == *"OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-paid.json") "* ]] || fail "config not by its target: $line"
@@ -1372,19 +1399,29 @@ trainee_start_ready() {
   refute_output --partial 'no diff'
 }
 
-@test "canary-close: a canary run that ended in the model closes ok; one that ended outside it (provider, timeout) is queued again unrated, once" {
+@test "canary-close: an item closes by the oracle verdict (fail is failed, pass ok); a run that ended outside the model (provider, timeout) is queued again unrated, once" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  # fleet-bench canary verdict <run>: the verdict is the slug's own, so c-ok passes and c-bad fails.
+  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
+case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >&2; exit 1 ;; *) echo pass ;; esac'
   FD="$REPO_ROOT/.local/bin/fleet-dispatch"
-  for spec in "c-stop|stopped" "c-prov|provider" "c-time|timeout"; do
+  for spec in "c-ok|stopped" "c-bad|stopped" "c-nr|stopped" "c-none|stopped" "c-prov|provider" "c-time|timeout"; do
     IFS='|' read -r slug end <<<"$spec"
-    agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
+    agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
     agent-queue set "$slug" "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     agent-queue set "$slug" "end_reason=$end" >/dev/null
     run "$FD" canary-close "$slug"
-    assert_success
+    if [ "$slug" = c-none ]; then assert_failure 1; else assert_success; fi
   done
-  assert_equal "$(agent-queue show c-stop --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  assert_equal "$(agent-queue show c-ok --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  assert_equal "$(agent-queue show c-bad --json | jq -r '[.state, .status, .outcome] | join(" ")')" 'done failed unrated'
+  assert_equal "$(agent-queue show c-nr --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  # No score row for the run: the item stays open, not closed ok on a score that never ran.
+  assert_equal "$(agent-queue show c-none --json | jq -r .state)" running
+  # A canary's failed verdict is the task's, not the lane's: its model-lane run is filed unrated, never failed.
+  grep -qx 'model-lane outcome run-c-bad unrated --cause close' "$NOTES_FIXTURE/calls.log" || fail "a failed canary was not filed unrated: $(cat "$NOTES_FIXTURE/calls.log")"
+  ! grep -E 'run-c-bad failed' "$NOTES_FIXTURE/calls.log" || fail "a failed canary was charged to its lane"
   # Outside the model: back in the queue with its end, its run filed unrated (a provider end by itself, a timeout by its cause).
   assert_equal "$(agent-queue show c-prov --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued provider'
   assert_equal "$(agent-queue show c-time --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued timeout'
@@ -2057,6 +2094,30 @@ stacked_pair() {
   assert_output 0
 }
 
+# ar-2940: validate-ask-du3ev0 (agent-runtime) stacked on home-config#1666 was cut in its project's repo, where the
+# head is no commit, and failed every pass; since ar-5124 a phase on such a PR holds instead.
+@test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
+  stacked_pair
+  project tools alpha "$SANDBOX/repos/tools"
+  # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
+  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
+  agent-queue set base open_pr=Org/tools#7
+  legacy validate-base "after: base\ntags: validate" --project game "check(validate): base, Org/tools#7"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "tools-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/tools"
+  assert_output --partial "in $SANDBOX/repos/tools, that PR's repo"
+  # NEGATIVE CONTROL: a phase on the same PR is not stacked (ar-5124): it waits, and no worktree is cut.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  assert_failure
+  assert_output --partial "waits on after base"
+  run grep -c -e "repos/tools" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
@@ -2357,4 +2418,30 @@ EOF
   run cmd_start --item validate-fix-crash-01234567
   refute_output --partial 'never its author'
   assert_not_called 'claude --resume abc-123'
+}
+
+# ar-3645: an item on a PR that already merged is that work done; a session started on it finds nothing to do.
+@test "start closes a queued item whose recorded PR already merged and starts no session; an open PR starts as before" {
+  pr_item MERGED
+  agent-queue add --project game --slug land-12 --pr o/game#13 "land PR 13" >/dev/null
+  agent-queue add --project game --slug land-14 --pr o/game#14 "land PR 14" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
+  assert_failure 4
+  assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
+  done12="$(ls "$AGENT_QUEUE_DIR"/done/*/*-land-12.md)" || fail "land-12 is not done"
+  assert_equal "$(qfield "$done12" status)" ok
+  assert_equal "$(qfield "$done12" merged)" "$OID"
+  assert_not_called 'wt new'
+  assert_not_called 'claude'
+  # negative control: the same item with its PR open is not closed
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-14
+  refute_output --partial 'already merged'
+  ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-land-14.md" >/dev/null || fail "an item on an open PR was closed"
+  # a validate item reviews its author's PR: a merged PR does not close it unread
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug val-1 --tags validate --pr o/game#15 "validate PR 15" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item val-1
+  refute_output --partial 'already merged'
+  ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"
 }

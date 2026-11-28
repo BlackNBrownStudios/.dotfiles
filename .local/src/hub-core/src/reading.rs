@@ -13,6 +13,14 @@ pub const NOT_READ: &str = "not read";
 /// The cell word for a source that has reported nothing yet: unknown, never up and never zero.
 pub const NO_DATA: &str = "no data";
 
+/// The word for a list with nothing in it, where the cell would otherwise be blank.
+pub const NONE: &str = "none";
+
+/// `no data from <source>`: a source that reported nothing, worded once for both surfaces.
+pub fn no_data_from(source: &str) -> String {
+    format!("{NO_DATA} from {source}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum State {
@@ -140,12 +148,13 @@ impl JobState {
         }
     }
 
-    /// Failing is red; stale and never need a look; ok and off need nothing.
+    /// Failing is red; stale and never need a look; ok needs nothing; off, on purpose, is grey.
     pub const fn level(self) -> Level {
         match self {
             JobState::Failing => Level::Bad,
             JobState::Stale | JobState::Never => Level::Warn,
-            JobState::Ok | JobState::Off => Level::Ok,
+            JobState::Ok => Level::Ok,
+            JobState::Off => Level::Neutral,
         }
     }
 }
@@ -207,12 +216,14 @@ mod tests {
     /// agent-web's mirror of `NOT_READ` and `NO_DATA`, which the browser cannot import, and
     /// `releases::UNREAD`, release-state's wire word for a channel it could not read, and the
     /// host-downtime records' cause `unknown`, the janitor's wire word for a downtime it found no
-    /// cause for (`host_history`, infra.js), which is no empty state. Any other
+    /// cause for (`host_history`, infra.js), and the exporter's host `unknown` for an ARC runner
+    /// pod it could not place (`infra::ephemeral_host`); neither is an empty state. Any other
     /// file writing one by hand fails this test (dashboards.md rule 6).
     const HAND_WRITTEN: &[(&str, usize)] = &[
         ("agent-web/static/infra.js", 1),
         ("agent-web/static/ui.js", 2),
         ("hub-core/src/host_history.rs", 1),
+        ("hub-core/src/infra.rs", 1),
         ("hub-core/src/releases.rs", 1),
     ];
 

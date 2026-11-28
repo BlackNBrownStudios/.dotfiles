@@ -262,11 +262,10 @@ function pSysTable(systems) {
   return `<div class="panel scroll"><table class="tbl">${P_SYS_HEAD}${systems.map(row).join("")}</table></div>`;
 }
 
-// Stage: the next stage's requirements not met, failing first, then a human's, then the rest. The
+// Stage: the next stage's requirements not met, in hub-core's order (failing first). The
 // head counts the met ones and a failing one hues it; the header's next stage line names the stage.
-const P_RESULT = { FAIL: 0, HUMAN: 1 };
 function pStage(pg) {
-  const rows = [...pg.next_rows].sort((a, b) => (P_RESULT[a.result] ?? 2) - (P_RESULT[b.result] ?? 2));
+  const rows = pg.next_rows;
   const g = pg.gate;
   return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
     ? `<div class="card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
@@ -315,7 +314,7 @@ function pActivity(c, pg) {
 }
 
 // The Sprint inner tab: the project's open window, the ones queued behind it (the rest of a shrunk
-// or locked sprint), then its scored past, each in its own section (sprints.js draws the tables);
+// or locked sprint), its scored past, then By area across sprints, each in its own section (sprints.js draws the tables);
 // a version opens its page in their place (`pst.sprint`).
 function pSprint(c, pg) {
   if (pst.sprint) return `<div id="p-spg"></div>`;
@@ -326,7 +325,8 @@ function pSprint(c, pg) {
   const past = pg ? pg.sprint_past : null;
   return secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
     secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
-    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`);
+    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`) +
+    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(sprAcrossData());
 }
 
 // Departments: one chip per department the project's type gets (the count on a chip is its

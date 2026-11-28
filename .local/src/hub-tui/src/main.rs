@@ -100,17 +100,18 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
   needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
           figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
-          --page sends one grouped page for the new rows over the
+          --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (fleet-state.service runs it after every pass)
+          repage window (fleet-state.service runs it after every pass); a decision (an ask
+          below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   bar     what the queue and sessions chip hovers lay out as {as_of, sessions, ready,
           candidates, drain, errors} (hub_core::bar): live sessions worst first, the items ready
           to start in start order, the top cleared board candidates; agent-mqtt-publish sends it
           retained as summary/bar. A source it could not read is in errors and the exit is still 0
-  briefing the human overview (what needs you, what landed, builds and releases, overnight,
-          money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
+  briefing the human overview (what needs you, what landed, a line per project, builds and
+          releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
           briefing (what needs you, one line per area: Infra, Sessions, Workers overnight,
           Nightly, Delivery, Costs, and the detail) from the same read. Exits 1 when a source

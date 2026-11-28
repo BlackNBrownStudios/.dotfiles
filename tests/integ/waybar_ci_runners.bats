@@ -4,7 +4,7 @@
 # `CI r:<running> q:<queued>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, CI POOL as hub-core words it, one row per machine with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block), what runs there and the next waiting job that fits it (red past the load chip's HOT_RATIO), the
-# stopped cloud hosts and the pods waiting for room on a line each, down and long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
+# the pods waiting for room on a line, down and long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -186,7 +186,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   [[ "$(tip | sed -n 3p)" == *", <span color='#ef5734'>runner exporter missed its last scrape: runner rows may be missing</span>" ]]
 }
 
-@test "jobs by kind: running, waiting, oldest, done, usual and pass, no FREE or WEIGHT; none read is a dash" {
+@test "jobs by kind: running, waiting, oldest, done, usual and pass, no FREE and no WEIGHT; none read is a dash" {
   run "$MODULE"
   run plain
   assert_line --index 3 "KIND          RUNNING WAITING OLDEST  DONE USUAL  PASS"
@@ -194,6 +194,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_line --index 5 "github-hosted       -       -      -     2     -  100%"
   refute_output --partial "WEIGHT"
   refute_output --partial "FREE"
+  refute_output --partial "not measured yet"
 }
 
 @test "CI POOL sits above the machines: its head and line, then TAKEN BY as hub-core words it, the first column left, the rest right, free last" {
@@ -247,7 +248,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   [[ "$(tip)" == *$'\nmac-mini               -        -                   -'* ]]
 }
 
-@test "a host with runners down is one DOWN line" {
+@test "a down runner host is listed under DOWN" {
   glance '{"down": [{"host": "windows-media", "state": "offline", "n": 1}]}'
   run "$MODULE"
   run plain
@@ -314,7 +315,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
            "kinds": [{"kind": "x&y", "waiting": 0, "oldest": null, "done": 1, "pass": 1}]}'
   run "$MODULE"
   [[ "$(tip)" == *"a&lt;b          -        -        -"* ]]
-  [[ "$(tip)" == *"x&amp;y       -       -       0      -     1     -  100%"* ]]
+  [[ "$(tip)" == *"x&amp;y        -       0      -     1     -  100%"* ]]
 }
 
 @test "a warning on stderr does not break the read" {

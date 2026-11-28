@@ -22,7 +22,8 @@ use crate::table::{Row, Val};
 
 /// How far back a history reaches.
 pub const DAYS: u64 = 7;
-/// Seconds between samples: the `cc:*` rules evaluate every minute, so two a sample.
+/// Seconds between samples: the `cc:*` rules evaluate every minute, and two minutes keeps a
+/// week of samples well under the point cap.
 pub const STEP: u64 = 120;
 
 // A history stays under the Prometheus point cap of 11,000 per series.
@@ -404,7 +405,7 @@ pub fn history(
 mod tests {
     use super::*;
 
-    // 2026-11-10 23:56Z: two samples before midnight, two after.
+    // 2026-11-10 23:56Z.
     const T: u64 = 1_794_354_960;
 
     #[test]

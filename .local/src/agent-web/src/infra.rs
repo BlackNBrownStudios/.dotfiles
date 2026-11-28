@@ -118,11 +118,6 @@ impl Cache {
     pub async fn infra(&self) -> Infra {
         self.answer().await.0.clone()
     }
-
-    /// The rates in the same answer, for the Builds section's prices.
-    pub async fn rates(&self) -> hub_core::run_detail::Rates {
-        self.answer().await.0.rates()
-    }
 }
 
 /// One record page cache (a machine's, a pool's, an app's), kept for the name last asked for: each page's

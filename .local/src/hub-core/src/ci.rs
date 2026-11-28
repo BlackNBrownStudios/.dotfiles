@@ -352,6 +352,10 @@ pub struct Glance {
     pub units: Option<Units>,
     /// Job pods no node has room for, by kind and size (`jobpods::pending`).
     pub pending: Vec<Pending>,
+    /// The head line and the waiting-for-room line, worded once (`head`, `pending_line`) for the
+    /// surfaces that only draw them: agent-web reads these, never rebuilds them.
+    pub head: String,
+    pub pending_line: Option<String>,
 }
 
 impl Glance {
@@ -521,11 +525,14 @@ pub fn glance(infra: &Infra) -> Glance {
         .collect();
     long.sort_by_key(|a| std::cmp::Reverse(a.ran));
     g.long = long;
+    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
+    g.pending_line = g.pending_line();
     g
 }
 
-/// Each machine's busy and slots, each physical slot once: a running or idle runner. An ARC
-/// runner is its job pod, no slot: `jobpods` counts it on its node.
+/// Each machine's busy and slots, each physical slot once: a running runner, or an idle one. A
+/// local gate is no runner, so it is no slot. An ARC runner is its job pod, no slot: `jobpods`
+/// counts it on its node.
 pub fn slots_by_host(infra: &Infra) -> BTreeMap<String, (u32, u32)> {
     let mut by: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     for r in runners(infra) {
@@ -1111,8 +1118,7 @@ fn starts(
     best.map_or((String::new(), None), |(t, h)| (h.to_string(), Some(t)))
 }
 
-/// The hosts with an online runner holding every label
-/// (`now_of`), and the pools that may take the job holding them (`pools`, state `pool`), after
+/// The hosts with an online runner holding every label (`now_of`), and the pools that may take the job holding them (`pools`, state `pool`), after
 /// an idle runner: a pool starts a pod once a node has room.
 fn fits(all: &[Runner], pools: &[&Pool], need: &[String]) -> Vec<Fit> {
     let mut by: BTreeMap<&str, &str> = BTreeMap::new();
@@ -1658,7 +1664,7 @@ mod tests {
                 state: "idle".into()
             }
         );
-        // A busy host after the free one; an offline one cannot take it.
+        // A busy host after the free one, and an offline one not at all.
         assert_eq!(
             wide.can[1..],
             [Fit {
@@ -2175,7 +2181,7 @@ mod tests {
         );
     }
 
-    /// The CI alert is runner liveness alone: an offline Forgejo seat (idle between jobs) and a
+    /// The CI alert is runner liveness alone: an offline Forgejo registration (an ephemeral pod between jobs) and a
     /// tripped domain watch leave it ok, one GitHub runner down turns it red, and up plus down
     /// is the roster every time.
     #[test]
@@ -2263,14 +2269,31 @@ mod tests {
         assert_eq!((g.done_1h, g.done_5h, g.done), (Some(2), Some(10), 24));
         assert_eq!(
             g.head(dur),
-            "1 running, 2 queued (oldest 15m), 3/4 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
         );
         let unity = g.kinds.iter().find(|k| k.kind == "unity").unwrap();
         assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
     }
 
+    /// The head line is served worded, so agent-web draws the TUI's own line (ar-3372).
+    #[test]
+    fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
+        let mut i = crate::machines::tests::fleet();
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(g.head, g.head(|s| crate::display::fmt::dur_secs(s as f64)));
+        assert!(
+            g.head.starts_with("1 running, 2 queued (oldest 15m)"),
+            "{}",
+            g.head
+        );
+        assert_eq!(g.pending_line, g.pending_line());
+        let json = serde_json::to_value(g).unwrap();
+        assert_eq!(json["head"], g.head.as_str());
+    }
+
     /// ar-3326: the glance every surface renders counts each slot once and names what the slots
-    /// are doing; a host with nothing running and no slot has no row.
+    /// are doing.
     #[test]
     fn the_glance_counts_each_slot_once() {
         let mut i = crate::machines::tests::fleet();
@@ -2281,7 +2304,7 @@ mod tests {
         // No CI node read: nothing booked, and the head says nothing of it.
         assert_eq!(
             g.head(|s| format!("{}m", s / 60)),
-            "1 running, 2 queued (oldest 15m), 3/4 runners up, 4 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), 3/3 runners up, 4 done 24h, 50% passed"
         );
         assert!(g.units.is_none() && g.machines.iter().all(|h| h.booked.is_none()));
         let hosts: Vec<(&str, String)> = g
@@ -2296,7 +2319,8 @@ mod tests {
                 ("mac-mini", String::new())
             ]
         );
-        assert!(i.machines.iter().any(|m| m.host == "aws-burst-1"));
+        assert!(g.down.is_empty(), "{:?}", g.down);
+        assert_eq!((g.up, g.expected, g.alert), (3, 3, Level::Ok));
         let kinds: Vec<&str> = g.kinds.iter().map(|k| k.kind.as_str()).collect();
         assert_eq!(kinds, ["unity", "gates", "macos"]);
         // The waybar chip (.config/waybar/ci_runners.sh) reads these JSON keys by name, and its
@@ -2306,9 +2330,28 @@ mod tests {
         assert_eq!(
             keys(&v),
             [
-                "alert", "busy", "done", "done_1h", "done_5h", "down", "expected", "feed", "kinds",
-                "level", "long", "machines", "next", "oldest", "parts", "pass", "pending",
-                "queued", "units", "up"
+                "alert",
+                "busy",
+                "done",
+                "done_1h",
+                "done_5h",
+                "down",
+                "expected",
+                "feed",
+                "head",
+                "kinds",
+                "level",
+                "long",
+                "machines",
+                "next",
+                "oldest",
+                "parts",
+                "pass",
+                "pending",
+                "pending_line",
+                "queued",
+                "units",
+                "up"
             ]
         );
         assert_eq!(
@@ -2324,26 +2367,15 @@ mod tests {
         );
         // No status series: the lowercase word the chip maps to "no data".
         assert_eq!(v["level"], "nodata");
-        // A cloud host that holds a slot has a row.
+        // Load per core, for the chip's hot row; a host missing a reading has none.
         for m in i.machines.iter_mut() {
-            match m.host.as_str() {
-                "aws-burst-1" => m.slots = 1,
-                "workstation" => (m.load, m.cores) = (Some(36.0), Some(24.0)),
-                _ => {}
+            if m.host == "workstation" {
+                (m.load, m.cores) = (Some(36.0), Some(24.0));
             }
         }
         let g = glance(&i);
-        // Load per core, for the chip's hot row; a host missing a reading has none.
         let load = |h: &str| g.machines.iter().find(|m| m.host == h).unwrap().load;
-        assert_eq!(
-            (load("workstation"), load("aws-burst-1")),
-            (Some(1.5), None)
-        );
-        let hosts: Vec<&str> = g.machines.iter().map(|h| h.host.as_str()).collect();
-        assert!(
-            hosts.contains(&"aws-burst-1") && hosts.contains(&"mac-mini"),
-            "{hosts:?}"
-        );
+        assert_eq!((load("workstation"), load("mac-mini")), (Some(1.5), None));
     }
 
     #[test]
