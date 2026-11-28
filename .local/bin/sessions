@@ -995,7 +995,7 @@ summary, `sessions compact <id>` is the explicit LLM escalation.
 Registry:    ~/.agent/sessions/{project}/sessions.jsonl
 Live state:  ~/.claude/sessions/<pid>.json
 Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
-Plans:       ~/.cache/sessions/plans.tsv  (titles of ~/.agent/plans/*/*.md, for `plans`)
+Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of ~/.agent/plans/*/*.md, for `plans`)
 EOF
 }
 
