@@ -1436,7 +1436,7 @@ share_state() {
     agent-queue list --json --state active; } 2>/dev/null |
     jq -sc --argjson cut "$(( $(date +%s) - DISPATCH_PROJECT_SHARE_H * 3600 ))" --arg t "$DISPATCH_PROJECT_SHARE" '
       [$t | splits("\\s+") | select(. != "") | split(":") | {key: .[0], value: (.[1] | tonumber)} | select(.value > 0)] as $caps
-      | [.[] | select(((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $cut) | .project // ""] as $ps
+      | [.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $cut) | .project // ""] as $ps
       | {total: ($ps | length), projects: ($caps | map(.key as $p | .value = {cap: .value, n: ($ps | map(select(. == $p)) | length)}) | from_entries)}') &&
     [ -n "$s" ] || return 0
   # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ).
@@ -7202,7 +7202,9 @@ reap_jobs() {
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     slug=$(jq -r .slug <<<"$it"); name=$(job_runner "$(jq -r '.run // ""' <<<"$it")")
-    started=$(jq -r '.started // ""' <<<"$it"); t=$(date -d "$started" +%s 2>/dev/null) || continue
+    started=$(jq -r '.started // ""' <<<"$it")
+    # No start time is no window to read the ledger over (date -d "" is midnight): say so, leave the item.
+    [ -n "$started" ] && t=$(date -d "$started" +%s 2>/dev/null) || { logline "reap: job $slug has no readable started time, left running"; continue; }
     word=$(job_ledger "$name" "$t")
     if [ -n "$word" ]; then
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
@@ -9675,7 +9677,7 @@ kick_start() {
   local since fresh_started
   since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
   fresh_started=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
-    '[.[] | select(((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
+    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh_started:-0} ))
   pass_mark pace
   pass_room; pass_mark room

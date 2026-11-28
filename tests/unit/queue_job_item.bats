@@ -191,3 +191,26 @@ job_running() {
   assert_called "agentctl start game-build --no-block -- all beta"
   [ -n "$(qitem running hand2)" ]
 }
+
+@test "a running job item is no live session and no project share: share_state and the kick's fresh-start count skip it" {
+  job_fixture
+  export DISPATCH_PROJECT_SHARE="game:50" DISPATCH_PROJECT_SHARE_H=24
+  job_add shared; job_running shared 60
+  share_state
+  [ "$(jq -r .total <<<"$SHARE_STATE")" = 0 ] || fail "a job item counted in the project share total: $SHARE_STATE"
+  # Negative control: a plain running item of the same project counts.
+  agent-queue add --project game --slug plain "feat(menu): plain" >/dev/null
+  agent-queue move plain running >/dev/null
+  agent-queue set plain "started=$(date -u -d '-60 seconds' +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
+  unset SHARE_STATE; share_state
+  [ "$(jq -r .total <<<"$SHARE_STATE")" = 1 ] || fail "the plain item did not count: $SHARE_STATE"
+}
+
+@test "reap: a running job item with no started time is left running and named, not read from midnight" {
+  job_fixture
+  job_add nostart; job_running nostart 600
+  agent-queue set nostart "started=" >/dev/null
+  job_run_line FAILED "$(date -d 'today 00:00' +%s)"
+  reap_jobs
+  [ -n "$(qitem running nostart)" ] || fail "a job item with no started time was closed from midnight's ledger line"
+}

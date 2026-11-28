@@ -2672,9 +2672,10 @@ cmd_add() {
   # again, since another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
   unlock
   local story='' sboard='' sprof='' srow='' linked_row='' linked
-  # No story row for work with its own record: a canary, a trainee review (the trainee's row), an ask's resume (ask-resume sets its row).
-  case "$from" in
-    board:* | canary | trainee | ask:*) ;;
+  # No story row for work with its own record: a canary, a trainee review (the trainee's row), an ask's resume (ask-resume sets its row),
+  # a job item (its command is its record: a row would let a failed job un-start it and dispatch promote it as a model session task).
+  case "$mode:$from" in
+    job:* | *:board:* | *:canary | *:trainee | *:ask:*) ;;
     *) if [ -n "$row" ]; then
          # A row moved to another sheet keeps its id, so its code can name the sheet it left; the
          # sheet the caller named is the other one it can be open on (apo-108 on dodginballs,
@@ -3856,6 +3857,7 @@ cmd_set() {
     [ "$k" != "$kv" ] || die "not key=value: $kv"
     case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
     [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
+    [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is urgent, high, normal or low, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).

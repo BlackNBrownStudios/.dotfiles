@@ -58,3 +58,10 @@ setup() {
   run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
   [ ! -e "$ARGS" ]
 }
+
+@test "a start that systemctl refuses removes the arguments it wrote, so the next start does not wait behind them" {
+  printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$2" != start ] || exit 1\nexit 0\n' > "$SANDBOX/bin/systemctl"
+  run "$AGENTCTL_BIN" start jobby --no-block -- all beta
+  assert_failure
+  [ ! -e "$ARGS" ]
+}

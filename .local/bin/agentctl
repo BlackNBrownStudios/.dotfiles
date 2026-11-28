@@ -824,7 +824,12 @@ cmd_start() {
         fi
         mkdir -p "$STATE_DIR/$name" && printf '%s\n' "${args[@]}" > "$f" || die "cannot write $f"
     fi
-    systemctl --user start ${block[@]+"${block[@]}"} "agentctl@${name}.service"
+    systemctl --user start ${block[@]+"${block[@]}"} "agentctl@${name}.service" || {
+        local rc=$?
+        # A start that never ran leaves its arguments unread: the next start would wait ARGS_PENDING_S behind them.
+        [ "${#args[@]}" -eq 0 ] || rm -f "$STATE_DIR/$name/args"
+        return "$rc"
+    }
 }
 
 cmd_stop() {

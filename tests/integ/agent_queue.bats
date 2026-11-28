@@ -3222,6 +3222,36 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   assert_output "job: game-build all beta"
 }
 
+@test "a job item files no story row: its command is its record, so a failed job has no row to un-start" {
+  story_notes
+  job_runner_conf game-build
+  # Negative control: a plain add under the same project files its row through notes.
+  run "$AQ" add --project level --slug plain "feat(menu): plain"
+  assert_success
+  [ "$(grep -c '^notes .* add ' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --mode job --run "game-build all beta" --slug nightly-row
+  assert_success
+  [ "$(grep -c '^notes .* add ' "$NOTES_FIXTURE/calls.log")" = 0 ]
+  [ -z "$(field "$(item queued nightly-row)" row)" ]
+}
+
+@test "set run= goes through the same runner check as add --run: a runner with no conf or an EFFECT that acts is refused" {
+  job_runner_conf game-build
+  job_runner_conf actor oneshot acts
+  run "$AQ" add --project game --mode job --run "game-build all beta" --slug j-set
+  assert_success
+  run "$AQ" set j-set "run=ghost all"
+  assert_failure
+  assert_output --partial "names no agentctl runner"
+  run "$AQ" set j-set "run=actor all"
+  assert_failure
+  assert_output --partial "EFFECT=acts"
+  run "$AQ" set j-set "run=game-build all stable"
+  assert_success
+  [ "$(field "$(item queued j-set)" run)" = "game-build all stable" ]
+}
+
 @test "add --mode job without --run exits non-zero, and --run without --mode job is refused" {
   job_runner_conf game-build
   run "$AQ" add --project game --mode job --slug no-run "build it"
