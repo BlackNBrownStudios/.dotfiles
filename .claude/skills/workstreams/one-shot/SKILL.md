@@ -52,6 +52,7 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
    - A red gate: back to step 3, commit, push, and start the same command. A call that ran past its timeout is not a red: it is in the background, so wait for its notice.
    - Exit 3: the branch was behind before the checks, or a base that moved during them does not merge cleanly (a clean one `agent-land` merges, pushes, and lands once that head's checks are green). Merge `origin/<base>` (unity-core-playground: `scripts/git/merge-main.sh`), resolve, push, and start the same command. A Forgejo base still moving after its merged-up runs also exits 3, with nothing to resolve: start the same command again.
    - Exit 1 names the failed step. Fix it and re-run; a PR already merged skips straight to recording. "validate failed" is a second agent's fail verdict on critical work: the item is back in the queue with its findings, so wind down without `auto` and leave the fix to its next run.
+   - Exit 4: the item is stacked on an `after:` item's open PR that has not closed ok, so this PR does not merge before it. This is "Blocked on another queue item": its PR is open and gated, so queue the landing `--after` that item and wind down without `auto`.
    - Exit 5: the work is critical (its diff touches a policy.md "Judge authority" name, or it carries out a human-only ask), so `agent-land` queued a validate item whose session reviews the PR and lands it on a pass. This is "Blocked on another queue item" with nothing to queue: wind down without `auto`.
    - A sheet row the human wrote for this work: also `notes ptask <project> done "<row>" --proof pr:<N>`.
    - Work that can only run after a set time, a day of data or a night's log: land what is done and queue the rest, never `sleep`; read `references/landing.md` "Work that can only run later".
@@ -62,7 +63,7 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
 7. **Wind down.** Invoke the `wind-down` skill in its `auto` mode, so step 0's checks run. The note lists: the PR and merge commit, what was validated with counts, the `assumed:` tally, and anything left on the board.
    - **`--pr-only`**: the open PR is the end the human asked for, so invoke it without `auto`; step 0's finished check would read the open PR as unlanded and refuse.
    - **Blocked on another queue item**: invoke it without `auto`, as `--pr-only` does (`references/landing.md` "Blocked on another queue item").
-   - **Blocked mode** (a red gate you cannot fix and no queue item fixes, or a hard gate with nothing else left to build): file it with `agent-ask post` and do NOT arm the teardown; read `references/landing.md` "Blocked mode".
+   - **Blocked mode** (a red gate you cannot fix and no queue item fixes, or a hard gate with nothing else left to build): file it with `agent-ask post` first, then, when the item came from a board row, invoke it in `auto` mode as above; with no row, do not arm the teardown; read `references/landing.md` "Blocked mode".
 
 ## Do NOT
 
@@ -70,4 +71,4 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
 - Run a repo's full slow suite when its CLAUDE.md says to run only the affected classes.
 - Force-push, rebase a pushed branch, or `reset --soft` onto a moved base.
 - Cross the `go` hard-stop boundary: no release tags or cuts (`release-guard.py` denies them; the system cuts), deploys, secrets or external sends, even though the rest of the run is autonomous.
-- Close the window over a blocked run. A teardown that hides the blocker is worse than no wind-down.
+- Wind down a blocked run before its ask is filed, or at all when its item has no board row. The ask is what shows the human the blocker and reopens this conversation on the answer.
