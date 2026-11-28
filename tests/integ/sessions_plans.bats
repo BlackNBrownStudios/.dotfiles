@@ -88,11 +88,20 @@ MD
   assert_output --partial 'notes-cockpit/twin.md'
   assert_output --partial 'agent-runtime/twin.md'
   # mv keeps the file's mtime; the dir it left and the one it joined change, so the cache rebuilds.
-  touch -d '-1 minute' "$HOME/.agent/sessions/plans.tsv"
+  touch -d '-1 minute' "$XDG_CACHE_HOME/sessions/plans.tsv"
   mv "$P/agent-runtime/wahts-biggest-streamed-comet.md" "$P/_archive/"
   run "$SUBJECT" plans dotfiles runner queueing
   assert_success
   assert_output --partial '~/.agent/plans/_archive/wahts-biggest-streamed-comet.md'
+}
+
+@test "the cache and its temp files stay out of the synced ~/.agent store" {
+  # Committed there, two hosts rebuilt it and the merge conflict stopped a store sync (ar-3439).
+  run "$SUBJECT" plans board ledger
+  assert_success
+  assert [ -s "$XDG_CACHE_HOME/sessions/plans.tsv" ]
+  run find "$HOME/.agent" -name 'plans.tsv' -o -name '.plans*'
+  assert_output ''
 }
 
 @test "--days and -n each need a number" {
