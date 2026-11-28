@@ -484,9 +484,14 @@ gateway_refused() {
 # $68.80). Only a route with a budget_duration, or one the gateway sheds now (route_shed), is probed,
 # with one completion capped at 1 token: the router refuses it before any call when the window is spent,
 # the upstream answers 429 while it rate-limits the route, and it bills a few tokens when neither.
+# A plan's own window refusal ("usage limit reached (monthly, resets in 13d 5h)", OpenCode Go's
+# GoUsageLimitError) refuses on any route probed (budgeted or shed): it is no passing 429, and the gateway's
+# budgets mirror only Go's 5h window, so a spent month read as room and dispatch ran 24 go runs into
+# it on 11-27 and 11-28 (ar-4225).
 # The verdict is cached for TTL like a source's reading, so a pass's retries send one probe.
 route_refused() {
     local info='' body cache="$CACHE/route-${2//[^A-Za-z0-9._-]/_}.txt" why='' re='crossed budget.*: ([0-9]+(\.[0-9]+)?) >= ([0-9]+[smhdw])'
+    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)'
     if [[ -f "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )); then cat "$cache"; return 0; fi
     # A route with no budget that is not shed is cached as room too, so a pass asks Prometheus once a TTL.
     if ! info=$(route_info "$1" "$2"); then
@@ -500,6 +505,8 @@ route_refused() {
             "$(jq -r '.max_budget // "?"' <<< "${info:-null}")" "${BASH_REMATCH[3]}" "${BASH_REMATCH[1]}")
     elif [[ "$body" == *'crossed budget'* ]]; then
         why="the gateway refuses $2: its deployment budget is spent"
+    elif [[ "$body" =~ $plan_re ]]; then
+        why="the upstream refuses $2: its ${BASH_REMATCH[1]} usage limit is spent, resets in ${BASH_REMATCH[2]}"
     # Only on a shed route: on a budgeted one a 429 that Prometheus does not show may be a passing one.
     elif [[ -z "$info" && "$body" == *RateLimitError* ]]; then
         why="the upstream refuses $2: it answers 429, a rate limit or a spent quota"
