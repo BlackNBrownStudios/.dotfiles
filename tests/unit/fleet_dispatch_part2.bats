@@ -1246,6 +1246,24 @@ J
   assert_output --partial 'already opened o/game#12'
 }
 
+@test "item_brief: a phase stacked on its after: item's open PR is told its gate is met and to build now (ar-5878)" {
+  it='{"slug": "p6", "mode": "oneshot", "project": "game", "title": "feat(game): P6", "task": "feat(game): P6 #after/p5", "after": "p5", "stacked_on": "p5=o/game#12"}'
+  run item_brief "$it"
+  assert_success
+  assert_output --partial "This item is stacked on p5's open PR o/game#12"
+  assert_output --partial 'Build on it now and open your own PR'
+  # A plan stage and a kind that opens no PR are told their base, never to build or land.
+  run item_brief "$(jq -c '.mode = "plan"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  run item_brief "$(jq -c '.tags = "measure"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  # Negative control: an unstacked item gets no line.
+  run item_brief "$(jq -c 'del(.stacked_on)' <<<"$it")"
+  refute_output --partial 'stacked on'
+}
+
 @test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
   run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
   assert_success
