@@ -70,8 +70,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 /// A scratch place for downloads: a run's artifacts are read once and removed, never kept beside
 /// the hub's own cache (a bundle is 89 MB).
 fn scratch() -> PathBuf {
-    let base = agent_core::vocab::env_path("XDG_CACHE_HOME")
-        .or_else(|| agent_core::vocab::env_path("HOME").map(|h| h.join(".cache")))
+    let base = agent_core::paths::env_path("XDG_CACHE_HOME")
+        .or_else(|| agent_core::paths::env_path("HOME").map(|h| h.join(".cache")))
         .unwrap_or_else(std::env::temp_dir);
     base.join("hub-cases").join(std::process::id().to_string())
 }

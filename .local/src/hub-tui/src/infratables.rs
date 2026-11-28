@@ -423,8 +423,8 @@ const MACHINE_HEAD: [&str; 12] = [
 ];
 
 /// What its job pods book of its CPU and memory, as a bar of the fuller share and the counts:
-/// `[#...] 5.1/32 4.0G/92G`, `-` on no CI node, then the runners held off. Amber once a resource
-/// is fully booked or a runner is held off.
+/// `[#...] 5.1/32 4.0G/92G`, `-` on no CI node, then its runners down. Amber once a resource
+/// is fully booked or a runner is down.
 fn booked(m: &Machine, p: crate::fmt::Palette) -> Cell {
     const WIDTH: usize = 4;
     let share = m.booked.map_or(0.0, |b| b.share());
@@ -715,7 +715,7 @@ mod tests {
             m.contains("[/ f s S x, c next table]"),
             "the first table has the keys: {m}"
         );
-        for h in ["MACHINE", "BOOKED", "RUNNING", "NEXT"] {
+        for h in ["MACHINE", "BOOKED", "RUNNING", "NEXT", "UP"] {
             assert!(m.contains(h), "{h}: {m}");
         }
         assert!(!m.contains("GOVERNOR") && !m.contains("POWER"), "{m}");

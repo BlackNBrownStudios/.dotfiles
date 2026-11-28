@@ -379,7 +379,7 @@ fn codex_rollout(proc_root: &Path, pid: u32) -> Option<PathBuf> {
 
 /// `rollout-2026-11-09T10-00-00-<uuid>.jsonl` -> the uuid (the last five dash-separated fields).
 fn thread_of_rollout(name: &str) -> Option<String> {
-    let stem = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    let stem = crate::paths::strip_suffix(name.strip_prefix("rollout-")?, crate::paths::JSONL)?;
     let parts: Vec<&str> = stem.rsplitn(6, '-').collect();
     (parts.len() == 6).then(|| {
         let mut id: Vec<&str> = parts[..5].to_vec();
