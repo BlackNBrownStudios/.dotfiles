@@ -136,7 +136,7 @@ load 'agent_land/common'
   assert_output 1
 }
 
-@test "no strict checks, behind main before the checks, none of it can affect a picked test but it changes a file the head changes: merged up before the gate (ar-6492)" {
+@test "no strict checks, behind main before the checks and none of it can affect a picked test but it changes a file the head changes: merged up before the gate (ar-6492)" {
   pick_fixture
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
@@ -144,7 +144,26 @@ load 'agent_land/common'
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks, but it changes files the head changes (.local/bin/agent-land); merging it up and re-checking"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "no strict checks, the base misses the pick before and after the checks: nothing is pushed and the green head lands behind it (ar-6492)" {
+  pick_fixture
+  printf '2\n2\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picked; landing that green head behind it (no strict checks on main)"
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 0
+}
+
+@test "no strict checks, behind main before the checks and the head has a red check: merged up, since the move may carry the fix (ar-6492)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  echo true >"$NOTES_FIXTURE/checks.red"
+  run "$LAND" 42 --item ship
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
 }
 

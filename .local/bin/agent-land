@@ -661,6 +661,15 @@ base_touches_head() {
   echo "it changes files the head changes ($(paste -sd, - <<<"$shared" | sed 's/,/, /g'))"
 }
 
+# head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
+# the side that merges up as before).
+head_checks_red() {
+  local red
+  gh_read red pr checks "$pr" "${R[@]}" --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
+  [ "$red" = false ] && return 1
+  return 0
+}
+
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending); before_waits
 # is the catch_up after count its run starts at. A re-run after a
@@ -692,7 +701,10 @@ head_checks_live() {
 # head lands behind it, which such a base allows, unless merging the base would conflict (then the
 # merge below runs and exits 3, since GitHub would refuse that head anyway): a base that merges faster than its checks run would otherwise loop it forever
 # (dotfiles #1059 went green 9 times in an hour), and exiting 3 sent the caller round its own gate,
-# which a busy base outruns every time (#916). Before that bound, a head whose base's new files can
+# which a busy base outruns every time (#916). Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo
+# head never takes it): a move that changes no file the head changes, can affect no test the head's run
+# picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
+# (ar-6492). Before that bound, a head whose base's new files can
 # affect no test its own run picked (moved_misses_pick) lands behind it at once, with no re-run. Neither
 # lands behind a base whose new commits change a file the head changes (base_touches_head): that base is
 # merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
@@ -728,10 +740,11 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && moved_misses_pick; then
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && ! head_checks_red && moved_misses_pick; then
     # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
-    # that can affect no test the head's run picks, unless it changes a file the head changes
-    # (base_touches_head below); each push is a full run at the back of the runner pool (ar-6492).
+    # that changes no file the head changes and can affect no test the head's run picks, unless the
+    # head's checks are red (the move may carry the fix); each push is a full run at the back of the
+    # runner pool (ar-6492). The cheap file test goes first, since moved_misses_pick runs the picker.
     why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&
