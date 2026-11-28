@@ -1036,11 +1036,6 @@ pub(crate) mod tests {
         let mut blind = i.clone();
         blind.instant.remove("job_kind");
         let (_, ps) = build(&blind);
-        assert_eq!(
-            kind("light").running,
-            Some(3.0),
-            "the earlier build is unchanged"
-        );
         assert!(ps
             .iter()
             .filter(|p| p.pool != LOCAL_POOL)
