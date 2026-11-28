@@ -4124,13 +4124,16 @@ EOF
 # "no diff" for "left no diff", "no reason recorded" for a run with no `why`, "touch a file the sandbox
 # cannot build" for a diff trainee_diff_why refused (whatever the file), else the reviewer's first four
 # words; at most 40 characters, so the title fits the board's 80. A line of the log that is no JSON (a torn
-# append) is skipped.
+# append) is skipped, and a run the union merge of ~/.agent doubled counts once, by its newest rating
+# (lib/lane-runs.jq).
 rollup_causes() {
-  jq -Rnr --arg since "$1" --argjson stamps "$2" '
+  local fold
+  fold="$(grep -v '^#' "$HERE/../lib/lane-runs.jq")" || return 1
+  jq -Rnr --arg since "$1" --argjson stamps "$2" "$fold"'
     def words: ascii_downcase | gsub("[^a-z0-9]+"; " ") | ltrimstr(" ") | rtrimstr(" ") | split(" ") | .[0:4] | join(" ");
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
-    [inputs | fromjson? // empty
-      | select(type == "object" and .lane == "trainee" and (.outcome == "redo" or .outcome == "failed") and ((.ts // "")[0:19] >= $since))
+    [[inputs | fromjson? // empty | objects] | lane_runs[]
+      | select(.lane == "trainee" and (.outcome == "redo" or .outcome == "failed") and ((.ts // "")[0:19] >= $since))
       | ((.harness // "claude") + ":" + (.ran // "-")) as $pair
       | ((.why // "") | ltrimstr($pair + "'"'"'s ") | ltrimstr($pair + " ")) as $w
       | ([$w | capture("\\(end (?<e>[a-z-]+)").e] | first) as $e
