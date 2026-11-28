@@ -1,6 +1,6 @@
 "use strict";
-// The Infra tab, as the hub's Infra tab, by inner tab: Machines (every machine, then the pools;
-// one machine's page is `#infra/machines/<host>`), Runners
+// The Infra tab, as the hub's Infra tab, by inner tab: Machines (every machine, then the job
+// kinds; one machine's page is `#infra/machines/<host>`), Runners
 // (slots, waiting jobs, local Unity failures), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
 // Prometheus the board's own queries; statuses are the cc:* rules, so nothing is judged here.
 
@@ -79,10 +79,8 @@ function coreStrip(cores) {
 
 // The cells' hues are `m.level`, hub_core::machines::Machine::levels (the hub draws the same).
 const GIB = 1024 ** 3;
-// A reading as the slots table says it, as hub_core::machine_page::used_of does: 0, 2.8, 140.
-const short = (v) => (v === 0 ? "0" : v < 100 ? v.toFixed(1) : Math.round(v).toString());
-// `2.8/3`, `11.2/14G`; `2.8` with no limit; no data with no reading.
-const usedOf = (used, max, scale, unit) => (used == null ? NO_DATA : max == null ? `${short(used / scale)}${unit}` : `${short(used / scale)}/${Math.round(max / scale)}${unit}`);
+// A reading as the slots table says it, as hub_core::machine_page::short does: 0, 2.8, 140.
+const short = (v) => (v === 0 ? "0" : v < 100 ? cores1(v) : Math.round(v).toString());
 // `39 of 64G`, or no data unless both are read.
 const gbOf = (used, total) => (used == null || total == null ? NO_DATA : `${Math.round(used / GIB)} of ${Math.round(total / GIB)}G`);
 
@@ -119,19 +117,6 @@ function poolSection(u) {
 }
 // hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
 const nextLine = (x) => `${x.job}${x.repo ? ` (${x.repo})` : ""} ${secs(x.wait)}`;
-// A machine's hover: what its cores and memory go to (hub_core::workload, one line per class),
-// then each runner's cores and memory, the busiest first, each reading it lacks said as no data.
-function cpuTitle(m) {
-  const split = m.split.join("\n");
-  const runners = runnerTitle(m);
-  return split && runners ? `${split}\n\n${runners}` : split || runners;
-}
-function runnerTitle(m) {
-  const mem = Object.fromEntries(m.runner_mem);
-  const names = [...m.runner_cores.map(([n]) => n), ...m.runner_mem.map(([n]) => n).filter((n) => !m.runner_cores.some(([c]) => c === n))];
-  const cores = Object.fromEntries(m.runner_cores);
-  return names.map((n) => `${n}: ${cores[n] == null ? NO_DATA : cores[n].toFixed(1)} cores, mem ${usedOf(mem[n], null, GIB, "G")}`).join("\n");
-}
 const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
 // A judged cell's class, hub_core's level word: bad and warn colour it, the rest do not.
 const lvl = (l) => (l === "bad" || l === "warn" ? ` ${l}` : l === "neutral" ? " muted" : "");
@@ -146,7 +131,7 @@ const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   state: (m) => td(m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn", esc(m.state)),
-  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length || m.runner_cores.length || m.runner_mem.length ? ` title="${esc(cpuTitle(m))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
+  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),
   "6h": (m) => td("n", pct(m.cpu6h)),
   load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
@@ -161,8 +146,8 @@ const MACH_CELLS = {
 // One row per job kind: its jobs running and waiting, and the machines that take it.
 const POOL_COLS = { pool: ["kind"], running: ["running", "n"], waiting: ["waiting", "n"], oldest: ["oldest", "n"], done_1h: ["done 1h", "n"], done_5h: ["done 5h", "n"], done: ["done 24h", "n"], usual: ["usual", "n"], pass: ["pass", "n"], machines: ["machines"] };
 const num = (v) => v ?? "-";
-// hub_core::machines::Pool::machines_cell: each machine a link to its page, with its online slots.
-const poolSeats = (p) => p.machines.map((s) => tblLink(s.href, s.host) + ` ${s.slots}`).join(", ") || "-";
+// hub_core::machines::Pool::machines_cell: each machine a link to its page, with its jobs of the kind running.
+const poolSeats = (p) => p.machines.map((s) => tblLink(s.href, s.host) + ` ${s.running}`).join(", ") || "-";
 const POOL_CELLS = {
   pool: (p, l) => td("", tblLink(l.pool, p.pool)),
   running: (p) => td("n", num(p.running)),
@@ -288,7 +273,7 @@ const INFRA_PAGES = [
   // Its parts, the cores each pool uses there, what runs there and its buttons, its
   // last 7 days and downtime, the CI jobs that ran there and the alerts naming it.
   { word: "machines", api: (n) => "/api/infra/machine?host=" + encodeURIComponent(n), back: "All machines", body: machineBody },
-  // Its parts, the machines with a slot in it, the CI jobs waiting for it, and its running
+  // Its parts, the machines running its jobs, the CI jobs waiting for it, and its running
   // and waiting over 7 days.
   { word: "pools", api: (n) => "/api/infra/pool?name=" + encodeURIComponent(n), back: "All pools", body: poolBody },
 ];
@@ -330,32 +315,31 @@ function poolColors(d) {
   return Object.fromEntries([...names].sort().map((p, i) => [p, SLOTS[i % SLOTS.length]]));
 }
 
-// The slots table (hub_core::machine_page::SlotUse): each runner, then the rest of the machine by class.
-// A reading a runner has no series for says no data, never 0.
-const SLOTUSE_COLS = { slot: ["slot"], takes: ["takes"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"], disk: ["disk", "n"] };
-const readCell = (t) => td(`n${t === NO_DATA ? " muted" : ""}`, esc(t));
+// The slots table (hub_core::machine_page::SlotUse): each fixed runner, the job pods by kind and
+// state, then the rest of the machine by class (a row with no `now`). A fixed runner has no
+// cores or memory of its own: those cells stay empty, as SlotUse::cores_text says them.
+const SLOTUSE_COLS = { slot: ["slot"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"] };
 const SLOTUSE_CELLS = {
-  slot: (r) => td(r.runner ? "" : "muted", esc(r.slot)),
-  takes: (r) => td("wrap", r.takes.map((p) => tblLink("#infra/pools/" + encodeURIComponent(p), p)).join(" ")),
+  slot: (r) => td(r.now ? "" : "muted", esc(r.slot)),
   now: (r) => td(r.now === "off" ? "warn" : "", esc(r.now)),
-  job: (r) => td("wrap", r.runner ? esc(r.job || "-") : ""),
-  cores: (r) => readCell(r.runner ? usedOf(r.cores, r.cores_max, 1, "") : r.cores == null ? "" : short(r.cores)),
-  mem: (r) => readCell(r.runner ? usedOf(r.mem, r.mem_max, GIB, "G") : r.mem == null ? "" : `${short(r.mem / GIB)}G`),
-  disk: (r) => (r.runner ? `<td class="n${r.disk == null ? " muted" : ""}"${r.disk_age != null ? ` title="read ${esc(secs(r.disk_age))} ago"` : ""}>${r.disk == null ? NO_DATA : bytes(r.disk)}</td>` : td("n", "")),
+  job: (r) => td("wrap", r.now ? esc(r.job || "-") : ""),
+  cores: (r) => td("n", r.cores == null ? "" : short(r.cores)),
+  mem: (r) => td("n", r.mem == null ? "" : `${short(r.mem / GIB)}G`),
 };
 
 // An hourly chart's column label: the weekday at midnight, else none.
 const dayTick = (at) => { const d = new Date(at * 1e3); return d.getHours() === 0 ? d.toLocaleDateString([], { weekday: "short" }) : ""; };
 
-// One column per hour: the pools' cores as a share of the machine, then the rest of its CPU.
+// One column per hour: the cores each pool's job pods requested, as a share of the machine (no
+// series gives a pod's real use, hc-1127), then the rest of its CPU.
 function historyChart(h, cores, colors) {
   const pools = [...new Set(h.hours.flatMap((x) => Object.keys(x.pools)))].sort();
   const cols = h.hours.map((x) => {
     const segs = pools.map((p) => ({ v: cores ? (x.pools[p] || 0) / cores : 0, color: colors[p] }));
     const ci = segs.reduce((a, s) => a + s.v, 0);
     if (x.cpu != null) segs.push({ v: Math.max(0, x.cpu - ci), color: OTHER });
-    const used = pools.filter((p) => x.pools[p]).map((p) => `\n${p} ${x.pools[p].toFixed(1)} cores`).join("");
-    const tip = x.cpu == null ? `${stamp(x.at)}: ${NO_DATA}` : `${stamp(x.at)}: cpu ${pct(x.cpu)}${used}`;
+    const requested = pools.filter((p) => x.pools[p]).map((p) => `\n${p} ${x.pools[p].toFixed(1)} cores requested`).join("");
+    const tip = x.cpu == null ? `${stamp(x.at)}: ${NO_DATA}` : `${stamp(x.at)}: cpu ${pct(x.cpu)}${requested}`;
     return { key: String(x.at), label: dayTick(x.at), tip, segs };
   });
   const key = [...pools.map((p) => [p, colors[p]]), ["other", OTHER]].map(([n, c]) => `<span class="chip sm" style="--c:${c}">${esc(n)}</span>`).join(" ");
@@ -473,8 +457,8 @@ function machineBody(d) {
   const hot = d.tables.devices.rows.some((r) => r.hottest >= HOT_C);
   h += secHead("", "Sensors", d.tables.devices.rows.length, hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageTable(d.tables.devices, DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."));
   const slots = d.tables.slots;
-  const runners = slots.rows.filter((r) => r.runner);
-  h += secHead("", "Slots", runners.length ? `${runners.filter((r) => r.now === "busy").length} of ${runners.length} busy` : null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
+  // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
+  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
   const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? "#infra/pools/" + encodeURIComponent(r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
   h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? `<div class="panel scroll"><table class="tbl"><tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>${d.running.map(run).join("")}</table></div>` : `<div class="empty">Nothing runs there now.</div>`}`;
   if (d.live) h += liveBody(d);
@@ -503,7 +487,7 @@ function poolChart(h) {
 
 function poolBody(d) {
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine has a slot in it.")}`;
+  h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine runs its jobs now.")}`;
   h += `${secHead("", "Waiting", d.tables.waiting?.rows.length, "", "h3")}${pageTable(d.tables.waiting, QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it.")}`;
   const hist = d.history;
   if (hist) h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + poolChart(hist);
