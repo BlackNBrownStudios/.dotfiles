@@ -78,3 +78,27 @@ MD
   assert_success
   assert_output --regexp '^- Agent-runtime board: a verified ledger of every row, then cut it \([0-9a-z]+ old, phases 1/2, results -, epic ar-5389\): ~/.agent/plans/_live/pasted-content-id-d99b-delightful-leaf.md$'
 }
+
+@test "same-named plans in two projects both show, and a moved plan is found at its new path" {
+  mkdir -p "$P/notes-cockpit" "$P/_archive"
+  printf '# Cockpit tabs for the yamaha cluster\n' > "$P/notes-cockpit/twin.md"
+  printf '# Agent-runtime yamaha cluster sweep\n' > "$P/agent-runtime/twin.md"
+  run "$SUBJECT" plans yamaha cluster
+  assert_success
+  assert_output --partial 'notes-cockpit/twin.md'
+  assert_output --partial 'agent-runtime/twin.md'
+  # mv keeps the file's mtime; the dir it left and the one it joined change, so the cache rebuilds.
+  touch -d '-1 minute' "$HOME/.agent/sessions/plans.tsv"
+  mv "$P/agent-runtime/wahts-biggest-streamed-comet.md" "$P/_archive/"
+  run "$SUBJECT" plans dotfiles runner queueing
+  assert_success
+  assert_output --partial '~/.agent/plans/_archive/wahts-biggest-streamed-comet.md'
+}
+
+@test "--days and -n each need a number" {
+  run "$SUBJECT" plans board --days
+  assert_failure 2
+  assert_output --partial '--days takes a number'
+  run "$SUBJECT" plans board -n 0
+  assert_failure 2
+}

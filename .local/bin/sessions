@@ -436,8 +436,9 @@ index_rows() {
 # `lessons pick`, the one word scorer; titles alone rank the plans on a topic first, where a
 # Context section pulls in the human's own wording of an unrelated ask.
 #
-# Cache: mtime \t path \t title, one row per plan file name (the _live copy when there are
-# two, as live_plans.rs reads them), oldest first; rebuilt when any plan is newer than it.
+# Cache: mtime \t path \t title, one row per plan file, oldest first, less a project copy of a
+# plan that is also in _live (live_plans.rs reads the _live one); rebuilt when a plan is newer
+# than it, or a plan dir is (a plan moved, renamed or deleted).
 
 
 PLANS_CACHE="$SESS_ROOT/plans.tsv"
@@ -451,25 +452,30 @@ plan_lib() {
 
 plans_build() {
   local tmp; tmp="$(mktemp "$SESS_ROOT/.plans.XXXXXX")" || return 1
+  # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
+  trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
   plan_lib
+  # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
+  find "$SESS_ROOT" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
   touch "$tmp.stamp"
+  # Every plan file is a row, except a project copy of a plan that also sits in _live.
   find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
-    | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); live = ($2 ~ /\/_live\/[^\/]*$/)
-        if (!(b in at) || (live && !lv[b])) { at[b] = $2; mt[b] = int($1); lv[b] = live } }
-        END { for (b in at) printf "%s\t%s\n", mt[b], at[b] }' > "$tmp.m"
+    | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); n++; mt[n] = int($1); p[n] = $2; base[n] = b
+        if ($2 ~ /\/_live\/[^\/]*$/) live[b] = 1; else proj[n] = 1 }
+        END { for (i = 1; i <= n; i++) if (!(proj[i] && live[base[i]])) printf "%s\t%s\n", mt[i], p[i] }' > "$tmp.m"
   cut -f2 "$tmp.m" | tr '\n' '\0' | plan_headings > "$tmp.h"
   awk -F'\t' 'NR == FNR { h[$1] = $2; next } ($2 in h) && h[$2] != "" { print $1 "\t" $2 "\t" h[$2] }' \
     "$tmp.h" "$tmp.m" | sort -t"$TAB" -k1,1n > "$tmp"
   mv "$tmp" "$PLANS_CACHE" && touch -r "$tmp.stamp" "$PLANS_CACHE"
-  rm -f "$tmp.m" "$tmp.h" "$tmp.stamp"
 }
 
 plans_cache() {
   plan_lib
   [ -d "$PLAN_STORE" ] || return 0
   mkdir -p "$SESS_ROOT" 2>/dev/null || return 0
-  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' \
+  # A new or edited plan is newer than the cache; a moved, renamed or deleted one changes its dir.
+  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLAN_STORE" -maxdepth 2 \( -type d -o -name '*.md' \) \
       -newer "$PLANS_CACHE" -print -quit 2>/dev/null)" ]; then
     plans_build || true
   fi
@@ -489,7 +495,8 @@ cmd_plans() {
     esac
     shift
   done
-  case "$days$n" in ''|*[!0-9]*) echo "sessions plans: --days and -n take a number" >&2; return 2 ;; esac
+  case "$days" in ''|*[!0-9]*) echo "sessions plans: --days takes a number" >&2; return 2 ;; esac
+  case "$n" in ''|0|*[!0-9]*) echo "sessions plans: -n takes a number above 0" >&2; return 2 ;; esac
   [ -n "$q" ] || { echo "usage: sessions plans [--days N] [-n N] <topic words>" >&2; return 2; }
   plans_cache
   [ -s "$PLANS_CACHE" ] || return 0
@@ -516,7 +523,9 @@ cmd_plans() {
     IFS="$TAB" read -r d t _ < <(plan_phases "$path")
     ph="-"; [ "$t" = - ] || ph="$d/$t"
     res="-"; grep -q '^## Results' "$path" 2>/dev/null && res="yes"
-    epic="$(plan_epic "$path" 2>/dev/null | awk 'NR == 1')"
+    # The hook (--brief) reads the epic line only: plan_epic asks notes about an `epic: new` plan.
+    if [ "$brief" = 1 ]; then epic="$(_epic_line epic "$path")"
+    else epic="$(plan_epic "$path" 2>/dev/null | awk 'NR == 1')"; fi
     if [ "$brief" = 1 ]; then
       printf -- '- %s (%s old, phases %s, results %s%s): %s\n' "$title" "$(_age "$mt")" "$ph" "$res" \
         "${epic:+, epic $epic}" "${path/#$HOME/\~}"
