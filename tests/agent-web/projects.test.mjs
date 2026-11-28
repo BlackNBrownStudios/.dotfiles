@@ -634,8 +634,8 @@ test("the Board count is written only from a current answer with a number", asyn
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: "Menus <fast>", system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: "Water", system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", eta: 1794537535, eta_day: "11-13", track: "behind" },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", eta: null, eta_day: "", track: "verify" },
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",

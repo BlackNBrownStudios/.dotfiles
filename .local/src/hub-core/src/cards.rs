@@ -917,7 +917,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         .part("Never ran", never, lvl(never, Level::Warn));
     c.big = s.rows.len().to_string();
     c.unit = "scheduled things".into();
-    c.counted = s.summary.clone();
+    c.counted = s.summary.text().to_string();
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
     let (reds, own): (Vec<&String>, Vec<&String>) = s

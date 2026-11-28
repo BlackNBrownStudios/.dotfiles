@@ -317,7 +317,7 @@ impl StackView {
                         let title = if r.title.is_empty() {
                             r.session_id.get(..8).unwrap_or(&r.session_id)
                         } else {
-                            &r.title
+                            r.title.text()
                         };
                         part(
                             "Ran in",
@@ -548,7 +548,7 @@ mod tests {
         let run = |sid: &str, title: &str| hub_core::stack::SkillRun {
             session_id: sid.into(),
             project: "dotfiles".into(),
-            title: title.into(),
+            title: hub_core::display::Shown::title(title),
             updated: "2026-11-18".into(),
             calls: 3,
             link: hub_core::links::Link::to(hub_core::links::Kind::Session, sid),

@@ -7,8 +7,8 @@
 //! the pipelines feeding it.
 //! This file reads nothing.
 
-use hub_core::display::Shown;
 use hub_core::departments::{Cell as DCell, Coverage, Dept, Product};
+use hub_core::display::Shown;
 use hub_core::reading;
 use hub_core::table::Row;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};

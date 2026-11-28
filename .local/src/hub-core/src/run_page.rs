@@ -22,8 +22,8 @@ use project_map::Registry;
 use serde::{Deserialize, Serialize};
 
 use crate::artifact_store;
-use crate::display::Shown;
 use crate::builds::{timed_as, Builds, Paths, Run};
+use crate::display::Shown;
 use crate::junit::{self, Loaded, PickRun};
 use crate::links::{Kind, Link};
 use crate::run_detail::{took_text, ts, Job, Record, RunDetail};
@@ -1608,14 +1608,16 @@ jobs:
         };
         assert!(changes(&env(&alone, &p, &d, &git, None), &me)
             .note
-            .full().starts_with("no earlier run of Tests on main"));
+            .full()
+            .starts_with("no earlier run of Tests on main"));
         let rerun = Builds {
             rows: vec![me.clone(), run_of(8, B, "green", NOW - 600)],
             ..Default::default()
         };
         assert!(changes(&env(&rerun, &p, &d, &git, None), &me)
             .note
-            .full().contains("same commit as #8"));
+            .full()
+            .contains("same commit as #8"));
         let moved = Builds {
             rows: vec![me.clone(), run_of(8, A, "green", NOW - 600)],
             ..Default::default()
@@ -1627,7 +1629,8 @@ jobs:
         let reg = Registry::parse(r#"{"paths": {}}"#).unwrap();
         assert!(changes(&env(&moved, &p, &d, &git, Some(&reg)), &me)
             .note
-            .full().contains("no clone of o/r"));
+            .full()
+            .contains("no clone of o/r"));
         let reg = Registry::parse(&format!(
             r#"{{"paths": {{"{}": "t"}}, "trackers": {{"t": {{"github": "o/r"}}}}}}"#,
             d.display()
@@ -1635,7 +1638,8 @@ jobs:
         .unwrap();
         let note = changes(&env(&moved, &p, &d, &git, Some(&reg)), &me).note;
         assert!(
-            note.full().contains("failed in the clone") && note.full().contains("fatal: bad revision"),
+            note.full().contains("failed in the clone")
+                && note.full().contains("fatal: bad revision"),
             "{note}"
         );
         // Another owner's repo of the same name finds no clone, and the clone's git never runs.
@@ -1811,15 +1815,21 @@ jobs:
         let tests = run_of(1, "abc1234", "green", NOW);
         assert!(artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &tests)
             .note
-            .full().starts_with("no declared builds:"));
+            .full()
+            .starts_with("no declared builds:"));
         assert!(artifacts(&env(&b, &p, &d, &gh, None), &tests)
             .note
-            .full().contains("no project map"));
+            .full()
+            .contains("no project map"));
         assert_eq!(gh.count(), 0);
         let done = artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &build_run(2, "green"));
         assert!(done.note.full().contains("retention"), "{}", done.note);
         let open = artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &build_run(3, "running"));
-        assert!(open.note.full().contains("as the jobs end"), "{}", open.note);
+        assert!(
+            open.note.full().contains("as the jobs end"),
+            "{}",
+            open.note
+        );
         // a failed read is not kept: the next open asks again, and the page names the source.
         let down = Fake::new(Err("gh: HTTP 502"));
         let run = build_run(4, "green");

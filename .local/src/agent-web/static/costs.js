@@ -130,7 +130,7 @@ function budgetSection(d) {
   const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(n)}</div>`).join("") : "";
   // A bill off ok (over, unread, unpriced) is amber on its name and its spend.
   const row = (x) => { const w = x.status === "ok" ? "" : "warn"; return `<tr><td class="${w}">${esc(x.name)}</td><td class="muted">${esc(x.kind)}</td><td class="n">${esc(x.cap)}</td>` +
-    `<td class="n ${w}">${esc(x.spent)}</td><td class="n">${esc(x.month)}</td><td class="muted wrap">${esc(x.note)}</td></tr>`; };
+    `<td class="n ${w}">${esc(x.spent)}</td><td class="n">${esc(x.month)}</td><td class="muted wrap">${esc(shownFull(x.note))}</td></tr>`; };
   const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd)}`).join(", ");
   // Each group (agents, CI, infra) is a heading row with our cash in it, then its bills.
   const group = (g) => `<tr class="allrow"><td>${esc(g.name)}</td><td></td><td></td><td class="n">${esc(g.spent)}</td><td class="n">${esc(g.month)}</td><td></td></tr>` +
