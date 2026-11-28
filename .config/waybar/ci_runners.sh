@@ -96,7 +96,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     else "\(.cpu | u1)/\(.cpu_alloc | u0) \(.mem | bytes)/\(.mem_alloc | bytes)" end;
   def share: [(if .cpu_alloc > 0 then .cpu / .cpu_alloc else 0 end), (if .mem_alloc > 0 then .mem / .mem_alloc else 0 end)] | max;
   def bbar: if .booked == null then "" else ubar(.booked | share * BAR; BAR) end;
-  # hub_core::jobpods::Pending::line, the cores as jobpods::request: `arc-org-light x3 (1.69 cpu 1.2G each)`.
+  # hub_core::jobpods::Pending::line, the cores as jobpods::cpu_text: `arc-org-light x3 (1.69 cpu 1.2G each)`.
   def ptext: "\(.kind)\(if .n > 1 then " x\(.n)" else "" end) (\(.cpu * 100 | round / 100 | tostring) cpu \(.mem | bytes)\(if .n > 1 then " each" else "" end))";
   [$grn, $yel, $red] as $colour
   | (.red // []) as $nobody
@@ -130,8 +130,8 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
       | ((.host | pad($mw) | esc) + " " + (.bcell | lpad($uw))
          | if $hotrow then paint($red) else . end)
       + "  " + bbar + (" " * (if .booked == null then BAR else 0 end)) + "  " + (.runlist | pad($rw) | esc) + "  " + (.nextline | esc)]) as $machines
-  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the slot state
-  # when that is no idle or busy slot), and when it starts.
+  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the runner state
+  # when that is no idle or busy runner), and when it starts.
   | ([$g.next[] | . as $q
       | ($q.can | map(select(.host == $q.at)) | first | .state // "") as $st
       | {what: ($q.job + (if $q.repo == "" then "" else " (\($q.repo))" end)), n: $q.n,

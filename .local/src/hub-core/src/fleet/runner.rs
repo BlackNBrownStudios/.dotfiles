@@ -620,15 +620,19 @@ pub fn ingest(text: &str, cut: bool, at: i64) -> Extras {
 
 /// Sentinel's watch and state directories: what `var` says for each, else its place under `home`.
 pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf) {
-    let dir = |k: &str, d: &str| {
+    let dir = |k: &str, d: PathBuf| {
         Some(var(k))
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(home).join(d))
+            .unwrap_or(d)
     };
+    let home = Path::new(home);
     (
-        dir("SENTINEL_WATCHES", ".agent/watches"),
-        dir("SENTINEL_STATE", ".local/state/watch-companion"),
+        dir("SENTINEL_WATCHES", home.join(".agent/watches")),
+        dir(
+            "SENTINEL_STATE",
+            agent_core::paths::state_under(home).join("watch-companion"),
+        ),
     )
 }
 

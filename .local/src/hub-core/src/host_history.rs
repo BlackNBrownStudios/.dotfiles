@@ -1,6 +1,6 @@
 //! One machine's last days, for its page (`#infra/machines/<host>`, `machine_page`): its CPU
-//! busy share and the cores each CI pool's jobs used, folded to one bucket an hour; its downtime
-//! records (`Down`, the downtime list). Read only when a page is opened, never on
+//! busy share and the cores each kind of CI job pod requested there, folded to one bucket an
+//! hour; and its downtime records (`Down`, the downtime list). Read only when a page is opened, never on
 //! the board's cadence: the series from Prometheus with range queries at one step (`STEP`) over
 //! `DAYS` days, which is what Prometheus keeps (home-config `helm-values.yaml` retention), the
 //! records from Loki over the same days.
@@ -9,7 +9,7 @@
 //! |--------|-----------------------------------------------------------------------------------|
 //! | cpu    | `cc:host_cpu_busy_ratio{host}`: node exporter's busy share; a missing sample is no reading |
 //! | temp   | `cc:host_temp_c{host}`: its hottest CPU sensor, the hour's largest sample              |
-//! | pools  | `cc:job_kind_cores{host,runner,kind}`: a busy runner's cores by its job's kind, summed by kind |
+//! | pools  | kube-state-metrics: the CPU requests of the running job pods on its node, summed by kind (`jobpods::kind_info_query`) |
 //! | down   | Loki `{job="host-downtime", host}`: one JSON record per boot or Ready drop with its cause, written by home-config's cluster-janitor (`docs/host-tiers.md` "Downtime records"), through `kube_proxy` (`CC_KUBE_CONTEXT`, `CC_LOKI_SERVICE`) |
 
 use std::collections::BTreeMap;
@@ -32,7 +32,7 @@ const _: () = assert!(DAYS * 86_400 / STEP < 11_000);
 /// Seconds per history bucket: an hour, so a week is 168 columns on either surface.
 pub const BUCKET: u64 = 3600;
 
-/// A host (or pool) name: letters, digits, `-`, `_` and `.`, so it
+/// A host (or pool) name a series could carry: letters, digits, `-`, `_` and `.`, so it
 /// is safe inside the query's label matcher.
 pub fn valid_host(host: &str) -> bool {
     !host.is_empty()
@@ -49,7 +49,8 @@ pub struct Hour {
     pub at: u64,
     /// The mean CPU busy share of the hour's samples; none when it gave no reading.
     pub cpu: Option<f64>,
-    /// The mean cores each kind of CI job used, by kind (the pool names `cc:pool_*` use).
+    /// The mean cores the running job pods of each kind requested there, by kind
+    /// (`JobPod::kind`, the scale set or ScaledJob).
     pub pools: BTreeMap<String, f64>,
     /// The share of the hour's steps with a CPU reading: 1 up all hour, 0 no reading.
     pub seen: f64,
@@ -220,12 +221,15 @@ pub(crate) fn alternation(names: &[String]) -> Result<String, String> {
     Ok(alts.join("|"))
 }
 
-/// The cores each kind of CI job used on the hosts `m` matches: `cc:job_kind_cores`, a busy
-/// runner's cores labelled with its job's kind (home-config's recording rule over
-/// `ci_runner_job`). A runner row is not keyed by its job's kind (an agnostic slot takes every
-/// kind), so it is not what the cores are summed by.
-fn pools_query(m: &str) -> String {
-    format!("sum by (kind) (cc:job_kind_cores{{{m}}})")
+/// The CPU the running job pods on the node `alt` matches requested, by kind: each pod's
+/// requests times its `kind_info_query` row while it runs. No series gives a pod's real use
+/// (hc-1127), so this is what the pods booked there.
+fn pools_query(alt: &str) -> String {
+    let ns = crate::jobpods::NAMESPACE;
+    let info = crate::jobpods::kind_info_query(&format!(r#"node=~"{alt}""#));
+    format!(
+        r#"sum by (kind) (sum by (pod) (kube_pod_container_resource_requests{{namespace="{ns}",resource="cpu"}}) * on (pod) group_left (kind) (max by (pod, kind) ({info}) * on (pod) group_left () max by (pod) (kube_pod_status_phase{{namespace="{ns}",phase="Running"}} == 1)))"#
+    )
 }
 
 /// Ask Prometheus and Loki for a machine's last `DAYS` days: `names` are every name it goes by
@@ -236,7 +240,7 @@ pub fn read(names: &[String], now: u64) -> Result<HostHistory, String> {
     let alt = alternation(names)?;
     let base = prom::base()?;
     let from = now.saturating_sub(DAYS * 86_400);
-    let pools_q = pools_query(&m);
+    let pools_q = pools_query(&alt);
     // Each query reads 7 days; they run at once, so the page waits for the slowest only.
     let base = base.as_str();
     let (cpu, temp, pools, down) = std::thread::scope(|s| {
@@ -376,7 +380,7 @@ pub fn history(
             continue;
         }
         for (h, b) in hours.iter_mut().zip(span.fold(std::slice::from_ref(s))) {
-            // The mean over the hour's steps, a missing step counting as no cores used.
+            // The mean over the hour's steps, a missing step counting as no cores requested.
             if b.n > 0 {
                 h.pools
                     .insert(kind.to_string(), b.sum / per.max(b.n as f64));
@@ -575,9 +579,11 @@ mod tests {
     }
 
     #[test]
-    fn the_cores_are_summed_by_the_kind_of_job_not_the_runners_pool() {
-        let q = pools_query(r#"host=~"ms-a2""#);
-        assert_eq!(q, r#"sum by (kind) (cc:job_kind_cores{host=~"ms-a2"})"#);
+    fn the_cores_are_the_running_job_pods_requests_on_its_node_by_kind() {
+        let q = pools_query("ms-a2");
+        assert!(q.starts_with("sum by (kind) (sum by (pod) (kube_pod_container_resource_requests{namespace=\"arc-runners\",resource=\"cpu\"})"), "{q}");
+        assert!(q.contains(r#"kube_pod_info{namespace="arc-runners",created_by_kind="EphemeralRunner",node=~"ms-a2"}"#), "{q}");
+        assert!(q.contains(r#"phase="Running"} == 1"#), "{q}");
     }
 
     #[test]
