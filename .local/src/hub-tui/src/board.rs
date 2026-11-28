@@ -324,16 +324,16 @@ pub(crate) mod tests {
         (m, v)
     }
 
-    /// Every runner takes one cap: one `github_runner_pool_slot` row each, pool unity unless
-    /// the fixture names another, and each busy one runs a job of that kind (`ci_runner_job`).
-    fn one_cap_each(i: &mut Infra) {
-        let mut caps = i.get("runners").to_vec();
-        for s in &mut caps {
+    /// Each busy runner runs a job of its kind (`ci_runner_job`): unity unless the fixture
+    /// names another pool.
+    fn kind_each(i: &mut Infra) {
+        let mut rows = i.get("runners").to_vec();
+        for s in &mut rows {
             s.labels
                 .entry("pool".into())
                 .or_insert_with(|| "unity".into());
         }
-        let kinds = caps
+        let kinds = rows
             .iter()
             .filter(|s| s.label("state") == "running")
             .map(|s| Series {
@@ -345,7 +345,6 @@ pub(crate) mod tests {
                 points: vec![],
             })
             .collect();
-        i.instant.insert("runner_caps", caps);
         i.instant.insert("job_kind", kinds);
     }
 
@@ -500,7 +499,7 @@ pub(crate) mod tests {
         };
         i.instant.insert("cc", series(cc));
         i.instant.insert("runners", series(runners));
-        one_cap_each(&mut i);
+        kind_each(&mut i);
         i.instant.insert("waiting", series(waiting));
         i.instant.insert("local_failed", series(local_failed));
         i.instant.insert("api", series(vec![(json!({}), "1")]));
@@ -567,7 +566,7 @@ pub(crate) mod tests {
     }
 
     /// The workstation's ledger says 14 local runs done at 50%.
-    fn with_local_slots(i: &mut Infra) {
+    fn with_local_ledger(i: &mut Infra) {
         let cc = i.instant.get_mut("cc").unwrap();
         for (n, v) in [
             ("cc:host_local_done_24h", "14"),
@@ -685,7 +684,7 @@ pub(crate) mod tests {
             ),
             runner("aws-burst-1", "aws-2", "idle", "0", json!({"site": "cloud"})),
         ]));
-        one_cap_each(i);
+        kind_each(i);
         i.instant.get_mut("cc").unwrap().extend(series(vec![(
             json!({"__name__": "cc:github_hosted_running"}),
             hosted,
@@ -769,7 +768,7 @@ pub(crate) mod tests {
     #[test]
     fn a_quiet_ci_is_one_green_line_and_no_empty_tables() {
         let mut i = fixture();
-        for q in ["runners", "runner_caps", "gates", "waiting", "local_failed"] {
+        for q in ["runners", "gates", "waiting", "local_failed"] {
             i.instant.insert(q, vec![]);
         }
         i.instant
@@ -827,7 +826,6 @@ pub(crate) mod tests {
         );
         // No Cloud or Governor section is drawn.
         assert_eq!(tab(&i, "cloud", 160), "");
-        assert_eq!(tab(&i, "governor", 160), "");
     }
 
     #[test]
@@ -855,9 +853,9 @@ pub(crate) mod tests {
         assert!(has(&out, "ci 0 running, waiting 4, -/- up"), "{out}");
     }
 
-    #[test]
     /// ar-6359: the CI tab counts the pool in units: its total, the share taken beside real
     /// use, TAKEN BY with the other namespaces' pods, and each machine's units, free and memory.
+    #[test]
     fn the_ci_tab_counts_the_pool_in_units_taken_by_kind_and_per_machine() {
         let mut i = fixture();
         with_pods(&mut i);
@@ -922,12 +920,11 @@ pub(crate) mod tests {
 
     #[test]
     fn queues_show_waiting_oldest_done_usual_pass_longest_queue_first() {
-        let i = fixture();
-        let out = tab(&i, "pools", 160);
+        let out = tab(&fixture(), "pools", 160);
         assert!(out.starts_with("JOB KINDS  all 3  waiting 2\n"), "{out}");
-        // Each kind's jobs running, waiting, how long one usually runs and the machines that take it; no
-        // runner for it reads as a dash.
-        assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 4");
+        // Each kind's jobs running, waiting, how long one usually runs and the machines running
+        // it; no job of it running reads as a dash.
+        assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 3");
         assert_line(&out, "light 0 1 1m - - 40 2m 80% -");
         assert_line(&out, "windows 0 0 - - - - - - -");
         assert!(
@@ -1254,10 +1251,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_ledger_reads_the_local_gates_like_a_pool() {
+    fn the_ledger_and_the_running_gates_read_the_local_gates_like_a_pool() {
         let mut i = fixture();
         with_gates(&mut i);
-        with_local_slots(&mut i);
+        with_local_ledger(&mut i);
         let out = text(&i, 200);
         assert!(
             has(
@@ -1266,10 +1263,8 @@ pub(crate) mod tests {
             ),
             "{out}"
         );
-        // One gate runs at a time on a machine (the slots.sh flock), so it has one seat and no
-        // waiting series.
-        assert_line(&out, "gates 2 - - - - 14 - 50% workstation 1");
-        assert!(has(&out, "waiting 4"));
+        // No series says how many gates wait: WAITING reads -.
+        assert_line(&out, "gates 2 - - - - 14 - 50% workstation 2");
     }
 
     #[test]

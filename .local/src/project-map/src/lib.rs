@@ -17,14 +17,27 @@ pub struct Registry {
     index: HashMap<String, String>,
 }
 
-/// `$PROJECT_MAP_FILE`, else the stowed `~/.config/shared-hooks/project-map.json`: the path
-/// `project_map_file` in `project-name.sh` resolves.
+/// The registry's path: `$AGENT_QUEUE_PROJECT_MAP` (agent-queue checks `--project` against the same
+/// file), else `$PROJECT_MAP_FILE`, else the stowed `~/.config/shared-hooks/project-map.json`.
+/// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
+/// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
-    match std::env::var("PROJECT_MAP_FILE") {
-        Ok(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join(".config/shared-hooks/project-map.json"),
-    }
+    let set = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    map_path_from(
+        set("AGENT_QUEUE_PROJECT_MAP"),
+        set("PROJECT_MAP_FILE"),
+        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+    )
+}
+
+fn map_path_from(queue: Option<PathBuf>, file: Option<PathBuf>, home: String) -> PathBuf {
+    queue
+        .or(file)
+        .unwrap_or_else(|| PathBuf::from(home).join(".config/shared-hooks/project-map.json"))
 }
 
 /// How long `cached()` trusts the registry it holds before it stats the file again. A table
@@ -676,6 +689,24 @@ fn branch_app(branch: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_queue_project_map_wins() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        let h = || "/h".to_string();
+        assert_eq!(
+            super::map_path_from(p("/q.json"), p("/f.json"), h()),
+            PathBuf::from("/q.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, p("/f.json"), h()),
+            PathBuf::from("/f.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, None, h()),
+            PathBuf::from("/h/.config/shared-hooks/project-map.json")
+        );
+    }
+
     use super::*;
 
     const FIXTURE_JSON: &str = concat!(
