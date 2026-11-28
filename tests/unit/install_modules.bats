@@ -263,6 +263,70 @@ SH
   assert_equal "$(cat "$BATS_TEST_TMPDIR/curl-calls")" 3
 }
 
+# install_fleet_build_tools on a PATH of stubs and only the coreutils it calls, so a real pnpm or uv on
+# the runner cannot answer for it. npm plants pnpm under --prefix; curl serves an installer shaped like
+# astral's, which writes uv into UV_INSTALL_DIR and, unless UV_NO_MODIFY_PATH is set, edits ~/.bashrc.
+build_tools_path() {
+  local b="$BATS_TEST_TMPDIR/bin" t
+  mkdir -p "$b" "$HOME/.local/bin"
+  for t in mkdir sleep cat chmod sh tail; do ln -sf "$(command -v "$t")" "$b/$t"; done
+  cat > "$b/npm" <<'SH'
+#!/bin/sh
+echo "npm $*" >> "$BATS_TEST_TMPDIR/calls"
+[ -z "$TOOLS_FAIL" ] || { echo "npm error ETIMEDOUT" >&2; exit 1; }
+mkdir -p "$4/bin" && printf '#!/bin/sh\necho 10.0.0\n' > "$4/bin/pnpm" && chmod +x "$4/bin/pnpm"
+SH
+  cat > "$b/curl" <<'SH'
+#!/bin/sh
+echo "curl $*" >> "$BATS_TEST_TMPDIR/calls"
+[ -z "$TOOLS_FAIL" ] || exit 22
+cat <<'INSTALLER'
+[ -n "$UV_NO_MODIFY_PATH" ] || echo 'export PATH=uv' >> "$HOME/.bashrc"
+printf '#!/bin/sh\necho uv 0.9.0\n' > "$UV_INSTALL_DIR/uv" && chmod +x "$UV_INSTALL_DIR/uv"
+INSTALLER
+SH
+  chmod +x "$b/npm" "$b/curl"
+  echo "$b"
+}
+
+@test "install_fleet_build_tools puts pnpm and uv in ~/.local/bin, leaves the rc files alone, and fails the step when neither installs (hc-746)" {
+  sandbox_init
+  [ "$HOME" != "$(getent passwd "$(id -u)" | cut -d: -f6)" ]
+  echo original > "$HOME/.bashrc"
+  local b
+  b=$(build_tools_path)
+  export HARNESS_NPM_BACKOFF_S=0
+  PATH="$b" run install_fleet_build_tools
+  assert_success
+  assert_output --partial "pnpm installed (10.0.0)"
+  assert_output --partial "uv installed (uv 0.9.0)"
+  grep -qx "npm install -g --prefix $HOME/.local pnpm" "$BATS_TEST_TMPDIR/calls"
+  assert_equal "$(cat "$HOME/.bashrc")" original
+  # Both there now: a second run installs nothing.
+  rm "$BATS_TEST_TMPDIR/calls"
+  PATH="$HOME/.local/bin:$b" run install_fleet_build_tools
+  assert_success
+  assert_output --partial "pnpm already installed"
+  assert_output --partial "uv already installed"
+  [ ! -e "$BATS_TEST_TMPDIR/calls" ]
+  # Negative control: downloads that keep failing are a failed step, three tries each.
+  rm "$HOME/.local/bin/pnpm" "$HOME/.local/bin/uv"
+  TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools
+  assert_failure
+  assert_output --partial "pnpm install failed, try 2 of 3"
+  assert_output --partial "pnpm install failed: npm error ETIMEDOUT"
+  assert_output --partial "uv install failed"
+  refute_output --partial "installed ("
+  assert_equal "$(grep -c '^npm' "$BATS_TEST_TMPDIR/calls")" 3
+  assert_equal "$(grep -c '^curl' "$BATS_TEST_TMPDIR/calls")" 3
+  # No npm at all: one named failure, no retries.
+  rm "$b/npm" "$BATS_TEST_TMPDIR/calls"
+  TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools
+  assert_failure
+  assert_output --partial "pnpm install failed: npm not found"
+  refute_output --partial "pnpm install failed, try"
+}
+
 # --- the catalog steps and helpers every OS installer shares (base_functions.sh) ---------------
 
 @test "install_catalog installs the common list, this OS's list and any extras through PKG_INSTALL" {
