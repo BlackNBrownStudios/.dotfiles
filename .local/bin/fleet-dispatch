@@ -6274,6 +6274,20 @@ infra_rerun() {
   echo "rerun queue item $1 (PR $pr red at ${3:0:12} on runner timeouts, run${ran})"
 }
 
+# fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
+# writes it when an owner's tries are spent) quiets <owner> (fix or land) at PR head <head>. Prints the
+# owners it names at that head, none when it is for another head (a push starts the count again). A stamp
+# from before it named its owners (the head alone) was a fix-ci row: every live one was, 2026-11-17. The
+# case table is tests/fixtures/fix-human-stamp.tsv, which hub-core's queue::fix_human_escalated reads too.
+fix_human_escalated() {
+  local h o
+  read -r h o <<<"$1"
+  [ -n "$h" ] && [ "$h" = "$3" ] || return 1
+  echo "${o:-fix}"
+  case " ${o:-fix} " in *" $2 "*) return 0 ;; esac
+  return 1
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -6295,7 +6309,7 @@ infra_rerun() {
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human hhead howners pr project note trn held where why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where why='' clear=()
   # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
   # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
   # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
@@ -6319,12 +6333,11 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # A stamp from before it named its owners (the head alone) was a fix-ci row: every live one was, 2026-11-17.
-  read -r hhead howners <<<"$human"
-  [ -z "$hhead" ] || howners=${howners:-fix}
-  if [ "$hhead" = "$head" ]; then
-    if [ "$tries" -ge "$DISPATCH_FIX_TRIES" ]; then case " $howners " in *" $owner "*) return 0 ;; esac; fi
-    # written out in full, so the hub reads a head-only stamp's owner as this pass did (queue.rs stuck_on)
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
+  howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
+  if [ -n "$howners" ]; then
+    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 0
+    # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
   fi
