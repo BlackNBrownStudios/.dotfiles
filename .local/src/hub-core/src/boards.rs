@@ -519,7 +519,7 @@ pub fn dispatch_dir() -> PathBuf {
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {
-    agent_core::paths::state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
+    agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
 }
 
 /// The ranked Candidates snapshot `fleet-dispatch suggest --write` keeps.
@@ -1275,7 +1275,7 @@ pub struct Rundown {
 /// Newest-first sort key for a rundown file: its minute, then the `-N` a second record in the
 /// same minute gets (the first has none, so it counts as 1).
 fn rundown_key(file: &str) -> (String, u32) {
-    let stem = agent_core::paths::stem(file);
+    let stem = agent_core::paths::stem(file, agent_core::paths::MD);
     match stem.rsplit_once('-') {
         Some((base, n)) if base.ends_with('Z') => (base.to_string(), n.parse().unwrap_or(1)),
         _ => (stem.to_string(), 1),

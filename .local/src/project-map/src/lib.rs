@@ -27,12 +27,17 @@ pub fn map_path() -> PathBuf {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    set("AGENT_QUEUE_PROJECT_MAP")
-        .or_else(|| set("PROJECT_MAP_FILE"))
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-                .join(".config/shared-hooks/project-map.json")
-        })
+    map_path_from(
+        set("AGENT_QUEUE_PROJECT_MAP"),
+        set("PROJECT_MAP_FILE"),
+        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+    )
+}
+
+fn map_path_from(queue: Option<PathBuf>, file: Option<PathBuf>, home: String) -> PathBuf {
+    queue
+        .or(file)
+        .unwrap_or_else(|| PathBuf::from(home).join(".config/shared-hooks/project-map.json"))
 }
 
 /// How long `cached()` trusts the registry it holds before it stats the file again. A table
@@ -684,6 +689,24 @@ fn branch_app(branch: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_queue_project_map_wins() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        let h = || "/h".to_string();
+        assert_eq!(
+            super::map_path_from(p("/q.json"), p("/f.json"), h()),
+            PathBuf::from("/q.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, p("/f.json"), h()),
+            PathBuf::from("/f.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, None, h()),
+            PathBuf::from("/h/.config/shared-hooks/project-map.json")
+        );
+    }
+
     use super::*;
 
     const FIXTURE_JSON: &str = concat!(

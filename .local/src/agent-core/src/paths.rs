@@ -27,17 +27,34 @@ pub fn state_under(home: &Path) -> PathBuf {
     home.join(".local/state")
 }
 
-/// The state home: `$XDG_STATE_HOME`, else `~/.local/state`.
+/// The state home: `$XDG_STATE_HOME`, else `~/.local/state`. For a store whose writer follows
+/// XDG too (fleet-sessions, fleet-bench, the ci ledger).
 pub fn state_home() -> PathBuf {
-    env_path("XDG_STATE_HOME")
-        .or_else(|| env_path("HOME").map(|h| state_under(&h)))
+    state_home_from(env_path("XDG_STATE_HOME"), env_path("HOME"))
+}
+
+fn state_home_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    xdg.or_else(|| home.map(|h| state_under(&h)))
         .unwrap_or_default()
 }
 
-/// A state directory or file: what `$var` names when it is set, else `rel` under the state home.
-/// The env override a writer reads goes here as `var`, never as a second join at the call site.
+/// A state directory or file whose writer follows XDG: what `$var` names when it is set, else
+/// `rel` under `state_home()`. The env override a writer reads goes here as `var`, never as a
+/// second join at the call site.
 pub fn state_dir(var: &str, rel: &str) -> PathBuf {
     env_path(var).unwrap_or_else(|| state_home().join(rel))
+}
+
+/// `rel` under `~/.local/state`, whatever `$XDG_STATE_HOME` says: for a store whose writer joins
+/// `$HOME/.local/state` itself (notes, the agentctl runners, Sentinel, agent-web), so the reader
+/// finds what the writer wrote.
+pub fn home_state(rel: &str) -> PathBuf {
+    state_under(&crate::session::home()).join(rel)
+}
+
+/// `home_state(rel)`, or what `$var` names when it is set.
+pub fn home_state_dir(var: &str, rel: &str) -> PathBuf {
+    env_path(var).unwrap_or_else(|| home_state(rel))
 }
 
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
@@ -50,59 +67,32 @@ pub fn strip_suffix<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
     name.strip_suffix(ext)?.strip_suffix('.')
 }
 
-/// The file name without its store suffix (`.md`, `.json` or `.jsonl`); any other name, and one
-/// that is only a suffix, comes back whole.
-pub fn stem(name: &str) -> &str {
-    [MD, JSON, JSONL]
-        .iter()
-        .find_map(|ext| strip_suffix(name, ext).filter(|s| !s.is_empty()))
-        .unwrap_or(name)
+/// The file name without its `.ext` suffix, whole when it has none.
+pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
+    strip_suffix(name, ext).unwrap_or(name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// The tests set process env, so they take turns.
-    static ENV: Mutex<()> = Mutex::new(());
-
-    fn with_env<R>(set: &[(&str, Option<&str>)], f: impl FnOnce() -> R) -> R {
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let old: Vec<_> = set.iter().map(|(k, _)| (*k, std::env::var_os(k))).collect();
-        for (k, v) in set {
-            match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
-            }
-        }
-        let r = f();
-        for (k, v) in old {
-            match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
-            }
-        }
-        r
-    }
 
     #[test]
     fn state_home_follows_xdg_then_home() {
-        with_env(
-            &[("XDG_STATE_HOME", Some("/x/st")), ("HOME", Some("/h"))],
-            || {
-                assert_eq!(state_home(), PathBuf::from("/x/st"));
-            },
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(state_home_from(p("/x/st"), p("/h")), PathBuf::from("/x/st"));
+        assert_eq!(
+            state_home_from(None, p("/h")),
+            PathBuf::from("/h/.local/state")
         );
-        with_env(&[("XDG_STATE_HOME", None), ("HOME", Some("/h"))], || {
-            assert_eq!(state_home(), PathBuf::from("/h/.local/state"));
-        });
-        with_env(
-            &[("XDG_STATE_HOME", Some("")), ("HOME", Some("/h"))],
-            || {
-                assert_eq!(state_home(), PathBuf::from("/h/.local/state"));
-            },
-        );
+        assert_eq!(state_home_from(None, None), PathBuf::new());
+    }
+
+    #[test]
+    fn an_empty_xdg_is_unset() {
+        // env_path drops an empty value, which is what makes `XDG_STATE_HOME=` mean unset.
+        std::env::set_var("PATHS_TEST_EMPTY", "");
+        assert_eq!(env_path("PATHS_TEST_EMPTY"), None);
+        assert_eq!(env_path("PATHS_TEST_NEVER_SET"), None);
     }
 
     #[test]
@@ -115,84 +105,29 @@ mod tests {
 
     #[test]
     fn an_env_override_wins_over_the_state_home() {
-        with_env(
-            &[
-                ("XDG_STATE_HOME", Some("/x")),
-                ("PATHS_TEST_STATE", Some("/elsewhere")),
-            ],
-            || {
-                assert_eq!(
-                    state_dir("PATHS_TEST_STATE", "a/b"),
-                    PathBuf::from("/elsewhere")
-                )
-            },
+        std::env::set_var("PATHS_TEST_STATE", "/elsewhere");
+        assert_eq!(
+            state_dir("PATHS_TEST_STATE", "a/b"),
+            PathBuf::from("/elsewhere")
         );
-        with_env(
-            &[
-                ("XDG_STATE_HOME", Some("/x")),
-                ("PATHS_TEST_STATE", Some("")),
-            ],
-            || {
-                assert_eq!(
-                    state_dir("PATHS_TEST_STATE", "a/b"),
-                    PathBuf::from("/x/a/b")
-                )
-            },
+        assert_eq!(
+            home_state_dir("PATHS_TEST_STATE", "a/b"),
+            PathBuf::from("/elsewhere")
         );
-        with_env(
-            &[("XDG_STATE_HOME", Some("/x")), ("PATHS_TEST_STATE", None)],
-            || {
-                assert_eq!(
-                    state_dir("PATHS_TEST_STATE", "a/b"),
-                    PathBuf::from("/x/a/b")
-                )
-            },
+        assert_eq!(
+            state_dir("PATHS_TEST_NO_OVERRIDE", "a/b"),
+            state_home().join("a/b")
         );
+        assert!(home_state_dir("PATHS_TEST_NO_OVERRIDE", "a/b").ends_with(".local/state/a/b"));
     }
 
     #[test]
-    fn agent_queue_project_map_wins() {
-        with_env(
-            &[
-                ("AGENT_QUEUE_PROJECT_MAP", Some("/q/map.json")),
-                ("PROJECT_MAP_FILE", Some("/p/map.json")),
-                ("HOME", Some("/h")),
-            ],
-            || assert_eq!(map_path(), PathBuf::from("/q/map.json")),
-        );
-        with_env(
-            &[
-                ("AGENT_QUEUE_PROJECT_MAP", None),
-                ("PROJECT_MAP_FILE", Some("/p/map.json")),
-                ("HOME", Some("/h")),
-            ],
-            || assert_eq!(map_path(), PathBuf::from("/p/map.json")),
-        );
-        with_env(
-            &[
-                ("AGENT_QUEUE_PROJECT_MAP", None),
-                ("PROJECT_MAP_FILE", None),
-                ("HOME", Some("/h")),
-            ],
-            || {
-                assert_eq!(
-                    map_path(),
-                    PathBuf::from("/h/.config/shared-hooks/project-map.json")
-                )
-            },
-        );
-    }
-
-    #[test]
-    fn stem_strips_only_a_known_suffix() {
-        assert_eq!(stem("plan.md"), "plan");
-        assert_eq!(stem("2026-11-28.json"), "2026-11-28");
-        assert_eq!(stem("abc.jsonl"), "abc");
-        assert_eq!(stem("a.b.md"), "a.b");
-        assert_eq!(stem("notes.txt"), "notes.txt");
-        assert_eq!(stem("plan"), "plan");
-        assert_eq!(stem("mdx"), "mdx");
-        assert_eq!(stem(".md"), ".md");
+    fn stem_strips_only_the_named_suffix() {
+        assert_eq!(stem("plan.md", MD), "plan");
+        assert_eq!(stem("a.b.md", MD), "a.b");
+        assert_eq!(stem("plan.json", MD), "plan.json");
+        assert_eq!(stem("plan", MD), "plan");
+        assert_eq!(stem("mdx", MD), "mdx");
     }
 
     #[test]

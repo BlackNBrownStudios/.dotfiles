@@ -618,7 +618,7 @@ fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> {
     {
         targets.push((dir, flat));
     }
-    let notes_state = agent_core::paths::state_home().join("notes");
+    let notes_state = agent_core::paths::home_state("notes");
     if notes_state.is_dir() {
         targets.push((notes_state, flat));
     }

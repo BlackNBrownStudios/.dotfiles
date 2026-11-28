@@ -82,7 +82,7 @@ impl Paths {
             jobs,
             dispatch: crate::boards::dispatch_dir(),
             judge_eval: std::env::var("JUDGE_EVAL").unwrap_or_else(|_| "judge-eval".into()),
-            notes_state: agent_core::paths::state_home().join("notes"),
+            notes_state: agent_core::paths::home_state("notes"),
             state: crate::boards::fleet_state(),
             lanes: home.join(".config/agentctl/lanes.tsv"),
             fleet_cost: crate::boards::fleet_cost(),

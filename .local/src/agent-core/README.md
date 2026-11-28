@@ -37,7 +37,7 @@ Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `.
 - `account.rs`: claude-acct's account name for a claude's `CLAUDE_CONFIG_DIR`
 - `parked.rs`: the `claude-acct park` ledgers under `~/.agent/parked`, so a parked session still shows as a row
 - `names.rs`: worktree basename, row label, pane title without its glyph (the project is `project_map::project_for_path`)
-- `paths.rs`: the one accessor for the state home (`state_home`, `state_dir` with its env override, `state_under` for an injected home), the store file suffixes (`MD`, `JSON`, `JSONL`, `stem`, `strip_suffix`, `has_suffix`) and the project registry path (`map_path`, from `project-map`). hub-core, agent-web and the panel read these here and join no `.local/state` or match no store suffix by hand
+- `paths.rs`: the one accessor for the state home (`state_home` and `state_dir` for XDG-following writers, `home_state` and `home_state_dir` for writers that join `$HOME/.local/state`, each with its env override as an argument), the store file suffixes (`MD`, `JSON`, `JSONL`, `stem(name, ext)`, `strip_suffix`, `has_suffix`) and the project registry path (`map_path`, from `project-map`). hub-core, agent-web and the panel read these here and join no `.local/state` or match no store suffix by hand
 - `send.rs`: type a message into a Claude pane (`agent-panel send`)
 - `vocab.rs`: the bucket vocabulary state.json carries (`vocab`): the bucket order and which are in progress
 

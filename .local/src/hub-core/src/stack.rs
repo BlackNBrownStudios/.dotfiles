@@ -63,7 +63,7 @@ impl Paths {
             settings: home.join(".claude/settings.json"),
             codex_hooks: home.join(".config/codex/hooks.json"),
             hooks: home.join(".claude/hooks"),
-            drift: agent_core::paths::state_home().join("agentctl/docs-cleanup"),
+            drift: agent_core::paths::home_state("agentctl/docs-cleanup"),
             tokens: crate::boards::token_usage_dir(),
             runners: home.join(".config/agentctl/agents"),
             rule_files: home.join(".dotfiles/.claude/rules"),

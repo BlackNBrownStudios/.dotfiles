@@ -185,7 +185,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let notify_log = agent_core::paths::state_dir("AGENT_NOTIFY_LOG", "agent-notify/log");
+        let notify_log = agent_core::paths::home_state_dir("AGENT_NOTIFY_LOG", "agent-notify/log");
         Paths {
             shepherd_log: crate::boards::shepherd_dir().join("log.md"),
             dispatch_log: crate::boards::dispatch_dir().join("log.md"),
