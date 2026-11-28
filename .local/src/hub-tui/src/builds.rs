@@ -337,7 +337,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         p.head(),
     ));
     if !c.note.is_empty() {
-        row(out, c.note.text().to_string(), p.dim(), w);
+        row(out, c.note.full().to_string(), p.dim(), w);
     }
     for k in &c.commits {
         let pr = k.pr.map(|n| format!(" (#{n})")).unwrap_or_default();
@@ -357,12 +357,12 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
     let t = &page.tests;
     out.push(Line::styled("Tests", p.head()));
     if !t.note.is_empty() {
-        row(out, t.note.text().to_string(), p.dim(), w);
+        row(out, t.note.full().to_string(), p.dim(), w);
     }
     if !t.says.is_empty() {
         let broken = t.totals.as_ref().is_some_and(|x| x.failed > 0);
         let style = if broken { p.bad() } else { Style::default() };
-        row(out, t.says.text().to_string(), style, w);
+        row(out, t.says.full().to_string(), style, w);
     }
     for f in &t.failed {
         let tag = match (f.quarantined, f.new) {
@@ -395,7 +395,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
 fn page_stages(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
     let s = &page.stages;
     if !s.note.is_empty() {
-        row(out, s.note.text().to_string(), p.warn(), w);
+        row(out, s.note.full().to_string(), p.warn(), w);
     }
     for col in &s.columns {
         let jobs: Vec<String> = col
@@ -425,10 +425,10 @@ fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usiz
     let a = &page.artifacts;
     out.push(Line::styled("Artifacts", p.head()));
     if !a.note.is_empty() {
-        row(out, a.note.text().to_string(), p.dim(), w);
+        row(out, a.note.full().to_string(), p.dim(), w);
     }
     if !a.says.is_empty() {
-        row(out, a.says.text().to_string(), Style::default(), w);
+        row(out, a.says.full().to_string(), Style::default(), w);
     }
     for x in &a.items {
         let when = if x.expired {

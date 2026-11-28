@@ -8,7 +8,6 @@ use std::sync::Arc;
 use axum::extract::{Path, Query};
 use axum::Json;
 use hub_core::departments::{self, Coverage, Paths, Product};
-use hub_core::display::Shown;
 use hub_core::page::NeedGroup;
 use hub_core::table::{links, Summary, View};
 use serde::{Deserialize, Serialize};
@@ -159,6 +158,7 @@ pub async fn get_project(Path(name): Path<String>) -> Json<serde_json::Value> {
 mod tests {
     use super::*;
     use hub_core::departments::{Cell, Department, Dept};
+    use hub_core::display::Shown;
 
     fn coverage() -> Coverage {
         let departments: Vec<Department> = [

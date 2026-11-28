@@ -561,7 +561,7 @@ pub fn lines(p: &Page) -> Vec<String> {
             } else {
                 prs.join(", ")
             },
-            r.title
+            r.title.full()
         ));
     }
     for a in &p.apps {
