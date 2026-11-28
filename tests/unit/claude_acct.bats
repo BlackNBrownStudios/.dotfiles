@@ -2756,6 +2756,24 @@ route_info() {
   [[ "$stderr" == *'Prometheus is unreadable, so whether the gateway sheds m1 (kimi) is not read'* ]] || fail "$stderr"
 }
 
+@test "sources: room --source --model refuses a budgeted route whose upstream says its plan's usage limit is spent" {
+  src_setup
+  route_info
+  budget sk-res key 5 20
+  budget sk-lazer key 40 100
+  budget team team 40 100
+  # OpenCode Go's refusal past its monthly window, in the live shape of 2026-11-28 (ar-4225).
+  echo '{"error":{"message":"litellm.RateLimitError: RateLimitError: OpenAIException - OpenCode Go usage limit reached (monthly, resets in 13d 5h). To keep going now, turn on Extra Usage or upgrade to Go Plus.","type":"throttling_error","code":"429"}}' > "$SANDBOX/gw/route-spent"
+  run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  assert_output 'res: the upstream refuses m1 (glm): its monthly usage limit is spent, resets in 13d 5h'
+  # Negative control: a plain 429 on the same budgeted route is still read as a passing one, room.
+  rm -f "$XDG_CACHE_HOME/claude-acct/route-"*
+  echo '{"error":{"message":"litellm.RateLimitError: RateLimitError: OpenAIException - Rate limit exceeded. Please try again later.","code":"429"}}' > "$SANDBOX/gw/route-spent"
+  run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_success
+}
+
 # rpd_reads <requests> -- Prometheus answers route_rpd's query with that many requests today
 rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vector", result: [{metric: {}, value: [0, $n]}]}}' > "$SANDBOX/gw/rpd.json"; }
 
