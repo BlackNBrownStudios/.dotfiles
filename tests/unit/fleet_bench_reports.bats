@@ -5103,25 +5103,34 @@ esac'
   assert_line 'startup_ready_ms_p50 9000 (max 5000)'
 }
 
-@test "canary dream: the sweeps compare by model over the window; a sweep with no cost still counts; no file is an empty answer" {
+@test "canary dream: the sweeps compare by model; cost is the sweep session's fleet_cost row, not the trial.tsv column; no file is an empty answer" {
   export TZ=UTC DREAM_TRIAL_FILE="$SANDBOX/trial.tsv" BENCH_NOW=$(date -d 2026-11-20T12:00:00Z +%s)
+  export BENCH_TOKENS_DIR="$SANDBOX/tokens" BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json"
   run "$SUBJECT" canary dream --json
   assert_success
   assert_output --partial 'no sweeps recorded yet'
+  # the trial.tsv cost column (5th) holds a decoy 99 on every row: the reader must not use it
   printf '%s\n' \
-    $'2026-11-18\ta\topus\ts1\t2.0\tWORKED\t2\t0' \
-    $'2026-11-19\tb\topus\ts2\t1.0\tSTALLED\t0\t1' \
-    $'2026-11-19\tc\tsonnet\ts3\t0.5\tWORKED\t1\t0' \
+    $'2026-11-18\ta\topus\ts1\t99\tWORKED\t2\t0' \
+    $'2026-11-19\tb\topus\ts2\t99\tSTALLED\t0\t1' \
+    $'2026-11-19\tc\tsonnet\ts3\t99\tWORKED\t1\t0' \
     $'2026-11-19\td\tsonnet\t-\t-\tFAILED\t-\t-' \
-    $'2026-10-01\te\tsonnet\ts0\t9\tWORKED\t9\t9' > "$DREAM_TRIAL_FILE"
+    $'2026-10-01\te\tsonnet\ts0\t99\tWORKED\t9\t9' > "$DREAM_TRIAL_FILE"
+  mkdir -p "$BENCH_TOKENS_DIR"
+  # s1 is in two snapshot days (its rows add), s2 in one, s3 only in the live file, s0 only in a snapshot older than the window
+  jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 1.5}, {sid: "s9", usd: 7}]}}' > "$BENCH_TOKENS_DIR/2026-11-18.json"
+  jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 0.5}, {sid: "s2", usd: 1.0}]}}' > "$BENCH_TOKENS_DIR/2026-11-19.json"
+  jq -nc '{fleet_cost: {by_session: [{sid: "s0", usd: 50}]}}' > "$BENCH_TOKENS_DIR/2026-10-01.json"
+  # the live 24h overlaps the 11-19 snapshot: s2 is read from the snapshot, never added to it
+  jq -nc '{by_session: [{sid: "s2", usd: 40}, {sid: "s3", usd: 0.5}]}' > "$BENCH_FLEET_COST_FILE"
   run "$SUBJECT" canary dream --json
   assert_success
   assert_equal "$(jq -sc . <<<"$output")" '[{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":1.5,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5},{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}]'
   run "$SUBJECT" canary dream
   assert_line $'sonnet\t2 sweeps\t$0.5/sweep over 1\tlessons/sweep 0.5\trefused 0\tfailed or stalled 0.5'
-  # Negative control: the old row is outside 14 days and counts only when asked
+  # Negative control: the old row is outside 14 days and counts only when asked, with its snapshot's cost
   run "$SUBJECT" canary dream --days 90 --json
-  assert_equal "$(jq -s 'map(select(.model == "sonnet")) | .[0].sweeps' <<<"$output")" 3
+  assert_equal "$(jq -s 'map(select(.model == "sonnet")) | .[0] | [.sweeps, .costed, .cost_per_sweep]' -c <<<"$output")" '[3,2,25.25]'
   run "$SUBJECT" canary dream --days x
   assert_failure 2
 }
