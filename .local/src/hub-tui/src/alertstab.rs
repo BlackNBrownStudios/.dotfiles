@@ -7,7 +7,6 @@
 //! section.
 
 use hub_core::alerts::{Alert, Alerts};
-use hub_core::display::Shown;
 use hub_core::home::{Chip, Level};
 use hub_core::layout::{self, Tab, FOLD_ROWS};
 use hub_core::reading::NO_DATA;
@@ -561,6 +560,7 @@ fn history(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
 pub(crate) mod tests {
     use super::*;
     use crate::fit::plain;
+    use hub_core::display::Shown;
     use hub_core::fleet::runner::Watch;
     use hub_core::reds::Reds;
 

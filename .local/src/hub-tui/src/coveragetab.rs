@@ -8,7 +8,6 @@
 //! This file reads nothing.
 
 use hub_core::departments::{Cell as DCell, Coverage, Dept, Product};
-use hub_core::display::Shown;
 use hub_core::reading;
 use hub_core::table::Row;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -392,6 +391,7 @@ fn pipes(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 pub(crate) mod tests {
     use super::*;
     use hub_core::departments::{Check, Need, Number, Pipe, GAP, NOT_YET};
+    use hub_core::display::Shown;
     use hub_core::outbound::Item;
     use hub_core::stages::Department;
     use hub_core::vocab::Level;
