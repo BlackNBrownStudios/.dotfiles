@@ -1433,11 +1433,16 @@ impl Writer {
     /// human approved ([`approved_plan_env`]): the cap held ar-6363's approved CI fix for a day,
     /// behind alert rows that fill the day's cap early. Every row still counts toward the day.
     fn capped(&self) -> bool {
+        self.capped_by(approved_plan_env)
+    }
+
+    /// [`Writer::capped`] with the approved-plan check `approved` passed in, read only for a plan writer.
+    fn capped_by(&self, approved: impl Fn() -> bool) -> bool {
         let name = self.name.as_deref();
         !self.person
             && name
                 .is_none_or(|n| n != crate::ingest::ORIGIN_STORY && !CAP_EXEMPT_FILERS.contains(&n))
-            && !(name == Some(ORIGIN_PLAN) && approved_plan_env())
+            && !(name == Some(ORIGIN_PLAN) && approved())
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -1447,9 +1452,13 @@ impl Writer {
     }
 }
 
+/// The days an approval in the ledger counts, as `PLAN_LEDGER_DAYS` in `.local/lib/plan-phases.sh`
+/// for fleet-dispatch's reap.
+const PLAN_LEDGER_DAYS: i64 = 30;
+
 /// Whether `AQ_ITEM_PLAN`, the plan agent-queue is filing phases for, is in the approved-plan
 /// ledger (`PLAN_LEDGER`, else `~/.agent/plans/approved.jsonl`) that `plan-approved.sh` writes when
-/// the human approves a plan. False when either cannot be read.
+/// the human approves a plan, within the last [`PLAN_LEDGER_DAYS`]. False when either cannot be read.
 fn approved_plan_env() -> bool {
     let Some(plan) = std::env::var_os("AQ_ITEM_PLAN").filter(|v| !v.is_empty()) else {
         return false;
@@ -1457,18 +1466,24 @@ fn approved_plan_env() -> bool {
     let ledger = std::env::var_os("PLAN_LEDGER")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".agent/plans/approved.jsonl"));
-    fs::read_to_string(ledger).is_ok_and(|l| plan_approved(Path::new(&plan), &l))
+    let since = chrono::Utc::now().timestamp() - PLAN_LEDGER_DAYS * 86_400;
+    fs::read_to_string(ledger).is_ok_and(|l| plan_approved(Path::new(&plan), &l, since))
 }
 
-/// Whether `ledger` (one `{"plan": <path>, ...}` object a line) records `plan`. Paths compare by
-/// their real path, since a session's plans dir is a link to `~/.agent/plans/_live` and the ledger
-/// keeps the account's own path.
-fn plan_approved(plan: &Path, ledger: &str) -> bool {
+/// Whether `ledger` (one `{"epoch": <s>, "plan": <path>, ...}` object a line) records `plan` at or
+/// after `since`. Paths compare by their real path, since a session's plans dir is a link to
+/// `~/.agent/plans/_live` and the ledger keeps the account's own path.
+fn plan_approved(plan: &Path, ledger: &str, since: i64) -> bool {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let want = real(plan);
     ledger
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| {
+            v.get("epoch")
+                .and_then(|e| e.as_i64())
+                .is_some_and(|e| e >= since)
+        })
         .filter_map(|v| v.get("plan")?.as_str().map(PathBuf::from))
         .any(|p| real(&p) == want)
 }
@@ -6937,8 +6952,8 @@ mod inbox_tests {
         // NEGATIVE CONTROLS: another machine filer, and a hand session, stay under the cap.
         assert!(run("fleet-bench").capped());
         assert!(Writer::of(None, Some("c1".into()), None, None, &[], false, Vec::new()).capped());
-        // A plan's phases with no approved plan in the environment (AQ_ITEM_PLAN unset here) stay
-        // under it too; an approved one is `plan_approved`'s case.
+        // An approved plan's phases pass; an unapproved plan's stay under it, and the check is
+        // never read for any other writer.
         let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
         let plan = Writer::of(
             Some("i1".into()),
@@ -6954,7 +6969,12 @@ mod inbox_tests {
             Some(ORIGIN_PLAN),
             "agent-queue vouches the plan origin"
         );
-        assert!(plan.capped());
+        assert!(
+            !plan.capped_by(|| true),
+            "an approved plan's phases are never refused"
+        );
+        assert!(plan.capped_by(|| false));
+        assert!(run("fleet-bench").capped_by(|| true));
     }
 
     #[test]
@@ -6969,20 +6989,21 @@ mod inbox_tests {
         std::os::unix::fs::symlink(&live, &link).unwrap();
         let line = |p: &Path| {
             format!(
-                "{{\"epoch\":1,\"plan\":\"{}\",\"session\":\"s\"}}\n",
+                "{{\"epoch\":100,\"plan\":\"{}\",\"session\":\"s\"}}\n",
                 p.display()
             )
         };
         let ledger = format!("not json\n{}", line(&link.join("ci-fix.md")));
         assert!(
-            plan_approved(&plan, &ledger),
+            plan_approved(&plan, &ledger, 100),
             "the account's linked path is the same plan"
         );
-        // NEGATIVE CONTROLS: another plan, and an empty ledger.
+        // NEGATIVE CONTROLS: an approval older than the window, another plan, and an empty ledger.
+        assert!(!plan_approved(&plan, &ledger, 101));
         let other = live.join("other.md");
         fs::write(&other, "# other\n").unwrap();
-        assert!(!plan_approved(&other, &ledger));
-        assert!(!plan_approved(&plan, ""));
+        assert!(!plan_approved(&other, &ledger, 0));
+        assert!(!plan_approved(&plan, "", 0));
         fs::remove_dir_all(&d).unwrap();
     }
 
