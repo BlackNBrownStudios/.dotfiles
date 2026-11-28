@@ -274,7 +274,6 @@ mod tests {
             slots: vec![hub_core::machine_page::SlotUse {
                 slot: "ws-unity-1".into(),
                 now: "busy".into(),
-                runner: true,
                 ..Default::default()
             }],
             history: Some(hub_core::host_history::HostHistory::default()),

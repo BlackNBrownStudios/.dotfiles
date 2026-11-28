@@ -1,7 +1,7 @@
 //! Every machine and every job kind, as the two tables both surfaces draw (Infra > Machines):
 //! one row per machine with its readings, busy of its CI slots (each slot once), what they are
-//! doing and what runs there; one row per job
-//! kind with its queue, its slots and the machines that take it, and its last day. A slot can
+//! doing and what runs there; one row per job kind with its queue, the machines running its
+//! jobs, and its last day. A slot can
 //! take several kinds, so the kinds' slot counts overlap and never add up to the head. Built
 //! once in `infra::prometheus` from the series it already read, so the hub TUI and agent-web
 //! never join runners to machines themselves.
@@ -58,7 +58,8 @@ pub struct Machine {
     /// cordoned says so instead (`jobpods::node_states`).
     pub state: String,
     /// Jobs running: its busy fixed slots (`ci::slots_by_host`) plus the job pods placed on it
-    /// (`jobpods`). `slots`: its fixed slots, each once, running or idle. `off`: its runners on the Down list
+    /// (`jobpods`). `slots`: its fixed slots, each once, running or idle (the mac-mini's macOS
+    /// runners). `off`: its runners on the Down list
     /// (`Infra::runners_down`, filled by `Infra::derive`).
     pub busy: u32,
     pub slots: u32,
@@ -79,10 +80,6 @@ pub struct Machine {
     pub disk_size: Option<f64>,
     /// Each core's busy share, in core order.
     pub core_busy: Vec<f64>,
-    /// The cores each CI runner's job is using, the busiest first.
-    pub runner_cores: Vec<(String, f64)>,
-    /// The memory each CI runner uses, bytes, by name (`cc:runner_mem_bytes`).
-    pub runner_mem: Vec<(String, f64)>,
     /// The CPU and memory every pod placed on it requests (job pods, the build-slot hold, other
     /// namespaces' pods) against its allocatable (`jobpods::booked`);
     /// None for a machine that is no CI node.
@@ -178,7 +175,8 @@ impl Machine {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Pool {
     pub pool: String,
-    /// Its jobs running now (`cc:pool_busy`, by the kind of job a runner runs).
+    /// Its jobs running now: its job pods and busy fixed slots (`running_by_kind`). None with no
+    /// pod or runner read.
     pub running: Option<f64>,
     pub waiting: Option<f64>,
     /// Seconds the oldest waiting job has waited.
@@ -194,28 +192,28 @@ pub struct Pool {
     pub pass: Option<f64>,
     /// Its pass rate's hue (`vocab::pass_level`), set by `pools`.
     pub pass_level: Level,
-    /// The machines with a runner that takes its cap, the most online slots first.
+    /// The machines running its jobs now, the most first.
     pub machines: Vec<Seat>,
 }
 
-/// A machine that takes a kind, and how many of its slots for it are online (running or idle); 0
-/// when every one is offline or missing.
+/// A machine running jobs of a kind, and how many: its job pods of the kind and its busy fixed
+/// slots running one; for the local gates, the gates running there.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Seat {
     pub host: String,
-    pub slots: u32,
+    pub running: u32,
     /// Its machine page; the web gets it as its href.
     #[serde(rename = "href")]
     pub link: Link,
 }
 
 impl Pool {
-    /// `deskslim-2 5, ms-a2 4, aws-spot-1 0`: where its slots are, each machine's online ones.
+    /// `deskslim-2 5, ms-a2 4`: where its jobs run now, each machine's count.
     fn machines_cell(&self) -> Val {
         let m: Vec<String> = self
             .machines
             .iter()
-            .map(|s| format!("{} {}", s.host, s.slots))
+            .map(|s| format!("{} {}", s.host, s.running))
             .collect();
         Val::word(&m.join(", "))
     }
@@ -365,8 +363,6 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         at(&mut by, h);
     }
     let pools = pools(infra, &cc, &alias);
-    let busy_cores = infra.runner_use("cc:runner_cores_busy");
-    let mem = infra.runner_use("cc:runner_mem_bytes");
     let gone = crate::ci::gone_runners(infra);
     for s in infra.get("runners") {
         if gone.contains(s.label("name")) {
@@ -375,12 +371,6 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         let mm = at(&mut by, infra.runner_host(&alias, s));
         if s.label("site") == "cloud" {
             mm.place = "cloud".into();
-        }
-        if let Some(v) = busy_cores.get(s.label("name")) {
-            mm.runner_cores.push((s.label("name").into(), *v));
-        }
-        if let Some(v) = mem.get(s.label("name")) {
-            mm.runner_mem.push((s.label("name").into(), *v));
         }
     }
     // Off is the Down list's count here, so a stale runner the Down list leaves out never reads
@@ -444,8 +434,6 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
                 c.sort_by(|a, b| a.0.cmp(&b.0));
                 mm.core_busy = c.into_iter().map(|(_, v)| v).collect();
             }
-            mm.runner_cores.sort_by(|a, b| b.1.total_cmp(&a.1));
-            mm.runner_mem.sort_by(|a, b| b.1.total_cmp(&a.1));
             mm.state = match node_state.get(&h) {
                 Some(n) => n.clone(),
                 None if [mm.cpu, mm.load, mm.cores, mm.mem]
@@ -469,6 +457,38 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     (out, pools)
 }
 
+/// The jobs running now by kind and machine: each running job pod by the kind its runner reports
+/// (`Infra::job_kinds`; one with no job yet is no kind's), and each busy fixed slot by the kind
+/// of job it runs (`Slot::pool`). Needs the CI board built (`Infra::derive` builds it first).
+pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>> {
+    let kinds = infra.job_kinds();
+    let mut by: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    let mut add = |kind: &str, host: &str| {
+        *by.entry(kind.into())
+            .or_default()
+            .entry(host.into())
+            .or_default() += 1;
+    };
+    for p in infra
+        .pods
+        .iter()
+        .filter(|p| p.running && !p.reserved && !p.node.is_empty())
+    {
+        if let Some(k) = kinds.get(p.name.as_str()) {
+            add(k, &p.node);
+        }
+    }
+    for r in infra
+        .ci
+        .rows
+        .iter()
+        .filter(|r| r.state == "busy" && !r.pod && !r.pool.is_empty())
+    {
+        add(&r.pool, &r.host);
+    }
+    by
+}
+
 /// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
 /// that run them; the longest queue first.
 fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
@@ -480,24 +500,21 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                 .filter_map(|k| k.strip_prefix(&pre).map(String::from)),
         );
     }
-    let mut hosts: BTreeMap<&str, BTreeMap<String, u32>> = BTreeMap::new();
-    for s in infra.get("runner_caps") {
-        let n = hosts
-            .entry(s.label("pool"))
-            .or_default()
-            .entry(infra::host(alias, s.label("host")))
-            .or_default();
-        *n += match s.label("state") {
-            "running" => 1,
-            "idle" => 1,
-            _ => 0,
-        };
-    }
+    let running = running_by_kind(infra);
+    // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
+    // 0 would be a guess, so the kinds read nothing.
+    let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
+    let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
+        && (!pods_running || !infra.get("job_kind").is_empty());
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
     let mut out: Vec<Pool> = names
         .into_iter()
         .map(|p| Pool {
-            running: get("cc:pool_busy", &p),
+            running: read.then(|| {
+                running
+                    .get(p.as_str())
+                    .map_or(0, |by| by.values().sum::<u32>()) as f64
+            }),
             waiting: get("cc:pool_waiting", &p),
             oldest: get("cc:pool_oldest_wait_seconds", &p),
             done_1h: get("cc:pool_done_1h", &p),
@@ -507,7 +524,7 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             pass: get("cc:pool_pass_ratio_24h", &p),
             pass_level: Level::Neutral,
             machines: seats(
-                hosts
+                running
                     .get(p.as_str())
                     .into_iter()
                     .flatten()
@@ -543,14 +560,19 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                 ran += d;
             }
         }
-        // Running is the gates running now. No series counts a waiting gate, and a machine has
-        // one seat: its slots.sh flock runs one gate at a time.
+        // Running is the gates running now, on each machine; no series says how many wait.
+        let mut gates: BTreeMap<String, u32> = BTreeMap::new();
+        for g in infra.get("gates") {
+            *gates
+                .entry(infra::host(alias, g.label("host")))
+                .or_default() += 1;
+        }
         out.push(Pool {
             pool: LOCAL_POOL.into(),
             running: Some(infra.get("gates").len() as f64),
             done: sum("cc:host_local_done_24h"),
             pass: (ran > 0.0).then(|| passed / ran),
-            machines: seats(local.iter().map(|h| (h, 1))),
+            machines: seats(gates.iter().map(|(h, n)| (h, *n))),
             ..Default::default()
         });
     }
@@ -569,17 +591,17 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
     out
 }
 
-/// Each machine's online slots for one kind, the most first, then by name.
+/// Each machine's jobs of one kind running now, the most first, then by name.
 fn seats<'a>(by_host: impl IntoIterator<Item = (&'a String, u32)>) -> Vec<Seat> {
     let mut out: Vec<Seat> = by_host
         .into_iter()
         .map(|(h, n)| Seat {
             host: h.clone(),
-            slots: n,
+            running: n,
             link: Link::to(Kind::Machine, h),
         })
         .collect();
-    out.sort_by(|a, b| b.slots.cmp(&a.slots).then_with(|| a.host.cmp(&b.host)));
+    out.sort_by(|a, b| b.running.cmp(&a.running).then_with(|| a.host.cmp(&b.host)));
     out
 }
 
@@ -610,37 +632,28 @@ pub(crate) mod tests {
         crate::prom::flatten(&json!({"status": "success", "data": {"result": res}})).unwrap()
     }
 
-    /// Runners as the exporter writes them, `(host, name, state, caps, site)` with caps
-    /// comma-separated: one `github_runner_state` row each, with no pool (a slot of several caps
-    /// has none), one `github_runner_pool_slot` row per cap, and for a running one a
-    /// `ci_runner_job` row: here its job is always of its first cap's kind. Replaces all three.
+    /// Runners as the exporter writes them, `(host, name, state, kind, site)`: one roster row
+    /// each, with no pool, and for a running one a `ci_runner_job` row saying the kind of job it
+    /// runs. Replaces both.
     fn runners(i: &mut Infra, rows: &[(&str, &str, &str, &str, &str)]) {
-        let (mut state, mut slot, mut kind) = (vec![], vec![], vec![]);
-        for (host, name, st, caps, site) in rows {
-            let row = |metric: &str| {
-                json!({"__name__": metric, "host": host, "name": name, "state": st,
-                    "site": site, "v": "1"})
-            };
-            let caps: Vec<&str> = caps.split(',').collect();
-            state.push(row("github_runner_state"));
-            slot.extend(caps.iter().map(|c| {
-                let mut r = row("github_runner_pool_slot");
-                r["pool"] = json!(c);
-                r
-            }));
+        let (mut state, mut kind) = (vec![], vec![]);
+        for (host, name, st, k, site) in rows {
+            state.push(
+                json!({"__name__": "github_runner_state", "host": host, "name": name,
+                "state": st, "site": site, "v": "1"}),
+            );
             if *st == "running" {
                 kind.push(
-                    json!({"__name__": "ci_runner_job", "runner": name, "kind": caps[0], "v": "1"}),
+                    json!({"__name__": "ci_runner_job", "runner": name, "kind": k, "v": "1"}),
                 );
             }
         }
         i.instant.insert("runners", series(state));
-        i.instant.insert("runner_caps", series(slot));
         i.instant.insert("job_kind", series(kind));
     }
 
     /// The workstation as Prometheus names it and its runners by its hostname, a Pi with
-    /// readings and no CI, and a laptop with a runner and no exporter.
+    /// readings and no CI, and a mac-mini with a runner and no exporter.
     pub(crate) fn fleet() -> Infra {
         let mut i = Infra {
             ok: true,
@@ -658,7 +671,6 @@ pub(crate) mod tests {
                 cc("cc:host_cores", "host", "raspberrypi", "4"),
                 cc("cc:host_cpu_busy_ratio", "host", "raspberrypi", "0.05"),
                 cc("cc:pool_slots", "pool", "unity", "3"),
-                cc("cc:pool_busy", "pool", "unity", "1"),
                 cc("cc:pool_waiting", "pool", "unity", "2"),
                 cc("cc:pool_oldest_wait_seconds", "pool", "unity", "900"),
                 cc("cc:pool_run_seconds_24h", "pool", "unity", "420"),
@@ -735,48 +747,35 @@ pub(crate) mod tests {
         assert_eq!(machine(&ms, "raspberrypi").state, "up");
     }
 
-    /// ar-3326: a runner with three caps is one slot of its machine, and what it does is the kind
-    /// it runs, never once per cap.
+    /// ar-3326: each runner is one slot of its machine, and what it does is the kind it runs.
     #[test]
-    fn a_runner_with_three_caps_is_one_slot_of_its_machine() {
+    fn each_runner_is_one_slot_of_its_machine() {
         let mut i = fleet();
         runners(
             &mut i,
             &[
-                ("ms-a2", "ms-a2-heavy-1", "idle", "heavy,light", "local"),
-                (
-                    "ms-a2",
-                    "ms-a2-unity-pool-1",
-                    "running",
-                    "unity,light,heavy",
-                    "local",
-                ),
+                ("ms-a2", "ms-a2-heavy-1", "idle", "heavy", "local"),
+                ("ms-a2", "ms-a2-unity-pool-1", "running", "unity", "local"),
                 ("ms-a2", "ms-a2-light-1", "idle", "light", "local"),
             ],
         );
-        let cc = |pool: &str, slots: &str, busy: &str| {
-            [
-                json!({"__name__": "cc:pool_slots", "pool": pool, "v": slots}),
-                json!({"__name__": "cc:pool_busy", "pool": pool, "v": busy}),
-            ]
-        };
-        i.instant.insert(
-            "cc",
-            series(
-                [
-                    cc("heavy", "2", "1"),
-                    cc("light", "3", "1"),
-                    cc("unity", "1", "1"),
-                ]
-                .concat(),
-            ),
-        );
+        let cc = |pool: &str| json!({"__name__": "cc:pool_slots", "pool": pool, "v": "1"});
+        i.instant
+            .insert("cc", series(vec![cc("heavy"), cc("light"), cc("unity")]));
         let (ms, pools) = build(&i);
         let m = machine(&ms, "ms-a2");
         assert_eq!((m.busy, m.slots), (1, 3));
         assert_eq!(m.running, ["[unity]"]);
-        let kinds: Vec<&str> = pools.iter().map(|p| p.pool.as_str()).collect();
-        assert_eq!(kinds, ["heavy", "light", "unity"]);
+        let running: Vec<(&str, Option<f64>)> =
+            pools.iter().map(|p| (p.pool.as_str(), p.running)).collect();
+        assert_eq!(
+            running,
+            [
+                ("heavy", Some(0.0)),
+                ("light", Some(0.0)),
+                ("unity", Some(1.0))
+            ]
+        );
     }
 
     #[test]
@@ -817,6 +816,7 @@ pub(crate) mod tests {
         assert_eq!((pi.busy, pi.slots), (0, 0));
         let local = pools.iter().find(|p| p.pool == LOCAL_POOL).unwrap();
         assert_eq!(local.running, Some(1.0));
+        assert_eq!(local.val("machines"), Val::word("raspberrypi 1"));
     }
 
     #[test]
@@ -949,8 +949,8 @@ pub(crate) mod tests {
         let names: Vec<&str> = ps.iter().map(|p| p.pool.as_str()).collect();
         assert_eq!(names, ["unity", LOCAL_POOL, "macos"]);
         let seats = |p: &Pool| p.val("machines");
-        assert_eq!(seats(&ps[0]), Val::word("workstation 2"));
-        // The slots.sh flock runs one gate at a time: one seat, and no series counts a wait.
+        // ws-unity-1 runs a unity job; the idle ws-unity-2 runs none.
+        assert_eq!(seats(&ps[0]), Val::word("workstation 1"));
         let local = &ps[1];
         assert_eq!(seats(local), Val::word("workstation 1"));
         assert_eq!(
@@ -963,83 +963,91 @@ pub(crate) mod tests {
         assert_eq!(s.links[0]["pool"], "#infra/pools/unity");
     }
 
+    /// A kind's running and machines are its own jobs now: job pods by the kind their runner
+    /// reports, and busy fixed slots by the kind they run. A pod with no job yet, a reservation
+    /// pod and an idle slot count for no kind.
     #[test]
-    fn a_kind_says_its_own_jobs_running_never_busy_of_its_caps() {
+    fn a_kind_counts_its_own_jobs_running_by_machine() {
         let mut i = fleet();
         let cc = |name: &str, pool: &str, v: &str| json!({"__name__": name, "pool": pool, "v": v});
         i.instant.insert(
             "cc",
             series(vec![
-                cc("cc:pool_slots", "light", "8"),
-                cc("cc:pool_busy", "light", "3"),
                 cc("cc:pool_waiting", "light", "4"),
                 cc("cc:pool_run_seconds_24h", "light", "240"),
-                // 9 slots carry heavy, 7 of them busy with unity jobs: no heavy job runs.
-                cc("cc:pool_slots", "heavy", "9"),
-                cc("cc:pool_busy", "heavy", "0"),
-                cc("cc:pool_slots", "macos", "1"),
-                cc("cc:pool_busy", "macos", "0"),
+                cc("cc:pool_waiting", "heavy", "0"),
                 cc("cc:pool_waiting", "macos", "0"),
-                cc("cc:pool_waiting", "windows", "1"),
             ]),
         );
-        let light: Vec<(&str, String, &str)> = [("a", 3), ("b", 5)]
-            .into_iter()
-            .flat_map(|(h, n)| {
-                (0..n).map(move |k| {
-                    (
-                        h,
-                        format!("{h}-{k}"),
-                        if k == 0 { "running" } else { "idle" },
-                    )
-                })
-            })
-            .collect();
-        let mut rows = vec![("mac-mini", "mini-1", "idle", "macos", "home")];
-        rows.extend(
-            light
-                .iter()
-                .map(|(h, name, st)| (*h, name.as_str(), *st, "light", "home")),
+        runners(
+            &mut i,
+            &[
+                ("mac-mini", "mini-1", "running", "macos", "home"),
+                ("mac-mini", "mini-2", "idle", "macos", "home"),
+            ],
         );
-        rows.push(("b", "b-light-old", "offline", "light", "home"));
-        rows.push(("win", "win-1", "missing", "windows", "home"));
-        runners(&mut i, &rows);
+        let pod = |name: &str, node: &str, running: bool, reserved: bool| crate::jobpods::JobPod {
+            name: name.into(),
+            kind: "arc-org-light".into(),
+            node: node.into(),
+            running,
+            reserved,
+            ..Default::default()
+        };
+        i.pods = vec![
+            pod("light-a", "b", true, false),
+            pod("light-b", "b", true, false),
+            pod("light-c", "a", true, false),
+            pod("starting", "a", true, false),
+            pod("placed", "a", false, false),
+            pod("hold", "a", true, true),
+        ];
+        let kinds = i.get("job_kind").to_vec();
+        let mut kinds = kinds;
+        kinds.extend(series(
+            ["light-a", "light-b", "light-c", "placed", "hold"]
+                .iter()
+                .map(|r| json!({"__name__": "ci_runner_job", "runner": r, "kind": "light", "v": "1"}))
+                .collect(),
+        ));
+        i.instant.insert("job_kind", kinds);
         let (_, ps) = build(&i);
         let kind = |k: &str| ps.iter().find(|p| p.pool == k).unwrap();
         let light = kind("light");
-        // Its slot count is no cell.
         assert_eq!(light.running, Some(3.0));
+        assert_eq!(light.val("machines"), Val::word("b 2, a 1"), "most first");
         // How long one usually runs is the exporter's median; a kind it has none for reads none.
         assert_eq!(
             (light.val("usual"), kind("heavy").usual),
             (Val::Num(240.0), None)
         );
-        let heavy = kind("heavy");
         assert_eq!(
-            heavy.val("running"),
-            Val::Num(0.0),
-            "slots busy with another kind's jobs are not its running"
-        );
-        assert_eq!(
-            light.val("machines"),
-            Val::word("b 5, a 3"),
-            "online slots, most first"
+            (kind("heavy").running, kind("heavy").val("machines")),
+            (Some(0.0), Val::word(""))
         );
         assert_eq!(kind("macos").val("machines"), Val::word("mac-mini 1"));
-        assert_eq!(kind("macos").running, Some(0.0));
-        // A kind with no online runner names where its slots would be, and no count.
-        let win = kind("windows");
-        assert_eq!(
-            (win.running, win.val("machines")),
-            (None, Val::word("win 0"))
-        );
-        // Every machine with a runner for a kind, and none without one.
-        assert!(!light.hosts().any(|h| h == "mac-mini"));
-        assert_eq!(kind("macos").hosts().collect::<Vec<_>>(), ["mac-mini"]);
+        assert_eq!(kind("macos").running, Some(1.0));
         assert_eq!(
             serde_json::to_value(&light.machines[0]).unwrap()["href"],
             "#infra/machines/b",
             "each machine opens its page"
         );
+        // Pods running and no job kind read: no count standing in for one.
+        let mut blind = i.clone();
+        blind.instant.remove("job_kind");
+        let (_, ps) = build(&blind);
+        assert!(ps
+            .iter()
+            .filter(|p| p.pool != LOCAL_POOL)
+            .all(|p| p.running.is_none()));
+        // Nothing read: no count standing in for one.
+        let mut none = i.clone();
+        none.pods.clear();
+        none.instant.remove("runners");
+        let (_, ps) = build(&none);
+        assert!(ps
+            .iter()
+            .filter(|p| p.pool != LOCAL_POOL)
+            .all(|p| p.running.is_none()));
     }
 }

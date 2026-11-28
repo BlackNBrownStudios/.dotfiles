@@ -552,8 +552,8 @@ pub fn slots_by_host(infra: &Infra) -> BTreeMap<String, (u32, u32)> {
 /// The jobs running on each machine, each by kind and repo, the most of a kind first:
 /// `[arc-org-light] x3, [unity] unity-core-playground`. A job pod is its scale set
 /// (`jobpods::running_by_node`, by the kind of job it runs); a running fixed slot says the kind
-/// of job it runs (`Slot::pool`), `job` when that is not known; a local gate is `[gates]`. Only running jobs: an idle
-/// slot says nothing, and the runners table keeps each slot's state.
+/// of job it runs (`Slot::pool`), `job` when that is not known. Only running jobs: an idle slot
+/// says nothing, and the runners table keeps each slot's state.
 pub fn running_by_host(infra: &Infra) -> BTreeMap<String, Vec<String>> {
     let mut by = crate::jobpods::running_by_node(&infra.pods, &infra.job_kinds());
     for r in infra.ci.rows.iter().filter(|r| r.state == "busy" && !r.pod) {
@@ -2188,6 +2188,8 @@ mod tests {
     fn the_ci_alert_is_red_only_while_a_runner_is_down() {
         let mut i = crate::machines::tests::fleet();
         let mut rows = i.get("runners").to_vec();
+        // The fleet's offline burst-1 aside, every GitHub runner is up.
+        rows.retain(|s| s.label("name") != "burst-1");
         rows.extend(series(vec![(
             json!({"__name__": "github_runner_state",
             "host": "cachyos-x8664-main", "name": "ws-forgejo", "state": "offline",
