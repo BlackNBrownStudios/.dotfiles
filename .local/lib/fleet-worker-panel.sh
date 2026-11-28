@@ -54,7 +54,7 @@ ahead_paths() {
 
 # not_landed <dir> <base> <merge bases> <paths, one per line>: the paths whose HEAD content the base has
 # not kept, one per line. A path is landed when a base commit the branch lacks (HEAD..base, a merge by
-# its first-parent diff) gave it HEAD's blob or pin, so a squash the base then moved past counts 0, or
+# its first-parent diff) gave it HEAD's mode and blob or pin, so a squash the base then moved past counts 0, or
 # when HEAD moved a submodule pin forward from every merge base's to a commit the base's pin descends
 # from (checked only where the submodule is checked out). Either way the base tip must differ from
 # every merge base there: a base that reverted the path holds none of the branch's work. Only the paths
@@ -70,7 +70,7 @@ not_landed() {
     printf 'P\t%s\n' "${ps[@]}"
     git -C "$top" --literal-pathspecs log --no-renames --diff-merges=first-parent --format= --raw --no-abbrev \
       "HEAD..$base" -- "${ps[@]}" 2>/dev/null \
-      | awk -F'\t' '/^:/ { split($1, f, " "); print "S\t" f[4] "\t" $2 }'
+      | awk -F'\t' '/^:/ { split($1, f, " "); print "S\t" f[2] " " f[4] "\t" $2 }'
     # "<tag>\t<mode> <sha>\t<path>" for each path HEAD (H), the base tip (B) and each merge base (M) has.
     while read -r kind rev; do
       git -C "$top" --literal-pathspecs ls-tree -r "$rev" -- "${ps[@]}" 2>/dev/null \
@@ -79,7 +79,8 @@ not_landed() {
     done < <(printf 'H HEAD\nB %s\n' "$base"; sed 's/^/M /' <<<"$mbs")
   } | awk -F'\t' '
     # A path a tree lacks reads as the all-zero blob, which git log --raw gives a deletion.
-    function sha(e) { if (e == "") e = "000000 0000000000000000000000000000000000000000"; split(e, f, " "); return f[2] }
+    function ent(e) { return e == "" ? "000000 0000000000000000000000000000000000000000" : e }
+    function sha(e) { split(ent(e), f, " "); return f[2] }
     $1 == "S" { seen[$3 "\t" $2] = 1; next }
     $1 == "H" { head[$3] = $2; next }
     $1 == "B" { tip[$3] = $2; next }
@@ -91,7 +92,7 @@ not_landed() {
       if (!nmb) for (p in want) reverted[p] = 1
       for (i = 1; i <= n; i++) {
         p = order[i]; h = head[p]; s = sha(h); split(h, f, " ")
-        if (!(p in reverted) && ((p "\t" s) in seen)) continue
+        if (!(p in reverted) && ((p "\t" ent(h)) in seen)) continue
         if (!(p in reverted) && f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
       }
     }' \

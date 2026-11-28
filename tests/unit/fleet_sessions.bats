@@ -1640,6 +1640,23 @@ MD
   assert_output f
 }
 
+@test "ahead counts a mode change whose blob the base once had under another mode (ar-89)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  echo 0 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  chmod +x "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'f executable'
+  # origin moves f away and back to the same blob, still 100644, then on again
+  "${g[@]}" checkout -q -b m origin/main 2>/dev/null
+  for v in 1 0 2; do echo "$v" > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am "f $v"; done
+  "${g[@]}" push -q origin m:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
 @test "ahead counts 0 for a submodule pin the base landed or descends from, and counts one it does not (ar-89)" {
   local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always)
   git init -q --bare "$SANDBOX/sub.git"; git init -q --bare "$SANDBOX/super.git"
