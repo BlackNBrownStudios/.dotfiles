@@ -438,10 +438,12 @@ index_rows() {
 #
 # Cache: mtime \t path \t title, one row per plan file, oldest first, less a project copy of a
 # plan that is also in _live (live_plans.rs reads the _live one); rebuilt when a plan is newer
-# than it, or a plan dir is (a plan moved, renamed or deleted).
+# than it, or a plan dir is (a plan moved, renamed or deleted). Each machine builds its own, so it
+# lives in ~/.cache, never the synced ~/.agent store: committed there, two hosts rebuilt it and the
+# text merge stopped razer-laptop's store sync for an hour (ar-3439).
 
-
-PLANS_CACHE="$SESS_ROOT/plans.tsv"
+PLANS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sessions"
+PLANS_CACHE="$PLANS_DIR/plans.tsv"
 PLANS_DAYS=30
 PLANS_N=10
 
@@ -451,12 +453,12 @@ plan_lib() {
 }
 
 plans_build() {
-  local tmp; tmp="$(mktemp "$SESS_ROOT/.plans.XXXXXX")" || return 1
+  local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
   # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
   trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
   plan_lib
   # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
-  find "$SESS_ROOT" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
+  find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
   touch "$tmp.stamp"
   # Every plan file is a row, except a project copy of a plan that also sits in _live.
@@ -473,7 +475,7 @@ plans_build() {
 plans_cache() {
   plan_lib
   [ -d "$PLAN_STORE" ] || return 0
-  mkdir -p "$SESS_ROOT" 2>/dev/null || return 0
+  mkdir -p "$PLANS_DIR" 2>/dev/null || return 0
   # A new or edited plan is newer than the cache; a moved, renamed or deleted one changes its dir.
   if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLAN_STORE" -maxdepth 2 \( -type d -o -name '*.md' \) \
       -newer "$PLANS_CACHE" -print -quit 2>/dev/null)" ]; then
@@ -503,7 +505,7 @@ cmd_plans() {
   plan_lib
   local since=0 doc picks
   [ "$days" -eq 0 ] || since=$(( $(date +%s) - days * 86400 ))
-  doc="$(mktemp "$SESS_ROOT/.plans-doc.XXXXXX")" || return 1
+  doc="$(mktemp "$PLANS_DIR/.plans-doc.XXXXXX")" || return 1
   # Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
   awk -F'\t' -v s="$since" '$1 >= s { printf "## %s [%d]\n\n", substr($3, 1, 160), NR }' \
     "$PLANS_CACHE" > "$doc"
@@ -993,7 +995,7 @@ summary, `sessions compact <id>` is the explicit LLM escalation.
 Registry:    ~/.agent/sessions/{project}/sessions.jsonl
 Live state:  ~/.claude/sessions/<pid>.json
 Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
-Plans:       ~/.agent/sessions/plans.tsv  (titles of ~/.agent/plans/*/*.md, for `plans`)
+Plans:       ~/.cache/sessions/plans.tsv  (titles of ~/.agent/plans/*/*.md, for `plans`)
 EOF
 }
 
