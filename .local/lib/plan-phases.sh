@@ -2,6 +2,9 @@
 # This file is SOURCED, never executed. One reader for a plan's `## Phases` checklist, used by
 # fleet-sessions (live sessions), fleet-dispatch (plans whose session has gone) and regen-anchor (Active plans).
 
+# The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
+: "${PLAN_STORE:=$HOME/.agent/plans}"
+
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
@@ -263,7 +266,7 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$HOME/.agent/plans}"
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
@@ -387,12 +390,24 @@ plan_row_task() {
 # plan_heading <plan file> -> the plan's first `# ` heading (outside a leading `---` frontmatter block
 # and code fences) as one title-safe line, or nothing. `#`, `<` and `>` are dropped, or the heading
 # would add tags or a marker. The one reading of a plan's name for a board row's title.
+# The one heading parse, for one plan (plan_heading) or thousands in one awk (plan_headings): the first
+# `# ` line outside front matter and code fences. bulk=1 prefixes the file and cleans as title_clean does.
+_PLAN_HEADING_AWK='
+  FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
+  fm { if (/^---[[:space:]]*$/) fm = 0; next }
+  /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  !fence && /^# +[^[:space:]]/ {
+    sub(/^# +/, "")
+    if (!bulk) { print; nextfile }
+    gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
+    print FILENAME "\t" $0; nextfile
+  }'
 plan_heading() {
-  awk 'NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
-    fm { if (/^---[[:space:]]*$/) fm = 0; next }
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    !fence && /^# +[^[:space:]]/ { sub(/^# +/, ""); print; exit }' "$1" 2>/dev/null | title_clean
+  awk "$_PLAN_HEADING_AWK" "$1" 2>/dev/null | title_clean
 }
+
+# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
+plan_headings() { LC_ALL=C xargs -0 -r awk -v bulk=1 "$_PLAN_HEADING_AWK" 2>/dev/null; }
 
 # title_clean < text -> one title-safe line: `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
 title_clean() {
@@ -472,7 +487,7 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$HOME/.agent/plans/approved.jsonl}" live items line plan sid t
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
