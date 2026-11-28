@@ -181,7 +181,7 @@ fn cap_exempt(all: &[Reason], row: &str, wanted: bool) -> bool {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), a firing alert (--why firing-alert) and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), the phases of a plan the human approved (agent-queue add --plan), a firing alert (--why firing-alert) and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
         )
     })
 }
