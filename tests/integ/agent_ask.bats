@@ -142,6 +142,9 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
   # The answer is delivered worded as an agent's: the board row for an unsent one says so.
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "answered: later (answered by an agent session, not the human; to override: agent-ask answer $b <option>)"
+  # An agent's answer is no human want, so the daily intake cap still holds its row.
+  assert_called "(ask $b) #size/s --origin agent-ask"
+  assert_not_called "(ask $b) #size/s --origin agent-ask --want"
   # An agent answer is no human decision: `decision` prints nothing for it.
   run "$AGENT_ASK" decision "$b"; assert_output ''
   # Negative control: outside a session (a board) the default is still human.

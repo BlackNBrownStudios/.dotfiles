@@ -1042,15 +1042,16 @@ answer_said() {
 
 # answer_row <ask file> <answer> <by> [note]: the board row for an answer no session or queue item
 # takes, the note appended. Boards list pending asks only, so a row for a judge answer says how to
-# disagree with it.
+# disagree with it. Only the human's own answer is filed as their want.
 answer_row() {
-  local how=""
+  local how="" want=""
   case "$3" in
     judge) how=" (the judge; to override: agent-ask answer $(field "$1" id) <option>)" ;;
     hold) how=" ($(field "$1" answer_note | cut -c1-80); to override: agent-ask answer $(field "$1" id) <option>)" ;;
     agent) how=" (answered by an agent session, not the human; to override: agent-ask answer $(field "$1" id) <option>)" ;;
+    ""|human) want=ask ;;
   esac
-  file_board_row "$1" "$(field "$1" question) -> answered: $2$how${4:+; $4}"
+  file_board_row "$1" "$(field "$1" question) -> answered: $2$how${4:+; $4}" "$want"
 }
 
 # human_words <quote> <since>: the human's own entries in this session's transcript newer than <since>
@@ -2154,19 +2155,21 @@ deliver_to_session() {
 # board_text <text>: text for a board row. Boards are plain ASCII, and a # would read as a tag.
 board_text() { printf '%s' "$1" | tr -cd ' -~' | tr -d '#' | cut -c1-240; }
 
-# file_board_row <ask file> <text>: an answer nobody is left to act on, as one typed, sized agent
+# file_board_row <ask file> <text> [want]: an answer nobody is left to act on, as one typed, sized agent
 # board row in the ask's project. notes exit 3 (an open twin) and 4 (the outbox took it for
 # inbox-triage) carry it too. Any other exit, or no project to file on, prints why and fails, so
 # deliver_one records the delivery failed and a board shows it "not sent"; swallowed, the answer
-# reached nobody and nothing said so (reflective-penguin P2, 2026-11-20).
+# reached nobody and nothing said so (reflective-penguin P2, 2026-11-20). <want> `ask` marks the
+# human's own answer as their words (`--want ask`), which the daily intake cap never holds: without
+# it the cap refused the human's answers once alert rows had used the day's 10 (2026-11-25, 11-27).
 file_board_row() {
-  local f="$1" text="$2" project profile board q rc=0
+  local f="$1" text="$2" want="${3:-}" project profile board q rc=0
   project="$(field "$f" project)"; profile="$(field "$f" profile)"
   [ -n "$project" ] || { echo "it names no project, so no board row carries it"; return 1; }
   board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
   q="$(board_text "$text")"
   notes ptask ${profile:+--profile "$profile"} "${board:-$project}" --agent add \
-    "chore(ask): $q (ask $(field "$f" id)) #size/s" --origin agent-ask >/dev/null 2>&1 || rc=$?
+    "chore(ask): $q (ask $(field "$f" id)) #size/s" --origin agent-ask ${want:+--want "$want"} >/dev/null 2>&1 || rc=$?
   case "$rc" in 0|3|4) return 0 ;; esac
   echo "the ${board:-$project} board refused its row (notes exit $rc)"
   return 1
