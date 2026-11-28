@@ -459,7 +459,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let summary = if r.summary.is_empty() {
         format!("{} open", r.open.len())
     } else {
-        r.summary.text().to_string()
+        r.summary.full().to_string()
     };
     let mut out = vec![clip_line(head(summary, Style::default()), w)];
     for f in r.open.iter().take(FOLD_ROWS) {

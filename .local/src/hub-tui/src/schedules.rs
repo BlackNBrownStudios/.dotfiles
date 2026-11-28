@@ -60,7 +60,7 @@ impl SchedulesView {
             p.dim(),
         ));
         let mut out = vec![
-            Line::styled(s.summary.text().to_string(), p.head()),
+            Line::styled(s.summary.full().to_string(), p.head()),
             Line::from(spans),
         ];
         if !s.errors.is_empty() {

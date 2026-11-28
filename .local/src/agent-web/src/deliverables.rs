@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(got["rows"].as_array().unwrap().len(), 1);
         assert_eq!(got["rows"][0]["project"], "b");
         assert_eq!(got["table"]["total"], 2);
-        assert_eq!(got["says"], "Deliverables (2 open)");
+        assert_eq!(got["says"]["text"], "Deliverables (2 open)");
         assert_eq!(
             got["coverage_says"],
             "Coverage: 1 linked / 2 open rows (50%)"
