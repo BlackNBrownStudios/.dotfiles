@@ -19,11 +19,7 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-fn env(k: &str) -> Option<PathBuf> {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
+use agent_core::paths::env_path as env;
 
 /// Claude Code's live session files, one per process: its status changes here first.
 pub fn claude_sessions_dir() -> PathBuf {
@@ -68,7 +64,7 @@ pub fn outbound_dir() -> PathBuf {
 
 /// Whether a changed path is a proposal record in `dir`, not its lock or a half-written temp.
 pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
-    p.parent() == Some(dir) && p.extension().is_some_and(|e| e == "json")
+    p.parent() == Some(dir) && agent_core::paths::has_suffix(p, agent_core::paths::JSON)
 }
 
 /// `state.json` (null when missing or unreadable) with what must not lag read live over it: who
@@ -523,7 +519,7 @@ pub fn dispatch_dir() -> PathBuf {
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {
-    env("FLEET_DISPATCH_STATE").unwrap_or_else(|| home().join(".local/state/agentctl/dispatch"))
+    agent_core::paths::state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
 }
 
 /// The ranked Candidates snapshot `fleet-dispatch suggest --write` keeps.
@@ -539,8 +535,7 @@ pub fn dispatch_hosts_file() -> PathBuf {
 
 /// The JSON `fleet-bench` writes each tick for the pipeline line (its `PIPELINE_SNAPSHOT`).
 pub fn pipeline_snapshot() -> PathBuf {
-    env("PIPELINE_SNAPSHOT")
-        .unwrap_or_else(|| agent_core::vocab::state_home().join("agentctl/pipeline/pipeline.json"))
+    agent_core::paths::state_dir("PIPELINE_SNAPSHOT", "agentctl/pipeline/pipeline.json")
 }
 
 /// `day-log`'s records, one `<YYYY-MM-DD>.json` per local day (its `DAYLOG_DIR`).
@@ -601,10 +596,11 @@ pub fn days(dir: &Path) -> Vec<String> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .filter_map(|e| {
-                    e.file_name()
-                        .to_str()?
-                        .strip_suffix(".json")
-                        .map(String::from)
+                    agent_core::paths::strip_suffix(
+                        e.file_name().to_str()?,
+                        agent_core::paths::JSON,
+                    )
+                    .map(String::from)
                 })
                 .filter(|n| is_day(n))
                 .collect()
@@ -1279,7 +1275,7 @@ pub struct Rundown {
 /// Newest-first sort key for a rundown file: its minute, then the `-N` a second record in the
 /// same minute gets (the first has none, so it counts as 1).
 fn rundown_key(file: &str) -> (String, u32) {
-    let stem = file.strip_suffix(".md").unwrap_or(file);
+    let stem = agent_core::paths::stem(file);
     match stem.rsplit_once('-') {
         Some((base, n)) if base.ends_with('Z') => (base.to_string(), n.parse().unwrap_or(1)),
         _ => (stem.to_string(), 1),

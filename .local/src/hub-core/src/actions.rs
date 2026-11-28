@@ -185,11 +185,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let notify_log = std::env::var_os("AGENT_NOTIFY_LOG")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/state/agent-notify/log"));
+        let notify_log = agent_core::paths::state_dir("AGENT_NOTIFY_LOG", "agent-notify/log");
         Paths {
             shepherd_log: crate::boards::shepherd_dir().join("log.md"),
             dispatch_log: crate::boards::dispatch_dir().join("log.md"),

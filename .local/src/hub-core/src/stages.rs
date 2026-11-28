@@ -58,8 +58,7 @@ impl Paths {
                 .map(PathBuf::from)
         };
         Paths {
-            stages: var("AGENTCTL_INBOX")
-                .unwrap_or_else(|| home.join(".local/state/agentctl/project-index"))
+            stages: agent_core::paths::state_dir("AGENTCTL_INBOX", "agentctl/project-index")
                 .join("stages.json"),
             kinds: var("DISPATCH_KINDS")
                 .unwrap_or_else(|| home.join(".config/fleet-dispatch/kinds.json")),

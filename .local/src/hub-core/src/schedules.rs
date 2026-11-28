@@ -570,7 +570,9 @@ pub fn ci_state(text: &str) -> Result<CiState, String> {
 
 /// Where `schedules-sync` writes state.json: `$SCHEDULES_STATE`, else under `home`.
 pub fn state_path(home: &str) -> PathBuf {
-    path("SCHEDULES_STATE", home, ".local/state/schedules/state.json")
+    agent_core::paths::env_path("SCHEDULES_STATE").unwrap_or_else(|| {
+        agent_core::paths::state_under(Path::new(home)).join("schedules/state.json")
+    })
 }
 
 /// The job graph as its layers: `Plan -> PlayMode -> PlayMode report`.
@@ -1134,14 +1136,6 @@ fn parse_liveness(out: &str) -> HashMap<String, String> {
         .filter(|(n, _)| *n != "fleet" && !n.contains(' '))
         .map(|(n, why)| (n.to_string(), why.trim().to_string()))
         .collect()
-}
-
-/// `home`'s path `rel`, or the variable's when it is set.
-fn path(var: &str, home: &str, rel: &str) -> PathBuf {
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(rel))
 }
 
 /// `systemctl --user show` for `units`, or nothing with none to ask about.

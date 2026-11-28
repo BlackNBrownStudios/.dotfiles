@@ -16,8 +16,7 @@ const HEAD_LINES: usize = 20;
 
 /// The file name without its directory and `.md`.
 pub fn base(path: &str) -> &str {
-    let b = path.rsplit('/').next().unwrap_or(path);
-    b.strip_suffix(".md").unwrap_or(b)
+    agent_core::paths::stem(path.rsplit('/').next().unwrap_or(path))
 }
 
 /// A subject before `: ` this long names the plan alone; a shorter one (`DodginBalls`) keeps

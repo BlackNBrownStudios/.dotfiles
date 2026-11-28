@@ -33,8 +33,7 @@ impl Paths {
                 .map(PathBuf::from)
         };
         Paths {
-            comms: env("BRIEFING_COMMS_DIR")
-                .unwrap_or_else(|| home.join(".local/state/notes-comms")),
+            comms: agent_core::paths::state_dir("BRIEFING_COMMS_DIR", "notes-comms"),
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),

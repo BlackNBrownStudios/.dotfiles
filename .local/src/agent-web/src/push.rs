@@ -71,12 +71,12 @@ struct Endpoints {
 
 /// The endpoints, written only by agent-web.
 fn endpoints_file() -> PathBuf {
-    agent_core::session::home().join(".local/state/agent-web/push-endpoints.json")
+    agent_core::paths::state_home().join("agent-web/push-endpoints.json")
 }
 
 /// The last send's result, for the push watch and for troubleshooting.
 fn result_file() -> PathBuf {
-    agent_core::session::home().join(".local/state/agent-web/push.json")
+    agent_core::paths::state_home().join("agent-web/push.json")
 }
 
 /// One read-modify-write of the endpoints file at a time.
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_files_are_the_paths_the_readme_names() {
-        assert!(endpoints_file().ends_with(".local/state/agent-web/push-endpoints.json"));
-        assert!(result_file().ends_with(".local/state/agent-web/push.json"));
+        assert!(endpoints_file().ends_with("agent-web/push-endpoints.json"));
+        assert!(result_file().ends_with("agent-web/push.json"));
     }
 }

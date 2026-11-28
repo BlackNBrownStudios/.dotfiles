@@ -200,13 +200,13 @@ fn app_version(ua: &str) -> Option<&str> {
 
 /// The widget's last hit, read by the Sentinel watch `agent-web-widget-fresh`.
 fn last_hit_file() -> PathBuf {
-    agent_core::session::home().join(".local/state/agent-web/widget.json")
+    agent_core::paths::state_home().join("agent-web/widget.json")
 }
 
 /// Every hit the key opened, one JSON line each, read by the Sentinel watch
 /// `agent-web-widget-foreign`, which pages on a user agent that is not the widget app's.
 fn hits_file() -> PathBuf {
-    agent_core::session::home().join(".local/state/agent-web/widget-hits.jsonl")
+    agent_core::paths::state_home().join("agent-web/widget-hits.jsonl")
 }
 
 /// The most of a user agent kept: enough to tell the widget app from curl.
@@ -305,8 +305,8 @@ mod tests {
 
     #[test]
     fn the_hit_files_are_the_paths_the_watches_read() {
-        assert!(last_hit_file().ends_with(".local/state/agent-web/widget.json"));
-        assert!(hits_file().ends_with(".local/state/agent-web/widget-hits.jsonl"));
+        assert!(last_hit_file().ends_with("agent-web/widget.json"));
+        assert!(hits_file().ends_with("agent-web/widget-hits.jsonl"));
     }
 
     #[test]
