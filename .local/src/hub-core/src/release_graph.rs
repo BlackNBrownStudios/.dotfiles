@@ -377,7 +377,7 @@ pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter(|p| agent_core::paths::has_suffix(p, agent_core::paths::JSONL))
         .collect();
     files.sort();
     let mut by: HashMap<(String, u64), Pr> = HashMap::new();
@@ -1288,7 +1288,10 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     }
     let registry = project_map::cached();
     if registry.is_none() {
-        errors.push(format!("{}: not read", project_map::map_path().display()));
+        errors.push(format!(
+            "{}: not read",
+            agent_core::paths::map_path().display()
+        ));
     }
     let none = HashMap::new();
     let graph = Graph::new(Inputs {

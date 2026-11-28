@@ -58,7 +58,7 @@ fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
         };
         for file in files.flatten() {
             let path = file.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            if !crate::paths::has_suffix(&path, crate::paths::MD) {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&path) else {

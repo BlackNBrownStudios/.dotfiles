@@ -1,12 +1,12 @@
 ---
 name: claude-recall
 description: >-
-  Search, count and reopen past Claude Code sessions: `claude-recall` over transcripts, `sessions` to list, resume or compact one. Use for "what did we decide about X", "find the session where we debugged Y", "resume that session", "which skills get used", "where do our tokens go". Curated: mem0-ops.
+  Find past work: `sessions plans` for the plans on a topic, `claude-recall` over transcripts, `sessions` to list or resume one. Use for "did we finish X", "what did we decide about X", "find the session where we debugged Y", "resume that session", "where do our tokens go". Curated: mem0-ops.
 metadata:
   category: memory
   tags: [memory, recall, session]
   system: [sessions, telemetry]
-  reviewed: "2026-11-04"
+  reviewed: "2026-11-28"
 ---
 
 # claude-recall
@@ -18,6 +18,10 @@ those files directly. No database, no embeddings, no daemon, nothing uploaded.
 ## Scope and triggers
 
 On-demand pull-recall over the RAW verbatim Claude Code session transcripts (~/.claude/projects/**/*.jsonl) via the `claude-recall` CLI. Use when you need to retrieve something that was actually SAID in a past session but was never distilled into a lesson / wind-down / mem0 / anchor - "what did we decide about X", "find the session where we debugged Y", "what was that command/path/error from last week", "show me that earlier conversation". This is the lossless raw layer BELOW the curated recall stack: lessons/dreams/mem0/anchors are push-based distilled signal injected at SessionStart; this is pull-based verbatim search you invoke on demand. Local-only, no index, no cloud - reads the .jsonl on each call, newest files first. The skill-and-script equivalent of local-claude-chat-history-mcp, reached via Bash instead of a standing MCP so it costs zero session context until used. Do NOT use for curated/summarized recall (that's mem0-ops / lessons / the anchor) or for searching the current live conversation (you already have that in context).
+
+## Past work: plans first
+
+A question about work already done ("did we finish the board cleanup", "is the CI fix in", "what happened to X") starts from the plans that did it, before any fresh measurement. `sessions plans <topic words>` ranks the plans of the last 30 days by title (`--days 0` for all) and prints each one's age, phases done of total, whether it has Results, its epic and its path. Read the top plans' `## Phases` and `## Results`, then the epic's rows, and measure only what they leave open. Query with topic words ("agent-runtime board intake"); the human's own sentence matches poorly. A file-name grep (`ls plans/ | grep`) misses them: most plans are named for a session slug (`pasted-content-id-...`). Why: a status question about the board and CI was answered by measuring from scratch while four plans from that week held the answer (2026-11-28).
 
 ## When to reach for it
 
@@ -39,6 +43,7 @@ Do NOT use it for:
 | Layer | Shape | Reached by |
 |---|---|---|
 | lessons / dreams / mem0 / anchor | curated, distilled, **lossy** | pushed at SessionStart (or `mem0-ops` query) |
+| plans (`~/.agent/plans/*/`) | what a session set out to do, its Phases and Results | `sessions plans <topic>`; the top 3 for the first prompt are pushed |
 | **claude-recall (this)** | verbatim, **lossless** | pulled on demand via Bash |
 
 Push-based distilled signal above; pull-based raw transcripts here. Prefer the
