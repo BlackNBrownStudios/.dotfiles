@@ -269,11 +269,11 @@ SH
 build_tools_path() {
   local b="$BATS_TEST_TMPDIR/bin" t
   mkdir -p "$b" "$HOME/.local/bin"
-  for t in mkdir sleep cat chmod sh; do ln -sf "$(command -v "$t")" "$b/$t"; done
+  for t in mkdir sleep cat chmod sh tail; do ln -sf "$(command -v "$t")" "$b/$t"; done
   cat > "$b/npm" <<'SH'
 #!/bin/sh
 echo "npm $*" >> "$BATS_TEST_TMPDIR/calls"
-[ -z "$TOOLS_FAIL" ] || exit 1
+[ -z "$TOOLS_FAIL" ] || { echo "npm error ETIMEDOUT" >&2; exit 1; }
 mkdir -p "$4/bin" && printf '#!/bin/sh\necho 10.0.0\n' > "$4/bin/pnpm" && chmod +x "$4/bin/pnpm"
 SH
   cat > "$b/curl" <<'SH'
@@ -314,10 +314,17 @@ SH
   TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools
   assert_failure
   assert_output --partial "pnpm install failed, try 2 of 3"
+  assert_output --partial "pnpm install failed: npm error ETIMEDOUT"
   assert_output --partial "uv install failed"
   refute_output --partial "installed ("
   assert_equal "$(grep -c '^npm' "$BATS_TEST_TMPDIR/calls")" 3
   assert_equal "$(grep -c '^curl' "$BATS_TEST_TMPDIR/calls")" 3
+  # No npm at all: one named failure, no retries.
+  rm "$b/npm" "$BATS_TEST_TMPDIR/calls"
+  TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools
+  assert_failure
+  assert_output --partial "pnpm install failed: npm not found"
+  refute_output --partial "pnpm install failed, try"
 }
 
 # --- the catalog steps and helpers every OS installer shares (base_functions.sh) ---------------
