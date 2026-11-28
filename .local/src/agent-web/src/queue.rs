@@ -500,12 +500,13 @@ mod tests {
     /// `sheet_view::feed`, which runs `agent-queue list` and `stats` per request: 4 to 19 s.
     /// The hub-core calls that run `agent-queue list` or `stats`, under any `use` alias
     /// (`hub_queue::list(` and `hub_core::queue::list(` both hold `queue::list(`).
-    const RUNS_AGENT_QUEUE: [&str; 8] = [
+    const RUNS_AGENT_QUEUE: [&str; 9] = [
         "Queue::read(",
         "sheet_view::feed(",
         "queue::list(",
         "queue::list_since(",
         "queue::stats(",
+        "queue::list_and_stats(",
         "queue_items(",
         "actions::read(",
         "session_table::feed(",

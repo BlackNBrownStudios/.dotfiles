@@ -1,11 +1,12 @@
 //! The agent queue as `agent-queue` lists it, for agent-web's Queue tab, the hub TUI's and the
 //! session actions. agent-queue is the store's only reader and writer (design:
-//! `~/.config/agentctl/QUEUE.md`), so this module never reads an item: it runs
-//! `agent-queue list --json` and `agent-queue stats --json` through a `Runner` and types what
-//! they print. The one thing it looks at in `~/.agent/queue` is the files' names and mtimes, the
-//! key of `Memo`, which keeps the `all` list and the stats until the store or a board sheet moves,
-//! so every view in a process shares one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked board
-//! rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates section.
+//! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
+//! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
+//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps the `all`
+//! list and the stats until the store or a board sheet moves, so every view in a process shares
+//! one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
+//! board rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates
+//! section.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -1178,14 +1179,17 @@ pub fn list_and_stats<R: Runner + Sync>(
 pub const DONE_DAYS: i64 = 7;
 
 /// How long a kept read stands while the store and the boards are unchanged. `stats` carries
-/// ages and rates that move with the clock, and the board sheets a size is joined from are
-/// watched only in the two roots below, so this bounds what a change outside them waits.
+/// ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
+/// changes no item file, and the board sheets a size is joined from are watched only in the two
+/// roots below, so this bounds how stale any of those reads.
 pub const MEMO_SECS: u64 = 60;
 
-/// The files under a path: how many, and the newest mtime of any file or directory.
+/// The files under a path: how many, their total size, and the newest mtime of any file or
+/// directory, so a rewrite inside one clock tick that changes the size is still seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Stamp {
     files: u64,
+    bytes: u64,
     newest: Option<SystemTime>,
 }
 
@@ -1215,6 +1219,7 @@ impl Stamp {
                 }
             } else {
                 self.files += 1;
+                self.bytes += m.len();
                 self.note(&m);
             }
         }
@@ -1335,8 +1340,8 @@ impl Memo {
         std::fs::metadata(&self.store).ok()?;
         let mut boards = Stamp::default();
         for root in &self.boards {
-            // <root>/<project>/<lane>/<sheet>
-            boards.walk(root, 2).ok()?;
+            // <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>
+            boards.walk(root, 3).ok()?;
         }
         Some(Key {
             store,
