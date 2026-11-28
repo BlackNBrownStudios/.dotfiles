@@ -23,7 +23,7 @@ use crate::cache::{EventCache, ReadCache};
 use crate::{bad, ApiResult, Shared};
 
 /// How many days back, today included, the list reads finished items (a link to one opens it).
-const DONE_DAYS: i64 = 7;
+const DONE_DAYS: i64 = hub_queue::DONE_DAYS;
 /// A queue change is an event, so this only bounds a read kept while the watcher is down.
 const QUEUE_SECS: u64 = 60;
 const KINDS: [&str; 1] = ["queue"];
@@ -36,7 +36,9 @@ type Read<T> = Result<T, String>;
 /// read, every active item and each finished in the last `DONE_DAYS` days, is filtered in this
 /// process for today's list, the tab's and the active items, so none runs its own. `stats` stays
 /// a read of its own, because its medians and rates are agent-queue's to compute. A failed read
-/// is shown and not kept.
+/// is shown and not kept. Under this event cache, `hub_core::queue::Memo` keeps the two runs
+/// until the store or a board sheet moves, which every other view in this process reads too, so
+/// an event that changed nothing agent-queue lists (a log line, a touch) runs neither again.
 pub struct Cache {
     /// `list --state all --since <the oldest day the tab shows>`, kept for that day, so a new
     /// day reads again.
@@ -498,12 +500,13 @@ mod tests {
     /// `sheet_view::feed`, which runs `agent-queue list` and `stats` per request: 4 to 19 s.
     /// The hub-core calls that run `agent-queue list` or `stats`, under any `use` alias
     /// (`hub_queue::list(` and `hub_core::queue::list(` both hold `queue::list(`).
-    const RUNS_AGENT_QUEUE: [&str; 8] = [
+    const RUNS_AGENT_QUEUE: [&str; 9] = [
         "Queue::read(",
         "sheet_view::feed(",
         "queue::list(",
         "queue::list_since(",
         "queue::stats(",
+        "queue::list_and_stats(",
         "queue_items(",
         "actions::read(",
         "session_table::feed(",
