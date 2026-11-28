@@ -226,6 +226,8 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_not_called 'ptask demo'
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "ptask demo --agent add chore(ask): ship it? -> answered: now (ask $a) #size/s"
+  # The human's answer files on the ask channel, which the daily intake cap never refuses.
+  assert_called "(ask $a) #size/s --origin agent-ask --want ask"
   [ "$(calls | grep -c 'ptask demo --agent add')" -eq 1 ]
   assert_not_called '#it'
 }
