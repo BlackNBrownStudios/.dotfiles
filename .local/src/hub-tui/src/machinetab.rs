@@ -121,7 +121,12 @@ fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
     if page.slots.is_empty() {
         return vec![heading("SLOTS", "  no runner and no core reading", p)];
     }
-    let mut out = vec![heading("SLOTS", format!("  {}", page.slots_head), p)];
+    let head = if page.slots_head.is_empty() {
+        String::new()
+    } else {
+        format!("  {}", page.slots_head)
+    };
+    let mut out = vec![heading("SLOTS", head, p)];
     out.extend(
         Table {
             header: vec!["SLOT", "NOW", "JOB", "CORES", "MEM"],

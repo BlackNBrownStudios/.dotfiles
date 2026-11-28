@@ -501,7 +501,11 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
         );
     }
     let running = running_by_kind(infra);
-    let read = !infra.pods.is_empty() || !infra.get("runners").is_empty();
+    // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
+    // 0 would be a guess, so the kinds read nothing.
+    let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
+    let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
+        && (!pods_running || !infra.get("job_kind").is_empty());
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
     let mut out: Vec<Pool> = names
         .into_iter()
@@ -1028,6 +1032,19 @@ pub(crate) mod tests {
             "#infra/machines/b",
             "each machine opens its page"
         );
+        // Pods running and no job kind read: no count standing in for one.
+        let mut blind = i.clone();
+        blind.instant.remove("job_kind");
+        let (_, ps) = build(&blind);
+        assert_eq!(
+            kind("light").running,
+            Some(3.0),
+            "the earlier build is unchanged"
+        );
+        assert!(ps
+            .iter()
+            .filter(|p| p.pool != LOCAL_POOL)
+            .all(|p| p.running.is_none()));
         // Nothing read: no count standing in for one.
         let mut none = i.clone();
         none.pods.clear();
