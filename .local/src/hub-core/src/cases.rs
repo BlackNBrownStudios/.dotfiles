@@ -766,8 +766,8 @@ pub fn prune(root: &Path, now: i64) -> usize {
 
 /// The ledger's place: `$HUB_CASES_DIR`, else `<state>/ci/cases`.
 pub fn root() -> PathBuf {
-    agent_core::vocab::env_path("HUB_CASES_DIR")
-        .unwrap_or_else(|| agent_core::vocab::state_home().join("ci/cases"))
+    agent_core::paths::env_path("HUB_CASES_DIR")
+        .unwrap_or_else(|| agent_core::paths::state_home().join("ci/cases"))
 }
 
 #[cfg(test)]
