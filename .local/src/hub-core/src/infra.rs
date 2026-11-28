@@ -30,15 +30,10 @@ pub const BENCH_QUERY: &str =
 
 pub fn instant_queries() -> Vec<(&'static str, String)> {
     vec![
-        ("cc", r#"{__name__=~"cc:.+",__name__!~"cc:host_instance|cc:host_local_gate|cc:host_core_busy_ratio|cc:runner_.+"}"#.into()),
+        ("cc", r#"{__name__=~"cc:.+",__name__!~"cc:host_instance|cc:host_local_gate|cc:host_core_busy_ratio"}"#.into()),
         ("runners", format!("{W} (github_runner_state)")),
-        // The same runners once per cap they take, pool=<cap>: what cc:pool_slots counts, so
-        // every per-pool count (a machine's pool cells, a pool's machines) reads this and agrees
-        // with the Pools table. A Unity slot on a heavy host is in unity, light and heavy.
-        ("runner_caps", format!("{W} (github_runner_pool_slot)")),
         // The kind of job each busy runner runs (unity, unity-build, light, heavy, forgejo, ...),
-        // by `runner`: a slot takes several caps, so its runner row names no kind.
-        // No row for an idle runner, or for a job whose labels name no kind on a slot of several caps.
+        // by `runner`. No row for an idle runner, or for a job whose labels name no kind.
         ("job_kind", "max by (runner, kind) (ci_runner_job)".into()),
         ("waiting", format!("{W} (github_actions_job_waiting)")),
         // The ephemeral pools (ARC scale sets, the KEDA forgejo-runner job) with their labels: no
@@ -59,9 +54,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         ("gates", "cc:host_local_gate".into()),
         // Each core's busy share, keyed by host and cpu, so it stays out of `cc` (keyed by host).
         ("cores", "cc:host_core_busy_ratio".into()),
-        // What each CI runner uses: its cores busy and allowed, its memory and its limit, its
-        // disk and that reading's age, keyed by host and runner.
-        ("runner_use", r#"{__name__=~"cc:runner_.+"}"#.into()),
         // Each host's emptiest real filesystem, free share: the NodeDisk* alerts' recording
         // rule, keyed by host through cc:host_instance. A CI host with no row here (the AWS
         // hosts, never scraped) has no disk reading at all, and the machines table says so.
@@ -106,7 +98,6 @@ pub const OPTIONAL: &[&str] = &[
     "exporter_up",
     "rate_left",
     "cores",
-    "runner_use",
     "job_kind",
     "pools",
     "disk",
@@ -452,16 +443,6 @@ impl Infra {
         self.instant.get(name).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// One per-runner rule (`cc:runner_mem_bytes`), by the runner's name; a runner with no
-    /// series is absent, which a page says as no data.
-    pub fn runner_use(&self, rule: &str) -> HashMap<&str, f64> {
-        self.get("runner_use")
-            .iter()
-            .filter(|s| s.label("__name__") == rule)
-            .filter_map(|s| Some((s.label("runner"), s.value?)))
-            .collect()
-    }
-
     /// The kind of job each busy runner runs, by name (`job_kind`): what a busy slot says it
     /// runs, and the pool whose usual job time it is judged by. A runner with two kinds at once
     /// has none, so no hash order picks one.
@@ -478,20 +459,6 @@ impl Infra {
                 .or_insert(Some(k));
         }
         by.into_iter().filter_map(|(r, k)| Some((r, k?))).collect()
-    }
-
-    /// Every cap each runner takes (`runner_caps`, `github_runner_pool_slot`), by name, in the
-    /// exporter's order.
-    pub fn caps(&self) -> HashMap<&str, Vec<&str>> {
-        let mut by: HashMap<&str, Vec<&str>> = HashMap::new();
-        for s in self.get("runner_caps") {
-            let caps = by.entry(s.label("name")).or_default();
-            let pool = s.label("pool");
-            if !pool.is_empty() && !caps.contains(&pool) {
-                caps.push(pool);
-            }
-        }
-        by
     }
 
     /// The runners whose liveness CI judges. A Forgejo registration is an ephemeral KEDA
@@ -776,7 +743,6 @@ mod tests {
                 "exporter_up",
                 "rate_left",
                 "cores",
-                "runner_use",
                 "job_kind",
                 "pools",
                 "disk",
