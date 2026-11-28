@@ -5301,6 +5301,7 @@ item_brief() {
   salvage_line "$it"
   lost_line "$it"
   pr_line "$it"
+  stack_line "$it"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
   [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item why each earlier try did not hold. If this one does not hold either, triage asks the human once, pointing at what this item found."
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
@@ -5390,6 +5391,18 @@ pr_line() {
     co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
+}
+
+# stack_line <item json> -- an item stacked on its after: item's open PR (stacked_on, stack_base) is told so: its
+# worktree already holds that change, so the after: gate in its task is met and it builds now. Why: 2026-11-28
+# ar-3374 (on #3886) and ar-5362 (on #3755) read their #after/ tag as a failed gate, built nothing and sat
+# STALLED, ar-5362 for 18h, tripping fleet-bottleneck (ar-5878).
+stack_line() {
+  local on s ref
+  on=$(jq -r '.stacked_on // ""' <<<"$1")
+  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  s=${on%%=*} ref=${on#*=}
+  echo "This item is stacked on $s's open PR $ref: dispatch cut your worktree from that PR's head, so $s's change is already in your base and the after: gate in the task is met. Build on it now; do not wait for $ref to merge. Open your own PR as usual: agent-land merges it only once $s closes ok, and until then exits 4, which is the one-shot \"Blocked on another queue item\" case (references/landing.md), never an idle wait."
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
