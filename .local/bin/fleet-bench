@@ -54,6 +54,7 @@
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
+#                                one parity_bad_gap_<harness>_<model> per non-claude pair (non-landing share less claude's, from models),
 #                                against KPI_THRESHOLDS;
 #                                --vitals the BENCH_VITALS rows, the front page every view reads,
 #                                --at as of a past time, --trend one row a day of the 7d values,
@@ -3769,8 +3770,27 @@ kpi_tokens() {
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
-# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, churn and owners KPIs as one object
-kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(churn_kpi "$1") <(owners_kpi); }
+# parity_kpi <now> -> one {parity_bad_gap_<harness>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a harness
+# other than claude over the models window (models_json's done non-canary items): its non-landing share, the done items
+# that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
+# a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
+# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
+parity_kpi() {
+  local min=10
+  [ -r "$KPI_THRESHOLDS" ] && min=$(sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' "$KPI_THRESHOLDS" | tail -1)
+  models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" '
+    def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
+    (.models | map(select(.harness == "claude"))) as $c | share($c) as $cr
+    | .models | map(select(.harness != "claude" and .done > 0)) | map(
+        {key: ("parity_bad_gap_" + ("\(.harness)_\(.model)" | gsub("[^A-Za-z0-9]+"; "_") | ascii_downcase)),
+         value: ((1 - .landed / .done) as $b
+           | {n: .done, bad_rate: ($b * 1000 | round / 1000), claude_rate: (if $cr == null then null else $cr * 1000 | round / 1000 end),
+              "7d": (if .done < $min or $cr == null then null else (($b - $cr) * 1000 | round / 1000) end), "28d": null})})
+    | from_entries' 2>/dev/null || echo '{}'
+}
+
+# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one object
+kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
 
 # kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
@@ -3785,14 +3805,16 @@ kpi_json() {
      --argjson cm "$cm" --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
     win($t; 7) as $w7 | win($t; 28) as $w28
     | [($w7 | keys_unsorted[] | {key: ., value: {"7d": $w7[.], "28d": $w28[.], now: false}}),
-       ((($commskeys | split(" ")) + ([$cm, $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique))[]
-        | {key: ., value: {"7d": ((($cm[.] // {})["7d"] | numbers) // null),
-                           "28d": ((($cm[.] // {})["28d"] | numbers) // null), now: false}}),
+       ((($commskeys | split(" ")) + ([$cm, $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)
+         + ($cm | keys | map(select(startswith("parity_bad_gap_")))))[]
+        | {key: ., value: ({"7d": ((($cm[.] // {})["7d"] | numbers) // null),
+                           "28d": ((($cm[.] // {})["28d"] | numbers) // null), now: false}
+                          + (($cm[.] // {}) | {n, bad_rate, claude_rate} | with_entries(select(.value != null))))}),
        ($ownerkeys | split(" ")[] | {key: ., value: {"7d": (($cm[.] | numbers) // null), "28d": null, now: true}}),
        ($nowkeys | split(" ")[] | {key: ., value: ({"7d": (($pit[.] | numbers) // null), "28d": null, now: true}
           + ((($pit[. + "_short_days"] | numbers) // null) as $d | if $d != null then {short_days: $d} else {} end))})]
-    | map(.key as $k | .value |= (
-        (($lim[$k + "_max"] | numbers) // null) as $max | (($lim[$k + "_min"] | numbers) // null) as $min
+    | map(.key as $k | (if ($k | startswith("parity_bad_gap_")) then "parity_bad_gap" else $k end) as $lk | .value |= (
+        (($lim[$lk + "_max"] | numbers) // null) as $max | (($lim[$lk + "_min"] | numbers) // null) as $min
         | . + {threshold: ($max // $min),
                bound: (if $max != null then "max" elif $min != null then "min" else null end)}
         | . + {status: (if .threshold == null or .["7d"] == null then "-"
@@ -4035,8 +4057,10 @@ models_json() {
     | def own($h): [sids[] | select((($o[.].harness // "") == "claude" and $h != "claude") | not)];
       def cost_of($its; $h): ($its | map(select(metered) | .gateway_cost_usd | tonumber) | add // 0)
         + ($its | map(select(metered | not) | own($h)[]) | unique | map($o[.].cost_usd // 0) | add // 0);
+      # the class a session outcome row carries, else the one model-lane logged for the run of the item (a trial on a harness
+      # whose sessions record no class, codex among them, is still classed: lane_log stamps it on every pick)
       def cls: ([sids[] | $o[.].class // empty] | first) as $c
-        | if $c then "\($c.kind // "untyped")/\($c.size // "-")" else "unclassed" end;
+        | if $c then "\($c.kind // "untyped")/\($c.size // "-")" else ($rix[.lane_run // ""].class // "unclassed") end;
       def spent_most: [sids[] | $o[.] // empty] as $rows
         | ([$rows[] | .cost_by_model // {} | to_entries[] | select(.value > 0 and (.key | startswith("<") | not))]
             | group_by(.key) | map({key: .[0].key, usd: (map(.value) | add)}) | max_by(.usd) | .key)
