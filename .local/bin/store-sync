@@ -216,7 +216,7 @@ apply_merge_drivers() {
 # `status: ok` or `cancelled` wins whole over a `status: failed`, which is a reaper that read a stale
 # copy of the item (razer-laptop, 2026-11-20: 5 items closed ok there, failed here minutes later; ar-268
 # cancelled there, failed here while this store was stuck; ar-4091). Otherwise the header (each
-# `key: value` line before the first `---`, as agent-queue's header_set writes it) merges key by key
+# `key: value` line before the first `---`, as fm_set writes it) merges key by key
 # and the rest as text, so two hosts that set different keys both keep theirs: the fleet home recorded
 # pr: and merged: on a running item while razer-laptop's session set open_pr: and branch: on the next
 # lines, and the text merge stuck that store 35 minutes (2026-11-21, ar-3439). A key both sides set

@@ -5324,6 +5324,7 @@ item_brief() {
   salvage_line "$it"
   lost_line "$it"
   pr_line "$it"
+  stack_line "$it" "$([ "$mode" = plan ] || [ -n "$nopr$pr_only" ] || echo 1)"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
   [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item why each earlier try did not hold. If this one does not hold either, triage asks the human once, pointing at what this item found."
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
@@ -5414,6 +5415,21 @@ pr_line() {
     co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
+}
+
+# stack_line <item json> [lands] -- an item stacked on its after: item's open PR (stacked_on: stack_base cut its
+# worktree from that PR's head; a resumed run reads resume_brief instead) is told so: its worktree already holds
+# that change, so the after: gate in its task is met. With <lands> (a run that lands with agent-land, not a plan
+# stage) it is also told to build now and what agent-land's exit 4 means. Why: 2026-11-28 ar-3374 (on #3886) and
+# ar-5362 (on #3755) read their #after/ tag as a failed gate, built nothing and sat STALLED, ar-5362 for 18h,
+# tripping fleet-bottleneck (ar-5878).
+stack_line() {
+  local on s ref
+  on=$(jq -r '.stacked_on // ""' <<<"$1")
+  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  s=${on%%=*} ref=${on#*=}
+  echo "This item is stacked on $s's open PR $ref: dispatch cut your worktree from that PR's head, so $s's change is already in your base and the after: gate in the task is met. Do not wait for $ref to merge."
+  [ -z "${2:-}" ] || echo "Build on it now and open your own PR: agent-land merges it only once $s closes ok, and exits 4 until then (one-shot step 6, Exit 4)."
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
