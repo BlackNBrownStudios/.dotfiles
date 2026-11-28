@@ -1333,16 +1333,11 @@ pub fn stuck_on(item: &Item, session: Seen<'_>, timing: &Timing) -> Option<Stuck
             }
             _ => None,
         },
-        // `fix_human: <head> <owner>...` names the owners whose tries were escalated; one that
-        // names others (fix-ci's row, then a green head's lander) is still dispatch's to work.
+        // The hub reads no PR head: the stamp's own stands for it, and dispatch clears a stamp
+        // whose head a push moved.
         State::Review => {
-            let mut stamp = item
-                .extra_str("fix_human")?
-                .split_whitespace()
-                .skip(1)
-                .peekable();
             let owner = item.extra_str("pr_owner").unwrap_or("fix");
-            if stamp.peek().is_some() && !stamp.any(|o| o == owner) {
+            if !fix_human_escalated(item.extra_str("fix_human").unwrap_or(""), owner, None) {
                 return None;
             }
             match owner {
@@ -1352,6 +1347,27 @@ pub fn stuck_on(item: &Item, session: Seen<'_>, timing: &Timing) -> Option<Stuck
         }
         _ => None,
     }
+}
+
+/// Whether the `fix_human: <head> <owner>...` stamp (fleet-dispatch writes it when an owner's tries
+/// are spent) quiets `owner` (fix or land) at PR `head`, None meaning the stamp's own head. A stamp
+/// naming others (fix-ci's row, then a green head's lander) is still dispatch's to work, and one
+/// from before it named its owners (the head alone) was a fix-ci row. fleet-dispatch's
+/// fix_human_escalated is the same rule; tests/fixtures/fix-human-stamp.tsv is the case table both
+/// read.
+pub fn fix_human_escalated(stamp: &str, owner: &str, head: Option<&str>) -> bool {
+    let mut words = stamp.split_whitespace();
+    let Some(at) = words.next() else {
+        return false;
+    };
+    if head.is_some_and(|h| h != at) {
+        return false;
+    }
+    let mut owners = words.peekable();
+    if owners.peek().is_none() {
+        return owner == "fix";
+    }
+    owners.any(|o| o == owner)
 }
 
 /// Whether a row's item has its own session in the fleet state.
@@ -3038,7 +3054,11 @@ mod tests {
                 "review",
                 r#","fix_human":"abc","fix_tries":"2 abc","note":"PR #7 red after 2 fix-ci tries""#,
             ),
-            item("green", "review", r#","fix_human":"abc","pr_owner":"land""#),
+            item(
+                "green",
+                "review",
+                r#","fix_human":"abc land","pr_owner":"land""#,
+            ),
             item(
                 "landing",
                 "review",
@@ -3168,6 +3188,46 @@ mod tests {
         // The running chip still finds every running row, whatever its cell says.
         use crate::table::Row;
         assert_eq!(rows.iter().filter(|r| r.in_state("running")).count(), 4);
+    }
+
+    /// Every row of the case table fleet-dispatch's fix_human_escalated reads too
+    /// (tests/unit/fleet_dispatch_reap.bats), so dispatch and the hub cannot diverge.
+    #[test]
+    fn a_fix_human_stamp_quiets_the_owners_it_names_at_its_head_as_dispatch_reads_it() {
+        let table = include_str!("../../../../tests/fixtures/fix-human-stamp.tsv");
+        let mut n = 0;
+        for line in table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let cols: Vec<&str> = line.split('\t').collect();
+            let [stamp, owner, head, want, case] = cols[..] else {
+                panic!("five columns: {line}");
+            };
+            let stamp = if stamp == "-" { "" } else { stamp };
+            assert_eq!(
+                fix_human_escalated(stamp, owner, Some(head)),
+                want == "yes",
+                "{stamp:?} {owner} at {head}: {case}"
+            );
+            // the hub reads the stamp's own head: a row at that head reads the same through stuck_on
+            if stamp.split_whitespace().next() == Some(head) || stamp.is_empty() {
+                let mut it = Item {
+                    state: State::Review,
+                    ..Item::default()
+                };
+                it.extra.insert("fix_human".into(), stamp.into());
+                it.extra.insert("pr_owner".into(), owner.into());
+                let t = it.timing(at("2026-11-06T12:00:00Z"));
+                assert_eq!(
+                    stuck_on(&it, Seen::NotRead, &t).is_some(),
+                    want == "yes",
+                    "stuck_on {stamp:?} {owner}: {case}"
+                );
+            }
+            n += 1;
+        }
+        assert!(n >= 14, "the fixture lost its rows: {n}");
     }
 
     #[test]

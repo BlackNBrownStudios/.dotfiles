@@ -1275,6 +1275,19 @@ OUT
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix land"
 }
 
+# One case table for the rule, read by hub-core's queue::fix_human_escalated test too, so the hub cannot diverge from dispatch.
+@test "fix_human_escalated: every row of tests/fixtures/fix-human-stamp.tsv" {
+  local n=0 bad='' stamp owner head want case got
+  while IFS=$'\t' read -r stamp owner head want case; do
+    [ "$stamp" != - ] || stamp=''
+    if fix_human_escalated "$stamp" "$owner" "$head" >/dev/null; then got=yes; else got=no; fi
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head -> $got (want $want): $case"$'\n'
+    n=$((n + 1))
+  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/fix-human-stamp.tsv" | grep -v '^$')
+  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
+  [ -z "$bad" ] || fail "$bad"
+}
+
 # 2026-11-12: 26 items sat in review, 11 of them on green PRs nobody was asked to merge.
 @test "reap: a green PR parked in review gets a lander twice per head, then one agent row; red and green keep their own counts" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
