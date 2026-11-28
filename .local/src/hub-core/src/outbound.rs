@@ -155,7 +155,7 @@ pub fn read(dir: &Path, project: &str) -> Result<Vec<Item>, String> {
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter(|p| agent_core::paths::has_suffix(p, agent_core::paths::JSONL))
         .collect();
     files.sort();
     let mut text = String::new();

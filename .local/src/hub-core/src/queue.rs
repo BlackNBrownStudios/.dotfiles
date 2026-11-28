@@ -1,11 +1,17 @@
 //! The agent queue as `agent-queue` lists it, for agent-web's Queue tab, the hub TUI's and the
 //! session actions. agent-queue is the store's only reader and writer (design:
-//! `~/.config/agentctl/QUEUE.md`), so this module never opens `~/.agent/queue`: it runs
-//! `agent-queue list --json` and `agent-queue stats --json` through a `Runner` and types what
-//! they print. Cancel and bump are argv for agent-queue too. `candidates` types the ranked board
-//! rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates section.
+//! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
+//! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
+//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps the `all`
+//! list and the stats until the store or a board sheet moves, so every view in a process shares
+//! one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
+//! board rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates
+//! section.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::display::fmt::{dur_min, usd};
 use agent_core::account::GATEWAY;
@@ -1055,25 +1061,44 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 }
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
-/// queued time. `all` is every active item plus today's finished ones.
+/// queued time. `all` is every active item plus today's finished ones. `all` and `active` come
+/// from the runner's `Memo` when it has one.
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
-    runner
-        .run(&argv(&[
-            CLI, "list", "--json", "--points", "--state", state,
-        ]))
-        .map(|out| parse(&out))
+    if let Some(memo) = runner.memo() {
+        match state {
+            "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
+            "active" => return memo.items(runner).map(|a| active(&a)),
+            _ => {}
+        }
+    }
+    run_list(runner, &["--state", state])
 }
 
-/// The items in `state` with the done ones finished on `since` (`YYYY-MM-DD`) or later.
+/// The items in `state` with the done ones finished on `since` (`YYYY-MM-DD`) or later. An `all`
+/// or `done` list from a day inside the memo's window comes from the `Memo`, not a run of its own.
 pub fn list_since(runner: &dyn Runner, state: &str, since: &str) -> Result<Vec<Item>, String> {
     if since.len() != 10 || !since.chars().all(|c| c.is_ascii_digit() || c == '-') {
         return Err(format!("bad date: {since}"));
     }
-    runner
-        .run(&argv(&[
-            CLI, "list", "--json", "--points", "--state", state, "--since", since,
-        ]))
-        .map(|out| parse(&out))
+    if let Some(memo) = runner.memo() {
+        if matches!(state, "all" | "done") && since >= days_ago(DONE_DAYS - 1).as_str() {
+            return memo.items(runner).map(|a| {
+                let mut items = done_since(&a, since);
+                if state == "done" {
+                    items.retain(|i| i.state == State::Done);
+                }
+                items
+            });
+        }
+    }
+    run_list(runner, &["--state", state, "--since", since])
+}
+
+/// `agent-queue list --json --points` with `args`, typed. The only run of it.
+fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
+    let mut a = vec![CLI, "list", "--json", "--points"];
+    a.extend_from_slice(args);
+    runner.run(&argv(&a)).map(|out| parse(&out))
 }
 
 /// The local day (`YYYY-MM-DD`) a done item moved to done: the `done/<day>/` directory its
@@ -1119,9 +1144,230 @@ pub fn days_ago(days: i64) -> String {
         .to_string()
 }
 
+/// `agent-queue stats --json`, from the runner's `Memo` when it has one.
 pub fn stats(runner: &dyn Runner) -> Result<Stats, String> {
+    match runner.memo() {
+        Some(memo) => memo.stats(runner).map(|s| (*s).clone()),
+        None => run_stats(runner),
+    }
+}
+
+/// The only run of `agent-queue stats --json`.
+fn run_stats(runner: &dyn Runner) -> Result<Stats, String> {
     let out = runner.run(&argv(&[CLI, "stats", "--json"]))?;
     serde_json::from_str(&out).map_err(|e| format!("agent-queue stats: {e}"))
+}
+
+/// `list(runner, "all")` and `stats(runner)` together, the two run side by side when the memo
+/// misses: each is seconds of CPU on a loaded machine, and the waybar chip wants both.
+pub fn list_and_stats<R: Runner + Sync>(
+    runner: &R,
+) -> (Result<Vec<Item>, String>, Result<Stats, String>) {
+    std::thread::scope(|s| {
+        let stats = s.spawn(|| stats(runner));
+        (
+            list(runner, "all"),
+            stats
+                .join()
+                .unwrap_or_else(|_| Err("agent-queue stats: panicked".into())),
+        )
+    })
+}
+
+/// How many days back, today included, the memo's list reads finished items: the window a
+/// `list_since` or `list(.., "all")` is picked from, and the one `agent-queue stats` covers.
+pub const DONE_DAYS: i64 = 7;
+
+/// How long a kept read stands while the store and the boards are unchanged. `stats` carries
+/// ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
+/// changes no item file, and the board sheets a size is joined from are watched only in the two
+/// roots below, so this bounds how stale any of those reads.
+pub const MEMO_SECS: u64 = 60;
+
+/// The files under a path: how many, their total size, and the newest mtime of any file or
+/// directory, so a rewrite inside one clock tick that changes the size is still seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Stamp {
+    files: u64,
+    bytes: u64,
+    newest: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn note(&mut self, m: &std::fs::Metadata) {
+        if let Ok(t) = m.modified() {
+            self.newest = self.newest.max(Some(t));
+        }
+    }
+
+    /// Fold in `dir` and what is under it down to `depth` levels. A directory that is not there
+    /// adds nothing; one that cannot be read is Err, so no key is made for it.
+    fn walk(&mut self, dir: &Path, depth: u32) -> Result<(), ()> {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(()),
+        };
+        if let Ok(m) = std::fs::metadata(dir) {
+            self.note(&m);
+        }
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                if depth > 0 {
+                    self.walk(&e.path(), depth - 1)?;
+                }
+            } else {
+                self.files += 1;
+                self.bytes += m.len();
+                self.note(&m);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a kept read is keyed by: the queue store's items (the states' files and the last
+/// `DONE_DAYS` done days) and the board sheets a size and points are joined from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key {
+    store: Stamp,
+    boards: Stamp,
+    /// The oldest day the list reads, so a new day reads again.
+    since: String,
+}
+
+/// One kept read, held under its lock while it runs, so two views asking at once run it once.
+struct Slot<T> {
+    kept: Mutex<Option<(Key, Instant, Arc<T>)>>,
+}
+
+impl<T> Slot<T> {
+    fn new() -> Self {
+        Slot {
+            kept: Mutex::new(None),
+        }
+    }
+
+    /// The kept value when its key is `key()` now and it is under `ttl` old, else `read`'s. The
+    /// key is made after the lock is taken and before the read, so a store that changes during
+    /// the read is a miss next time. No key (a store that cannot be read) and a failed read keep
+    /// nothing, so the view shows agent-queue's own error, never an older list.
+    fn get(
+        &self,
+        ttl: Duration,
+        key: impl FnOnce() -> Option<Key>,
+        read: impl FnOnce() -> Result<T, String>,
+    ) -> Result<Arc<T>, String> {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let key = key();
+        if let (Some(key), Some((k, at, v))) = (&key, &*kept) {
+            if k == key && at.elapsed() < ttl {
+                return Ok(Arc::clone(v));
+            }
+        }
+        *kept = None;
+        let v = Arc::new(read()?);
+        if let Some(key) = key {
+            *kept = Some((key, Instant::now(), Arc::clone(&v)));
+        }
+        Ok(v)
+    }
+}
+
+/// The `all` list and the stats `agent-queue` printed, kept until the store or a board sheet
+/// moves (`Key`) or `MEMO_SECS` pass. Every view in the process reads these two, so a change to
+/// the store costs one list and one stats run, not one per view per refresh.
+pub struct Memo {
+    store: PathBuf,
+    boards: Vec<PathBuf>,
+    ttl: Duration,
+    items: Slot<Vec<Item>>,
+    stats: Slot<Stats>,
+}
+
+impl Memo {
+    pub fn new(store: PathBuf, boards: Vec<PathBuf>, ttl: Duration) -> Self {
+        Memo {
+            store,
+            boards,
+            ttl,
+            items: Slot::new(),
+            stats: Slot::new(),
+        }
+    }
+
+    /// The process's memo, over the store agent-queue uses (`AGENT_QUEUE_DIR`, else
+    /// `~/.agent/queue`) and the project boards of the notes vault.
+    pub fn system() -> &'static Memo {
+        static MEMO: OnceLock<Memo> = OnceLock::new();
+        MEMO.get_or_init(|| {
+            let home = PathBuf::from(crate::plans::home());
+            let store = std::env::var_os("AGENT_QUEUE_DIR")
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| home.join(".agent").join("queue"), PathBuf::from);
+            let notes = home.join(".notes");
+            let boards = ["lab/projects/current", "lab/bnb/projects/current"]
+                .iter()
+                .map(|r| notes.join(r))
+                .collect();
+            Memo::new(store, boards, Duration::from_secs(MEMO_SECS))
+        })
+    }
+
+    /// None when the store cannot be read: the read then runs, and says why.
+    fn key(&self) -> Option<Key> {
+        let since = days_ago(DONE_DAYS - 1);
+        let mut store = Stamp::default();
+        // Every state directory agent-queue keeps, and from `done` only the window's days; the
+        // loose files beside them (its logs) are written on every pass and are not items.
+        for e in std::fs::read_dir(&self.store).ok()?.flatten() {
+            let path = e.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if e.file_name() != "done" {
+                store.walk(&path, 0).ok()?;
+                continue;
+            }
+            store.note(&e.metadata().ok()?);
+            for d in std::fs::read_dir(&path).ok()?.flatten() {
+                if d.file_name().to_str().is_some_and(|n| n >= since.as_str()) {
+                    store.walk(&d.path(), 0).ok()?;
+                }
+            }
+        }
+        let mut boards = Stamp::default();
+        for root in &self.boards {
+            // <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>
+            boards.walk(root, 3).ok()?;
+        }
+        Some(Key {
+            store,
+            boards,
+            since,
+        })
+    }
+
+    /// `agent-queue list --state all --since <DONE_DAYS - 1 days ago>`: every active item and
+    /// each finished in the window, which `list` and `list_since` pick from.
+    fn items(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
+        self.items.get(
+            self.ttl,
+            || self.key(),
+            || {
+                run_list(
+                    runner,
+                    &["--state", "all", "--since", &days_ago(DONE_DAYS - 1)],
+                )
+            },
+        )
+    }
+
+    fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
+        self.stats
+            .get(self.ttl, || self.key(), || run_stats(runner))
+    }
 }
 
 /// What a Queue view shows: the items (`all`), the week's stats, whether work flows
@@ -3622,5 +3868,226 @@ mod tests {
             .item
             .cancelled());
         assert!(<QueueRow as Row>::STATES.contains(&"cancelled"));
+    }
+
+    /// A store and a board root on disk (`root/queue/{queued,..}`, `root/boards/<project>`), a
+    /// runner that counts what it runs, and the `Memo` over them.
+    struct Rig {
+        root: PathBuf,
+        memo: Memo,
+        runs: std::sync::atomic::AtomicUsize,
+        fail: std::sync::atomic::AtomicBool,
+        with_memo: bool,
+    }
+
+    impl Rig {
+        fn new(tag: &str, with_memo: bool) -> Rig {
+            let root =
+                std::env::temp_dir().join(format!("hubcore-memo-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for d in [
+                "queue/queued",
+                "queue/running",
+                "queue/waiting",
+                "queue/review",
+                "queue/done",
+            ] {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+            std::fs::create_dir_all(root.join("boards/game/agent")).unwrap();
+            let memo = Memo::new(
+                root.join("queue"),
+                vec![root.join("boards")],
+                Duration::from_secs(3600),
+            );
+            Rig {
+                root,
+                memo,
+                runs: Default::default(),
+                fail: Default::default(),
+                with_memo,
+            }
+        }
+
+        fn runs(&self) -> usize {
+            self.runs.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// A change in the store or on a board: a file written, its mtime moved, so a key made
+        /// of mtimes sees it however fast the test runs.
+        fn touch(&self, rel: &str, body: &str, secs: u64) {
+            let p = self.root.join(rel);
+            std::fs::write(&p, body).unwrap();
+            let t = SystemTime::now() + Duration::from_secs(secs);
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    const ONE: &str = r#"{"slug":"q","project":"dotfiles","state":"queued","task":"t"}"#;
+    const STATS: &str = r#"{"since":"2026-11-21"}"#;
+
+    impl Runner for Rig {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("agent-queue: store unreadable".into());
+            }
+            match argv.get(1).map(String::as_str) {
+                Some("list") => Ok(format!("{ONE}\n")),
+                Some("stats") => Ok(STATS.into()),
+                _ => Ok(String::new()),
+            }
+        }
+
+        fn memo(&self) -> Option<&Memo> {
+            self.with_memo.then_some(&self.memo)
+        }
+    }
+
+    #[test]
+    fn an_unchanged_store_runs_list_and_stats_once_for_every_view() {
+        let r = Rig::new("hit", true);
+        r.touch("queue/queued/q.md", "x", 0);
+        for _ in 0..3 {
+            assert_eq!(list(&r, "all").unwrap().len(), 1);
+            assert_eq!(list(&r, "active").unwrap().len(), 1);
+            assert_eq!(list_since(&r, "all", &days_ago(2)).unwrap().len(), 1);
+            assert_eq!(stats(&r).unwrap().since, "2026-11-21");
+        }
+        assert_eq!(r.runs(), 2, "one list and one stats run, not one per read");
+    }
+
+    #[test]
+    fn the_same_reads_with_no_memo_run_every_time() {
+        let r = Rig::new("control", false);
+        r.touch("queue/queued/q.md", "x", 0);
+        for _ in 0..3 {
+            list(&r, "all").unwrap();
+            stats(&r).unwrap();
+        }
+        assert_eq!(r.runs(), 6, "the negative control: no memo, a run per read");
+    }
+
+    #[test]
+    fn a_store_change_reads_again() {
+        let r = Rig::new("store", true);
+        r.touch("queue/queued/q.md", "x", 0);
+        list(&r, "all").unwrap();
+        stats(&r).unwrap();
+        assert_eq!(r.runs(), 2);
+        r.touch("queue/running/q.md", "y", 10);
+        list(&r, "all").unwrap();
+        stats(&r).unwrap();
+        assert_eq!(
+            r.runs(),
+            4,
+            "an item that moved state is a new list and stats"
+        );
+    }
+
+    #[test]
+    fn an_item_finished_today_reads_again() {
+        let r = Rig::new("done", true);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 1);
+        let day = r.root.join("queue/done").join(days_ago(0));
+        std::fs::create_dir_all(&day).unwrap();
+        r.touch(&format!("queue/done/{}/d.md", days_ago(0)), "z", 5);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 2);
+    }
+
+    #[test]
+    fn a_board_change_reads_again_because_the_sizes_come_from_it() {
+        let r = Rig::new("board", true);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 1);
+        r.touch("boards/game/agent/README.md", "- [ ] row", 10);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 2, "a new sheet is a miss");
+        r.touch("boards/game/agent/README.md", "- [x] row", 20);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 3, "an edited sheet is a miss");
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 3);
+    }
+
+    #[test]
+    fn a_failed_read_is_shown_every_time_and_not_kept() {
+        let r = Rig::new("err", true);
+        r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        for n in 1..=2 {
+            assert_eq!(
+                list(&r, "all").unwrap_err(),
+                "agent-queue: store unreadable"
+            );
+            assert!(stats(&r).is_err());
+            assert_eq!(r.runs(), 2 * n, "the error is not cached");
+        }
+        r.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            list(&r, "all").unwrap().len(),
+            1,
+            "the next good read is served"
+        );
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_read_shows_agent_queues_error_not_the_kept_list() {
+        let r = Rig::new("broken", true);
+        list(&r, "all").unwrap();
+        assert_eq!(r.runs(), 1);
+        // A file where the store was: its listing fails, whoever runs it.
+        std::fs::remove_dir_all(r.root.join("queue")).unwrap();
+        std::fs::write(r.root.join("queue"), "").unwrap();
+        r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            list(&r, "all").unwrap_err(),
+            "agent-queue: store unreadable"
+        );
+        assert_eq!(
+            list(&r, "all").unwrap_err(),
+            "agent-queue: store unreadable"
+        );
+        assert_eq!(
+            r.runs(),
+            3,
+            "every read runs while the store cannot be read"
+        );
+    }
+
+    #[test]
+    fn a_list_from_before_the_window_runs_agent_queue() {
+        let r = Rig::new("old", true);
+        list_since(&r, "all", &days_ago(DONE_DAYS + 3)).unwrap();
+        list_since(&r, "all", &days_ago(DONE_DAYS + 3)).unwrap();
+        assert_eq!(r.runs(), 2, "the memo holds only the window");
+    }
+
+    #[test]
+    fn a_done_list_from_the_memo_holds_only_finished_items() {
+        let r = Rig::new("done-only", true);
+        assert!(list_since(&r, "done", &days_ago(0)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
+        let r = Rig::new("pair", true);
+        for _ in 0..4 {
+            let (items, st) = list_and_stats(&r);
+            assert_eq!((items.unwrap().len(), st.is_ok()), (1, true));
+        }
+        assert_eq!(r.runs(), 2);
     }
 }

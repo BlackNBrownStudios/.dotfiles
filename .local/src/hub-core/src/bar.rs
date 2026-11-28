@@ -441,15 +441,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
 /// the whole run is a few `agent-queue` calls and no Prometheus read.
 pub fn gather() -> Bar {
     use crate::session_actions::System;
-    let (items, stats) = std::thread::scope(|s| {
-        let stats = s.spawn(|| queue::stats(&System));
-        (
-            queue::list(&System, "all"),
-            stats
-                .join()
-                .unwrap_or_else(|_| Err("agent-queue stats: panicked".into())),
-        )
-    });
+    let (items, stats) = queue::list_and_stats(&System);
     let state: Value = std::fs::read_to_string(crate::boards::fleet_state())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())

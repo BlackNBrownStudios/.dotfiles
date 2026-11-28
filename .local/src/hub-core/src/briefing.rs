@@ -1778,7 +1778,7 @@ fn drill_links(home: &Path) -> BTreeMap<String, String> {
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
     for name in list(home.join(".agent/anchors")) {
-        if let Some(p) = name.strip_suffix(".md") {
+        if let Some(p) = agent_core::paths::strip_suffix(&name, agent_core::paths::MD) {
             out.insert(p.to_string(), format!("(anchor: ~/.agent/anchors/{name})"));
         }
     }
