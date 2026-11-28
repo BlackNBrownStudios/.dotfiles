@@ -1319,25 +1319,24 @@ impl Memo {
     fn key(&self) -> Option<Key> {
         let since = days_ago(DONE_DAYS - 1);
         let mut store = Stamp::default();
-        for state in ["queued", "running", "waiting", "review"] {
-            store.walk(&self.store.join(state), 0).ok()?;
-        }
-        let done = self.store.join("done");
-        match std::fs::read_dir(&done) {
-            Ok(days) => {
-                for d in days.flatten() {
-                    let name = d.file_name();
-                    if name.to_str().is_some_and(|n| n >= since.as_str()) {
-                        store.walk(&d.path(), 0).ok()?;
-                    }
-                }
-                store.note(&std::fs::metadata(&done).ok()?);
+        // Every state directory agent-queue keeps, and from `done` only the window's days; the
+        // loose files beside them (its logs) are written on every pass and are not items.
+        for e in std::fs::read_dir(&self.store).ok()?.flatten() {
+            let path = e.path();
+            if !path.is_dir() {
+                continue;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return None,
+            if e.file_name() != "done" {
+                store.walk(&path, 0).ok()?;
+                continue;
+            }
+            store.note(&e.metadata().ok()?);
+            for d in std::fs::read_dir(&path).ok()?.flatten() {
+                if d.file_name().to_str().is_some_and(|n| n >= since.as_str()) {
+                    store.walk(&d.path(), 0).ok()?;
+                }
+            }
         }
-        // The store itself must be there: an absent one is agent-queue's to report.
-        std::fs::metadata(&self.store).ok()?;
         let mut boards = Stamp::default();
         for root in &self.boards {
             // <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>
@@ -3989,9 +3988,9 @@ mod tests {
         let r = Rig::new("broken", true);
         list(&r, "all").unwrap();
         assert_eq!(r.runs(), 1);
-        // A file where the store's `queued` directory was: its listing fails, whoever runs it.
-        std::fs::remove_dir_all(r.root.join("queue/queued")).unwrap();
-        std::fs::write(r.root.join("queue/queued"), "").unwrap();
+        // A file where the store was: its listing fails, whoever runs it.
+        std::fs::remove_dir_all(r.root.join("queue")).unwrap();
+        std::fs::write(r.root.join("queue"), "").unwrap();
         r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
             list(&r, "all").unwrap_err(),
