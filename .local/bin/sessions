@@ -439,7 +439,7 @@ index_rows() {
 # Cache: mtime \t path \t title, one row per plan file name (the _live copy when there are
 # two, as live_plans.rs reads them), oldest first; rebuilt when any plan is newer than it.
 
-PLANS_ROOT="$HOME/.agent/plans"
+
 PLANS_CACHE="$SESS_ROOT/plans.tsv"
 PLANS_DAYS=30
 PLANS_N=10
@@ -454,7 +454,7 @@ plans_build() {
   plan_lib
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
   touch "$tmp.stamp"
-  find "$PLANS_ROOT" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
+  find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
     | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); live = ($2 ~ /\/_live\/[^\/]*$/)
         if (!(b in at) || (live && !lv[b])) { at[b] = $2; mt[b] = int($1); lv[b] = live } }
         END { for (b in at) printf "%s\t%s\n", mt[b], at[b] }' > "$tmp.m"
@@ -466,9 +466,10 @@ plans_build() {
 }
 
 plans_cache() {
-  [ -d "$PLANS_ROOT" ] || return 0
+  plan_lib
+  [ -d "$PLAN_STORE" ] || return 0
   mkdir -p "$SESS_ROOT" 2>/dev/null || return 0
-  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLANS_ROOT" -mindepth 2 -maxdepth 2 -name '*.md' \
+  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' \
       -newer "$PLANS_CACHE" -print -quit 2>/dev/null)" ]; then
     plans_build || true
   fi
@@ -515,7 +516,7 @@ cmd_plans() {
     IFS="$TAB" read -r d t _ < <(plan_phases "$path")
     ph="-"; [ "$t" = - ] || ph="$d/$t"
     res="-"; grep -q '^## Results' "$path" 2>/dev/null && res="yes"
-    epic="$(plan_epic "$path" 2>/dev/null | head -1)"
+    epic="$(plan_epic "$path" 2>/dev/null | awk 'NR == 1')"
     if [ "$brief" = 1 ]; then
       printf -- '- %s (%s old, phases %s, results %s%s): %s\n' "$title" "$(_age "$mt")" "$ph" "$res" \
         "${epic:+, epic $epic}" "${path/#$HOME/\~}"
