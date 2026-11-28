@@ -1792,6 +1792,11 @@ settle_fixture() {
   ask mint1 answered human question credential_or_account 'b: mint a new key'
   ask appr1 answered human approval '' 'b: not yet'
   ask judge1 answered judge question credential_or_account 'b: skip it'
+  # a pick as agent-ask stores it: the bare slug, its meaning in option_notes (gbLMPs, ar-4665)
+  ask slug1 answered human question human_physical_action 'b'
+  printf 'options: a|b\noption_notes: I wore it, run the check|skip the live check for now\n' >> "$d/slug1.md"
+  ask slug2 answered human question proceed_or_hold 'B (human: the new board first)'
+  printf 'options: a|b\noption_notes: go ahead|wait for the new board, do not drop it\n' >> "$d/slug2.md"
   ask gone1 cancelled '' question credential_or_account ''
   printf 'closed_reason: superseded by #later\n' >> "$d/gone1.md"
   ask gone2 cancelled '' question credential_or_account ''
@@ -1806,6 +1811,7 @@ settle_fixture() {
   # post writes a pending ask rep<N> from its flags and prints its id, as the real one does
   stub agent-ask 'case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md ;;
+answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 cancel) echo "agent-ask $*" >> "$NOTES_FIXTURE/calls.log" ;;
 post) printf "agent-ask" >> "$NOTES_FIXTURE/calls.log"; printf " %q" "$@" >> "$NOTES_FIXTURE/calls.log"; echo >> "$NOTES_FIXTURE/calls.log"
   n=$(( $(cat "$NOTES_FIXTURE/posts" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/posts"
@@ -1843,6 +1849,8 @@ esac'
   row game agent gm-5 "- [ ] feat(game): still waits $T #ask/hold1/a <!-- id:gm-5 -->"
   row game agent gm-6 "- [ ] feat(game): use the old key $T #ask/mint1/a <!-- id:gm-6 -->"
   row game agent gm-7 "- [ ] feat(game): approved launch $T #ask/appr1/a <!-- id:gm-7 -->"
+  row game agent gm-15 "- [ ] check(deploy): live check $T #ask/slug1/a <!-- id:gm-15 -->"
+  row game agent gm-16 "- [ ] feat(game): new board $T #ask/slug2/a <!-- id:gm-16 -->"
   row game human hm-1 "- [ ] feat(game): the human's own row $T #ask/skip1/a <!-- id:hm-1 -->"
   run settle_answered_gates
   assert_success
@@ -1856,6 +1864,13 @@ esac'
   grep -q '^agent-hold set row-gm-1 --kind resource --by fleet-dispatch the human answered "a: keep it held until I say now" to ask hold1' "$NOTES_FIXTURE/calls.log"
   # dropped, with the answer as its why
   grep -q '^- \[x\] feat(game): posthog counts .*dropped: the human answered "b: skip it for now" to ask skip1, and #ask/skip1/a waited on another answer' <<<"$rows"
+  # a pick stored as its slug is read by its option's meaning: one that opens with a skip drops, the meaning
+  # in its why; one with a skip word further in ("do not drop it"), picked with a note, is held as typed.
+  # NEGATIVE CONTROL: before ar-4665 gm-15 read "b", matched no skip, and took #hold/row-gm-15.
+  grep -q '^- \[x\] check(deploy): live check .*dropped: the human answered "b: skip the live check for now" to ask slug1' <<<"$rows"
+  grep -q '^- \[ \] feat(game): new board .*#hold/row-gm-16 <!-- id:gm-16 -->' <<<"$rows"
+  grep -q '^agent-hold set row-gm-16 --kind resource --by fleet-dispatch the human answered "B (human: the new board first)" to ask slug2' "$NOTES_FIXTURE/calls.log"
+  ! grep -q '^agent-hold set row-gm-15 ' "$NOTES_FIXTURE/calls.log"
   # a cancelled ask (nobody decided) is posed again and the row gated on the new one, option kept; one
   # that joined another moves the gate to it. NEGATIVE CONTROL: before ar-4646 both rows took #hold/row-<id>.
   grep -q '^- \[ \] feat(game): cancelled ask .*#ask/rep1/a <!-- id:gm-4 -->' <<<"$rows"
