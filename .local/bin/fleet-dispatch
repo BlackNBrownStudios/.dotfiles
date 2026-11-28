@@ -8847,7 +8847,9 @@ ask_failed_rows() {
 # answered with another option: that gate reads dead (load_gates), so nothing promotes the row, and
 # since the queue stopped holding (ar-3121) nothing else settled it either (2026-11-18: consoles-p3
 # kept held, dept-tabs-p6-posthog skipped, both rows sat in dead_holds). An answer that says to skip
-# the work (SETTLE_SKIP_RE) drops the row, the answer as its why. Any other answer only says not this
+# the work (SETTLE_SKIP_RE), or picks an option whose option_notes meaning opens with a skip (a pick is
+# stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row, the answer and that
+# meaning as its why. Any other answer only says not this
 # way or not yet, and a drop cannot be undone from here, so the row stays: its gate is swapped for
 # #hold/row-<row id>, an agent-hold the human releases to start it. A missing ask and a
 # human-sheet row stay in dead_holds for a person. A cancelled ask (nobody
@@ -8859,7 +8861,8 @@ ask_failed_rows() {
 # the ask is posed again (repose_ask) and the row gated on the new one.
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 settle_answered_gates() {
-  local board prof p id t g aid ask st ans who why hold had rsn to how rc
+  local board prof p id t g aid ask st ans who why hold had rsn to how rc i skip pick
+  local -a os ns
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -8895,11 +8898,27 @@ settle_answered_gates() {
       else
         [ "$st" = answered ] || continue
       fi
+      ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
+      skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
+      # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
+      # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
+      # "run it, do not cancel the deploy" is no skip.
+      pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
+      if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
+        IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
+        IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
+        for i in "${!os[@]}"; do
+          [ "${os[i],,}" = "${pick,,}" ] && [ -n "${ns[i]:-}" ] || continue
+          [ "${ans,,}" != "${pick,,}" ] || ans="$ans: ${ns[i]}"
+          grep -Eiq "^[[:space:]]*$SETTLE_SKIP_RE" <<<"${ns[i]}" && skip=1
+          break
+        done
+      fi
       # The answer goes into a marker or a hold line: one line of plain ASCII, no # (a tag) or <> (a marker end).
-      ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask" | tr -cd ' -~' | tr -d '#<>' | cut -c1-160)
+      ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
       who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
       why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
-      if grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans"; then
+      if [ -n "$skip" ]; then
         if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
           logline "dropped $p row $id: $why"
         else
