@@ -122,6 +122,51 @@ load 'agent_land/common'
   [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | head -1 | cut -d: -f1)" ]
 }
 
+@test "no strict checks, behind main before the checks and none of it can affect a test the head's run picks: no catch-up head is pushed, the head's own run is the gate (ar-6492)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
+  assert_line 'landed #42'
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 0
+  run grep -c 'pr checks 42 --watch' "$LOG"
+  assert_output 1
+}
+
+@test "no strict checks, behind main before the checks, none of it can affect a picked test but it changes a file the head changes: merged up before the gate (ar-6492)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks, but it changes files the head changes (.local/bin/agent-land); merging it up and re-checking"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "a strict base is merged up before the checks, whatever the pick says (ar-6492)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  echo '{"required_status_checks":{"strict":true}}' >"$NOTES_FIXTURE/protection.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "no strict checks, behind main before the checks and its new files pick a test the head's run picks: merged up before the gate, as before (ar-6492)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/a.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
 @test "behind main before the checks, but the head's own run is pending or green: it is waited on first, and the base merged up only after it (ar-5865)" {
   echo live >"$NOTES_FIXTURE/checks.live"
   touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
