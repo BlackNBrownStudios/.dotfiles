@@ -48,8 +48,8 @@ const deptTotal = (key) => deptGot[key]?.data?.dept_total || 0;
 
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
-    ? `<div class="card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(n.says)}</div>`).join("")}</div>`
-    : `<div class="card muted">${d.due_at ? `Nothing; ${esc(d.title)} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
+    ? `<div class="card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
+    : `<div class="card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th>when</th><th>channel</th><th>kind</th><th data-role="lead">item</th><th>review</th><th data-role="glance">state</th><th>result</th></tr>` +
       d.outbound.map((i) => `<tr><td>${when(i.sent || i.created)}</td><td>${esc(i.channel)}</td><td>${esc(i.kind)}</td>` +
@@ -60,10 +60,10 @@ const D_PART = {
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">item</th><th data-role="glance">state</th><th>says</th><th>evidence</th></tr>` +
       d.checks.map((c) => `<tr><td>${esc(c.item)}</td><td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>` +
-        `<td>${pDash(c.says)}</td><td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td></tr>`).join("") + `</table></div>`
+        `<td>${pDash(shownFull(c.says))}</td><td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td></tr>`).join("") + `</table></div>`
     : `<div class="card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="card">` + (d.numbers.length
-    ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(n.says)}</div>`).join("")
+    ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
     : `<div class="muted">${esc(d.numbers_says)}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length
@@ -71,7 +71,7 @@ const D_PART = {
       d.pipes.map((p) => `<tr><td>${esc(p.source)}</td><td>${esc(p.kind)}</td><td class="muted">${p.shared ? "every product" : "this one"}</td>` +
         `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>` +
         `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td><td class="wrap">${pDash(p.record)}</td></tr>`).join("") + `</table></div>`
-    : `<div class="card muted">No pipeline in departments.tsv feeds ${esc(d.title)}.</div>`),
+    : `<div class="card muted">No pipeline in departments.tsv feeds ${esc(shownFull(d.title))}.</div>`),
 };
 
 // A department pane: its question, then each section PROJECT_DEPTS gives it, in that order.

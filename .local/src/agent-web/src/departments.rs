@@ -8,6 +8,7 @@ use std::sync::Arc;
 use axum::extract::{Path, Query};
 use axum::Json;
 use hub_core::departments::{self, Coverage, Paths, Product};
+use hub_core::display::Shown;
 use hub_core::page::NeedGroup;
 use hub_core::table::{links, Summary, View};
 use serde::{Deserialize, Serialize};
@@ -182,7 +183,7 @@ mod tests {
                 .iter()
                 .map(|d| Dept {
                     id: d.id.clone(),
-                    title: d.title.clone(),
+                    title: Shown::title(&d.title),
                     cell: if d.id == "legal" { legal } else { Cell::Off },
                     ..Default::default()
                 })

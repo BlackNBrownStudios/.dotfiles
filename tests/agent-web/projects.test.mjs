@@ -773,23 +773,25 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
   vm.runInContext(`pGo(null);`, ctx);
 });
 
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
 // hub_core::departments for one product, as /api/projects/{key}/departments sends it.
-const dept = (id, title, o = {}) => ({ id, title, question: `Is ${title} in hand?`, cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: "no kb_project_number series for it", pipes: [], checks: [], grafana: null, outbound: [], outbound_says: "", ...o });
+const dept = (id, title, o = {}) => ({ id, title: sh(title), question: `Is ${title} in hand?`, cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: "no kb_project_number series for it", pipes: [], checks: [], grafana: null, outbound: [], outbound_says: "", ...o });
 const depts = () => ({
   says: "",
   product: {
     profile: "bnb", name: "demo", stage: "beta", type: "game", stage_rank: 3,
     depts: [dept("analytics", "Analytics"), dept("marketing", "Marketing", {
-        cell: "amber", needs: [{ level: "warn", says: "post \"devlog\" on reddit has waited 9 days on your review (ask Ab12Cd)" }],
+        cell: "amber", needs: [{ level: "warn", says: sh("post \"devlog\" on reddit has waited 9 days on your review (ask Ab12Cd)") }],
         outbound: [{ id: "261115-aaaaaa", channel: "reddit", kind: "post", title: "devlog", state: "review", verdict: "", reviewed_by: "", url: "", created: 1794700000, sent: null, results: "" },
           { id: "261114-bbbbbb", channel: "bluesky", kind: "mockup", title: "clip", state: "sent", verdict: "hand", reviewed_by: "human", url: "https://bsky.app/x", created: 1794600000, sent: 1794650000, results: "9 wishlist adds 7d, so far to 2026-11-16" }],
       }),
       dept("legal", "Legal", {
         cell: "red", required: true, due_at: "beta",
-        needs: [{ level: "bad", says: "privacy policy: no privacyUrl in game.json" }],
-        checks: [{ item: "privacy policy", state: "gap", level: "bad", says: "no privacyUrl in game.json", evidence: "game.json" },
-          { item: "support URL", state: "ok", level: "ok", says: "answers 200", evidence: "https://example.com/support" }],
-        numbers: [{ metric: "reviews", value: 3, says: "3 store reviews" }], grafana: "https://grafana.example/d/kb-project?var-project=demo",
+        needs: [{ level: "bad", says: sh("privacy policy: no privacyUrl in game.json") }],
+        checks: [{ item: "privacy policy", state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
+          { item: "support URL", state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
+        numbers: [{ metric: "reviews", value: 3, says: sh("3 store reviews") }], grafana: "https://grafana.example/d/kb-project?var-project=demo",
         pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: "never ran", verdict: "", level: "warn" }],
       }),
       dept("support", "Support"), dept("money", "Money")],
