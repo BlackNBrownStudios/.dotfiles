@@ -249,7 +249,7 @@ J
 }
 
 @test "session_prs: each PR with its state from its own repo's store, viewed PRs not counted, one read per repo a pass" {
-  pr_store; pr_transcript "$SANDBOX/t.jsonl"
+  seed_pr_store; pr_transcript "$SANDBOX/t.jsonl"
   run session_prs "$SANDBOX/t.jsonl"
   assert_success
   [ "$(jq -c 'map([.repo, .number, .state, .merged_at])' <<<"$output")" = '[["o/one",7,"OPEN",null],["o/two",9,"MERGED","2026-10-30T12:00:00Z"]]' ]
@@ -260,7 +260,7 @@ J
 }
 
 @test "session_prs: a repo the store cannot answer leaves a null state, is read once a pass, and not kept past it" {
-  pr_store; pr_transcript "$SANDBOX/t.jsonl"
+  seed_pr_store; pr_transcript "$SANDBOX/t.jsonl"
   touch "$LEDGER_DIR/PRS_FAIL_o_two"
   run session_prs "$SANDBOX/t.jsonl"
   assert_success
@@ -323,10 +323,25 @@ J
   [ ! -s "$LEDGER_DIR/calls" ] || ! grep -q '^sync-prs' "$LEDGER_DIR/calls"
   # a repo the store does not list is no fault
   rm -f "$LEDGER_DIR/SYNC_FAIL" "$CACHE/blind_row" "$CACHE"/refreshed_*
-  printf '#!/usr/bin/env bash\n[ "$1" = sync-prs ] && exit 3\necho "[]"\n' > "$SCHEDULES_SYNC"
+  ss_script '[ "$1" = sync-prs ] && exit 3; echo "[]"'
   rm -f "$CACHE"/*_origin
   CLOSE_SELF=sid-1 prs_for "$SANDBOX/fjwt" >/dev/null
   [ ! -f "$CACHE/blind_row" ]
+}
+
+@test "repo_prs: one prs read per repo per pass, under a pass cache whose path has capitals (mktemp -d)" {
+  CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
+  printf 'feat/x\t11\tOPEN\tPENDING\tabc\t-\t\n' > "$LEDGER_DIR/prs_o_r.tsv"
+  : > "$LEDGER_DIR/calls"
+  run repo_prs o/r
+  assert_success
+  [ "$(jq -r '.[0].number' <<<"$output")" = 11 ]
+  pr_states o/r >/dev/null
+  repo_prs o/r >/dev/null
+  [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
+  ss_script 'exit 3'
+  run repo_prs o/other
+  assert_failure 3
 }
 
 @test "store_key: a Forgejo alias host is the store's host, any other repo as given (ar-2786)" {
@@ -538,6 +553,62 @@ SH
   assert_success
   run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" - "$SANDBOX/a/plan.md"
   assert_failure
+}
+
+# reviewer_item <state> <tags> [verdict]: session s1's own queue item, a review of fix-wave-save (after:, on lab:s2)
+# tagged <tags>, recording <verdict> on the PR head when given; done items finish now.
+reviewer_item() {
+  local d="$HOME/.agent/queue/$1" v="" oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/queued"
+  [ "$1" = done ] && d="$d/$(date +%F)"; mkdir -p "$d"
+  [ -z "${3:-}" ] || v="verdict: $3\nverdict_head: $oid\n"
+  [ "$1" != done ] || v="${v}finished: $(date -u +%FT%TZ)\n"
+  printf 'slug: fix-wave-save\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsession: lab:s2\n---\nfix wave save\n' \
+    > "$HOME/.agent/queue/queued/20261103-100000-fix-wave-save.md"
+  printf "slug: validate-fix-wave-save-${oid:0:8}\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: auto:validate\nagent: claude\nqueued: 2026-11-03T11:00:00Z\nsession: lab:s1\nafter: fix-wave-save\ntags: %s\n${v}---\ncheck(validate): fix-wave-save, apociseum#9\n" \
+    "$2" > "$d/20261103-110000-validate-fix-wave-save-${oid:0:8}.md"
+}
+
+@test "end to end: a validate session that failed the PR it reviewed closes off it; a pass or no verdict keeps (ar-5260)" {
+  # validate-ar-5194-3edd08df failed #3435 and close --self kept it: "land it: PR #3435 open", the author item's PR.
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  panel "$SANDBOX/wt"
+  ledger feat/x '[]'; open_pr FAIL
+  reviewer_item done validate fail
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .pr <<<"$output")" = - ]
+  [ "$(jq -r '.blockers | length' <<<"$output")" = 0 ]
+  [ "$(jq -r .close.verdict <<<"$output")" = now ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_success
+  assert_output --regexp "^now: quiet [0-9]+m, nothing to land$"
+
+  # no verdict yet: the review is still left here, done or running
+  reviewer_item done validate
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .pr <<<"$output")" = 9 ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
+  [[ "$(jq -r .close.why <<<"$output")" == "land it: PR #9 open, CI "* ]]
+  reviewer_item running validate
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_failure 1
+  assert_line --index 0 --partial "keep: land it: PR #9 open, CI "
+
+  # a pass keeps it: the validate session lands the PR itself
+  reviewer_item done validate pass
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .pr <<<"$output")" = 9 ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
+
+  # negative control: an author session (no validate tag) with the same open PR still lands it
+  reviewer_item done "" fail
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .pr <<<"$output")" = 9 ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
+  [[ "$(jq -r .close.why <<<"$output")" == "land it: PR #9 open, CI "* ]]
 }
 
 @test "end to end: a merged PR another session made on a shared worktree branch is not this session's (ar-455)" {
@@ -1484,7 +1555,7 @@ validated_item() {
     [ "$(jq -r .reason <<<"$output")" = 'PR #2166 closed without merging' ]
     [ "$(jq -r .finished <<<"$output")" = false ]
   done
-  done_item ok "$sha"; pr_transcript "$SANDBOX/t.jsonl"; pr_store
+  done_item ok "$sha"; pr_transcript "$SANDBOX/t.jsonl"; seed_pr_store
   printf -- '-\t9\tCLOSED\tPASS\t-\t-\n' > "$LEDGER_DIR/prs_o_two.tsv"
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" panel "$SANDBOX/wt"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -2305,8 +2376,8 @@ GH
   holder_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
   holder_doc "$now" '{"session_id":"sid-w","host":"razer-laptop","bucket":"WORKING","idle_min":0,"blockers":[]}'
   # This machine's own pass would read blind (no PR store, no run ledger): the answer is the holder's.
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
-  SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync" run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  ss_script 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_output "now: quiet 0m, nothing to land"
   # The holder reads no worker transcript: what will wake this session is read here (ar-3598).
@@ -2429,8 +2500,8 @@ GH
 
   # The lease holder's row for this session in the submodule
   holder_doc "$now" '{"session_id":"sid-w","host":"razer-laptop","bucket":"WORKING","blockers":[],"cwd":"'"$sub"'"}'
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
-  SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync" run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  ss_script 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_output "now: quiet 0m, nothing to land"
 
@@ -3422,4 +3493,37 @@ GH
     [ "$(jq -r .bucket <<<"$output")" = STALLED ]
     [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
   done
+}
+
+@test "end to end: a plan-mode copy under ~/.claude*/plans reads its phases from the canonical ~/.agent/plans plan (ar-3465)" {
+  # 2026-11-18 the tilecast coordinator read 0/5 overdue from a copy while 2/5 had landed in the canonical plan.
+  landed_fixture
+  local cp="$HOME/.claude/plans/quirky-donut.md" live="$HOME/.agent/plans/_live" proj="$HOME/.agent/plans/lab"
+  mkdir -p "$HOME/.claude/plans" "$live" "$proj"
+  copy() { local f="$1"; shift; { printf '# Plan\n\n## Phases\n\n'; printf '%s\n' "$@"; } > "$f"; }
+  copy "$cp" '- [ ] P1 a' '- [ ] P2 b' '- [ ] P3 c'
+  panel "$SANDBOX/wt" "$cp"
+  read_plan() { run "$REPO_ROOT/.local/bin/fleet-sessions" --json; jq -c '[.plan_file, .phases_done, .phases_total]' <<<"$output"; }
+  # no canonical plan: the copy is all there is
+  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
+  # a canonical plan in _live wins, unless it is older than the copy (an earlier run's plan of a reused slug)
+  copy "$live/quirky-donut.md" '- [x] P1 a (#1)' '- [x] P2 b (#2)' '- [ ] P3 c'
+  touch -d '2020-01-01' "$live/quirky-donut.md"
+  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
+  touch "$live/quirky-donut.md"
+  [ "$(read_plan)" = "[\"$live/quirky-donut.md\",2,3]" ]
+  # so does the one project dir that holds a real file of that name
+  rm "$live/quirky-donut.md"; copy "$proj/quirky-donut.md" '- [x] P1 a (#1)' '- [ ] P2 b' '- [ ] P3 c'
+  [ "$(read_plan)" = "[\"$proj/quirky-donut.md\",1,3]" ]
+  # a project plan that is a link is found too
+  mv "$proj/quirky-donut.md" "$SANDBOX/real.md"; ln -s "$SANDBOX/real.md" "$proj/quirky-donut.md"
+  [ "$(read_plan)" = "[\"$proj/quirky-donut.md\",1,3]" ]
+  # negative controls: two project dirs hold it, so which is canonical is unknown
+  mkdir -p "$HOME/.agent/plans/other"; cp "$SANDBOX/real.md" "$HOME/.agent/plans/other/quirky-donut.md"
+  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
+  # a plan already linked into ~/.agent/plans is read where it is, and a plan outside ~/.claude*/plans is untouched
+  rm "$cp"; ln -s "$proj/quirky-donut.md" "$cp"
+  [ "$(read_plan)" = "[\"$cp\",1,3]" ]
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  [ "$(read_plan | jq -r '.[0]')" = "$SANDBOX/plan.md" ]
 }

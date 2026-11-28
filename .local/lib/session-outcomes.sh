@@ -59,13 +59,23 @@ SO_PR_JQ='
 # assignments, wrappers with their options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!, any path,
 # the text and a boundary. agent-usage-burn.py matches the same way;
 # tests/fixtures/time-use-commands.tsv holds the three readers to it.
-# SO_TU_START: the regex (a jq string body) up to where a command word starts, shared by the lines below and
-# by time_use_wrapper_paths.
-SO_TU_START='(^|[;&|(\\n`])\\s*((\\w+=\\S*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)(\\s+-n\\s+[0-9]+|\\s+-\\S+)*|timeout(\\s+-\\S+)*\\s+[0-9]\\S*|flock(\\s+-\\S+)*\\s+\\S+|if|while|until|do|then|else|!)\\s+)*'
-SO_TIME_USE_LINES="$(jq -Rsc '[splits("\n") | gsub("^\\s+|\\s+$"; "") | capture("^(?<kind>gate|test|build)\\s+(?<text>.*)$")
-  | .re = "'"$SO_TU_START"'(\\S*/)?"
-      + (.text | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "($|[^\\w.])"]' \
-  "${TIME_USE_CONF:-$SO_LIB/../../.config/agent-panel/time-use.conf}" 2>/dev/null)" || SO_TIME_USE_LINES='[]'
+# SO_TU_WRAP: the regex (a jq string body) for what may stand before a command word: assignments, wrappers with their
+# options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!. SO_TU_START puts a command start before it (a
+# line start, ; & | ( or a backtick), shared by the lines below and by time_use_wrapper_paths. SO_TU_ARGV_START is the
+# start of one process's argv (fleet-sessions' live_wait): the line start only, since an argv holds no shell operator,
+# and first any interpreter a script runs under, by path or not (`/bin/bash run.sh`, `python3 /usr/bin/pytest`,
+# `node .../vitest`), which a command string rarely names and a /proc cmdline always does.
+SO_TU_WRAP='((\\w+=\\S*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)(\\s+-n\\s+[0-9]+|\\s+-\\S+)*|timeout(\\s+-\\S+)*\\s+[0-9]\\S*|flock(\\s+-\\S+)*\\s+\\S+|if|while|until|do|then|else|!)\\s+)*'
+SO_TU_START='(^|[;&|(\\n`])\\s*'"$SO_TU_WRAP"
+SO_TU_ARGV_START='^\\s*((\\S*/)?(env|sh|bash|zsh|python3?|node|ruby|perl)(\\s+-\\S+)*\\s+)*'"$SO_TU_WRAP"
+# time_use_lines_json <conf> [<start regex>] -> a JSON array of {kind, text, re} for each gate, test or build line of <conf>,
+# `re` wanting the line's text after <start regex> (default SO_TU_START) and any path, then a boundary.
+time_use_lines_json() {
+  jq -Rsc '[splits("\n") | gsub("^\\s+|\\s+$"; "") | capture("^(?<kind>gate|test|build)\\s+(?<text>.*)$")
+    | .re = "'"${2:-$SO_TU_START}"'(\\S*/)?"
+        + (.text | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "($|[^\\w.])"]' "$1"
+}
+SO_TIME_USE_LINES="$(time_use_lines_json "${TIME_USE_CONF:-$SO_LIB/../../.config/agent-panel/time-use.conf}" 2>/dev/null)" || SO_TIME_USE_LINES='[]'
 [ "$SO_TIME_USE_LINES" != '[]' ] ||
   echo "session-outcomes: no gate or test line in ${TIME_USE_CONF:-time-use.conf}; every command counts as jobs" >&2
 # edit_tools: the tools that write a file (edit-tools.conf), for the since-edit and lesson counts.
@@ -140,7 +150,13 @@ so_mapped_repos() {
 # record is how a PR made in a subagent, or whose output was persisted to a file, reaches
 # this transcript, since neither prints its URL in a tool result here. Claude Code also writes
 # a pr-link for a PR URL it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run`
-# drops a claim in a repo gh cannot resolve. (`run` also claims a PR whose body names the
+# drops a claim in a repo gh cannot resolve.
+# Claude Code also rewrites the record every turn after a `gh pr view` or `gh pr comment` of a
+# PR that is another session's (ar-2957 on #3239, whose own merged PR had no record), so a pr-link
+# for a PR such a command named, with no pr_cmd result printing it, is not claimed. The
+# command must run (not sit in a heredoc or quoted text) and name the PR as its first argument.
+# A PR of the session's own that it also viewed is still claimed by its body's session link:
+# so_session_links. (`run` also claims a PR whose body names the
 # session's own claude.ai/code link: so_session_links.)
 # lessons_written counts corrections (the rule is "after ANY correction, update lessons");
 # most land as `cat >>` through Bash, not Edit, so both are counted. Malformed lines are skipped, not fatal:
@@ -166,11 +182,21 @@ so_transcript_metrics() {
     def text_of: if type == "string" then .
                  elif type == "array" then ([.[]? | .text? // empty] | join("\n"))
                  else "" end;
+    # The PRs a `gh pr view|comment` command names as {repo, number}: its first argument after the
+    # flags, a number or a /pull/N URL, with the repo from -R or the URL ("" when neither names one).
+    def looked_at:
+      time_use_unquoted as $u
+      | [ $u | match("'"$SO_TU_START"'gh\\s+pr\\s+(?:view|comment)\\b(?<rest>[^\\n;&|]*)"; "g").captures[]
+          | select(.name == "rest") | .string
+          | ((capture("(?:-R|--repo)[=\\s]+(?<r>\\S+)") | .r) // "") as $repo
+          | gsub("(?:-R|--repo)[=\\s]+\\S+"; " ") | gsub("\\s-\\S+"; " ")
+          | capture("^\\s*(?:https?://[^/\\s]+/(?<ur>[^/\\s]+/[^/\\s]+)/pull/)?(?<n>[0-9]+)(?![\\w-])")
+          | {repo: ((.ur // $repo) | ascii_downcase), number: (.n | tonumber)} ];
     reduce (inputs | fromjson? | select(type == "object")) as $r (
-      { pr_ids: {}, lesson_ids: {}, done_ids: {}, prs: [], entrypoint: null,
+      { pr_ids: {}, lesson_ids: {}, done_ids: {}, prs: [], linked: [], looked: {}, entrypoint: null,
         interrupts: 0, lessons_written: 0, proof: 0, unverified: 0,
         api_error: 0, denied: 0, tool_errors: 0,
-        tool_calls: 0, test_runs: 0, ci_polls: 0, wrap: {}, messages: {}, since_edit: {},
+        tool_calls: 0, edit_calls: 0, test_runs: 0, ci_polls: 0, wrap: {}, messages: {}, since_edit: {},
         plan_exits: 0, plan_denied: 0, guards: {}, lesson_hits: {},
         compactions: { auto: 0, manual: 0 },
         uses: { subagents: {}, skills: {}, slash: {} } };
@@ -191,6 +217,7 @@ so_transcript_metrics() {
                elif $u.name == "Skill" and ($u.input.skill | type) == "string" then
                  .uses.skills[$u.input.skill] += 1
                else . end)
+            | (if (edit_tools | index($u.name)) != null then .edit_calls += 1 else . end)
             | (if (edit_tools | index($u.name)) != null
                   and (($u.input.file_path // $u.input.notebook_path // "") | test("/\\.agent/|/\\.claude/(plans|projects)/") | not) then
                  .since_edit = {}
@@ -206,6 +233,7 @@ so_transcript_metrics() {
                  else . end)
               | (if ($c | test("\\bgit\\s+commit\\b")) then .since_edit = {} else . end)
               | (if ($c | pr_cmd) then .pr_ids[$u.id] = true else . end)
+              | reduce ($c | looked_at)[] as $l (.; .looked["\($l.repo)#\($l.number)"] = true)
               | (if ($c | test("(>>|tee\\s+-a)\\s*\\S*\\.agent/lessons/")) then .lesson_ids[$u.id] = true else . end)
               | reduce ($sigs[] | select((($r.timestamp // "") | .[0:10]) > .since)
                         | select(.sig as $re | try ($c | test($re)) catch false)) as $s (.;
@@ -254,18 +282,19 @@ so_transcript_metrics() {
             else . end)
         end
       elif $r.type == "pr-link" and ($r.prNumber | type) == "number" and (($r.prRepository // "") | test("^[^/\\s]+/[^/\\s]+$")) then
-        .prs += [{repo: $r.prRepository, number: $r.prNumber}]
+        .linked += [{repo: $r.prRepository, number: $r.prNumber}]
       elif $r.type == "system" and $r.subtype == "compact_boundary" then
         .compactions[if $r.compactMetadata.trigger == "manual" then "manual" else "auto" end] += 1
       else . end)
-    | { prs: (.prs | unique),
+    | .looked as $looked
+    | { prs: ((.prs + [.linked[] | select(($looked["\(.repo | ascii_downcase)#\(.number)"] or $looked["#\(.number)"]) | not)]) | unique),
         entrypoint,
         corrections: { interrupts, lessons_written },
         board_done: { proof, unverified },
         hard_errors: { api_error, denied, tool_errors },
         plan_gate: { exits: .plan_exits, denied: .plan_denied },
         guards, lesson_hits,
-        activity: { tool_calls, test_runs, ci_polls, api_messages: (.messages | length),
+        activity: { tool_calls, edit_calls, test_runs, ci_polls, api_messages: (.messages | length),
                     tokens: (.messages | add // 0), tokens_after_last_edit: (.since_edit | add // 0),
                     compactions },
         uses, wrap }
@@ -302,26 +331,14 @@ so_wrapper_adjust() {
     | del(.wrap)' <<<"$m"
 }
 
-# so_project_of DIR -> the project an opencode or Codex session in DIR files under: the resolver's
-# name when the registry knows it (project_known), else the reserved `_unscoped`. The resolver names
-# an unregistered repo by its checkout, a key project-map-doctor FAILs, and these readers re-read
-# every session on disk each run, so a stray key moved to ~/.agent/_archive/ came back the next
-# night (qmk_firmware, bnb-agents). With no registry to read
-# (project_known rc 2, or a resolver lib without it) the resolver's name stands.
-so_project_of() {
-  local p rc=0
-  p="$(resolve_project_name "$1")"
-  case "$p" in _*) ;; *) project_known "$p" 2>/dev/null || rc=$?; [ "$rc" -ne 1 ] || p=_unscoped ;; esac
-  printf '%s\n' "$p"
-}
-
 # so_dir_projects - stdin: a session directory a line; stdout: one {dir: project} object
-# (so_project_of on each distinct dir), the map every harness's row reader files its rows by.
+# (resolve_project_name on each distinct dir, `_unscoped` for one the registry does not know),
+# the map every harness's row reader files its rows by.
 so_dir_projects() {
   # shellcheck source=/dev/null
   . "${SO_PROJECT_LIB:-$HOME/.config/shared-hooks/project-name.sh}" || return 1
   sort -u | while IFS= read -r dir; do
-    jq -cn --arg d "$dir" --arg p "$(so_project_of "$dir")" '{key: $d, value: $p}'
+    jq -cn --arg d "$dir" --arg p "$(resolve_project_name "$dir")" '{key: $d, value: $p}'
   done | jq -cs from_entries
 }
 
@@ -543,13 +560,26 @@ so_forgejo_pr() {
           additions, deletions, mergeCommit: (if .merge_commit_sha then {oid: .merge_commit_sha} else null end)}' <<<"$pr"
 }
 
-# so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, context}],
-# so pr-ci.sh CI_JQ reads them unchanged: a Forgejo status is pending, success, warning, error or
-# failure, and warning is a pass (Forgejo's own combined state does not fail on it). After so_forgejo_auth.
+# so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
+# detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a Forgejo status is pending, success, warning, error
+# or failure, and warning is a pass (Forgejo's own combined state does not fail on it). It reads every post
+# (commits/SHA/statuses, paged) and keeps the newest (highest id) of each context and Actions run (the
+# /actions/runs/N in target_url; a status with none is one per context); CI_JQ then keeps only each
+# context's newest run. The combined commits/SHA/status keeps whichever post came last, so on home-config
+# PR #1521 (head 1fbd16c8) run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green
+# at 13:14:08, and agent-land refused a head whose newer run was green (2026-11-25, ar-5884). A failed
+# page fails the read, which callers retry as a lost one. After so_forgejo_auth.
 so_forgejo_checks() {
-  local st
-  st="$(so_forgejo_get "$1" "commits/$2/status")" || return 1
-  jq -c '[.statuses // [] | .[] | {state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), context}]' <<<"$st"
+  local page=1 got all=''
+  while :; do
+    got="$(so_forgejo_get "$1" "commits/$2/statuses?limit=$SO_FORGEJO_PAGE&page=$page")" || return 1
+    all+="$got"$'\n'
+    [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || break
+    page=$((page + 1))
+  done
+  jq -cs 'add // [] | map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
+    | group_by([.context, ._run]) | map(max_by(.id))
+    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, detailsUrl: .target_url})' <<<"$all"
 }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`

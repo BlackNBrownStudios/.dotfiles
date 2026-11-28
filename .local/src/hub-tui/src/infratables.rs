@@ -6,6 +6,7 @@
 
 use hub_core::ci::{LocalFail, Queued, Slot};
 use hub_core::infra::Infra;
+use hub_core::jobpods::Booked;
 use hub_core::links::Link;
 use hub_core::machines::{Machine, Pool};
 use hub_core::table::Row;
@@ -110,7 +111,7 @@ impl InfraTables {
             };
             let v = &mut t.view;
             match i {
-                0 => v.cycle_shown(&r.machine_rows()),
+                0 => v.cycle_shown(&r.machines),
                 1 => v.cycle_shown(&r.pools),
                 2 => v.cycle_shown(&r.ci.rows),
                 3 => v.cycle_shown(&r.ci.queue),
@@ -132,7 +133,7 @@ impl InfraTables {
     fn shown_len(&self, infra: &Infra, i: usize) -> usize {
         let v = &self.views[i].view;
         match i {
-            0 => v.apply(&infra.machine_rows()).len(),
+            0 => v.apply(&infra.machines).len(),
             1 => v.apply(&infra.pools).len(),
             2 => v.apply(&infra.ci.rows).len(),
             3 => v.apply(&infra.ci.queue).len(),
@@ -177,7 +178,7 @@ impl InfraTables {
             DataTable::opens(*t.view.apply(rows).get(t.sel)?)
         }
         match i {
-            0 => sel(t, &infra.machine_rows()),
+            0 => sel(t, &infra.machines),
             1 => sel(t, &infra.pools),
             2 => sel(t, &infra.ci.rows),
             3 => sel(t, &infra.ci.queue),
@@ -209,14 +210,14 @@ impl InfraTables {
         };
         match i {
             0 => {
-                let mut out = machines(&d, &infra.machine_rows(), now);
-                out.extend(infra.ci.glance.off_line().map(|l| Line::styled(l, p.dim())));
+                let mut out = machines(&d, &infra.machines, now);
                 out.extend(
                     infra
                         .ci
                         .glance
-                        .pending_line()
-                        .map(|l| Line::styled(l, p.warn())),
+                        .pending_line
+                        .as_ref()
+                        .map(|l| Line::styled(l.clone(), p.warn())),
                 );
                 out
             }
@@ -233,8 +234,9 @@ impl InfraTables {
     }
 }
 
-/// One row per CI machine and nothing under it: what its job pods book against allocatable, its
-/// real CPU, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
+/// One row per CI machine and nothing under it: its units (allocatable cores), the units every
+/// pod there takes and their share, its real CPU, what is free in the limit that binds, memory
+/// taken, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
 /// Drawn with no view and no keys: the Machines tab's table is the one to sort and open.
 pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
     let t = DataTable::default();
@@ -247,9 +249,10 @@ pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
         w,
     };
     let mut rows: Vec<Machine> = infra
-        .machine_rows()
-        .into_iter()
-        .filter(Machine::carries_ci)
+        .machines
+        .iter()
+        .filter(|m| m.carries_ci())
+        .cloned()
         .collect();
     rows.sort_by(|a, b| {
         let share = |m: &Machine| m.booked.map_or(0.0, |b| b.share());
@@ -260,7 +263,9 @@ pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
     ci_machine_rows(&d, &rows)
 }
 
-const CI_MACHINE_HEAD: [&str; 6] = ["MACHINE", "STATE", "BOOKED", "CPU", "JOBS", "RUNNING"];
+const CI_MACHINE_HEAD: [&str; 9] = [
+    "MACHINE", "STATE", "UNITS", "TAKEN", "REAL", "FREE", "MEM", "JOBS", "RUNNING",
+];
 
 fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
     let p = d.p;
@@ -275,21 +280,32 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 hub_core::reading::NO_DATA => p.dim(),
                 _ => p.warn(),
             };
+            let b = m.booked.filter(Booked::on_ci);
+            let full = b.is_some_and(|b| b.share() >= 1.0);
+            let or_dash =
+                |f: fn(&hub_core::jobpods::Booked) -> String| b.as_ref().map_or("-".into(), f);
             vec![
                 m.host.clone().into(),
                 cell(&m.state, state),
-                booked(m, p),
+                b.map_or("-".into(), |b| format!("{:.0}", b.cpu_alloc))
+                    .into(),
+                or_dash(|b| b.taken_cell()).into(),
                 pct(m.cpu).into(),
+                match full {
+                    true => cell(or_dash(|b| b.free_cell()), p.warn()),
+                    false => or_dash(|b| b.free_cell()).into(),
+                },
+                or_dash(|b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
                 dash(m.running.join(", ")).into(),
             ]
         },
         Table {
             header: CI_MACHINE_HEAD.to_vec(),
-            keep: vec![0, 2, 5, 4, 3, 1],
-            right: vec![3, 4],
-            cap: vec![(5, 80)],
-            flex: Some(5),
+            keep: vec![0, 3, 5, 8, 4, 2, 7, 6, 1],
+            right: vec![2, 3, 4, 5, 6, 7],
+            cap: vec![(8, 80)],
+            flex: Some(8),
             flexmin: 14,
             ..Default::default()
         },
@@ -401,9 +417,9 @@ fn num(v: Option<f64>) -> Cell {
 }
 
 /// `Machine::COLUMNS` in capitals.
-const MACHINE_HEAD: [&str; 14] = [
+const MACHINE_HEAD: [&str; 12] = [
     "MACHINE", "STATE", "BOOKED", "CPU", "6H", "LOAD", "MEM", "TEMP", "DISK", "RUNNING", "NEXT",
-    "GOVERNOR", "POWER", "UP",
+    "UP",
 ];
 
 /// What its job pods book of its CPU and memory, as a bar of the fuller share and the counts:
@@ -419,10 +435,10 @@ fn booked(m: &Machine, p: crate::fmt::Palette) -> Cell {
         }
         None => m.booked_cell(),
     };
-    match (m.off, share >= 1.0) {
-        (0, false) => text.into(),
-        (0, true) => cell(text, p.warn()),
-        (n, _) => cell(format!("{text} +{n} off"), p.warn()),
+    let style = p.hue(m.levels().booked);
+    match m.off {
+        0 => cell(text, style),
+        n => cell(format!("{text} +{n} off"), style),
     }
 }
 
@@ -440,57 +456,40 @@ fn machines(d: &Draw, rows: &[Machine], now: i64) -> Vec<Line<'static>> {
                 hub_core::reading::NO_DATA => p.dim(),
                 _ => p.warn(),
             };
+            let lv = m.levels();
             let load = match (m.load, m.cores) {
                 (None, _) => "-".into(),
-                (Some(l), c) => {
-                    let s = format!("{l:.1}/{}", c.map_or("?".into(), |c| format!("{c:.0}")));
-                    if c.is_some_and(|c| l > c * 1.5) {
-                        cell(s, p.warn())
-                    } else {
-                        s.into()
-                    }
-                }
+                (Some(l), c) => cell(
+                    format!("{l:.1}/{}", c.map_or("?".into(), |c| format!("{c:.0}"))),
+                    p.hue(lv.load),
+                ),
             };
             let temp = match m.temp {
                 None => "-".into(),
-                Some(t) if t >= hub_core::host_now::HOT_C => cell(format!("{t:.0}C"), p.warn()),
-                Some(t) => format!("{t:.0}C").into(),
+                Some(t) => cell(format!("{t:.0}C"), p.hue(lv.temp)),
             };
-            let power = m.power.as_ref().map_or("-".into(), |w| {
-                let mut s = w.state.clone();
-                match w.max {
-                    Some(max) => s += &format!(" {:.1}/{max:.0}h", w.hours),
-                    None => s += &format!(" {:.1}h", w.hours),
-                }
-                if !w.hold.is_empty() {
-                    s += &format!(" held {}", w.hold);
-                }
-                s
-            });
             vec![
                 m.host.clone().into(),
                 cell(&m.state, state),
                 booked(m, p),
-                pct(m.cpu).into(),
+                cell(pct(m.cpu), p.hue(lv.cpu)),
                 pct(m.cpu6h).into(),
                 load,
-                pct(m.mem).into(),
+                cell(pct(m.mem), p.hue(lv.mem)),
                 temp,
-                pct(m.disk).into(),
+                cell(pct(m.disk), p.hue(lv.disk)),
                 dash(m.running.join(", ")).into(),
                 m.next
                     .as_ref()
                     .map_or("-".into(), |n| n.line(|s| dur_secs(s as f64)).into()),
-                m.governor.as_ref().map_or("-".into(), |g| g.says().into()),
-                power.into(),
                 m.boot.map_or("-".into(), |b| clock(b as i64, now).into()),
             ]
         },
         Table {
             header: MACHINE_HEAD.to_vec(),
-            keep: vec![0, 2, 9, 3, 1, 5, 10, 4, 6, 7, 11, 12, 8, 13],
+            keep: vec![0, 2, 9, 3, 1, 5, 10, 4, 6, 7, 8, 11],
             right: vec![2, 3, 4, 5, 6, 7, 8],
-            cap: vec![(9, 56), (10, 44), (12, 28)],
+            cap: vec![(9, 56), (10, 44)],
             flex: Some(9),
             flexmin: 14,
             flexkeep: true,
@@ -499,9 +498,9 @@ fn machines(d: &Draw, rows: &[Machine], now: i64) -> Vec<Line<'static>> {
     )
 }
 
-const POOL_HEAD: [&str; 11] = [
-    "KIND", "WEIGHT", "RUNNING", "WAITING", "OLDEST", "DONE 1H", "DONE 5H", "DONE 24H", "USUAL",
-    "PASS", "MACHINES",
+const POOL_HEAD: [&str; 10] = [
+    "KIND", "RUNNING", "WAITING", "OLDEST", "DONE 1H", "DONE 5H", "DONE 24H", "USUAL", "PASS",
+    "MACHINES",
 ];
 
 /// One row per job kind, the longest queue first: its jobs running, waiting, how long one usually
@@ -517,7 +516,6 @@ fn pools(d: &Draw, rows: &[Pool]) -> Vec<Line<'static>> {
         |r| {
             vec![
                 r.pool.clone().into(),
-                dash(shown(r, "weight")).into(),
                 num(r.running),
                 match r.waiting {
                     Some(x) if x > 0.0 => cell(format!("{x:.0}"), p.warn()),
@@ -528,15 +526,15 @@ fn pools(d: &Draw, rows: &[Pool]) -> Vec<Line<'static>> {
                 num(r.done_5h),
                 num(r.done),
                 r.usual.map_or("-".into(), |s| dur_secs(s).into()),
-                cell(pct(r.pass), p.pass(r.pass)),
+                cell(pct(r.pass), p.hue(r.pass_level)),
                 dash(shown(r, "machines")).into(),
             ]
         },
         Table {
             header: POOL_HEAD.to_vec(),
-            keep: vec![0, 3, 2, 4, 9, 10, 7, 8, 1, 5, 6],
-            right: vec![1, 2, 3, 4, 5, 6, 7, 8, 9],
-            cap: vec![(10, 100)],
+            keep: vec![0, 2, 1, 3, 8, 9, 6, 7, 4, 5],
+            right: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            cap: vec![(9, 100)],
             ..Default::default()
         },
     )
@@ -717,22 +715,13 @@ mod tests {
             m.contains("[/ f s S x, c next table]"),
             "the first table has the keys: {m}"
         );
-        for h in ["MACHINE", "BOOKED", "RUNNING", "NEXT", "GOVERNOR"] {
+        for h in ["MACHINE", "BOOKED", "RUNNING", "NEXT"] {
             assert!(m.contains(h), "{h}: {m}");
         }
+        assert!(!m.contains("GOVERNOR") && !m.contains("POWER"), "{m}");
         for host in i.machines.iter().map(|m| m.host.as_str()) {
             assert!(m.contains(host), "{host}: {m}");
         }
-        assert!(!m.contains("hosts off"), "{m}");
-        // A cloud host the governor holds off folds into one line under the table.
-        let mut off = i.clone();
-        let gone = off.machines[0].host.clone();
-        off.ci.glance.off = vec![gone.clone()];
-        let o = text(&t, &off, "machines", "machines", 200);
-        assert!(
-            o.ends_with("cloud: 1 host off") && !o.contains(&format!("\n{gone} ")),
-            "{o}"
-        );
         let p = text(&t, &i, "pools", "machines", 200);
         assert!(
             p.starts_with("JOB KINDS  all ") && !p.contains("[/ f"),
