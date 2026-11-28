@@ -369,12 +369,24 @@ plan_row_task() {
 # plan_heading <plan file> -> the plan's first `# ` heading (outside a leading `---` frontmatter block
 # and code fences) as one title-safe line, or nothing. `#`, `<` and `>` are dropped, or the heading
 # would add tags or a marker. The one reading of a plan's name for a board row's title.
+# The one heading parse, for one plan (plan_heading) or thousands in one awk (plan_headings): the first
+# `# ` line outside front matter and code fences. bulk=1 prefixes the file and cleans as title_clean does.
+_PLAN_HEADING_AWK='
+  FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
+  fm { if (/^---[[:space:]]*$/) fm = 0; next }
+  /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  !fence && /^# +[^[:space:]]/ {
+    sub(/^# +/, "")
+    if (!bulk) { print; nextfile }
+    gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
+    print FILENAME "\t" $0; nextfile
+  }'
 plan_heading() {
-  awk 'NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
-    fm { if (/^---[[:space:]]*$/) fm = 0; next }
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    !fence && /^# +[^[:space:]]/ { sub(/^# +/, ""); print; exit }' "$1" 2>/dev/null | title_clean
+  awk "$_PLAN_HEADING_AWK" "$1" 2>/dev/null | title_clean
 }
+
+# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
+plan_headings() { LC_ALL=C xargs -0 -r awk -v bulk=1 "$_PLAN_HEADING_AWK" 2>/dev/null; }
 
 # title_clean < text -> one title-safe line: `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
 title_clean() {

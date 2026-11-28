@@ -7,6 +7,7 @@
 #   sessions resume <id|prefix|--pick>       reopen a session (claude-acct run -r), cd'ing to its repo
 #   sessions prompts <id|prefix>             every prompt you typed in it; enter jumps to it in the live pane
 #   sessions compact <id|prefix|--pick>      distill a transcript into a digest .md
+#   sessions plans <topic>                   the plans on a topic, found by title (Phases, Results, epic)
 #
 # Registry: ~/.agent/sessions/{project}/sessions.jsonl (one JSON line/session).
 # Live state: ~/.claude/sessions/<pid>.json, written by the Claude CLI itself -
@@ -424,6 +425,105 @@ index_rows() {
     cmd_index >/dev/null 2>&1 || true
   fi
   sort -t"$TAB" -k4,4nr "$INDEX" 2>/dev/null
+}
+
+# ------------------------------------------------------------------ plans ---
+#
+# A plan is the written record of what a past session set out to do and what landed: its
+# `## Phases` and `## Results`. `sessions plans <topic>` finds plans by their `# ` title, never
+# their file name: 147 _live plans were named pasted-content-id-..., so `ls | grep ci` found
+# none of the board or CI plans a status question was about (2026-11-28). The title is scored by
+# `lessons pick`, the one word scorer; titles alone rank the plans on a topic first, where a
+# Context section pulls in the human's own wording of an unrelated ask.
+#
+# Cache: mtime \t path \t title, one row per plan file name (the _live copy when there are
+# two, as live_plans.rs reads them), oldest first; rebuilt when any plan is newer than it.
+
+PLANS_ROOT="$HOME/.agent/plans"
+PLANS_CACHE="$SESS_ROOT/plans.tsv"
+PLANS_DAYS=30
+PLANS_N=10
+
+plan_lib() {
+  # shellcheck source=../lib/plan-phases.sh
+  declare -F plan_headings >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
+}
+
+plans_build() {
+  local tmp; tmp="$(mktemp "$SESS_ROOT/.plans.XXXXXX")" || return 1
+  plan_lib
+  # The stamp is taken before the walk, so a plan written during it is newer than the cache.
+  touch "$tmp.stamp"
+  find "$PLANS_ROOT" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
+    | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); live = ($2 ~ /\/_live\/[^\/]*$/)
+        if (!(b in at) || (live && !lv[b])) { at[b] = $2; mt[b] = int($1); lv[b] = live } }
+        END { for (b in at) printf "%s\t%s\n", mt[b], at[b] }' > "$tmp.m"
+  cut -f2 "$tmp.m" | tr '\n' '\0' | plan_headings > "$tmp.h"
+  awk -F'\t' 'NR == FNR { h[$1] = $2; next } ($2 in h) && h[$2] != "" { print $1 "\t" $2 "\t" h[$2] }' \
+    "$tmp.h" "$tmp.m" | sort -t"$TAB" -k1,1n > "$tmp"
+  mv "$tmp" "$PLANS_CACHE" && touch -r "$tmp.stamp" "$PLANS_CACHE"
+  rm -f "$tmp.m" "$tmp.h" "$tmp.stamp"
+}
+
+plans_cache() {
+  [ -d "$PLANS_ROOT" ] || return 0
+  mkdir -p "$SESS_ROOT" 2>/dev/null || return 0
+  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLANS_ROOT" -mindepth 2 -maxdepth 2 -name '*.md' \
+      -newer "$PLANS_CACHE" -print -quit 2>/dev/null)" ]; then
+    plans_build || true
+  fi
+}
+
+cmd_plans() {
+  # [--days N] [-n N] [--brief] <topic words> -> the plans whose titles best match, newest
+  # first among equals, each with its age, phases done of total, a Results mark and its epic.
+  # --days 0 reads every plan. --brief is one line per plan, for the first-prompt preflight.
+  local days="$PLANS_DAYS" n="$PLANS_N" brief=0 q=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --days) days="${2:-}"; shift ;;
+      -n)     n="${2:-}"; shift ;;
+      --brief) brief=1 ;;
+      *) q="${q:+$q }$1" ;;
+    esac
+    shift
+  done
+  case "$days$n" in ''|*[!0-9]*) echo "sessions plans: --days and -n take a number" >&2; return 2 ;; esac
+  [ -n "$q" ] || { echo "usage: sessions plans [--days N] [-n N] <topic words>" >&2; return 2; }
+  plans_cache
+  [ -s "$PLANS_CACHE" ] || return 0
+  plan_lib
+  local since=0 doc picks
+  [ "$days" -eq 0 ] || since=$(( $(date +%s) - days * 86400 ))
+  doc="$(mktemp "$SESS_ROOT/.plans-doc.XXXXXX")" || return 1
+  # Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
+  awk -F'\t' -v s="$since" '$1 >= s { printf "## %s [%d]\n\n", substr($3, 1, 160), NR }' \
+    "$PLANS_CACHE" > "$doc"
+  picks="$("$(dirname "$SELF")/lessons" pick -n "$n" --matched "$doc" "$q" 2>/dev/null \
+    | sed -n 's/^- .*\[\([0-9][0-9]*\)\]$/\1/p')"
+  rm -f "$doc"
+  if [ -z "$picks" ]; then
+    [ "$brief" = 1 ] || printf 'No plan title in the last %s days matched %s.\nTry other words, --days 0 for every plan, or the transcripts: %s search %s\n' \
+      "$([ "$days" -eq 0 ] && echo all || echo "$days")" "'$q'" "$RECALL" "'$q'" >&2
+    return 0
+  fi
+  [ "$brief" = 1 ] || printf '%-5s  %-6s  %-7s  %-8s  %s\n' AGE PHASES RESULTS EPIC TITLE
+  local nr mt path title d t res epic ph
+  for nr in $picks; do
+    IFS="$TAB" read -r mt path title < <(sed -n "${nr}p" "$PLANS_CACHE")
+    [ -f "$path" ] || continue
+    IFS="$TAB" read -r d t _ < <(plan_phases "$path")
+    ph="-"; [ "$t" = - ] || ph="$d/$t"
+    res="-"; grep -q '^## Results' "$path" 2>/dev/null && res="yes"
+    epic="$(plan_epic "$path" 2>/dev/null | head -1)"
+    if [ "$brief" = 1 ]; then
+      printf -- '- %s (%s old, phases %s, results %s%s): %s\n' "$title" "$(_age "$mt")" "$ph" "$res" \
+        "${epic:+, epic $epic}" "${path/#$HOME/\~}"
+    else
+      printf '%-5s  %-6s  %-7s  %-8s  %s\n%35s%s\n' "$(_age "$mt")" "$ph" "$res" "${epic:--}" "$title" "" "${path/#$HOME/\~}"
+    fi
+  done
+  return 0
 }
 
 # ------------------------------------------------------------------- show ---
@@ -844,6 +944,7 @@ sessions - list / resume / compact important Claude sessions
   sessions list [project] [--all] [-n N]   registered sessions, newest first
   sessions live                            only what is running right now
   sessions show <id|prefix>                where that session got to
+  sessions plans [--days N] [-n N] <topic> the plans on a topic, by title: phases, results, epic
   sessions index [--rebuild]               refresh the search index
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
@@ -882,6 +983,7 @@ summary, `sessions compact <id>` is the explicit LLM escalation.
 Registry:    ~/.agent/sessions/{project}/sessions.jsonl
 Live state:  ~/.claude/sessions/<pid>.json
 Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
+Plans:       ~/.agent/sessions/plans.tsv  (titles of ~/.agent/plans/*/*.md, for `plans`)
 EOF
 }
 
@@ -892,6 +994,7 @@ case "$sub" in
   rows)          cmd_rows "$@" ;;
   search)        cmd_search "$@" ;;
   index)         cmd_index "$@" ;;
+  plans)         cmd_plans "$@" ;;
   _filter)       cmd_filter "$@" ;;
   _branch)       t="$(transcript_path "${1:-}")"; last_branch "$t" ;;   # the branch a conversation last ran on (fleet-dispatch restore)
   _window)       session_window "$(resolve_id "${1:-}" 2>/dev/null)" ;;
