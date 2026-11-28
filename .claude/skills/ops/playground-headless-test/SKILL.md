@@ -26,7 +26,7 @@ metadata:
     - match: '(?:^|[;&|({\n!]|(?<![\w./-])(?:(?:then|do|else|exec|time|nohup|nice|sudo|xargs|command|setsid|stdbuf|env|timeout)(?:\s+(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*))*|(?:bash|sh)(?:\s+-(?!n\b)\S*)*)(?=\s))\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:Q\s+)?(?:\S*/)?scripts/test/suite\.sh\b(?:(?![^;&|\n]*--(?:editmode-)?classes\b)|(?=[^;&|\n]*--(?:only|all-red)\b))'
       use: scripts/test/gate-and-land.sh, committed (step 5), which hands the gate to the pool
       where: unity-core-playground(?!.*asset-library)
-      why: a whole suite or a gate that stays here runs Unity on the workstation; only --classes hands it to the pool, and suite.sh refuses the rest in an agent session
+      why: a whole suite runs Unity on the workstation; only --classes hands it to the pool (a gate that cannot push stops, naming dirty files), and suite.sh refuses the rest in an agent session
     - match: '(?:^|[;&|({\n!]|(?<![\w./-])(?:(?:then|do|else|exec|time|nohup|nice|sudo|xargs|command|setsid|stdbuf|env|timeout)(?:\s+(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*))*|(?:bash|sh)(?:\s+-(?!n\b)\S*)*)(?=\s))\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:Q\s+)?(?:\S*/)?scripts/test/in-docker\.sh\b(?:(?![^;&|\n]*--method\b)|(?=[^;&|\n]*--(?:suite|multi|two|build|load|player|play|filter)\b))'
       use: push, then gh workflow run test.yml --ref <branch> -f classes=affected -f only=<Namespace.Class> (step 2)
       where: unity-core-playground(?!.*asset-library)
