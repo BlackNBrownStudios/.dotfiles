@@ -6316,6 +6316,7 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
     [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 0

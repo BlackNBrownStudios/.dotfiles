@@ -1277,11 +1277,15 @@ OUT
 
 # One case table for the rule, read by hub-core's queue::fix_human_escalated test too, so the hub cannot diverge from dispatch.
 @test "fix_human_escalated: every row of tests/fixtures/fix-human-stamp.tsv" {
-  local n=0 bad='' stamp owner head want case got
+  local n=0 bad='' stamp owner head want case got out
   while IFS=$'\t' read -r stamp owner head want case; do
     [ "$stamp" != - ] || stamp=''
-    if fix_human_escalated "$stamp" "$owner" "$head" >/dev/null; then got=yes; else got=no; fi
+    if out=$(fix_human_escalated "$stamp" "$owner" "$head"); then got=yes; else got=no; fi
     [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head -> $got (want $want): $case"$'\n'
+    # own_parked_pr keeps a stamp for this head by its printed owners, and clears one for another head
+    if [ "${stamp%% *}" = "$head" ]; then want=owners; else want=none; fi
+    [ -n "$out" ] && got=owners || got=none
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head printed $got (want $want): $case"$'\n'
     n=$((n + 1))
   done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/fix-human-stamp.tsv" | grep -v '^$')
   [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
