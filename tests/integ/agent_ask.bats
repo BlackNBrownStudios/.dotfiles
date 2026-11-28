@@ -142,7 +142,7 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
   # The answer is delivered worded as an agent's: the board row for an unsent one says so.
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "answered: later (answered by an agent session, not the human; to override: agent-ask answer $b <option>)"
-  # An agent's answer is no human want, so the daily intake cap still holds its row.
+  # An agent's answer files no want, so the daily intake cap still holds its row.
   assert_called "(ask $b) #size/s --origin agent-ask"
   assert_not_called "(ask $b) #size/s --origin agent-ask --want"
   # An agent answer is no human decision: `decision` prints nothing for it.
@@ -3641,6 +3641,8 @@ delay_setup() {
   assert_line 'assume_at: 2026-01-01T00:00:00+0000'
   run "$AGENT_ASK" show "$b"; assert_line 'status: pending'; assert_line 'assume_answer: fix'
   assert_equal "$(grep -c 'answered: fix (the judge; to override: agent-ask answer' "$NOTES_FIXTURE/calls.log")" 1
+  # The judge's answer is no human want, so the daily intake cap still holds its row.
+  assert_not_called "(ask $a) #size/s --origin agent-ask --want"
   # a second pass changes nothing and files nothing
   local at; at="$(grep '^answered_at: ' "$HOME/.agent/asks/demo/$a.md")"
   "$AGENT_ASK" assume-due; "$AGENT_ASK" deliver --all 2>/dev/null
