@@ -53,7 +53,7 @@ fn load_dir(dir: &Path) -> (HashMap<u32, Session>, Vec<u32>) {
     };
     for entry in rd.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        if !crate::paths::has_suffix(&path, crate::paths::JSON) {
             continue;
         }
         match read(&path).or_else(|| read(&path)) {
