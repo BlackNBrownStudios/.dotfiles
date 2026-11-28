@@ -172,6 +172,8 @@ AQ_ASKS="$(ask_root)"
 . "$AQ_BIN/../lib/fmt.sh"   # now_utc, oneline
 # shellcheck source=../lib/frontmatter.sh
 . "$AQ_BIN/../lib/frontmatter.sh"   # fm_get, fm_set
+# shellcheck source=../lib/human-ask.sh
+. "$AQ_BIN/../lib/human-ask.sh"   # hand_caller, human_at_hand, human_work, requested_tag: whose work this is
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own.
 FM_LOCKED=1
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -724,26 +726,10 @@ admission_log() {
 # runnable count from 205 to 362 when the night window opened): dispatch's pull (AGENT_QUEUE_PULL=dispatch,
 # set by fleet-dispatch on its promote, trainee and epic-verify adds), agent-land's merge-owed steps
 # (AGENT_QUEUE_PULL=land, ar-5865), a session's own --running record,
-# and the human, at a terminal or in a session they started (hand_caller). Any other add, a
+# and the human, at a terminal or in a session they started (hand_caller, lib/human-ask.sh). Any other add, a
 # dispatch-run agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD.
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
 # the human, 2026-11-19, made their want start at add there (start_at_add).
-# hand_caller <from> <from_given> -> true for the human: no --from but `human`, not a headless Claude run,
-# and no queue item, or one whose session the human opened (origin hand or resume). A finished or
-# unknown item is an agent's.
-hand_caller() {
-  [ -z "$2" ] || [ "$1" = human ] || return 1
-  ! headless || return 1
-  [ -n "${AGENT_QUEUE_ITEM:-}" ] || return 0
-  local f; f="$(find_item "$AGENT_QUEUE_ITEM")"
-  [ -n "$f" ] || return 1
-  case "$(fm_get "$f" origin)" in hand | resume) return 0 ;; esac
-  return 1
-}
-# headless -- the caller runs under a headless Claude run: Claude sets CLAUDE_CODE_ENTRYPOINT to sdk-cli for
-# `claude -p` (every agentctl runner and private launch) and sdk-* for an SDK host, and to cli in a session
-# with a pane. No human sits at one, so what it adds is an agent's, with or without a queue item (ar-3887).
-headless() { [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]]; }
 # running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
 # work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
 # (a terminal add, --want, the hub's Add) (ar-4154).
@@ -792,14 +778,8 @@ cmd_admission() {
   fi
 }
 
-# requested_tag <tags> -> whether the item came from a row the human asked for (#requested; dispatch
-# copies it onto the item as `requested`).
-requested_tag() { [[ " $1 " == *" requested "* || " $1 " == *" #requested "* ]]; }
 # interrupt_tag <tags> -> whether the item's story row goes through a locked sprint's interrupt lane.
 interrupt_tag() { [[ " $1 " == *" interrupt "* || " $1 " == *" #interrupt "* ]]; }
-# human_work <from> <tags> -> whether the human asked for this work: added --from human, or a #requested row.
-human_work() { [ "$1" = human ] || requested_tag "$2"; }
-
 # hold_reason <file> -> why a queued item cannot start yet, or nothing when it can.
 hold_reason() {
   local HOLD=""
@@ -2534,7 +2514,7 @@ cmd_add() {
       --slug) slug="${2:?}"; shift 2 ;;
       --title) title="$(oneline "${2:?}")"; shift 2 ;;
       --epic) epic="${2:?}"; shift 2 ;;
-      --want) want="${2:?}"; ! headless || die "--want names a human's channel; a headless Claude run ($CLAUDE_CODE_ENTRYPOINT) has no human at hand, so its add carries none"; shift 2 ;;
+      --want) want="${2:?}"; ! headless_run || die "--want names a human's channel; a headless Claude run ($CLAUDE_CODE_ENTRYPOINT) has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
       --pr) pr="${2:?}"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N>, not $pr"; shift 2 ;;
       --checked) AQ_ADD_CHECKED="${AQ_ADD_CHECKED:+$AQ_ADD_CHECKED,}$(word_list "${2:?}" | tr ' ' ,)"; shift 2 ;;
@@ -2726,14 +2706,6 @@ cmd_add() {
   [ "$mode" = plan ] || { human_at_hand "$from" && { [ "$priority" = urgent ] || [ -n "$want" ] || human_session; }; } || return 0
   start_at_add "$f" "$slug" "$priority"
 }
-
-# human_at_hand <from> -- the human filed this, by hand or through a session they sit in: from human,
-# no dispatched session's $AGENT_QUEUE_ITEM, and not a headless run. A hand start skips the load and
-# run-unit gates, so a machine filer, or an unattended session that took the default from, waits for a
-# dispatch pass.
-human_at_hand() { [ "$1" = human ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && ! headless; }
-# human_session -- the caller is an interactive Claude session (a headless `claude -p` sets another entrypoint).
-human_session() { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ]; }
 
 # dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
 # not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.

@@ -164,6 +164,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/board-keys.sh
+. "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 # shellcheck source=../src/agent-run/lib/sandbox.sh
@@ -1345,14 +1346,8 @@ pace_target() {
   if [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] && [ "$TARGET" -le "$DISPATCH_RUN_FLOOR" ]; then TARGET=$DISPATCH_RUN_FLOOR TARGET_BY=floor; fi
 }
 
-# HUMAN_ASK_JQ: `human_ask` is an item from a #requested row whose words are the human's: dispatch
-# copies the tag onto it, and stamps `asker:` at promote from notes' ingest record (asker_map). An
-# `asker: agent` item's #requested came from an agent: a session's `--want human` follow-up, the outbox,
-# an ask sweep. notes puts #requested on every `--want`, so on 2026-11-23 the 75% fleet share (the shared cap DISPATCH_PROJECT_SHARE replaced) passed its
-# 30% cap on a session's leftovers (plan fleet-product-work-first P3). No asker (a row the record does
-# not reach, or an item from before it) keeps the tag's word.
-# shellcheck disable=SC2016
-HUMAN_ASK_JQ='def human_ask: ((" " + (.tags // "") + " ") | test(" #?requested ")) and (.asker // "") != "agent";'
+# HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
+# notes' ingest record (asker_map, below).
 
 # asker_map -- ASKER_MAP, read once a process: {<row id>: "human" | "agent"} for each row notes' ingest
 # record ($NOTES_INGEST) holds. human: an event in the human's words, a `want` of focus, voice, request or
@@ -1412,10 +1407,10 @@ SHARE_JQ="$HUMAN_ASK_JQ"'def share_held($s): (.project // "") as $p | (.agent //
   and (((.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
     and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
       or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")))) | not)
-  and ((.priority == "urgent" and (.from // "human") == "human") | not)
+  and (human_urgent_item | not)
   and ((((.slug // "") | sub("-p[0-9]+$"; "")) as $pl | (.plan // "") != ""
     and any(((.after // "") | split(" "))[]; test("^" + $pl + "-p[0-9]+$"))) | not)
-  and (((.plan // "") != "" and (.from // "human") == "human") | not)
+  and (human_plan_item | not)
   and ((" " + (.tags // "") + " ") | test(" #?red ") | not) and (human_ask | not)
   and (((" " + (.tags // "") + " ") | contains(" canary ")) and any(($s.sourced // [])[]; . == $a) | not);'
 
@@ -1520,7 +1515,7 @@ floor_open() {
 # line: the red floor's count (live_reds) and the canaries canary_top_up keeps. live_plans -> those of
 # the approved plan phases (human_plan_phases' items): the plan load floor's count.
 live_tagged() { live_where '(" " + (.tags // "") + " ") | contains(" '"$1"' ")'; }
-live_plans() { live_where '(.plan // "") != "" and (.from // "human") == "human"'; }
+live_plans() { live_where "$HUMAN_ASK_JQ"' human_plan_item'; }
 live_where() {
   agent-queue list --json --state active 2>/dev/null | jq -r '
     select(.state != "queued" and .by == "dispatch")
@@ -1576,18 +1571,10 @@ plan_load_floor_open() {
   [ $(( live + ${PLAN_STARTED:-0} )) -lt "$DISPATCH_PLAN_LOAD_FLOOR" ]
 }
 
-# ASK_JQ: `fresh_ask($now; $h)` is an item from a #requested row (dispatch copies the tag onto it)
-# whose row was asked in the last $h hours, DISPATCH_ASK_FRESH_H: `asked:` is the row's own created
-# date (the board feed's `since`), stamped at promote, so its asked day ends inside the window. Not
-# `queued`: the requested floor promotes week-old rows, which would read as asked today. Not
-# `from: human`: that is agent-queue's default for an add with no --from, so a session's own
-# follow-ups carry it too (all 21 fresh ones, 2026-11-18). Not a bare #requested either: an agent's
-# `--want` stamps it too, so the ask is human_ask (HUMAN_ASK_JQ). An item with no `asked:` is no fresh ask.
-# `runs_now` is what preempts and reserves run units: urgent, or a fresh ask.
+# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what preempts and reserves
+# run units: urgent, or a fresh ask.
 # shellcheck disable=SC2016
 ASK_JQ="$HUMAN_ASK_JQ"'
-def fresh_ask($now; $h): ((.asked // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
-  | $h > 0 and $t != null and ($t + 86400) > ($now - $h * 3600) and human_ask;
 def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
 
 # runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
@@ -1635,7 +1622,7 @@ runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgen
 human_urgent() {
   jq -sc --argjson plan "$(human_plan_phases "$1" | jq -sc 'map(.slug)')" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    .[] | select((.priority == "urgent" and (.from // "human") == "human") or fresh_ask($now; $h)
+    .[] | select(human_urgent_item or fresh_ask($now; $h)
                  or (.slug as $s | $plan | index($s)))' <<<"$1"
 }
 
@@ -1651,8 +1638,8 @@ human_plan_phases() {
   while IFS= read -r p; do
     if plan_superseded "$p"; then sup=$(jq -c --arg p "$p" '. + [$p]' <<<"$sup"); fi
   done < <(jq -r '.plan // empty' <<<"$1" 2>/dev/null | sort -u)
-  jq -sc --arg done "${PLANS_STARTED:-}" --argjson sup "$sup" '($done | split("\n")) as $d
-    | to_entries | map(select((.value.plan // "") != "" and (.value.from // "human") == "human"
+  jq -sc --arg done "${PLANS_STARTED:-}" --argjson sup "$sup" "$HUMAN_ASK_JQ"'($done | split("\n")) as $d
+    | to_entries | map(select((.value | human_plan_item)
         and (.value.plan as $p | ($d | index($p) | not) and ($sup | index($p) | not))))
     | group_by(.value.plan) | map(first) | sort_by(.key)[] | .value' <<<"$1" 2>/dev/null
   return 0
@@ -7057,7 +7044,7 @@ start_items() {
     [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
     # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
-    [ "$rc" -eq 0 ] && jq -e '(.plan // "") != "" and (.from // "human") == "human"' <<<"$PICKED" >/dev/null 2>&1 && PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
+    [ "$rc" -eq 0 ] && jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 && PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
     if [ "$rc" -eq 0 ] && [ "${HUMAN_PASS:-0}" = 1 ]; then
       local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
       [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
