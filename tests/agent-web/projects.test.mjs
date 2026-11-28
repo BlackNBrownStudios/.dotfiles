@@ -61,7 +61,7 @@ const listTable = (kept, total = kept.length, o = {}) => ({
 });
 const list = (cards = [card()], o = {}) => ({ cards, unlinked: [], errors: [], table: listTable(cards), ...o });
 const rows = [
-  { profile: "bnb", project: "demo", lane: "agent", state: "open", priority: "high", section: "next", label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: "fix the menu", summary: "so back returns", type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
+  { profile: "bnb", project: "demo", lane: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: "fix the menu", summary: "so back returns", type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
   { profile: "personal", project: "garden", lane: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: "water the beds", summary: "", raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
 ];
 // The Summary hub_core::table sends beside the rows, for these rows.
@@ -188,7 +188,8 @@ const page = {
   ],
   systems_says: "2 systems, 1 open epics (2 rows with no epic)", next_says: "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet",
   gate: { stage: "beta", met: 4, total: 12, fail: 1, human: 1 },
-  next_rows: [{ stage: "beta", result: "TODO", requirement: "a playtest" }, { stage: "beta", result: "HUMAN", requirement: "sign off" }, { stage: "beta", result: "FAIL", requirement: "a soak test" }],
+  // hub-core sorts them (`Requirement::rank`): failing first, then a human's.
+  next_rows: [{ stage: "beta", result: "FAIL", requirement: "a soak test" }, { stage: "beta", result: "HUMAN", requirement: "sign off" }, { stage: "beta", result: "TODO", requirement: "a playtest" }],
   shipped_says: "none yet", shipped: [], errors: [],
   release_tab: { versions: [], apps: [], legacy_versions: [], legacy_apps: [], line_text: "no app releases under this project, so no line", legacy_says: "0 versions, 0 apps", elsewhere: [], errors: [] },
   timeline: { says: "7d: 1 commit (1 red on CI), 1 PR", older: 3, notes: ["PRs: the origin is not GitHub"], lines: [
@@ -383,8 +384,10 @@ test("Projects > Sprints is one row per window, its version a link to its page, 
 
 test("a project's Sprint tab has its open window, the queued one, and the scored past newest first, each version a link", async () => {
   const past = [{ version: "v0.2.0", link: "#projects/bnb%2Fdemo/sprint/v0.2.0", opened: "11-10", cut: "11-17", committed: 5, delivered: 4, carried: 1, dropped: 0, interrupted: 2, timing: "1d late", line: "delivered 4 of 5" }, { version: "v0.1.0", link: "#projects/bnb%2Fdemo/sprint/v0.1.0", opened: null, cut: null, committed: 3, delivered: 3, carried: 0, dropped: 0, interrupted: 0, timing: null, line: "delivered 3 of 3" }];
-  ctx.answers = { "/api/projects/demo/page": { ...page, sprint_past: past }, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()]) };
-  vm.runInContext("sprst.data = null", ctx);
+  const areas = { heads: ["v0.1.0", "v0.2.0"].map((version) => ({ version, link: `#projects/bnb%2Fdemo/sprint/${version}` })),
+    lines: [{ group: "Tests, CI and benches", cells: ["3/8", "48/80"] }, { group: "Engine", cells: [null, "40/90"] }], errors: ["v0.0.9: no sprints/v0.0.9.md"] };
+  ctx.answers = { "/api/projects/demo/page": { ...page, sprint_past: past }, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()]), "/api/sprints/across?scope=bnb%2Fdemo": areas };
+  vm.runInContext("sprst.data = null; sprst.across = null", ctx);
   draw(list([card({})]), "bnb/demo");
   vm.runInContext(`pInner("sprint");`, ctx);
   await settle(); await settle();
@@ -396,7 +399,13 @@ test("a project's Sprint tab has its open window, the queued one, and the scored
   assert.match(sprint.slice(open, queued), /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>/, "the open window's version links to its page");
   assert.doesNotMatch(sprint.slice(open, queued), /v0\.3\.1/, "the queued window is not the open one");
   assert.match(sprint.slice(queued, pastAt), /v0\.3\.1.*queued/s);
-  const pastHtml = sprint.slice(pastAt);
+  const acrossAt = at(/id="sec-p-sprint-across">By area across sprints <span class="n">2</);
+  assert.ok(pastAt < acrossAt, "By area across sprints sits under Past");
+  const pastHtml = sprint.slice(pastAt, acrossAt), across = sprint.slice(acrossAt);
+  assert.match(across, /<th class="n" data-label="v0\.1\.0"><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.1\.0">v0\.1\.0<\/a><\/th><th class="n" data-label="v0\.2\.0">/, "one column per window, oldest first, each head a link to its page");
+  assert.match(across, /<td>Tests, CI and benches<\/td><td class="n">3\/8<\/td><td class="n">48\/80<\/td>/);
+  assert.match(across, /<td>Engine<\/td><td class="n muted">-<\/td>/, "a window with no row of the area says -");
+  assert.match(across, /<div class="panel down">v0\.0\.9: no sprints\/v0\.0\.9\.md<\/div>/, "a window that failed to read is said");
   assert.ok(pastHtml.indexOf("v0.2.0") >= 0 && pastHtml.indexOf("v0.2.0") < pastHtml.indexOf("v0.1.0"), "newest first");
   assert.match(pastHtml, /<td class="warn">1d late<\/td>/, "a late cut is marked");
   assert.match(pastHtml, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a>/, "a scored version links to its page");
@@ -787,6 +796,7 @@ const depts = () => ({
   },
   // Product::open_needs: each department's needs that are not ok.
   dept_needs: { marketing: 1, legal: 1 },
+  dept_total: 2,
   // Product::need_groups over the depts above: red first.
   need_groups: [
     { kind: "dept:legal", says: "Legal: 1", items: ["privacy policy: no privacyUrl in game.json"] },

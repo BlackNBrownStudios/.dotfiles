@@ -2623,6 +2623,51 @@ qstats_fixture() {
   assert_failure 2
 }
 
+@test "models --by class: a trial item of a non-claude pair takes the class its lane run logged when its sessions carry none (ar-5362)" {
+  export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  {
+    echo '{"slug":"a","model":"sol","agent":"codex","status":"ok","pr":"o/r#1","outcome":"landed","lane_run":"r1"}'
+    echo '{"slug":"b","model":"sol","agent":"codex","status":"ok","pr":"o/r#2","outcome":"landed"}'
+  } > "$ITEMS"
+  now_iso=$(date -u -d "@$T0" +%FT%T+00:00)
+  echo "{\"id\":\"r1\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sol\",\"harness\":\"codex\",\"class\":\"fix/s\"}" > "$BENCH_LANE_LOG"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by class --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.class, .harness, .done]] | sort' <<<"$output")" '[["fix/s","codex",1],["unclassed","codex",1]]'
+}
+
+@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's, null below parity_min_n, and --check trips over the bound (ar-5362)" {
+  kpi_setup
+  export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  : > "$BENCH_LANE_LOG"
+  printf '%s\n' parity_bad_gap_max=0.2 parity_min_n=4 >> "$KPI_THRESHOLDS"
+  {
+    for i in 1 2 3 4; do echo "{\"slug\":\"c$i\",\"model\":\"sonnet\",\"status\":\"ok\",\"pr\":\"o/r#$i\",\"outcome\":\"landed\"}"; done
+    # codex:sol lands 1 of 4, the claude baseline lands 4 of 4: gap 0.75
+    echo '{"slug":"x1","model":"sol","agent":"codex","status":"ok","pr":"o/r#11","outcome":"landed"}'
+    for i in 2 3 4; do echo "{\"slug\":\"x$i\",\"model\":\"sol\",\"agent\":\"codex\",\"status\":\"failed\",\"outcome\":\"failed\"}"; done
+    # agy:gemini has 2 done items, under the minimum n: no gap
+    echo '{"slug":"y1","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
+    echo '{"slug":"y2","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
+  } > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_success
+  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
+    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
+  run "$SUBJECT" kpi --check '^parity_bad_gap_'
+  assert_failure 1
+  assert_line 'parity_bad_gap_codex_sol 0.75 (max 0.2)'
+  refute_line --partial parity_bad_gap_agy_gemini
+  # negative control: the pair lands as often as claude and the same scope is quiet
+  sed -i 's/"slug":"x\([234]\)".*/"slug":"x\1","model":"sol","agent":"codex","status":"ok","pr":"o\/r#2\1","outcome":"landed"}/' "$ITEMS"
+  run "$SUBJECT" kpi --check '^parity_bad_gap_'
+  assert_success
+}
+
 @test "models --by class,lane: an item takes the lane its lane_run logged under, even a run older than the window; none is unrouted; lane alone matches redo by lane, a run with no lane joining unrouted" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -3213,6 +3258,41 @@ epics_fixture() {
   assert_line --partial 'epics: the agent queue could not be read'
 }
 
+@test "progress_pace keeps each session's first row and each move of its phases, and a row it cannot split whole (ar-1737)" {
+  mkdir -p "$FLEET_BENCH_DIR"
+  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" --argjson t "$4" --arg p "$5" \
+      '{epoch: $e, session_id: $s, project: "game", phases_done: $d, phases_total: $t, finished: false, plan_file: $p}'; }
+  { r a 60 0 4 pa; r a 120 0 4 pa; r b 120 1 3 pb; r a 180 1 4 pa; r a 240 1 4 pa; r b 240 1 3 pb; r c 300 1 4 pc; r c 360 1 5 pc
+    echo '{"epoch": 400, "session_id": "x", "project": "game", "phases_done": 2}'
+    r a 600 2 4 pa; r a 1200 3 4 pa; r a 1300 3 4 pa; } > "$FLEET_BENCH_DIR/progress.jsonl"
+  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT"
+  # each session's first row, each move of done or total (a:180, c:360, a:600, a:1200), and the odd row whole;
+  # the rows that repeat the one before (a:120, a:240, b:240, a:1300) are left out
+  assert_output "60 a 120 b 180 a 300 c 360 c 400 x 600 a 1200 a "
+  # the pace and plan size are the full history's: the same forecast items from the pace rows and from every row
+  run bash -c '. "$1"; export BENCH_QUEUE_SLOTS=1 BENCH_BASIS_MIN_N=2; i=$(printf "%s\n" "{\"slug\":\"q1\",\"project\":\"game\",\"state\":\"queued\",\"mode\":\"plan\"}")
+    a=$(forecast_json 100 "" "$i" items | jq -cS .items)
+    progress_pace() { cat "$PROGRESS"; }
+    b=$(forecast_json 100 "" "$i" items | jq -cS .items)
+    jq -e ".pace.fleet.basis | test(\"fleet-median\")" <<<"$a" >/dev/null && [ "$a" = "$b" ] && echo same' _ "$SUBJECT"
+  assert_output same
+}
+
+@test "epic_plans reads the plans side by side and prints them in the serial order: the first file of a name wins, a plan with no epic is skipped (ar-1737)" {
+  mkdir -p "$SANDBOX/p1" "$SANDBOX/p2"
+  for i in 1 2 3 4 5 6 7; do printf '# plan %s\n\nepic: gm-%s\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n' "$i" "$i" > "$SANDBOX/p1/plan$i.md"; done
+  printf '# loose\n\nepic:\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p1/loose.md"
+  printf '# dup\n\nepic: gm-99\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/plan3.md"
+  printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
+  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=3 epic_plans > "$2/par"; PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=1 epic_plans > "$2/ser"
+    cmp "$2/par" "$2/ser" && jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" "$2/par" | tr "\t\n" " "' _ "$SUBJECT" "$SANDBOX"
+  assert_output "gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-8 open "
+  # a bad PLAN_JOBS reads as the default, and a plan whose phase list is empty drops alone, not the plans after it
+  run bash -c '. "$1"; plan_phase_list() { [ "${1##*/}" = plan2.md ] || echo "[]"; }
+    PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=0 epic_plans | jq -r .epic | tr "\n" " "' _ "$SUBJECT" "$SANDBOX"
+  assert_output "gm-1 gm-3 gm-4 gm-5 gm-6 gm-7 gm-8 "
+}
+
 @test "a sample freezes an epic's ETA when first seen and on a scope change, and scores it once when its rows land" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"
@@ -3500,7 +3580,7 @@ canary_fixture() {
   cat > "$SANDBOX/bin/cq-stub" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  show) [ -f "$CQ/$2.json" ] && cat "$CQ/$2.json" ;;
+  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
   list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
   set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
   add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
@@ -3962,7 +4042,8 @@ STUB
   assert_line 'canary'
   assert_line "canary-greet-$week"
   assert_line --partial 'Run `fleet-bench canary start greet` here'
-  assert_line --partial "agent-queue move canary-greet-$week done --status ok"
+  assert_line --partial "fleet-dispatch canary-close canary-greet-$week"
+  refute_output --partial "agent-queue move canary-greet-$week done"
   refute_output --partial '/one-shot'
   run "$SUBJECT" canary queue
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week"
@@ -4094,7 +4175,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   long="canary-di-$(printf dispatch-requested-night | sha1sum | cut -c1-4)-$week-codex-gpt-5-6-sol"
   assert_equal "${#long}" 40
   assert_equal "$(jq -r .model "$CQ/$long.json")" gpt-5.6-sol
-  grep -q "agent-queue move $long done" "$CQ/add.log"
+  grep -q "fleet-dispatch canary-close $long" "$CQ/add.log"
   run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
   assert_output "fleet-bench: canary: 0 queued, 2 already queued for $week (codex/gpt-5.6-sol)"
   # Two ids that shorten to one prefix keep two slugs: in 2026w47 dispatch-load-hold and
@@ -4376,12 +4457,12 @@ echo "$2: room"; exit 0
   CODEX_THREAD_ID=cx-hi AGENT_QUEUE_ITEM=cx3 run "$SUBJECT" canary score greet
   assert_success
   run jq -c '[.run, .session_id, .harness, .model, .effort, .pass]' "$FLEET_BENCH_DIR/canary.jsonl"
-  assert_output $'["cx","cx-thread","codex","sol",null,true]\n["cx2","cx-own","codex","sol",null,true]\n["cl","cl1","claude",null,null,true]\n["cx3","cx-hi","codex","sol","high",true]'
+  assert_output $'["cx","cx-thread","codex","sol",null,true]\n["cx2","cx-own","codex","sol",null,true]\n["cl","cl1","claude","opus",null,true]\n["cx3","cx-hi","codex","sol","high",true]'
   # Each effort is its own lane in the comparison.
   run "$SUBJECT" canary list --by harness,model --json
   assert_success
   run jq -sc 'map([.harness, .model, .effort, .runs])' <<<"$output"
-  assert_output '[["claude",null,null,1],["codex","sol",null,2],["codex","sol","high",1]]'
+  assert_output '[["claude","opus",null,1],["codex","sol",null,2],["codex","sol","high",1]]'
   run "$SUBJECT" canary list --by harness,model
   assert_line --partial $'codex/sol@high\t1 runs'
 }
@@ -4502,6 +4583,42 @@ echo "$2: room"; exit 0
   run "$SUBJECT" kpi --json
   run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
   assert_output '[1,1]'
+}
+
+@test "canary score: a queue item's row records its harness and model, the launcher's own when the item has none yet; an item with no model is refused before the oracle runs; verdict reads the run's row" {
+  kpi_setup; kpi_fixture; canary_fixture
+  git -C "$CREPO" worktree add -q --detach "$SANDBOX/wt" "$CBASE"
+  cd "$SANDBOX/wt"
+  # A run that ended in seconds scores before the start records agent and model on its item: the tail's own are the row's.
+  jq -n '{slug: "r1"}' > "$CQ/r1.json"
+  echo 'echo hello' > greet.sh
+  BENCH_CANARY_HARNESS=go BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=r1 run "$SUBJECT" canary score greet
+  assert_success
+  # Negative control: an item that names no model, with no launcher, is refused with the tree as the run left it.
+  jq -n '{slug: "r2", agent: "go"}' > "$CQ/r2.json"
+  echo 'echo hello' > greet.sh
+  AGENT_QUEUE_ITEM=r2 run "$SUBJECT" canary score greet
+  assert_failure 1
+  assert_output --partial 'r2 records no model'
+  assert_equal "$(cat greet.sh)" 'echo hello'
+  run jq -c '[.run, .harness, .model]' "$FLEET_BENCH_DIR/canary.jsonl"
+  assert_output '["r1","go","glm"]'
+  # Once the item has a model the same run scores.
+  jq -n '{slug: "r2", agent: "go", model: "kimi"}' > "$CQ/r2.json"
+  AGENT_QUEUE_ITEM=r2 run "$SUBJECT" canary score greet
+  assert_success
+  # verdict: what the run came to, graded as every reader does; no row is a failure, not a pass.
+  run "$SUBJECT" canary verdict r2
+  assert_output pass
+  jq -cn --argjson t "$T0" '{epoch: $t, run: "v-fail", id: "greet", harness: "go", model: "glm", rc: 1, pass: false},
+    {epoch: $t, run: "v-nr", id: "greet", harness: "go", model: "glm", rc: 1, pass: null, end_reason: "provider"},
+    {epoch: $t, run: "v-127", id: "greet", harness: "go", model: "glm", rc: 127, pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary verdict v-fail; assert_output fail
+  run "$SUBJECT" canary verdict v-nr; assert_output not-run
+  run "$SUBJECT" canary verdict v-127; assert_output instrument
+  run "$SUBJECT" canary verdict nope
+  assert_failure 1
+  assert_output --partial 'nope has no score'
 }
 
 @test "canary matrix: each kind by stack and each mode for one harness, from canary scores, its own items and its unclaimed sessions; unrated ends do not fail a cell" {

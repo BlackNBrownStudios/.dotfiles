@@ -20,7 +20,7 @@ const READ_GUARD: Duration = Duration::from_secs(1);
 
 /// `$XDG_STATE_HOME/hub` (default `~/.local/state/hub`): the request file and the socket.
 pub fn dir() -> PathBuf {
-    agent_core::vocab::state_home().join("hub")
+    agent_core::paths::state_home().join("hub")
 }
 
 /// A page to show, and the word it opens with: on Projects a project, an inner tab or a search

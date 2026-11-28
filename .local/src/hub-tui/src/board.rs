@@ -3,8 +3,6 @@
 //! machines, pools and CI rows `hub_core` builds once for both surfaces (`infratables` draws
 //! them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
-use std::collections::HashMap;
-
 use hub_core::infra::Infra;
 use hub_core::workload;
 use ratatui::text::{Line, Span};
@@ -12,48 +10,17 @@ use ratatui::text::{Line, Span};
 use crate::fit::{clip_line, wrap};
 use crate::fmt::Palette;
 use crate::infratables::InfraTables;
-use hub_core::display::fmt::dur_secs;
 
 pub struct Board<'a> {
     infra: &'a Infra,
     p: Palette,
-    /// `cc:<name>` or `cc:<name>/<domain|host|pool|site>` -> value.
-    v: HashMap<String, f64>,
 }
 
 impl<'a> Board<'a> {
     pub fn new(infra: &'a Infra, p: Palette) -> Board<'a> {
-        let mut v = HashMap::new();
-        for s in infra.get("cc") {
-            let name = s.label("__name__");
-            let sub = if name == "cc:domain_status" {
-                s.label("domain")
-            } else {
-                ["host", "pool", "site"]
-                    .into_iter()
-                    .map(|k| s.label(k))
-                    .find(|v| !v.is_empty())
-                    .unwrap_or("")
-            };
-            let key = if sub.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name}/{sub}")
-            };
-            if let Some(x) = s.value {
-                v.insert(key, x);
-            }
-        }
-        Board { infra, p, v }
+        Board { infra, p }
     }
 
-    fn get(&self, k: &str) -> Option<f64> {
-        self.v.get(k).copied()
-    }
-    /// A count, or ? when the rule is absent.
-    fn num(&self, k: &str) -> String {
-        self.get(k).map_or("?".into(), |x| format!("{x:.0}"))
-    }
     fn dim(&self, s: String) -> Line<'static> {
         Line::styled(s, self.p.dim())
     }
@@ -63,7 +30,7 @@ impl<'a> Board<'a> {
     fn ci_line(&self) -> String {
         let g = &self.infra.ci.glance;
         let mut out = format!("ci {} running", g.busy);
-        let hosted = self.get("cc:github_hosted_running").unwrap_or(0.0);
+        let hosted = self.infra.github_hosted();
         if hosted > 0.0 {
             out += &format!(" +{hosted:.0} github-hosted");
         }
@@ -138,32 +105,23 @@ impl<'a> Board<'a> {
     /// The machinery's headline numbers. The status tag, what needs you and the domain strip
     /// went to the Home sections above (`hub_core::home`).
     pub fn numbers(&self, w: usize) -> Vec<Line<'static>> {
-        let mut items = vec![
-            format!(
-                "nodes {}/{}",
-                self.num("cc:k3s_nodes_ready"),
-                self.num("cc:k3s_nodes_total")
-            ),
-            format!(
-                "heartbeats {}/{}",
-                self.num("cc:machines_up"),
-                self.num("cc:machines_total")
-            ),
-            self.ci_line(),
-            format!("agent runners {} failed", self.num("cc:runners_failed")),
-            format!(
-                "watches {}/{} tripped",
-                self.num("cc:watches_tripped"),
-                self.num("cc:watches_total")
-            ),
-            hub_core::costs::spend_badge(),
-        ];
-        if self.get("cc:agent_sessions_running").is_some() {
-            items.push(format!(
-                "agent sessions {}",
-                self.num("cc:agent_sessions_running")
-            ));
-        }
+        // The tiles agent-web draws (`Infra::kpis`): the same series and counts; the CI one keeps
+        // the hub's own line, which leads with the queue.
+        let tile = |name: &str| {
+            self.infra
+                .kpis
+                .iter()
+                .find(|k| k.name == name)
+                .map(|k| format!("{} {}", k.name.to_lowercase(), k.value))
+        };
+        let mut items: Vec<String> = ["NODES", "HEARTBEATS"]
+            .into_iter()
+            .filter_map(tile)
+            .collect();
+        items.push(self.ci_line());
+        items.extend(["AGENT RUNNERS", "WATCHES"].into_iter().filter_map(tile));
+        items.push(hub_core::costs::spend_badge());
+        items.extend(tile("SESSIONS"));
         wrap(&items, "  ", w)
             .into_iter()
             .map(|l| clip_line(self.dim(l), w))
@@ -176,10 +134,9 @@ impl<'a> Board<'a> {
     /// naming the missing label.
     pub fn ci_head(&self, failed: Option<usize>, w: usize) -> Vec<Line<'static>> {
         let ci = &self.infra.ci;
-        let secs = |v: i64| dur_secs(v as f64);
         let mut head = vec![
             Span::styled("CI RUNNERS", self.p.head()),
-            Span::raw(format!("  {}", ci.glance.head(secs))),
+            Span::raw(format!("  {}", ci.glance.head)),
         ];
         if let Some(n) = failed.filter(|n| *n > 0) {
             head.push(Span::styled(
@@ -343,6 +300,7 @@ pub(crate) mod tests {
     use crate::fit::plain;
     use hub_core::prom::Series;
     use serde_json::{json, Value};
+    use std::collections::HashMap;
 
     fn series(rows: Vec<(Value, &str)>) -> Vec<Series> {
         let res: Vec<Value> = rows
@@ -366,16 +324,16 @@ pub(crate) mod tests {
         (m, v)
     }
 
-    /// Every runner takes one cap: one `github_runner_pool_slot` row each, pool unity unless
-    /// the fixture names another, and each busy one runs a job of that kind (`ci_runner_job`).
-    fn one_cap_each(i: &mut Infra) {
-        let mut caps = i.get("runners").to_vec();
-        for s in &mut caps {
+    /// Each busy runner runs a job of its kind (`ci_runner_job`): unity unless the fixture
+    /// names another pool.
+    fn kind_each(i: &mut Infra) {
+        let mut rows = i.get("runners").to_vec();
+        for s in &mut rows {
             s.labels
                 .entry("pool".into())
                 .or_insert_with(|| "unity".into());
         }
-        let kinds = caps
+        let kinds = rows
             .iter()
             .filter(|s| s.label("state") == "running")
             .map(|s| Series {
@@ -387,7 +345,6 @@ pub(crate) mod tests {
                 points: vec![],
             })
             .collect();
-        i.instant.insert("runner_caps", caps);
         i.instant.insert("job_kind", kinds);
     }
 
@@ -542,7 +499,7 @@ pub(crate) mod tests {
         };
         i.instant.insert("cc", series(cc));
         i.instant.insert("runners", series(runners));
-        one_cap_each(&mut i);
+        kind_each(&mut i);
         i.instant.insert("waiting", series(waiting));
         i.instant.insert("local_failed", series(local_failed));
         i.instant.insert("api", series(vec![(json!({}), "1")]));
@@ -609,7 +566,7 @@ pub(crate) mod tests {
     }
 
     /// The workstation's ledger says 14 local runs done at 50%.
-    fn with_local_slots(i: &mut Infra) {
+    fn with_local_ledger(i: &mut Infra) {
         let cc = i.instant.get_mut("cc").unwrap();
         for (n, v) in [
             ("cc:host_local_done_24h", "14"),
@@ -727,7 +684,7 @@ pub(crate) mod tests {
             ),
             runner("aws-burst-1", "aws-2", "idle", "0", json!({"site": "cloud"})),
         ]));
-        one_cap_each(i);
+        kind_each(i);
         i.instant.get_mut("cc").unwrap().extend(series(vec![(
             json!({"__name__": "cc:github_hosted_running"}),
             hosted,
@@ -811,7 +768,7 @@ pub(crate) mod tests {
     #[test]
     fn a_quiet_ci_is_one_green_line_and_no_empty_tables() {
         let mut i = fixture();
-        for q in ["runners", "runner_caps", "gates", "waiting", "local_failed"] {
+        for q in ["runners", "gates", "waiting", "local_failed"] {
             i.instant.insert(q, vec![]);
         }
         i.instant
@@ -869,7 +826,6 @@ pub(crate) mod tests {
         );
         // No Cloud or Governor section is drawn.
         assert_eq!(tab(&i, "cloud", 160), "");
-        assert_eq!(tab(&i, "governor", 160), "");
     }
 
     #[test]
@@ -897,9 +853,9 @@ pub(crate) mod tests {
         assert!(has(&out, "ci 0 running, waiting 4, -/- up"), "{out}");
     }
 
-    #[test]
     /// ar-6359: the CI tab counts the pool in units: its total, the share taken beside real
     /// use, TAKEN BY with the other namespaces' pods, and each machine's units, free and memory.
+    #[test]
     fn the_ci_tab_counts_the_pool_in_units_taken_by_kind_and_per_machine() {
         let mut i = fixture();
         with_pods(&mut i);
@@ -964,12 +920,11 @@ pub(crate) mod tests {
 
     #[test]
     fn queues_show_waiting_oldest_done_usual_pass_longest_queue_first() {
-        let i = fixture();
-        let out = tab(&i, "pools", 160);
+        let out = tab(&fixture(), "pools", 160);
         assert!(out.starts_with("JOB KINDS  all 3  waiting 2\n"), "{out}");
-        // Each kind's jobs running, waiting, how long one usually runs and the machines that take it; no
-        // runner for it reads as a dash.
-        assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 4");
+        // Each kind's jobs running, waiting, how long one usually runs and the machines running
+        // it; no job of it running reads as a dash.
+        assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 3");
         assert_line(&out, "light 0 1 1m - - 40 2m 80% -");
         assert_line(&out, "windows 0 0 - - - - - - -");
         assert!(
@@ -1296,10 +1251,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_ledger_reads_the_local_gates_like_a_pool() {
+    fn the_ledger_and_the_running_gates_read_the_local_gates_like_a_pool() {
         let mut i = fixture();
         with_gates(&mut i);
-        with_local_slots(&mut i);
+        with_local_ledger(&mut i);
         let out = text(&i, 200);
         assert!(
             has(
@@ -1308,21 +1263,23 @@ pub(crate) mod tests {
             ),
             "{out}"
         );
-        // One gate runs at a time on a machine (the slots.sh flock), so it has one seat and no
-        // waiting series.
-        assert_line(&out, "gates 2 - - - - 14 - 50% workstation 1");
-        assert!(has(&out, "waiting 4"));
+        // No series says how many gates wait: WAITING reads -.
+        assert_line(&out, "gates 2 - - - - 14 - 50% workstation 2");
     }
 
     #[test]
-    fn the_agent_session_count_shows_only_when_the_rule_has_a_value() {
+    fn the_session_tile_reads_the_series_agent_web_reads() {
         let mut i = fixture();
-        assert!(!text(&i, 160).contains("agent sessions"));
-        i.instant.get_mut("cc").unwrap().extend(series(vec![(
-            json!({"__name__": "cc:agent_sessions_running"}),
-            "26",
-        )]));
-        assert!(has(&text(&i, 160), "agent sessions 26"));
+        assert!(has(&text(&i, 160), "sessions ?/?"));
+        i.instant.get_mut("cc").unwrap().extend(series(vec![
+            (json!({"__name__": "cc:sessions_working"}), "3"),
+            (json!({"__name__": "cc:sessions_total"}), "26"),
+            // The older gauge no longer feeds the line.
+            (json!({"__name__": "cc:agent_sessions_running"}), "99"),
+        ]));
+        let out = text(&i, 160);
+        assert!(has(&out, "sessions 3/26"), "{out}");
+        assert!(!out.contains("sessions 99"), "{out}");
     }
 
     #[test]

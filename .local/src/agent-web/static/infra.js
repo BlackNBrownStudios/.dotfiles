@@ -1,6 +1,6 @@
 "use strict";
-// The Infra tab, as the hub's Infra tab, by inner tab: Machines (every machine, then the pools;
-// one machine's page is `#infra/machines/<host>`), Runners
+// The Infra tab, as the hub's Infra tab, by inner tab: Machines (every machine, then the job
+// kinds; one machine's page is `#infra/machines/<host>`), Runners
 // (slots, waiting jobs, local Unity failures), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
 // Prometheus the board's own queries; statuses are the cc:* rules, so nothing is judged here.
 
@@ -39,51 +39,17 @@ const grafanaBase = () => (ist.data && ist.data.grafana) || "";
 const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafanaBase())}/d/${uid}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
 
 
-// hub_core::ci::Glance::head: `4 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up,
-// 6 done 1h, 80 done 5h, 759 done 24h, 91% passed`; the windows only once a kind reports them; the units only once a CI node reports.
-// Glance::up_line: `12/12` runners up of the roster, `-/-` with no runner read.
-const upLine = (g) => (g.expected ? `${g.up}/${g.expected}` : "-/-");
-function glanceHead(g) {
-  let s = `${g.busy} running, ${g.queued} queued`;
-  if (g.queued > 0 && g.oldest != null) s += ` (oldest ${secs(g.oldest)})`;
-  if (g.units) s += `, ${g.units.brief}`;
-  s += `, ${upLine(g)} runners up`;
-  if (g.done_1h != null) s += `, ${g.done_1h} done 1h`;
-  if (g.done_5h != null) s += `, ${g.done_5h} done 5h`;
-  if (g.done > 0) s += `, ${g.done} done 24h${g.pass != null ? `, ${pct(g.pass)} passed` : ""}`;
-  return s;
-}
-// hub_core::ci::Glance::pending_line: `waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)`.
-// The cores read as hub_core::jobpods::request does: two places, trailing zeros dropped.
-const pendingText = (p) => `${p.kind}${p.n > 1 ? ` x${p.n}` : ""} (${+p.cpu.toFixed(2)} cpu ${bytes(p.mem)}${p.n > 1 ? " each" : ""})`;
-const pendingLine = (g) => (g && g.pending && g.pending.length ? `<div class="cline warn">waiting for room: ${esc(g.pending.map(pendingText).join(", "))}</div>` : "");
+// The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), served as words.
+const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(g.pending_line)}</div>` : "");
 
-// `g` is hub_core::ci::Glance: jobs running, the queue and runners up.
-// A tile's hue is the rollup's verdict on its domain (cc:domain_status, the max of the domain's
-// components and watches that cc:overall_status is the max of), so a tile never reads red under
-// an OK OVERALL or green under a RED one (ar-5013); the text keeps the count. A component alone
-// would not do: k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the
-// domain's watches row. WATCHES spans domains, so its hue is the worst of the rollup's watches
-// rows (cc:component_status{component="watches"}), not a tripped count of its own. No series is
-// no data, never a guess.
-function kpis(cc, g) {
-  const one = (n) => (cc[n] || {})[""];
-  const hue = (d) => { const [w, c] = statusOf((cc["cc:domain_status"] || {})[d]); return [c, `${d} rollup ${w}`]; };
-  const watchRows = Object.entries(cc["cc:component_status"] || {}).filter(([k]) => k.endsWith("/watches")).map(([, v]) => v);
-  const [ww, hw] = statusOf(watchRows.length ? Math.max(...watchRows) : undefined);
-  const nodes = [one("cc:k3s_nodes_ready"), one("cc:k3s_nodes_total")];
-  const beats = [one("cc:machines_up"), one("cc:machines_total")];
-  const hosted = one("cc:github_hosted_running");
-  const where = [g ? `${g.queued} queued, ${upLine(g)} runners up` : "", hosted > 0 ? `+${hosted} github-hosted` : ""].filter(Boolean).join(", ");
-  const [hn, tn] = hue("k3s"), [hb, tb] = hue("machines"), [hc, tc] = hue("ci"), [hr, tr] = hue("agents");
-  return `<div class="tiles roomy">${
-    tile("NODES", `${nodes[0] ?? "?"}/${nodes[1] ?? "?"}`, hn, tn)}${
-    tile("HEARTBEATS", `${beats[0] ?? "?"}/${beats[1] ?? "?"}`, hb, tb)}${
-    tile("CI RUNNING", g ? `${g.busy}` : "?", hc, [where, tc].filter(Boolean).join("; "))}${
-    tile("AGENT RUNNERS", `${one("cc:runners_failed") ?? "?"} failed`, hr, `of ${one("cc:runners_total") ?? "?"}; ${tr}`)}${
-    tile("WATCHES", `${one("cc:watches_tripped") ?? "?"} tripped`, hw, `of ${one("cc:watches_total") ?? "?"}, ${one("cc:watches_stale") ?? 0} stale; watches rollup ${ww}`, "#alerts/watches")}${
-    tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", "#costs")}${
-    tile("SESSIONS", `${one("cc:sessions_working") ?? "?"}/${one("cc:sessions_total") ?? "?"}`, "var(--b-working)", `working, ${one("cc:sessions_attention") ?? 0} need you`)}</div>`;
+// The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
+// hub too. A tile's colour is its level; a count with no verdict (SESSIONS) is blue, and SPEND, a
+// link to Costs, is fixed.
+const KPI_HUE = { ok: "var(--b-done)", warn: "var(--b-stalled)", red: "var(--b-needs)", nodata: "var(--c-other)" };
+function kpis(list = []) {
+  const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.level ? KPI_HUE[k.level] : "var(--b-working)", esc(k.sub), k.href));
+  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", "#costs"));
+  return `<div class="tiles roomy">${tiles.join("")}</div>`;
 }
 
 // The Space section (hub_core::workload::Space): the cluster's cores and memory by class, the
@@ -111,22 +77,17 @@ function coreStrip(cores) {
   return `<span class="cores">${cores.map((v, i) => `<i title="cpu ${i}: ${pct(v)}"><b style="height:${(Math.max(0, Math.min(1, v || 0)) * 100).toFixed(0)}%;background:${busyColor(v)}"></b></i>`).join("")}</span>`;
 }
 
-// Free share of a machine's fullest disk (the NodeDisk* alerts' rule, home-config): amber under
-// NodeDiskLow's 20%, red under NodeDiskCritical's 10%. A cloud machine with
-// no data is amber, needs attention: the AWS hosts are never scraped, so nothing alerts on
-// their disks.
+// The cells' hues are `m.level`, hub_core::machines::Machine::levels (the hub draws the same).
 const GIB = 1024 ** 3;
-// A reading as the slots table says it, as hub_core::machine_page::used_of does: 0, 2.8, 140.
-const short = (v) => (v === 0 ? "0" : v < 100 ? v.toFixed(1) : Math.round(v).toString());
-// `2.8/3`, `11.2/14G`; `2.8` with no limit; no data with no reading.
-const usedOf = (used, max, scale, unit) => (used == null ? NO_DATA : max == null ? `${short(used / scale)}${unit}` : `${short(used / scale)}/${Math.round(max / scale)}${unit}`);
+// A reading as the slots table says it, as hub_core::machine_page::short does: 0, 2.8, 140.
+const short = (v) => (v === 0 ? "0" : v < 100 ? cores1(v) : Math.round(v).toString());
 // `39 of 64G`, or no data unless both are read.
 const gbOf = (used, total) => (used == null || total == null ? NO_DATA : `${Math.round(used / GIB)} of ${Math.round(total / GIB)}G`);
 
 function diskCell(m) {
   const free = m.disk;
-  if (free == null) return `<td class="n${m.where === "cloud" ? " warn" : " muted"}" title="no disk metrics for this name: nothing alerts on its disk">${NO_DATA}</td>`;
-  return `<td class="n${free < 0.1 ? " bad" : free < 0.2 ? " warn" : ""}" title="${esc(`${gbOf(m.disk_avail, m.disk_size)} free`)}">${pct(free)}</td>`;
+  if (free == null) return `<td class="n${lvl(m.level.disk)}" title="no disk metrics for this name: nothing alerts on its disk">${NO_DATA}</td>`;
+  return `<td class="n${lvl(m.level.disk)}" title="${esc(`${gbOf(m.disk_avail, m.disk_size)} free`)}">${pct(free)}</td>`;
 }
 
 // hub_core::jobpods::Booked: what the pods on a CI node request, its fuller share and `4.4/32 2.5G/92G`.
@@ -156,21 +117,9 @@ function poolSection(u) {
 }
 // hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
 const nextLine = (x) => `${x.job}${x.repo ? ` (${x.repo})` : ""} ${secs(x.wait)}`;
-// A machine's hover: what its cores and memory go to (hub_core::workload, one line per class),
-// then each runner's cores and memory, the busiest first, each reading it lacks said as no data.
-function cpuTitle(m) {
-  const split = m.split.join("\n");
-  const runners = runnerTitle(m);
-  return split && runners ? `${split}\n\n${runners}` : split || runners;
-}
-function runnerTitle(m) {
-  const mem = Object.fromEntries(m.runner_mem);
-  const names = [...m.runner_cores.map(([n]) => n), ...m.runner_mem.map(([n]) => n).filter((n) => !m.runner_cores.some(([c]) => c === n))];
-  const cores = Object.fromEntries(m.runner_cores);
-  return names.map((n) => `${n}: ${cores[n] == null ? NO_DATA : cores[n].toFixed(1)} cores, mem ${usedOf(mem[n], null, GIB, "G")}`).join("\n");
-}
 const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
-const passCls = (p) => (p == null ? "" : p < 0.7 ? "bad" : p < 0.9 ? "warn" : "");
+// A judged cell's class, hub_core's level word: bad and warn colour it, the rest do not.
+const lvl = (l) => (l === "bad" || l === "warn" ? ` ${l}` : l === "neutral" ? " muted" : "");
 const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 
 // Each table's cells by column, in the order the summary's columns come (hub_core Row::COLUMNS);
@@ -182,12 +131,12 @@ const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   state: (m) => td(m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn", esc(m.state)),
-  booked: (m) => `<td class="n${m.off || (m.booked && bookedShare(m.booked) >= 1) ? " warn" : ""}"${m.split.length || m.runner_cores.length || m.runner_mem.length ? ` title="${esc(cpuTitle(m))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
-  cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.cpu > 0.9 ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),
+  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
+  cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),
   "6h": (m) => td("n", pct(m.cpu6h)),
-  load: (m) => td(`n${m.load > m.cores * 1.5 ? " warn" : ""}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
-  mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${meter(m.mem, m.mem > 0.9 ? "var(--b-stalled)" : "var(--c3)")} ${pct(m.mem)}</td>`,
-  temp: (m) => td(`n${m.temp >= HOT_C ? " warn" : ""}`, degC(m.temp)),
+  load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
+  mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)")} ${pct(m.mem)}</td>`,
+  temp: (m) => td(`n${lvl(m.level.temp)}`, degC(m.temp)),
   disk: diskCell,
   running: (m) => td("wrap", esc(m.running.join(", ")) || "-"),
   next: (m) => td("wrap", m.next ? esc(nextLine(m.next)) : "-"),
@@ -197,8 +146,8 @@ const MACH_CELLS = {
 // One row per job kind: its jobs running and waiting, and the machines that take it.
 const POOL_COLS = { pool: ["kind"], running: ["running", "n"], waiting: ["waiting", "n"], oldest: ["oldest", "n"], done_1h: ["done 1h", "n"], done_5h: ["done 5h", "n"], done: ["done 24h", "n"], usual: ["usual", "n"], pass: ["pass", "n"], machines: ["machines"] };
 const num = (v) => v ?? "-";
-// hub_core::machines::Pool::machines_cell: each machine a link to its page, with its online slots.
-const poolSeats = (p) => p.machines.map((s) => tblLink(s.href, s.host) + ` ${s.slots}`).join(", ") || "-";
+// hub_core::machines::Pool::machines_cell: each machine a link to its page, with its jobs of the kind running.
+const poolSeats = (p) => p.machines.map((s) => tblLink(s.href, s.host) + ` ${s.running}`).join(", ") || "-";
 const POOL_CELLS = {
   pool: (p, l) => td("", tblLink(l.pool, p.pool)),
   running: (p) => td("n", num(p.running)),
@@ -208,7 +157,7 @@ const POOL_CELLS = {
   done_5h: (p) => td("n", num(p.done_5h)),
   done: (p) => td("n", num(p.done)),
   usual: (p) => td("n muted", secs(p.usual)),
-  pass: (p) => td(`n ${passCls(p.pass)}`, pct(p.pass)),
+  pass: (p) => td(`n${lvl(p.pass_level)}`, pct(p.pass)),
   machines: (p) => td("wrap", poolSeats(p)),
 };
 
@@ -303,7 +252,7 @@ function failed24h() {
 }
 function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
-  const g = ci.glance, head = g ? `<div class="cline">${esc(glanceHead(g))}</div>` : "";
+  const g = ci.glance, head = g ? `<div class="cline">${esc(g.head)}</div>` : "";
   let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
   // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces.
   if (ci.red.length) html += `<div class="panel down">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">RED</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
@@ -324,7 +273,7 @@ const INFRA_PAGES = [
   // Its parts, the cores each pool uses there, what runs there and its buttons, its
   // last 7 days and downtime, the CI jobs that ran there and the alerts naming it.
   { word: "machines", api: (n) => "/api/infra/machine?host=" + encodeURIComponent(n), back: "All machines", body: machineBody },
-  // Its parts, the machines with a slot in it, the CI jobs waiting for it, and its running
+  // Its parts, the machines running its jobs, the CI jobs waiting for it, and its running
   // and waiting over 7 days.
   { word: "pools", api: (n) => "/api/infra/pool?name=" + encodeURIComponent(n), back: "All pools", body: poolBody },
 ];
@@ -366,32 +315,31 @@ function poolColors(d) {
   return Object.fromEntries([...names].sort().map((p, i) => [p, SLOTS[i % SLOTS.length]]));
 }
 
-// The slots table (hub_core::machine_page::SlotUse): each runner, then the rest of the machine by class.
-// A reading a runner has no series for says no data, never 0.
-const SLOTUSE_COLS = { slot: ["slot"], takes: ["takes"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"], disk: ["disk", "n"] };
-const readCell = (t) => td(`n${t === NO_DATA ? " muted" : ""}`, esc(t));
+// The slots table (hub_core::machine_page::SlotUse): each fixed runner, the job pods by kind and
+// state, then the rest of the machine by class (a row with no `now`). A fixed runner has no
+// cores or memory of its own: those cells stay empty, as SlotUse::cores_text says them.
+const SLOTUSE_COLS = { slot: ["slot"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"] };
 const SLOTUSE_CELLS = {
-  slot: (r) => td(r.runner ? "" : "muted", esc(r.slot)),
-  takes: (r) => td("wrap", r.takes.map((p) => tblLink("#infra/pools/" + encodeURIComponent(p), p)).join(" ")),
+  slot: (r) => td(r.now ? "" : "muted", esc(r.slot)),
   now: (r) => td(r.now === "off" ? "warn" : "", esc(r.now)),
-  job: (r) => td("wrap", r.runner ? esc(r.job || "-") : ""),
-  cores: (r) => readCell(r.runner ? usedOf(r.cores, r.cores_max, 1, "") : r.cores == null ? "" : short(r.cores)),
-  mem: (r) => readCell(r.runner ? usedOf(r.mem, r.mem_max, GIB, "G") : r.mem == null ? "" : `${short(r.mem / GIB)}G`),
-  disk: (r) => (r.runner ? `<td class="n${r.disk == null ? " muted" : ""}"${r.disk_age != null ? ` title="read ${esc(secs(r.disk_age))} ago"` : ""}>${r.disk == null ? NO_DATA : bytes(r.disk)}</td>` : td("n", "")),
+  job: (r) => td("wrap", r.now ? esc(r.job || "-") : ""),
+  cores: (r) => td("n", r.cores == null ? "" : short(r.cores)),
+  mem: (r) => td("n", r.mem == null ? "" : `${short(r.mem / GIB)}G`),
 };
 
 // An hourly chart's column label: the weekday at midnight, else none.
 const dayTick = (at) => { const d = new Date(at * 1e3); return d.getHours() === 0 ? d.toLocaleDateString([], { weekday: "short" }) : ""; };
 
-// One column per hour: the pools' cores as a share of the machine, then the rest of its CPU.
+// One column per hour: the cores each pool's job pods requested, as a share of the machine (no
+// series gives a pod's real use, hc-1127), then the rest of its CPU.
 function historyChart(h, cores, colors) {
   const pools = [...new Set(h.hours.flatMap((x) => Object.keys(x.pools)))].sort();
   const cols = h.hours.map((x) => {
     const segs = pools.map((p) => ({ v: cores ? (x.pools[p] || 0) / cores : 0, color: colors[p] }));
     const ci = segs.reduce((a, s) => a + s.v, 0);
     if (x.cpu != null) segs.push({ v: Math.max(0, x.cpu - ci), color: OTHER });
-    const used = pools.filter((p) => x.pools[p]).map((p) => `\n${p} ${x.pools[p].toFixed(1)} cores`).join("");
-    const tip = x.cpu == null ? `${stamp(x.at)}: ${NO_DATA}` : `${stamp(x.at)}: cpu ${pct(x.cpu)}${used}`;
+    const requested = pools.filter((p) => x.pools[p]).map((p) => `\n${p} ${x.pools[p].toFixed(1)} cores requested`).join("");
+    const tip = x.cpu == null ? `${stamp(x.at)}: ${NO_DATA}` : `${stamp(x.at)}: cpu ${pct(x.cpu)}${requested}`;
     return { key: String(x.at), label: dayTick(x.at), tip, segs };
   });
   const key = [...pools.map((p) => [p, colors[p]]), ["other", OTHER]].map(([n, c]) => `<span class="chip sm" style="--c:${c}">${esc(n)}</span>`).join(" ");
@@ -509,8 +457,8 @@ function machineBody(d) {
   const hot = d.tables.devices.rows.some((r) => r.hottest >= HOT_C);
   h += secHead("", "Sensors", d.tables.devices.rows.length, hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageTable(d.tables.devices, DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."));
   const slots = d.tables.slots;
-  const runners = slots.rows.filter((r) => r.runner);
-  h += secHead("", "Slots", runners.length ? `${runners.filter((r) => r.now === "busy").length} of ${runners.length} busy` : null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
+  // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
+  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
   const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? "#infra/pools/" + encodeURIComponent(r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
   h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? `<div class="panel scroll"><table class="tbl"><tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>${d.running.map(run).join("")}</table></div>` : `<div class="empty">Nothing runs there now.</div>`}`;
   if (d.live) h += liveBody(d);
@@ -539,7 +487,7 @@ function poolChart(h) {
 
 function poolBody(d) {
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine has a slot in it.")}`;
+  h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine runs its jobs now.")}`;
   h += `${secHead("", "Waiting", d.tables.waiting?.rows.length, "", "h3")}${pageTable(d.tables.waiting, QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it.")}`;
   const hist = d.history;
   if (hist) h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + poolChart(hist);
@@ -576,7 +524,7 @@ function drawInfra() {
   const badge = w === null ? ` <span class="chip sm" style="--c:var(--b-needs)" title="${NOT_READ}">waiting on you: ${NOT_READ}</span>`
     : w && w.count > 0 ? ` <a href="${esc(w.href)}" class="chip sm" style="--c:var(--b-needs)">${w.count} waiting on you, on Home</a>` : "";
   let html = strip + `<div class="bhead"><span>${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></span>${pfold("infra-links", "Grafana", links)}</div>`;
-  html += innerWrap("infra", "machines", `${kpis(cc, d.ci.glance)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
+  html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
     innerWrap("infra", "local", localSection(d.ci));

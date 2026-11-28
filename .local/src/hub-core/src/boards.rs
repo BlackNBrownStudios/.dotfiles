@@ -19,11 +19,7 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-fn env(k: &str) -> Option<PathBuf> {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
+use agent_core::paths::env_path as env;
 
 /// Claude Code's live session files, one per process: its status changes here first.
 pub fn claude_sessions_dir() -> PathBuf {
@@ -68,7 +64,7 @@ pub fn outbound_dir() -> PathBuf {
 
 /// Whether a changed path is a proposal record in `dir`, not its lock or a half-written temp.
 pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
-    p.parent() == Some(dir) && p.extension().is_some_and(|e| e == "json")
+    p.parent() == Some(dir) && agent_core::paths::has_suffix(p, agent_core::paths::JSON)
 }
 
 /// `state.json` (null when missing or unreadable) with what must not lag read live over it: who
@@ -265,9 +261,21 @@ pub struct Ask {
     /// The id of the live judge answer this ask audits (`--audit-of`); empty for any other ask.
     /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
+    /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
+    /// levelled (an approval, a gate sent past it, one judged before levels).
+    pub judge_level: String,
 }
 
 impl Ask {
+    /// Whether the daily Decisions batch lists it: a question or gate the judge levelled below
+    /// critical. An approval, an ask with no level and a critical one are not batched, since nothing
+    /// shows they can wait a day, and the needs pager pages them (`agent-ask batch`).
+    pub fn batchable(&self) -> bool {
+        self.kind != "approval"
+            && self.audit_of.is_empty()
+            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
     /// what it did or would do, the rule that decided it, then its reason. A deferral shows too,
     /// so the card says why the judge left the ask to the human, and an armed ask says when its
@@ -316,7 +324,7 @@ impl Ask {
 /// task, answered_at, resumed_at, recommend, created, session, closed_at, closed_reason,
 /// claude_session, judge, answered_by, option_notes, context, recommend_why, judge_rule,
 /// judge_reason, answer_note, assume_at, resume, parked_until, delivery, delivery_note, answer,
-/// delivery_answer, previews, audit_of. A row short of the options column is skipped.
+/// delivery_answer, previews, audit_of, judge_level. A row short of the options column is skipped.
 pub fn parse_asks(tsv: &str) -> Vec<Ask> {
     let list = |v: &str| -> Vec<String> {
         v.split('|')
@@ -369,6 +377,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                     .collect(),
                 judge_line: String::new(),
                 audit_of: col(32),
+                judge_level: col(33),
             };
             a.judge_line = a.judge_words();
             Some(a)
@@ -510,7 +519,7 @@ pub fn dispatch_dir() -> PathBuf {
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {
-    env("FLEET_DISPATCH_STATE").unwrap_or_else(|| home().join(".local/state/agentctl/dispatch"))
+    agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
 }
 
 /// The ranked Candidates snapshot `fleet-dispatch suggest --write` keeps.
@@ -526,8 +535,7 @@ pub fn dispatch_hosts_file() -> PathBuf {
 
 /// The JSON `fleet-bench` writes each tick for the pipeline line (its `PIPELINE_SNAPSHOT`).
 pub fn pipeline_snapshot() -> PathBuf {
-    env("PIPELINE_SNAPSHOT")
-        .unwrap_or_else(|| agent_core::vocab::state_home().join("agentctl/pipeline/pipeline.json"))
+    agent_core::paths::state_dir("PIPELINE_SNAPSHOT", "agentctl/pipeline/pipeline.json")
 }
 
 /// `day-log`'s records, one `<YYYY-MM-DD>.json` per local day (its `DAYLOG_DIR`).
@@ -588,10 +596,11 @@ pub fn days(dir: &Path) -> Vec<String> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .filter_map(|e| {
-                    e.file_name()
-                        .to_str()?
-                        .strip_suffix(".json")
-                        .map(String::from)
+                    agent_core::paths::strip_suffix(
+                        e.file_name().to_str()?,
+                        agent_core::paths::JSON,
+                    )
+                    .map(String::from)
                 })
                 .filter(|n| is_day(n))
                 .collect()
@@ -1266,7 +1275,7 @@ pub struct Rundown {
 /// Newest-first sort key for a rundown file: its minute, then the `-N` a second record in the
 /// same minute gets (the first has none, so it counts as 1).
 fn rundown_key(file: &str) -> (String, u32) {
-    let stem = file.strip_suffix(".md").unwrap_or(file);
+    let stem = agent_core::paths::stem(file, agent_core::paths::MD);
     match stem.rsplit_once('-') {
         Some((base, n)) if base.ends_with('Z') => (base.to_string(), n.parse().unwrap_or(1)),
         _ => (stem.to_string(), 1),
@@ -2110,6 +2119,18 @@ mod tests {
         );
         assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
         assert!(parse_asks(&parked)[0].previews.is_empty());
+        // judge_level is the last column, after audit_of; only a level below critical batches.
+        let levelled = |lv: &str, kind: &str| {
+            let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
+            a[0].kind = kind.into();
+            a.remove(0)
+        };
+        assert_eq!(levelled("fleet", "question").judge_level, "fleet");
+        assert!(levelled("fleet", "question").batchable());
+        assert!(levelled("self", "gate").batchable());
+        assert!(!levelled("critical", "question").batchable());
+        assert!(!levelled("", "question").batchable());
+        assert!(!levelled("fleet", "approval").batchable());
     }
 
     #[test]

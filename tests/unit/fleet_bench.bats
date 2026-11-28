@@ -1478,34 +1478,40 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_failure 2
 }
 
-# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note]: one agent-ask list --all line
+# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of]: one agent-ask list --all line
 ask_row() {
   local st; st() { [ -n "$1" ] && TZ="${2:-UTC}" date -d "@$1" +%Y-%m-%dT%H:%M:%S%z; }
-  printf '%s\tgame\tdefault\t%s\tchoice\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\n' \
-    "$1" "$2" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" >> "$ASKSALL"
+  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\n' \
+    "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" >> "$ASKSALL"
 }
 
-@test "kpi: ask load counts human answers outside the asking chat only, ask wait counts pending age, and improve names the one past its threshold" {
+@test "kpi: ask load counts the human's touches, in-session replies too, on asks the daily batch does not carry; ask wait counts pending age; improve names the one past its threshold" {
   kpi_setup
   printf '%s\n' human_answered_per_day_max=0.2 ask_wait_p90_min_max=10000 >> "$KPI_THRESHOLDS"
   local d=86400
-  ask_row h1 answered $((T0 - 2*d)) $((T0 - 2*d + 3600)) human "" EST5   # -0500 stamps, waited 60 min
-  ask_row h2 answered $((T0 - d)) $((T0 - d + 600)) human "" UTC "" "in session: go with a"   # answered in the asking chat
+  ask_row h1 answered $((T0 - 2*d)) $((T0 - 2*d + 3600)) human "" EST5   # -0500 stamps, waited 60 min; unscored
+  ask_row h2 answered $((T0 - d)) $((T0 - d + 600)) human "" UTC "" "in session: go with a" critical   # answered in the asking chat
   ask_row h3 answered $((T0 - d)) $((T0 - d + 900)) human "" UTC "replied in session: sure"   # answered in the asking chat
   ask_row h4 answered $((T0 - d)) $((T0 - d + 300)) "" ""               # in-session capture, no answered_by
   ask_row h5 answered $((T0 - 4*d)) $((T0 - 4*d + 1200)) human ""       # answered outside the asking chat
+  ask_row r1 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session"   # a reply in the asking chat closed it, dated by closed_at
+  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" fleet approval   # an approval is never batched
+  ask_row a1 answered $((T0 - 10*d)) $((T0 - 2*d)) human "" UTC "" "" self choice j1   # nor is an audit; posted before the 7d window, so its wait is 28d only
   ask_row j1 answered $((T0 - 3*d)) $((T0 - 3*d + 60)) judge ""
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"                       # waited 7200 min, then cancelled
   ask_row o1 answered $((T0 - 20*d)) $((T0 - 20*d + 1800)) human ""     # 28d window only
   ask_row p1 pending $((T0 - 6*d)) "" "" ""                             # still open: 8640 min and counting
+  # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
+  ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
+  ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"
-  assert_output '[0.3,0.1,8640,8640,"past"]'
-  # negative control: without the pending ask the p90 is the human hour; the cancelled ask and the judge's answer are not in either number
+  assert_output '[1.1,0.3,8640,8640,"past"]'
+  # negative control: without the pending ask the p90 is the human hour; the cancelled asks and the judge's answer are not in either number
   grep -v '^p1' "$ASKSALL" > "$ASKSALL.new" && mv "$ASKSALL.new" "$ASKSALL"
   run "$SUBJECT" kpi
-  assert_line '| human_answered_per_day | 0.3 | 0.1 | max 0.2 | past |'
+  assert_line '| human_answered_per_day | 1.1 | 0.3 | max 0.2 | past |'
   assert_line '| ask_wait_p90_min | 60 | 60 | max 10000 | ok |'
   run "$SUBJECT" improve --json
   assert_success
@@ -2886,6 +2892,79 @@ fix_item() {
   assert_output 1
 }
 
+# 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
+# item every trip: fleet-liveness had 12 came-back fixes in 7 days and dotfiles-gate-budget 11.
+@test "triage: a watch whose red came back after two merged fixes in the window gets one cause item, then nothing more" {
+  log_triage_setup
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the source each line names'
+  local want old older ancient
+  want=$(printf '%s' 'check(watch):links' | sha256sum | cut -c1-8)
+  old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ)
+  ancient=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%TZ)
+  # fix_item <slug> <queued and finished> <pr> [extra tags] [state]: a fix of this cause, merged unless it names no PR
+  fix_item() { jq -cn --arg t "red watch cause:$want${4:+ $4}" --arg slug "$1" --arg q "$2" --arg pr "$3" --arg st "${5:-done}" \
+    '{slug: $slug, tags: $t, state: $st, status: "ok", queued: $q, finished: (if $st == "done" then $q else null end),
+      pr: (if $pr == "" then null else $pr end), merged: (if $pr == "" then null else "abc" end)}' >> "$ITEMS"; }
+  # one merged fix before this trip is a per-trip first try, as before
+  fix_item ar-1 "$older" o/r#5
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  # a second item recording the same PR (one landing closed both) and one merged 8 days ago are no second fix
+  : > "$PLOG"; fix_item ar-2 "${older%Z}.5Z" o/r#5; fix_item ar-0 "$ancient" o/r#4
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  refute_output --partial ' cause retry:'
+  # two merged fixes it came back after: one cause item on the escalation model, naming both
+  : > "$PLOG"; fix_item ar-3 "$old" o/r#6
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  [ "$(grep -c . "$PLOG")" = 1 ]
+  # its brief reads both PRs from the queue, once each, oldest first
+  run "$SUBJECT" triage --backs "$want" $((T0 - 25200))
+  assert_success
+  assert_output "$(printf 'ar-1\to/r#5\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
+  # given its watch, the probe output file follows, when the watch has one
+  echo 'red: x' > "$TRIAGE_WATCH_STATE/links.out"
+  run "$SUBJECT" triage --backs "$want" $((T0 - 25200)) links
+  assert_line --index 2 "$(printf 'probe\t%s' "$TRIAGE_WATCH_STATE/links.out")"
+  # NEGATIVE CONTROL: with the cause branch off (a bar no watch reaches), the same queue gets a fresh per-trip item
+  : > "$PLOG"
+  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  # a further trip while the cause item is open queues nothing
+  : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
+  run "$SUBJECT" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  refute_output --partial 'queued as red fixes'
+  # its cause item closed and the red is back: spent, one ask, never a second cause item
+  : > "$ITEMS"; fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
+  fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" o/r#7 cause
+  run "$SUBJECT" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  run grep -c '^post ' "$ASKLOG"
+  assert_output 1
+  grep -q "ar-1,ar-3,ar-4" "$ASKLOG"
+  # one that held past TRIAGE_PROVES_MAX before this trip leaves room for one new cause item, naming it too
+  : > "$ITEMS"; : > "$ASKLOG"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
+  fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
+  fix_item ar-4 "$(date -u -d "@$((T0 - 25200 - 90000))" +%FT%TZ)" o/r#7 cause
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-4,ar-3 --raw "
+}
+
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.
 @test "triage: a row whose board write fails is skipped alone, and the pass still queues its red fixes" {
   log_triage_setup
@@ -3472,6 +3551,88 @@ red_item() {
   assert_line '| fix-red | 2 | 1 | 1 (2/2) | 0 | 1 (2/2) | 0 (1 PRs) | 1 (1/1) | - | ? |'
   run "$SUBJECT" skills --days 0
   assert_failure 2
+}
+
+@test "landed: each landed item is scored by kind, its row's source and its target, with dollars, held, KPI verdicts and reds behind each" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  export BENCH_DONE_ITEMS_CMD=items-stub
+  watch fine OK -100 normal
+  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 o/r#1 sha1
+  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
+  red_item b done 'feat: a KPI claim' -7200 -3600 o/r#2 sha2 ok night
+  red_item c done 'fix: a reverted fix' -7200 -3600 o/r#3 sha3 ok night
+  red_item d done 'a phase' -7200 -3600 o/r#4 sha4 ok night
+  red_item e done 'no row' -7200 -3600 o/r#5 sha5 ok night
+  red_item f done 'an old row' -7200 -3600 o/r#6 sha6 ok night
+  red_item g done 'failed' -7200 -3600 - - failed night
+  red_item h done 'ok, no PR' -7200 -3600 - - ok night
+  red_item i done 'another project' -7200 -3600 o/r#9 sha9 ok night
+  red_item j done 'a bare word' -7200 -3600 o/r#10 sha10 ok night
+  red_item k done 'before the window' -1300000 -1296000 o/r#11 sha11 ok night
+  jq -c '. + {project: "agent-runtime"} + ({
+      a: {type: "fix", row: "agent-runtime:ar-10", cost_usd: "3"},
+      b: {type: "feat", row: "agent-runtime:ar-11", cost_usd: "2"},
+      c: {type: "fix", from: "board:agent-runtime:ar-12", cost_usd: "1.5", gateway_cost_usd: "0.5", sessions: "s3"},
+      d: {task: "Phase 2 of the plan /p.md: P2 a phase", plan: "/p.md", row: "agent-runtime:ar-13", cost_usd: "1"},
+      e: {type: "chore", task: "chore(x): no row"},
+      f: {type: "run", task: "run(notes): an old row", row: "agent-runtime:ar-2", cost_usd: "1"},
+      i: {project: "home-config", row: "home-config:hc-x"},
+      k: {type: "fix", row: "agent-runtime:ar-10", cost_usd: "9"},
+      j: {task: "waybar: a word before a colon is no type"}}[.slug] // {})' "$ITEMS" > "$ITEMS.new"
+  mv "$ITEMS.new" "$ITEMS"
+  # a from the dream by triage, b from a plan, c by a hand session whose reason is retagged, d by the human
+  # with #requested; nothing logged ar-2, below the first id the record minted
+  local n=10
+  ev() { n=$((n + 1)); jq -cn --arg ts "2026-11-20T10:$n:00-08:00" --arg a "$1" --arg id "$2" --arg by "$3" --arg w "$4" --arg x "$5" --arg o "${6:-}" \
+    '{ts: $ts, action: $a, from: "agent-runtime", lane: "agent", id: $id, by: $by, why: $w, text: $x} + (if $o == "" then {} else {origin: $o} end)' >> "$BENCH_INGEST"; }
+  ev filed ar-10 inbox-triage 'model: a red' '#agent #from/dream fix(x): a red'
+  ev added ar-11 c7e6e068 '' 'feat(x): a KPI claim' plan
+  ev added ar-12 ab12cd34 self-check 'fix(x): a reverted fix'
+  # the newest reason wins, not the one that sorts last
+  ev tagged ar-12 inbox-priority '+#why/upkeep +#high' 'fix(x): a reverted fix'
+  ev tagged ar-12 inbox-priority '+#why/fault' 'fix(x): a reverted fix'
+  ev added ar-13 human '' 'a phase #requested'
+  # a triage file under this board can carry the id of another: it sets no first id for ar-
+  ev filed tr-1 inbox-triage '' 'a row of another board'
+  claim ar-11 board_open 600 max 60 1
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  out_row game '{session_id: "s3", updated_epoch: ($t - 3600), prs: [{repo: "o/r", number: 3, reverted: true}]}'
+  run "$SUBJECT" landed --json
+  assert_success
+  assert_equal "$(jq -c '[.landed, .cost_usd, .priced, .reds_read]' <<<"$output")" '[7,7.5,5,true]'
+  run jq -c '.rows[] | [.slug, .kind, .source, .target, .cost_usd, .reverted, .red]' <<<"$output"
+  assert_output "$(printf '%s\n' '["a","fix","from: dream","red",3,false,"fixed"]' '["b","feat","plan","kpi",2,false,null]' \
+    '["c","fix","self-check","why/fault",0.5,true,null]' '["d","plan phase","human","requested",1,false,null]' \
+    '["e","chore","no row","none",null,false,null]' '["f","run","pre-log","none",1,false,null]' \
+    '["j","untyped","no row","none",null,false,null]')"
+  run "$SUBJECT" landed --json
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.286,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
+  assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
+  run "$SUBJECT" landed
+  assert_success
+  assert_line '| fix | 2 | 0.286 | $3.5 | 0.467 | 1/2 | - | 1 (1 fixed, 0 red again) |'
+  assert_line '| plan | 1 | 0.143 | $2 | 0.267 | 1/1 | 1 (0 improved, 0 regressed, 1 pending) | - |'
+  # another project is its own: home-config holds only i, whose row id has no number and still counts
+  run "$SUBJECT" landed --project home-config --json
+  assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
+  # an unreadable reds read leaves the reds null, never 0, and the rest still scores
+  # (reds_json says why on stderr, kept apart so the JSON still parses)
+  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr "$SUBJECT" landed --json
+  assert_success
+  [ -n "$stderr" ]
+  assert_equal "$(jq -c '[.reds_read, (.by_target[] | select(.target == "red") | .reds_fixed)]' <<<"$output")" '[false,null]'
+  run "$SUBJECT" landed --days 0
+  assert_failure 2
+  # an unreadable queue is no landed work, never 0 items
+  BENCH_DONE_ITEMS_CMD=false run "$SUBJECT" landed
+  assert_failure 1
+  rm "$BENCH_INGEST"
+  run "$SUBJECT" landed
+  assert_failure 1
 }
 
 @test "reds: each row carries the project of its queue item, so the Alerts tab can file a fix under it" {
@@ -4152,14 +4313,15 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
     item f1 done high board:game:g-3 "{\"status\":\"failed\",\"end_reason\":\"provider\",\"finished\":\"$(at 3600)\"}"
     item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}"
     item f3 done high board:game:g-5 "{\"status\":\"failed\",\"finished\":\"$(at 864000)\"}"
+    item c1 done high canary "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}"
   } > "$DONE"
   run "$SUBJECT" chain --json
   assert_success
-  # f2 is the one uncaused close of the three in the window; f3 closed before it
-  assert_equal "$(jq -r '.uncaused_close_share["7d"]' <<<"$output")" 0.333
+  # f2 is the one uncaused close of the four in the window (c1 is a canary failed by its oracle: a cause); f3 closed before it
+  assert_equal "$(jq -r '.uncaused_close_share["7d"]' <<<"$output")" 0.25
   run "$SUBJECT" chain --check
   assert_failure
-  assert_output --partial 'uncaused_close_share 0.333 (max 0.02)'
+  assert_output --partial 'uncaused_close_share 0.25 (max 0.02)'
 }
 
 @test "chain --kpi: trips on its own KPI only, reads one count an hour, and refuses a key outside the chain" {

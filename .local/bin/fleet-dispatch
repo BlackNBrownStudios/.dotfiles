@@ -2,7 +2,7 @@
 # fleet-dispatch - start one session per easy board row, for the shepherd to see through.
 #
 #   fleet-dispatch run [--dry-run]   one pass: start the queue items the gates allow, else fill from the board and start those
-#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, in seconds; no reap, triage, judge or board fill; it stands down while a pass runs, until that pass is past its starts
+#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most; no reap, triage, judge or board fill; it stands down while a pass runs, until that pass is past its starts
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later, a repo, not on DISPATCH_OFF_PROJECTS
@@ -13,6 +13,7 @@
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--dispatch] [--restart] [--tags T] --raw LINE  queue one board row as it stands: the Board tab's Start; --tags rides on the item; --dispatch makes it a capped pull like dispatch's own; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
+#   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
 #   fleet-dispatch headroom [--json] how many more queue items could start now, and the margin under each limit
 #   fleet-dispatch idle-cap          rc 1 when live sessions are at the pace target with under DISPATCH_IDLE_CAP_PCT of them busy,
@@ -28,6 +29,7 @@
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
+#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
@@ -50,7 +52,7 @@
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
-#   fleet-dispatch canary-close SLUG     the canary tail's close: the item done ok, or queued again once when its run ended outside the model (timeout, provider)
+#   fleet-dispatch canary-close SLUG     the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), or queued again once when its run ended outside the model (timeout, provider)
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after and exits do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their queue-item events into this chain record (worker_records); page when a world's server died
@@ -2027,6 +2029,23 @@ IN_FORCE_JQ='def in_force($tries):
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared") | .value]
       end;'
 
+# cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
+# it (in_force): DISPATCH_FIX_TRIES less the `failed` records since its last `cleared`, 0 once one with
+# hold: true is among them. The records <item> left (settle_row's "queue item <item> ended") are not
+# counted, so the caller counts that item's failure itself whether reap has recorded it yet or not.
+# agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
+cmd_row_tries() {
+  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
+  [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
+  jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
+    [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
+      | select(.verdict == "failed" or .verdict == "cleared")]
+    | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
+    | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
+      | select($it == "" or ((.reason // "") | startswith("queue item \($it) ended") | not))] as $n
+    | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
+}
+
 # judged_keys -> "<project>\t<lane>\t<key>\t<line sig>\t<details sig>" for each verdict in force
 # (in_force): made under the current policy, or a dispatch or skip whose rule the policy still has
 # (policy_sig), checked against the row by held. A row its failures hold is held whatever changed
@@ -3096,7 +3115,7 @@ replay_record() {
     say "could not record $4 for reap; its replay stays open until closed by hand"
 }
 
-# sandbox_wrap <harness> <item json> <session id> <jail and srt prefix> [direct pair] -- put cmd (a sandboxed
+# sandbox_wrap <harness> <item json> <session id> <jail and srt prefix> <direct pair or empty> <model> -- put cmd (a sandboxed
 # run's env and srt, gateway_launch's) inside the harness's timeout, and set tail to what follows the run.
 # A canary's steps the brief leaves out read and write fleet state, so they run here, outside the
 # sandbox, before and after it; the run can neither reach its oracle nor write its score. The oracle
@@ -3106,14 +3125,15 @@ replay_record() {
 # diff the run left whatever way the run ended; a direct run's by its landing (cmd_direct_land), given
 # the run's exit status, so a run that did not end clean lands nothing. The score is given why the
 # session ended: the tail writes it to the item (cmd_record_end, read here where the run ran), which the score
-# reads, so a provider refusal or a timeout scores not run, never a model fail.
+# reads, so a provider refusal or a timeout scores not run, never a model fail. The score is told the harness and model
+# the start launched, since a run that ends in seconds scores before the start records them on the item.
 sandbox_wrap() {
   local slug tmo
   slug=$(jq -r .slug <<<"$2")
   tmo="timeout $(jq -r --arg h "$1" '.harnesses[$h].timeout_min' "$HARNESSES")m"
   if is_canary "$2"; then
     cmd="fleet-bench canary start $(printf '%q' "$(jq -r .canary <<<"$2")") && { $tmo $cmd"
-    tail="fleet-dispatch record-end $(printf '%q' "$slug") $(printf '%q' "$1") $3; BENCH_CANARY_WRAP=$(printf '%q' "$4") AGENT_QUEUE_ITEM=$(printf '%q' "$slug") BENCH_CANARY_RUN_LOG=$(printf '%q' "fleet-dispatch run-log $(printf '%q' "$1") $3") fleet-bench canary score $(printf '%q' "$(jq -r .canary <<<"$2")") && fleet-dispatch canary-close $(printf '%q' "$slug")"
+    tail="fleet-dispatch record-end $(printf '%q' "$slug") $(printf '%q' "$1") $3; BENCH_CANARY_WRAP=$(printf '%q' "$4") BENCH_CANARY_HARNESS=$(printf '%q' "$1") BENCH_CANARY_MODEL=$(printf '%q' "$6") AGENT_QUEUE_ITEM=$(printf '%q' "$slug") BENCH_CANARY_RUN_LOG=$(printf '%q' "fleet-dispatch run-log $(printf '%q' "$1") $3") fleet-bench canary score $(printf '%q' "$(jq -r .canary <<<"$2")") && fleet-dispatch canary-close $(printf '%q' "$slug")"
   else
     cmd="{ $tmo $cmd"
     tail="fleet-dispatch trainee-review $(printf '%q' "$slug")"
@@ -3233,7 +3253,7 @@ gateway_launch() {
         { read -r jail; read -r srtc; } < <(gateway_jail "$run" "$sid")
         runenv=$(gateway_runenv "$jail" "$slug" "$cfg" "$cdir" "$run" "$harness:$model")
         cmd="$runenv $srtc"
-        sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc"
+        sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
       else
         cmd="$cmd timeout $(jq -r --arg h "$harness" '.harnesses[$h].timeout_min' "$HARNESSES")m"
       fi
@@ -3250,7 +3270,7 @@ gateway_launch() {
         { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
       { read -r jail; read -r srtc; read -r runenv; read -r argv; read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief")
       cmd="agent-agy run --log $(printf '%q' "$run/$sid.jsonl") -- $runenv $srtc"
-      sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc"
+      sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
       cmd=$(gateway_replay "$cmd $argv" "$tail" "$runenv" "$srtc" "$slug" "$viewer" "$run/srt-$sid.json")
       ;;
     codex)
@@ -3293,12 +3313,7 @@ gateway_launch() {
 }
 
 # cloud_repo <dir> -> owner/repo of the GitHub remote a cloud session would clone; rc 1 for any other host.
-cloud_repo() {
-  local url; url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
-  [[ "$url" == *github.com[:/]* ]] || return 1
-  url=${url#*github.com[:/]}; url=${url%.git}
-  [[ "$url" == */* && "$url" != */*/* ]] && printf '%s\n' "$url"
-}
+cloud_repo() { origin_repo "$1" github.com; }
 
 # cloud_routed <slug> -> rc 0 when the queued item is a claude one tagged cloud-ok, which runs in a cloud
 # session: the tag is the human's word that it is self-contained, on GitHub, and needs no local skill.
@@ -3710,7 +3725,7 @@ trainee_brief() {
 # tail resets its worktree to that base, which in a main checkout would discard work.
 linked_base() {
   local b
-  b=$(git rev-parse HEAD 2>/dev/null) && [ "$(cd "$(git rev-parse --git-dir)" && pwd -P)" != "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" ] && echo "$b"
+  b=$(git rev-parse HEAD 2>/dev/null) && is_linked_checkout . && echo "$b"
 }
 
 # cmd_trainee_review <slug> -- the tail of a trainee's run (gateway_launch), outside its sandbox, in its
@@ -3875,12 +3890,14 @@ cmd_record_end() {
   [ -z "$why" ] || agent-queue set "$slug" "end_reason=$why" >/dev/null
 }
 
-# cmd_canary_close <slug> -- the canary tail's last step, after the score: the item closes ok, unless its run ended
-# outside the model (OUTSIDE_ENDS: a provider fault, a refusal, a limit, a cut, a timeout), when it is queued again
-# with that end, filed unrated, so a later run scores the task. Once: an item already queued again (first_started) closes
-# ok on a second such end, whose score row reads not run, so a task that always times out holds no slot for ever.
+# cmd_canary_close <slug> -- the canary tail's last step, after the score: the item closes by the oracle's verdict
+# (fleet-bench canary verdict): ok when the oracle passed, failed when it did not, ok for a run the score reads not run
+# or instrument (the model did not fail it). A run that ended outside the model (OUTSIDE_ENDS: a provider fault, a
+# refusal, a limit, a cut, a timeout) is queued again with that end, filed unrated, so a later run scores the task.
+# Once: an item already queued again (first_started) closes ok on a second such end, whose score row reads not run, so
+# a task that always times out holds no slot for ever. A run with no score row stays open.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause=''
+  local slug=${1:-} it end first cause='' verdict st=ok
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
@@ -3888,9 +3905,11 @@ cmd_canary_close() {
     unrated_end "$end" || cause=$end   # an UNRATED_ENDS end files itself unrated; a timeout names its cause
     agent-queue move "$slug" queued --end "$end" ${cause:+--cause "$cause"} >/dev/null || return
     say "canary-close: $slug's run ended outside the model ($end), so it is queued again"
-  else
-    agent-queue move "$slug" done --status ok
+    return 0
   fi
+  verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
+  [ "$verdict" != fail ] || st=failed
+  agent-queue move "$slug" done --status "$st"
 }
 
 # cmd_run_log <harness> <session id>... -- the lines of the harness's opencode log (its run dir's, one file
@@ -3925,7 +3944,7 @@ cmd_backfill_end() {
     [ -n "$why" ] || continue
     agent-queue set "$slug" "end_reason=$why" >/dev/null || continue
     echo "$slug end_reason=$why"; n=$((n + 1))
-  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
+  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == "") and (.from // "") != "canary")')   # a failed canary is the oracle's verdict
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
 }
 
@@ -5213,6 +5232,23 @@ ask_decisions() {
   return 0
 }
 
+# cause_line <item> <tags>: a `cause` item's brief (fleet-bench triage queues one for a watch whose red came back
+# after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
+# now (fleet-bench triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
+# probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
+# cannot read still gets the task, pointing at fleet-bench reds.
+cause_line() {
+  local c q w out fixes probe
+  c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
+  q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
+  w=$(jq -r '.title // .task // ""' <<<"$1" | sed -nE '1s/^check\(watch\): ([^ ]+).*/\1/p')
+  out=$([ -z "$c" ] || [ -z "$q" ] || fleet-bench triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
+  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
+  probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
+  [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
+  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage asks the human once."
+}
+
 # item_brief <item json> [harness] -> the prompt a queue item's session starts on: plan mode gets
 # the task as typed, oneshot runs it through its kind's entry skill (kinds.json `entry`, by the
 # item's type or its title's prefix; /one-shot when the kind names none), --pr-only for a tier-3 one,
@@ -5283,8 +5319,10 @@ item_brief() {
   salvage_line "$it"
   lost_line "$it"
   pr_line "$it"
+  stack_line "$it" "$([ "$mode" = plan ] || [ -n "$nopr$pr_only" ] || echo 1)"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
   [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item why each earlier try did not hold. If this one does not hold either, triage asks the human once, pointing at what this item found."
+  [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
   row=$(item_row "$it")
   key=$(cut -d$'\x1f' -f4 <<<"$row")
@@ -5372,6 +5410,21 @@ pr_line() {
     co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
+}
+
+# stack_line <item json> [lands] -- an item stacked on its after: item's open PR (stacked_on: stack_base cut its
+# worktree from that PR's head; a resumed run reads resume_brief instead) is told so: its worktree already holds
+# that change, so the after: gate in its task is met. With <lands> (a run that lands with agent-land, not a plan
+# stage) it is also told to build now and what agent-land's exit 4 means. Why: 2026-11-28 ar-3374 (on #3886) and
+# ar-5362 (on #3755) read their #after/ tag as a failed gate, built nothing and sat STALLED, ar-5362 for 18h,
+# tripping fleet-bottleneck (ar-5878).
+stack_line() {
+  local on s ref
+  on=$(jq -r '.stacked_on // ""' <<<"$1")
+  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  s=${on%%=*} ref=${on#*=}
+  echo "This item is stacked on $s's open PR $ref: dispatch cut your worktree from that PR's head, so $s's change is already in your base and the after: gate in the task is met. Do not wait for $ref to merge."
+  [ -z "${2:-}" ] || echo "Build on it now and open your own PR: agent-land merges it only once $s closes ok, and exits 4 until then (one-shot step 6, Exit 4)."
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
@@ -6216,6 +6269,20 @@ infra_rerun() {
   echo "rerun queue item $1 (PR $pr red at ${3:0:12} on runner timeouts, run${ran})"
 }
 
+# fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
+# writes it when an owner's tries are spent) quiets <owner> (fix or land) at PR head <head>. Prints the
+# owners it names at that head, none when it is for another head (a push starts the count again). A stamp
+# from before it named its owners (the head alone) was a fix-ci row: every live one was, 2026-11-17. The
+# case table is tests/fixtures/fix-human-stamp.tsv, which hub-core's queue::fix_human_escalated reads too.
+fix_human_escalated() {
+  local h o
+  read -r h o <<<"$1"
+  [ -n "$h" ] && [ "$h" = "$3" ] || return 1
+  echo "${o:-fix}"
+  case " ${o:-fix} " in *" $2 "*) return 0 ;; esac
+  return 1
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -6237,7 +6304,7 @@ infra_rerun() {
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human hhead howners pr project note trn held where why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where why='' clear=()
   # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
   # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
   # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
@@ -6261,12 +6328,11 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # A stamp from before it named its owners (the head alone) was a fix-ci row: every live one was, 2026-11-17.
-  read -r hhead howners <<<"$human"
-  [ -z "$hhead" ] || howners=${howners:-fix}
-  if [ "$hhead" = "$head" ]; then
-    if [ "$tries" -ge "$DISPATCH_FIX_TRIES" ]; then case " $howners " in *" $owner "*) return 0 ;; esac; fi
-    # written out in full, so the hub reads a head-only stamp's owner as this pass did (queue.rs stuck_on)
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
+  howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
+  if [ -n "$howners" ]; then
+    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 0
+    # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
   fi
@@ -6333,7 +6399,7 @@ adopt_task() {
 # both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice.
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title repo project slug owner why head it out rc as=()
+  local dry='' room prs ref url checks mergeable title repo project slug owner why head it out rc as=()
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -6341,6 +6407,7 @@ cmd_adopt_prs() {
   esac
   # Before the read, so a read that fails waits for the next probe too, never every pass.
   [ -n "$dry" ] || { mkdir -p "$DIR" && touch "$DIR/adopt-prs"; }
+  [ -z "$dry" ] || room=$(queue_headroom)
   prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select(.class == "stranded" and .owner == null)
       | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " "))] | join("\u001f")') ||
     { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
@@ -6362,13 +6429,22 @@ cmd_adopt_prs() {
     # Owner and repo in the slug, so two repos' PR #N never share one.
     slug=$(tr 'A-Z' 'a-z' <<<"pr-${repo%%/*}-${repo#*/}-${ref##*#}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
     [ -z "$(item_state "$slug")" ] || continue
-    if [ -n "$dry" ]; then echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue; fi
+    if [ -n "$dry" ]; then
+      [ "$room" -gt 0 ] || { echo "would stop at $ref: the queue is at its cap"; break; }
+      room=$((room - 1)); echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
+    fi
+    # Room first: an add the cap holds is filed as a plain board row (add_cap_hold), which carries no pr:,
+    # so it would never own the PR and the next probe would adopt it again. An add that takes the last
+    # place between this read and adopt's own add still can; agent-queue has no add that holds without a row.
+    [ "$(queue_headroom)" -gt 0 ] || { logline "adopt-prs: the queue is at its cap, so $ref and the PRs after it wait for the next probe"; break; }
     head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
       { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
-    if [ "$rc" -eq "$AQ_EX_HELD" ]; then logline "adopt-prs: the queue cap held $slug ($ref); the next probe tries again"; break; fi
+    # admit's own line, since its exits are not the cap's alone: 5 is also a similar-rows shortlist, 6 any
+    # board refusal. Only a full queue stops the pass; any other refusal is this PR's.
+    if [ "$rc" -ne 0 ] && grep -q 'held by admission' <<<"$out"; then logline "adopt-prs: the queue cap held $slug ($ref); the next probe tries again"; break; fi
     [ "$rc" -eq 0 ] || { say "adopt-prs: could not queue $slug for $ref: ${out##*$'\n'}"; continue; }
     it=$(agent-queue show "$slug" --json 2>/dev/null) || it='{}'
     # A tier-3 lander runs on claude, as own_parked_pr's does: agent-land asks it for /code-review high.
@@ -7007,6 +7083,8 @@ start_items() {
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
   # Not on a floor past a full fleet: the pace target already holds the rest, by design.
   [ "${FLOOR_QUIET:-0}" = 0 ] || return 0
+  # A kick at its cap stops by design, and kick_start names the cap: no gate read for an under-used line.
+  [ "${KICK_AT_CAP:-0}" = 0 ] || return 0
   why=$(gate)
   [ -z "$why" ] || return 0
   local limit="the $TARGET_WHEN pace target $TARGET"; [ "$PER_PASS" -gt 0 ] && [ "${PASS_AT_CAP:-0}" = 1 ] && limit=DISPATCH_PER_PASS
@@ -7662,8 +7740,8 @@ item_repo() {
   local dir url
   dir=$(repo_dir "$1"); [ -n "$dir" ] || return 0
   url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
-  url=${url%/}; url=${url##*/}; url=${url##*:}
-  printf '%s' "${url%.git}"
+  url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
+  printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
 }
 
 # pool_pass <item json> <held_by output> -- an urgent item held by starved pools alone goes past them,
@@ -8428,6 +8506,14 @@ last_run_start() {
   grep -E '^- [0-9-]+ [0-9:]+ started .* \(run\) .*queue item ' "$LOG" 2>/dev/null | tail -n 1 | cut -d' ' -f2,3
 }
 
+# headroom_last -> the last pass's headroom, while it is younger than three passes: an old one is no answer
+# (null then).
+headroom_last() {
+  local hr
+  [ -n "$(find "$HEADROOM" -mmin -45 2>/dev/null)" ] && hr=$(jq -c . "$HEADROOM" 2>/dev/null) || hr=null
+  printf '%s\n' "$hr"
+}
+
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
@@ -8448,11 +8534,18 @@ last_run_start() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310).
+# stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
+# the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
+# the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
 cmd_stats() {
   local now q aq since started pass=null hr=null board held_since
+  case "${1:-}" in
+    "") ;;
+    --room) headroom_last | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
+    *) echo "usage: fleet-dispatch stats [--room]" >&2; return 2 ;;
+  esac
   now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M')
-  # The last pass's headroom, while it is younger than three passes: an old one is no answer.
-  [ -n "$(find "$HEADROOM" -mmin -45 2>/dev/null)" ] && hr=$(jq -c . "$HEADROOM" 2>/dev/null) || hr=null
+  hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
   board=$(notes board --json 2>/dev/null | jq -c 'select(.totals.open != null)
@@ -8612,6 +8705,12 @@ reap_once() {
       jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
       while IFS= read -r s; do settle_row "$s"; done
   done
+  # The guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue move
+  # settles them as it closes the item, so this finds only a close from before that, or a settle that
+  # did not finish. Idempotent: an item already returned or asked about is left as it is.
+  local settled
+  settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
+  [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -9346,13 +9445,18 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
-# The longest a timed pass waits for a kick's lock: a kick starts a session or two, so well under it.
+# The longest a timed pass waits for a kick's lock: a kick's reads take about 15 s and each start about 15 s
+# more (p50; p90 near 60 s a start), and KICK_STARTS caps the starts, so a kick ends well under it (ar-5068).
 KICK_WAIT_S=${KICK_WAIT_S:-120}
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
 REAP_WAIT_S=${REAP_WAIT_S:-300}
 # The most times one kick reads the queue again because its wake file moved during the run.
 KICK_ROUNDS=${KICK_ROUNDS:-3}
+# The most sessions one kick starts, over all its rounds; the rest of the room waits for the next wake or
+# pass. A start costs about 15 s past the kick's 15 s of reads: uncapped, 5 starts held the lock 190 s at
+# p50, past KICK_WAIT_S, so the timed pass behind it stood down (ar-5068). 0 is no cap.
+KICK_STARTS=${KICK_STARTS:-1}
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
@@ -9387,7 +9491,7 @@ pass_room() {
   return 0
 }
 
-# cmd_kick -- the fast path an event runs: start what is already queued against the room, in seconds.
+# cmd_kick -- the fast path an event runs: start what is already queued against the room, KICK_STARTS at most.
 # The same gates, pace target and start as a pass (load_gates, pass_room, run_queue), over the queue as it
 # stands: no reap, triage, judge, board fill or floor, which the timed `run` keeps. A pass holding the lock
 # covers the event until its starts are done, so the kick stands down then; past them (pass_past_starts) the
@@ -9412,13 +9516,20 @@ cmd_kick() {
   [ "$locked" = 0 ] || : > "$DIR/.kick"
   # A wake that lands while this runs is lost to systemd (the .path finds its unit already running), and
   # this run may have read the queue before the write: look again while the wake file moved, KICK_ROUNDS at most.
+  # The cap is the kick's, not a round's: a round past it would start again.
   local rc round seen
+  KICK_STARTED=0 PASS_TIMES='' PASS_MARK=$SECONDS
   for ((round = 0; round < KICK_ROUNDS; round++)); do
+    KICK_ROUND=""; [ "$round" = 0 ] || KICK_ROUND="round $((round + 1)): "
     seen=$(stat -c %y "$DIR/.wake" 2>/dev/null)
     kick_start; rc=$?
+    KICK_STARTED=$(( KICK_STARTED + ${STARTED:-0} ))
+    [ "$KICK_STARTS" -gt 0 ] && [ "$KICK_STARTED" -ge "$KICK_STARTS" ] && break
     [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$seen" ] || break
   done
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
+  # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
+  [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
   return "$rc"
 }
 
@@ -9434,13 +9545,14 @@ pass_past_starts() {
   grep -qa fleet-dispatch "/proc/$pid/cmdline" 2>/dev/null
 }
 
-# kick_start -- cmd_kick past its lock: the gates, the room, the start.
+# kick_start -- cmd_kick past its lock: the gates, the room (KICK_STARTS caps it), the start.
 kick_start() {
   local live room gap
+  KICK_AT_CAP=0
   fleet_hosts >/dev/null
   # `agent-hold check` exits 0 when nothing holds dispatch, as cmd_run reads it.
   agent-hold check dispatch >/dev/null 2>&1 || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
-  GATES_LOADED=''; load_gates
+  GATES_LOADED=''; load_gates; pass_mark "${KICK_ROUND:-}gates"
   pass_reset
   pace_target
   [ -n "$TOTAL_LIVE" ] || { settle NOOP "kick: live sessions unreadable (the fleet state document is missing or stale), the pass reads it"; return 0; }
@@ -9451,14 +9563,22 @@ kick_start() {
   fresh_started=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
     '[.[] | select(((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh_started:-0} ))
-  pass_room
+  pass_mark pace
+  pass_room; pass_mark room
   [ "$room" -gt 0 ] || { settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; return 0; }
-  local items; items=$(next_items --points)
+  # KICK_STARTED counts this kick's earlier rounds; cmd_kick runs no round once it reaches the cap.
+  if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt $(( KICK_STARTS - ${KICK_STARTED:-0} )) ]; then
+    room=$(( KICK_STARTS - ${KICK_STARTED:-0} )) KICK_AT_CAP=1
+  fi
+  local items; items=$(next_items --points); pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   run_queue "$items" "$room"; local rc=$?
+  pass_mark "starts (${STARTED:-0})"
   # run_queue settles only a stop of its own (BLOCKED, a held floor): a clean end is settled here, so the
   # unit declares an outcome and agentctl does not read the silent run as STALLED.
   if [ "$rc" -ne 0 ]; then :
+  elif [ "$KICK_AT_CAP" = 1 ] && [ "${STARTED:-0}" -ge "$room" ]; then
+    settle WORKED "kick: started $STARTED, the kick's cap (KICK_STARTS=$KICK_STARTS); the rest of the room waits for the next wake or pass"
   elif [ "${STARTED:-0}" -gt 0 ]; then settle WORKED "kick: started $STARTED"
   else settle NOOP "kick: started nothing"; fi
   return "$rc"
@@ -10379,6 +10499,7 @@ main() {
     fill) shift; cmd_fill "$@" ;;
     promote) shift; PULL=$(start_pull) cmd_promote "$@" ;;
     pull-after) shift; PULL=after cmd_pull_after "$@" ;;
+    row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
     exits) shift; skip_exits "$@" ;;
@@ -10386,7 +10507,7 @@ main() {
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
-    stats) cmd_stats ;;
+    stats) shift; cmd_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; PULL=$(start_pull) cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
