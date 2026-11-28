@@ -3751,7 +3751,7 @@ settle_stamp() {
   settle_chain "$slug" || { unlock; return 0; }
   for i in "${!files[@]}"; do
     [ "$(fm_get "${files[i]}" dead_ask)" != "$aid" ] || continue
-    header_set "${files[i]}" dead_ask "$aid"
+    fm_set "${files[i]}" dead_ask "$aid"
     item_event asked "${files[i]}" --why "ask $aid: $slug failed"
   done
   unlock
