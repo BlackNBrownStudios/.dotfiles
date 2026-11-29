@@ -2307,7 +2307,7 @@ ledger_systems() {
 # uncaused_close_share: the done items finished in the window that closed failed with no end_reason, over every one
 # finished; end_reason is the one record of why a run ended (lib/end-reasons.sh), so a failed close with none is a
 # cause no reader can find (ar-5427).
-# landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome. doctor_fail: FAIL lines in the last notes doctor.
+# landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome. doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
 # dup_pairs: instructions two homes restate, from the newest nightly docs-cleanup night's dups.json
 # (skill-drift --dups); the bound is dup_pairs_max, the same row skill-drift --dups --check holds.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
@@ -2711,7 +2711,10 @@ chain_prio() {
 # chain_local <now> -> doctor_fail, estimated_token_share and dup_pairs, read from local files
 chain_local() {
   local t=$1 dups
-  if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep -c '^FAIL' "$BENCH_DOCTOR_LAST")"; else echo "doctor_fail=?"; fi
+  # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short
+  # of its declared stage, and the gap rows the nightly project-index files own it; counted, it would hide a
+  # new doctor break behind standing stage gaps (ar-6518)
+  if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
   # the newest night only: a runner that stopped must read ?, never an older night's count as now

@@ -4434,10 +4434,21 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   grep -qx 'uncaused_close_share=-' "$FLEET_BENCH_DIR/chain.0.counts" || fail "$(cat "$FLEET_BENCH_DIR/chain.0.counts")"
-  printf 'FAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
+  # a stage-gate FAIL is a project short of its stage, owned by its gap rows: not counted (ar-6518)
+  printf 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' > "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_success
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf 'FAIL  line 4: an epic belongs on the human sheet\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
   assert_output 'doctor_fail 1 (max 0)'
+  # negative control: a FAIL that only names the tool is still a doctor break
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf 'FAIL  project-stage-check is missing, so no stage of "shooter" was read\n' >> "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_failure 1
+  assert_output 'doctor_fail 2 (max 0)'
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
