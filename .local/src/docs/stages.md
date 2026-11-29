@@ -83,7 +83,7 @@ The `Dept` cell names the department that owns the row, one id from Departments 
 | beta | game, app | A support intake: where store reviews, in-app feedback and crash reports land, and who reads them, written in `docs/support.md` by `docs-write` (a game's `playtest.md` rows, by `playtest-ops`, are one intake it names) | `doc docs/support.md` | support |
 | beta | game, app | Costs recorded per product: hosting, Edgegap, LLM and marketing spend | not yet: LLM cost per project is in `~/.agent/outcomes/`; the rest has no exporter | money |
 | prod | base | A prod smoke suite; a credentials inventory with an expiry alarm | not yet | ops |
-| prod | base | An incident runbook, `docs/operations/runbook.md`: how to tell it is down, who is paged, how to roll back, by `docs-write` | `t="$(doc_text docs/operations/runbook.md)" && grep -qiw down <<<"$t" && grep -qi page <<<"$t" && grep -qi rollback <<<"$t"` | ops |
+| prod | base | An incident runbook, `docs/operations/runbook.md`: how to tell it is down, who is paged, how to roll back, by `docs-write` | `t="$(doc_text docs/operations/runbook.md)" && grep -qiw down <<<"$t" && grep -qi page <<<"$t" && grep -qiE '(^\|[^a-z])roll(ed\|ing)?[ -]?back' <<<"$t"` | ops |
 | prod | base | Approval of the public publish | human | product |
 | prod | game, app | Live on a public channel (a store, Steam `default`, the prod cluster): a registry target on the `prod` channel | `release-state show --json \| jq -e --arg n "$NAME" '.stages[$n].rungs \| index("prod")'` | ops |
 | prod | game, app | The product's rows in the marketing lab project's `docs/metrics.md` scorecard dated within the last 30 days | not yet: needs the marketing scorecard | marketing |
