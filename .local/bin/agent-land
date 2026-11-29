@@ -14,10 +14,10 @@
 #
 # Steps, stopping at the first failure: head (HEAD must be the PR's head commit, before the body is
 # touched; else the merge would be refused as "Head branch was modified": run from the PR's own
-# checkout; a HEAD that is origin's tip of the PR branch is a fresh push, waited on until the PR reads it), fetch (a head behind origin/<base> is merged up to it, unless its own checks are already pending or green (head_checks_live), each clean submodule checkout on its old pin moved to the merged one (submodule_follow), and pushed, before the checks and again after them if the base moved on during them; a head pushed after them waits on its own checks before it merges, and on a GitHub base without strict checks a second move, or on any base a first that can affect no test the head's run ran (moved_misses_pick), lands that green head behind it unless the base's new commits change a file the head changes (base_touches_head), catch_up), item-line
+# checkout; a HEAD that is origin's tip of the PR branch is a fresh push, waited on until the PR reads it), fetch (a head behind origin/<base> is merged up to it, unless its own checks are already pending or green (head_checks_live), each clean submodule checkout on its old pin moved to the merged one (submodule_follow), and pushed, before the checks and again after them if the base moved on during them; a head pushed after them waits on its own checks before it merges, and on a GitHub base without strict checks a second move, or on any base a first that can affect no test the head's run ran (moved_misses_pick), lands that green head behind it unless the base's new commits change a file the head changes (base_touches_head); before the checks, a GitHub base without strict checks gets no catch-up push for a move that misses the pick the same way, catch_up), item-line
 # (before the checks, the PR body gets the line "Item: <slug>" unless it has it, so a reader holding
 # only the PR finds its work item; a stale "Item:" line is rewritten, except on a merged PR where another queue item's line stays), review (a tier-3 item's body has a
-# "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function over 150 lines gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level merges only on a second agent's pass verdict on this head, validate_gate), merge (--squash, or with --merge-commit a merge commit,
+# "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function over 150 lines gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while a check the base requires is not listed on the head yet, a push's runs open one by one (required_unlisted), and while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level merges only on a second agent's pass verdict on this head, validate_gate), merge (--squash, or with --merge-commit a merge commit,
 # for a landing train whose member PRs read MERGED only while their heads stay reachable; --admin adds gh's --admin, which skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks step above; --match-head-commit HEAD, then gh pr view must say MERGED), proof (the PR's merge commit is
 # on origin/<base>, by agent-merge-proof.sh), live (dotfiles-autopull --now --bg fast-forwards, in the background, the stowed
 # checkout when this repo is ~/.dotfiles or ~/.dotfiles-private, links what it added, rebuilds the
@@ -51,7 +51,8 @@
 # held up by the other session's open item. An item carries at most
 # one PR per repo unless --partial lifts that limit, so a brief asking for two PRs in one repo is one
 # item (land the first with --partial, the last without). If the session ends first, reap requeues the
-# item and the next run makes that final landing.
+# item and the next run makes that final landing; one whose item holds a pending ask waits on it
+# instead, and the answer requeues it (fleet-dispatch settle_partial).
 # A full landing is refused, before anything is touched, while another open PR on GitHub names the item
 # on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate).
 # A PR on Forgejo (a checkout that commits the mirror marker, forge_canonical, or whose origin is on a
@@ -146,6 +147,8 @@ CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}"
 # after gh pr create, so a tier-3 land refused "none reported" before the run existed. A land that
 # no_checks would refuse has nothing to lose by waiting, so it reads CHECKS_FIRST_RUN_TRIES more
 # times, CHECKS_QUEUED_POLL apart, before refusing; one that would land on the local gate does not.
+# The same count bounds the wait for a required check to register on a head that lists none of it yet
+# (required_unlisted).
 CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}"
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail:
 # it reads again, up to CHECKS_NET_TRIES times in one wait. It hit binks #1531 three times on
@@ -211,6 +214,26 @@ rerun_pending() {
   echo "checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it"
   sleep "$CHECKS_QUEUED_POLL"
 }
+# required_unlisted <checks json>: whether a green watch waits, on a check <base> requires that the head
+# lists none of yet. A push (catch_up's merge-up) opens its workflows' runs one by one, and a run that
+# does not exist yet is no open run for rerun_pending to see, so a watch started seconds later lists
+# only the checks registered so far (gate guard), exits green, and GitHub refuses the merge BLOCKED on
+# the required one (#3671, 2026-11-26, ar-6328). Read after rerun_pending, so an open run is waited
+# on without limit; with none, it waits CHECKS_QUEUED_POLL apart, up to CHECKS_FIRST_RUN_TRIES times
+# per wait_checks call and per open run seen, then stops at checks naming it (a required check no workflow of the
+# head produces would otherwise wait out CHECKS_WAIT_TIMEOUT). Status 1 when each is listed, or the
+# policy names none (unread, Forgejo).
+unlisted=0
+required_unlisted() {
+  local missing
+  checks_policy
+  [ -n "$required_names" ] && [ "$required_names" != '[]' ] || return 1
+  missing=$(jq -r --argjson n "$required_names" '[.[].name] as $l | $n - $l | join(", ")' <<<"$1" 2>/dev/null) || fail checks "reading the checks after the watch: not a check list: $(lastline "$1")"
+  [ -n "$missing" ] || return 1
+  ((++unlisted <= CHECKS_FIRST_RUN_TRIES)) || fail checks "required check $missing never registered on the head $(git rev-parse --short HEAD) in $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s, so $remote/$base would refuse the merge: gh run list --commit $(git rev-parse HEAD) shows whether its workflow ran"
+  echo "checks: green so far, but $remote/$base requires $missing, which the head has not registered yet; waiting on it"
+  sleep "$CHECKS_QUEUED_POLL"
+}
 # gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
 # beside an answer is never part of it; returns gh's status.
 gh_err=''
@@ -272,6 +295,7 @@ had_checks=''
 wait_checks() {
   [ -z "$fj" ] || { fj_wait_checks; return; }
   local try out rc left failed listed cancelled names queued rollup read_err stale skipping deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
+  unlisted=0
   for ((try = 1; ; try++)); do
     left=$((deadline - SECONDS))
     [ "$left" -gt 0 ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
@@ -295,7 +319,13 @@ wait_checks() {
         continue
       fi
       if [ "$cancelled" = '[]' ]; then
+        # an open run is the pending check: waited on first, and it resets the required-check count
         if rerun_pending "$listed"; then
+          unlisted=0
+          try=0
+          continue
+        fi
+        if required_unlisted "$listed"; then
           try=0
           continue
         fi
@@ -452,9 +482,9 @@ first_run_wait() {
   [ "$extra" -ne 0 ] || echo "checks: none reported yet, which this land would refuse; waiting up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for the head's first run"
   sleep "$CHECKS_QUEUED_POLL"
 }
-# fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's combined
-# commit status is read once per CHECKS_WATCH_INTERVAL while a status is pending, and CHECKS_POLL
-# apart while none is reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes).
+# fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
+# read once per CHECKS_WATCH_INTERVAL while a status is pending, and CHECKS_POLL apart while none is
+# reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   head=$(git rev-parse HEAD)
@@ -473,7 +503,7 @@ fj_wait_checks() {
       had_checks=yes
       return 0
       ;;
-    FAIL) fail checks "$(jq -r 'map(select(.state == "FAILURE" or .state == "ERROR") | .context) | join(", ")' <<<"$st")" ;;
+    FAIL) fail checks "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | [checks[] | select((.conclusion // .state // "") | test(red_re)) | .name] | join(", ")' <<<"$st")" ;;
     PENDING)
       try=0
       sleep "$CHECKS_WATCH_INTERVAL"
@@ -538,7 +568,7 @@ own_head() {
 # refused. required: it names at least one check a head must pass, so a head with none reported
 # cannot merge; only an answer that says so counts (an unreadable one is no), since a wrong yes would
 # block every landing there.
-strict='' required=''
+strict='' required='' required_names='[]'
 checks_policy() {
   [ -z "$strict" ] || return 0
   local repo="${pr_ref%#*}" out
@@ -554,9 +584,11 @@ checks_policy() {
   fi
   out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
   ! jq -e 'any(.[]; .type == "required_status_checks" and (.parameters.required_status_checks // [] | length) > 0)' <<<"$out" >/dev/null 2>&1 || required=yes
+  required_names=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]' <<<"$out" 2>/dev/null) || required_names='[]'
   jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
   if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
     ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
+    required_names=$(jq -c --argjson r "$required_names" '$r + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
     jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
   else
     case "$out" in *'(HTTP 404)'*) strict=no ;; esac
@@ -630,6 +662,15 @@ base_touches_head() {
   echo "it changes files the head changes ($(paste -sd, - <<<"$shared" | sed 's/,/, /g'))"
 }
 
+# head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
+# the side that merges up as before).
+head_checks_red() {
+  local red
+  gh_read red pr checks "$pr" "${R[@]}" --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
+  [ "$red" = false ] && return 1
+  return 0
+}
+
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending); before_waits
 # is the catch_up after count its run starts at. A re-run after a
@@ -661,7 +702,10 @@ head_checks_live() {
 # head lands behind it, which such a base allows, unless merging the base would conflict (then the
 # merge below runs and exits 3, since GitHub would refuse that head anyway): a base that merges faster than its checks run would otherwise loop it forever
 # (dotfiles #1059 went green 9 times in an hour), and exiting 3 sent the caller round its own gate,
-# which a busy base outruns every time (#916). Before that bound, a head whose base's new files can
+# which a busy base outruns every time (#916). Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo
+# head never takes it): a move that changes no file the head changes, can affect no test the head's run
+# picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
+# (ar-6492). Before that bound, a head whose base's new files can
 # affect no test its own run picked (moved_misses_pick) lands behind it at once, with no re-run. Neither
 # lands behind a base whose new commits change a file the head changes (base_touches_head): that base is
 # merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
@@ -697,12 +741,22 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! head_checks_red; then
+    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
+    # that changes no file the head changes and can affect no test the head's run picks, unless the
+    # head's checks are red (the move may carry the fix); each push is a full run at the back of the
+    # runner pool (ar-6492). The cheap file test goes first, the picker next, the gh read last.
+    why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&
     git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1; then
     local shared
     if ! shared=$(base_touches_head); then
-      echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
+      if [ "${1:-}" = before ]; then
+        echo "fetch: $remote/$base moved on by $behind $why; pushing no catch-up head (no strict checks on $base)"
+      else
+        echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
+      fi
       return 0
     fi
     if [ "${2:-0}" -ge "$CATCHUP_OVERLAP_WAITS" ]; then
@@ -1242,6 +1296,30 @@ workflow_gate() {
   fail workflow "#$pr changes .github/workflows and this gh token's scopes ($scopes) have no workflow, so GitHub would refuse its merge after the checks: run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} from a host whose gh token has the scope, or ask the human to run gh auth refresh -s workflow here and re-run it"
 }
 
+HOLD_BIN="${AGENT_LAND_HOLD:-$(dirname "$(readlink -f "$0")")/agent-hold}"
+# hold_gate: a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
+# in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
+# epic or plan: agent-queue grant-names) or this session. Checked before the checks and again on the
+# head that would merge, so a hold set during the wait still stops it. A repo no scope names costs no
+# file read; a file list or a hold that cannot be read, or a PR whose repo it cannot name, refuses. Why: home-config #1333, a
+# unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
+# home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
+hold_gate() {
+  local name='' scopes files names out
+  scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
+  [ -n "$scopes" ] || return 0
+  if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
+  name=${name##*/}
+  [ -n "$name" ] || fail hold "could not tell #$pr's repo, and a hold has a --scope, so whether it locks #$pr's files is unknown; re-run with --repo <owner>/<repo>"
+  awk -F'\t' -v r="${name,,}" 'tolower($2) == r { f = 1 } END { exit !f }' <<<"$scopes" || return 0
+  files=$(pr_files 2>&1) || fail hold "could not read #$pr's changed files ($(lastline "$files")), and a hold scopes $name; re-run"
+  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # gate: al-hold-gate
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  out=$("$HOLD_BIN" covers "$name" ${names:+--for $names} <<<"$files" 2>&1) && return 0
+  fail hold "$(paste -sd';' <<<"$out" | sed 's/;/; /g'). Nothing merged: wait for the hold to end, or ask its setter to grant ${item:-<item>} (agent-hold grant <resource> ${item:-<item>})"
+}
+
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`, the one beside this script: harness or tooling, promoted from a row or
 # queued by hand) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>,
 # <what it found and what you did>" line in the body (n/a or empty is refused), and checks that ran
@@ -1725,7 +1803,7 @@ if [ "$dry" -eq 1 ]; then
     [ -n "$dry_repo" ] || dry_repo=$(origin_repo .) || dry_repo=''
     [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; item_pr_gate >/dev/null) || exit $?
   fi
-  [ -z "$fj" ] || echo "forge: Forgejo $fj on remote $remote: each gh pr call below is that API (pulls/$pr, PATCH for the body, commits/<head>/status for the checks, POST pulls/$pr/merge {Do, head_commit_id}, pulls/$pr/files), and each git step reads $remote, not origin"
+  [ -z "$fj" ] || echo "forge: Forgejo $fj on remote $remote: each gh pr call below is that API (pulls/$pr, PATCH for the body, commits/<head>/statuses (paged) for the checks, POST pulls/$pr/merge {Do, head_commit_id}, pulls/$pr/files), and each git step reads $remote, not origin"
   echo "item-line: gh pr view $pr${repo:+ -R $repo} --json body, then gh pr edit $pr --body-file -  (unless it has \"Item: $item\")"
   echo "head: git rev-parse HEAD must equal the PR's headRefOid (when it is git ls-remote origin's tip of the PR branch, poll gh pr view $pr --json headRefOid until it does), else exit 1 naming the PR's checkout (git worktree list); the PR's repo must be origin's; a MERGED PR must name the item, have its head in HEAD, or be on the item${sup:+, or replace closed #$sup (--supersedes: #$sup is the item's and opened before #$pr merged; the record drops it from the item's pr:)}; an item not named by --item takes only a PR in its project's repo that it records or whose body has \"Item: $item\""
   echo "review: fleet-dispatch item-tier $item  (tier 3: the body needs a \"Review: \" line and the checks must run)"
@@ -1733,7 +1811,7 @@ if [ "$dry" -eq 1 ]; then
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
   [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files, then gh api -i user  (a PR that changes .github/workflows stops here when the token's X-OAuth-Scopes lack workflow)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no long function grows and no copy is added; each \"Split:\" or \"Dup: <row id> <name>...\" line names an open row that names each one)"
-  echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, AGENT_LAND_CHECKS_FIRST_RUN_TRIES)"
+  echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES)"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them git merge origin/<base> && git push, then the checks again on that head)"
   [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level  (critical: merges only on a pass verdict from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
@@ -1854,6 +1932,7 @@ else
   # (GitHub cannot build its merge ref), so its last, stale Checks red would read as a failure.
   stack_gate
   review_gate
+  hold_gate
   loose_gate
   workflow_gate
   # A head behind <base> is caught up first, the same merge as after the gate: a session that
@@ -1870,6 +1949,7 @@ else
   done
 
   head=$(git rev-parse HEAD)
+  hold_gate
   validate_gate
   out=$(pr_merge "$head" 2>&1) || fail merge "$(lastline "$out")"
   mark_partial
@@ -1900,11 +1980,9 @@ live=$("${DOTFILES_AUTOPULL:-$(dirname "$(readlink -f "$0")")/dotfiles-autopull}
 # that way for a week, as home-config and fleet-platform had before it (ar-5402). Any other failure
 # is said, and the next poll reads the merge.
 if [[ "$pr_ref" == */*#* ]]; then
-  store=${pr_ref%#*} host=$(url_host "$url")
   # html_url carries the public host; the store keys a Forgejo repo by the project map's
   # forges.forgejo host, so map the alias or sync-prs exits 3, unseen (ar-4530).
-  [ "$host" = github.com ] ||
-    store=$(so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$host/$store")
+  store=$(so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$(store_name "$(url_host "$url")" "${pr_ref%#*}")")
   rc=0; out=$("${SCHEDULES_SYNC:-schedules-sync}" sync-prs "$store" 2>&1) || rc=$?
   case "$rc" in
     0) ;;

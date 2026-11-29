@@ -99,6 +99,8 @@ case "$1 $2" in
   case "$*" in
   # checks.live: head_checks_live's answer before the gate, live, stale or none (none when absent)
   *'"live"'*) cat "$NOTES_FIXTURE/checks.live" 2>/dev/null || echo none ;;
+  # checks.red: head_checks_red's answer before the gate, true or false (false when absent)
+  *'"cancel" or .bucket == "fail")'*) cat "$NOTES_FIXTURE/checks.red" 2>/dev/null || echo false ;;
   # checks.failed: the failed or cancelled names after a failed watch
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch ([] when absent)
@@ -212,15 +214,8 @@ EOF
   # The Forgejo hosts agent-land may send the token to: none, so a GitHub origin stays on gh.
   export SO_FORGEJO_HOSTS=''
 
-  # schedules-sync: logs its call, exits ss.rc (0 by default) with ss.err on stderr
-  cat >"$SANDBOX/bin/schedules-sync" <<'EOF'
-#!/usr/bin/env bash
-printf 'schedules-sync %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-cat "$NOTES_FIXTURE/ss.err" >&2 2>/dev/null
-exit "$(cat "$NOTES_FIXTURE/ss.rc" 2>/dev/null || echo 0)"
-EOF
-  chmod +x "$SANDBOX/bin/schedules-sync"
-  export SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync"
+  # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
+  ss_stub
 
   # shape-grow: logs its call, keeps its stdin (the body) in shape.body, prints shape.out and exits
   # shape.rc (0, nothing grew, by default)
@@ -360,7 +355,8 @@ real_notes_board() {
 }
 
 # A Forgejo PR: curl answers the Forgejo API for o/r from the same fixtures gh reads (state, body,
-# head.oid, merge.oid); fj.status is the head's combined status (one green check by default) and
+# head.oid, merge.oid); fj.status is the head's statuses, every post (one green check by default; page N>1
+# is fj.status.N, else none), and
 # fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
 forgejo() {
   export SO_FORGEJO_HOSTS=forgejo.example SO_RBW="$SANDBOX/bin/rbw"
@@ -391,10 +387,12 @@ case "$method $path" in
   jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
 # fj.status.gate: the next N status reads are refused by the bouncer, a plain "Forbidden"
 # fj.status.reset: the next status read loses its connection, once
-'GET commits/'*'/status') n=$(cat "$F/fj.status.gate" 2>/dev/null || echo 0)
+'GET commits/'*'/statuses'*) n=$(cat "$F/fj.status.gate" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.status.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
   [ ! -f "$F/fj.status.reset" ] || { rm "$F/fj.status.reset"; echo 'curl: (56) Recv failure: Connection reset by peer' >&2; exit 56; }
-  cat "$F/fj.status" 2>/dev/null || echo '{"state":"success","statuses":[{"status":"success","context":"checks / test"}]}' ;;
+  pg=${path##*page=}
+  [ "$pg" = 1 ] || { cat "$F/fj.status.$pg" 2>/dev/null || echo '[]'; exit 0; }
+  cat "$F/fj.status" 2>/dev/null || echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
 # fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
   cp "$F/merged.state" "$F/state" ;;

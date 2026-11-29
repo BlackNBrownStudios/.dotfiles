@@ -61,6 +61,10 @@ load 'fleet_dispatch/run'
   assert_output 0
   # A question blocks one step, and reap, not the session, moves the item to waiting.
   assert_called 'only that step is blocked, not the task'
+  assert_called 'once the ask is all that is left, run /wind-down auto'
+  assert_called 'If wind-down will not close, end your turn on the question and leave this window open'
+  run grep -c 'only when nothing else is left' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
   run grep -cE 'agent-queue move gm-1 waiting|then stop and leave' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   assert_called 'tmux -L lab set-option -t =game-agent-1: @dispatch game: gm-1'
@@ -257,12 +261,13 @@ load 'fleet_dispatch/run'
   [ -n "$(qitem queued gm-1)" ] || fail "under the floor the cleanup row was not promoted"
 }
 
-@test "a held queue item whose board row is held too stays BLOCKED and starts nothing" {
+@test "a held queue item whose board row is held too stays BLOCKED, starts nothing and leaves the row on the board" {
   held_game_app_row
   findings "$(finding starved pool:unity '["game","app"]')"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'queued app: '
+  assert_output --partial 'fill: finding firing: fix app crash (starved pool:unity), every board row it holds waits'
+  refute_output --partial 'queued app: '
   assert_not_called 'wt new'
   assert_equal "$(outcome)" BLOCKED
 }
@@ -308,6 +313,41 @@ load 'fleet_dispatch/run'
   assert_output --partial 'queue item fix-game was started by another start'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'
+  assert_equal "$(outcome)" WORKED
+}
+
+# 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command
+# too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m (watch queue-age).
+@test "one failed launch drops that item and the pass starts the next; a second failed launch ends the pass" {
+  two_items
+  export DISPATCH_PER_PASS=2
+  stub wt 'case "$PWD" in */game) echo "command too long" >&2; exit 1 ;; esac; echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "app-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'could not start queue item fix-game (exit 1): command too long'
+  assert_output --partial 'started queue item fix-app'
+  assert_equal "$(outcome)" WORKED
+  [ -n "$(qitem queued fix-game)" ] || fail "the item that failed to launch left the queue"
+  # The negative control: when every launch fails, the second ends the pass, FAILED.
+  agent-queue add --project game --slug fix-game-2 --priority high "fix the game again" >/dev/null
+  agent-queue add --project game --slug fix-game-3 --priority high "fix the game a third time" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure
+  assert_output --partial 'could not start queue item fix-game-2'
+  refute_output --partial 'could not start queue item fix-game-3'
+  assert_equal "$(outcome)" FAILED
+}
+
+@test "a failed launch with every other queue item held still sends the pass on to the board, and its row starts" {
+  held_game_app_row
+  agent-queue add --project app --slug bad-launch --priority high "launch-bad item" >/dev/null
+  stub wt 'case "$WT_NEW_CMD" in *launch-bad*) echo "command too long" >&2; exit 1 ;; esac; echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "app-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'could not start queue item bad-launch (exit 1): command too long'
+  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'queued app: '
+  assert_output --partial 'started app-agent-1: app: '
   assert_equal "$(outcome)" WORKED
 }
 

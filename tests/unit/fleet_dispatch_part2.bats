@@ -248,6 +248,17 @@ J
   cmd_start --item r2 >/dev/null || fail "start r2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
+  refute_output --partial 'this is its cause item'
+  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-bench triage --backs
+  : > "$NOTES_FIXTURE/cmds.log"
+  stub fleet-bench "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
+  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
+  cmd_start --item r3 >/dev/null || fail "start r3"
+  run cat "$NOTES_FIXTURE/fb.log"
+  assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
+  assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
@@ -1235,6 +1246,24 @@ J
   assert_output --partial 'already opened o/game#12'
 }
 
+@test "item_brief: a phase stacked on its after: item's open PR is told its gate is met and to build now (ar-5878)" {
+  it='{"slug": "p6", "mode": "oneshot", "project": "game", "title": "feat(game): P6", "task": "feat(game): P6 #after/p5", "after": "p5", "stacked_on": "p5=o/game#12"}'
+  run item_brief "$it"
+  assert_success
+  assert_output --partial "This item is stacked on p5's open PR o/game#12"
+  assert_output --partial 'Build on it now and open your own PR'
+  # A plan stage and a kind that opens no PR are told their base, never to build or land.
+  run item_brief "$(jq -c '.mode = "plan"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  run item_brief "$(jq -c '.tags = "measure"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  # Negative control: an unstacked item gets no line.
+  run item_brief "$(jq -c 'del(.stacked_on)' <<<"$it")"
+  refute_output --partial 'stacked on'
+}
+
 @test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
   run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
   assert_success
@@ -1389,7 +1418,7 @@ J
   # A verify row only reports (kinds.json does not register it), so it needs no gate either.
   harness_needs_why codex '{"slug":"x","project":"arena","type":"verify","mode":"oneshot","title":"verify the arena menu"}' 1 0
   # A canary replays a merged PR and opens none, so it needs no gate.
-  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","tags":"canary","canary":"c1"}' 1 0
+  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","from":"canary","tags":"canary","canary":"c1"}' 1 0
 }
 
 @test "an unreadable stack list fails the capability check closed" {
@@ -1818,4 +1847,30 @@ stale_fixture() {
   assert_output ''
   run grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+}
+
+@test "candidates: a hold's --scope skips a row of any project whose work lands there, and a grant passes it; suggest says why (ar-4187)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  project game beta "$SANDBOX/repos/game"
+  project app alpha "$SANDBOX/repos/app"
+  row game agent gm-1 "- [ ] fix(game): the score is wrong $T <!-- id:gm-1 -->"
+  row app agent ap-1 "- [ ] fix(app): tune game/tools/build in the game repo $T <!-- id:ap-1 -->"
+  row app agent ap-2 "- [ ] fix(app): a new page $T <!-- id:ap-2 -->"
+  row app agent ap-3 "- [ ] fix(app): the ci-runner-governor in infra lends $T <!-- id:ap-3 -->"
+  row app agent ap-4 "- [ ] fix(app): apps/ci-runner-governor again #of/ap-9 $T <!-- id:ap-4 -->"
+  row app agent ap-5 "- [ ] fix(app): our own ci-runner-governor page $T <!-- id:ap-5 -->"
+  row app agent ap-6 "- [ ] fix(app): edit apps/ci-runner-governor/main.go $T <!-- id:ap-6 -->"
+  "$REPO_ROOT/.local/bin/agent-hold" set lock --kind resource --by coordinator --scope 'game' "the human locked game"
+  "$REPO_ROOT/.local/bin/agent-hold" set gov --kind resource --by coordinator --scope 'infra:apps/ci-runner-governor' "governor"
+  "$REPO_ROOT/.local/bin/agent-hold" grant gov ap-9
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'ap-2,ap-4,ap-5'
+  run cmd_suggest --json
+  assert_success
+  b() { jq -r --arg k "$1" 'select(.key == $k) | .blocked | join("; ")' <<<"$output"; }
+  assert_equal "$(b gm-1)" 'held by the lock hold, whose scope game its work lands in (agent-hold show lock)'
+  assert_equal "$(b ap-1)" 'held by the lock hold, whose scope game its work lands in (agent-hold show lock)'
+  assert_equal "$(b ap-3)" 'held by the gov hold, whose scope infra:apps/ci-runner-governor its work lands in (agent-hold show gov)'
+  assert_equal "$(b ap-6)" 'held by the gov hold, whose scope infra:apps/ci-runner-governor its work lands in (agent-hold show gov)'
 }

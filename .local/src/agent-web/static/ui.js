@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const { esc, secHead, fold, errPanel, clamp2, clamp1, rec2, tblRec } = kbUi;
 // The empty-state words, hub_core::reading's NOT_READ and NO_DATA; its guard test keeps them equal.
 const NOT_READ = "not read", NO_DATA = "no data";
+// A display::Shown's uncut words; an absent one is empty. Every tab draws a Shown through this one.
+const shownFull = (x) => (x ? x.full || x.text : "");
 
 // The answer to one request. A fetch that got none (agent-web restarting or down, the network
 // gone) says that, never the browser's bare "NetworkError"; an abort stays an abort.
@@ -196,6 +198,8 @@ const cchip = (cls, html, tip) => `<span class="cchip ${cls}"${tip ? ` title="${
 const statePill = (word, level) => word
   ? cchip(`state${level ? ` ${level}` : ""}`, esc(word[0].toUpperCase() + word.slice(1)))
   : "-";
+// A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
+const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.
 const cardHead = (title, chips, tip) =>
   `<div class="chead"><span class="ctitle"${tip ? ` title="${esc(tip)}"` : ""}>${esc(title)}</span>${chips.join("")}</div>`;

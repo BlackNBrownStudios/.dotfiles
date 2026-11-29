@@ -76,6 +76,8 @@ LIB="$HERE/../lib"
 . "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
+# shellcheck source=../lib/door-allowance.sh
+. "$LIB/door-allowance.sh"   # door_load, door_room: the rows this door may file a day, by its ship rate
 # shellcheck source=../lib/board-keys.sh
 . "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -462,13 +464,13 @@ improve_line() {
   local rc=0
   if [ "$DRY" = 1 ]; then
     notes improve "$dest" --check -- "$text" >/dev/null 2>&1 || rc=$?
-    [ "$rc" != 3 ] || { leave "health work, not an improvement"; return 1; }
+    [ "$rc" != 3 ] || { leave "board work, not an improvement"; return 1; }
     printf 'would improve [%s -> %s] %s (%s)\n' "$from" "$dest" "$raw" "$why"; IMPROVED=$((IMPROVED + 1)); return 0
   fi
   # A failed write records nothing (an older notes with no `improve` verb is fixed by
   # notes-bootstrap --build-only): the line stays and the next sweep asks again.
   notes improve "$dest" --why "$why" -- "$text" >/dev/null || rc=$?
-  [ "$rc" != 3 ] || { leave "health work, not an improvement"; return 1; }
+  [ "$rc" != 3 ] || { leave "board work, not an improvement"; return 1; }
   [ "$rc" = 0 ] || {
     say "$from: not kept as an improvement of $dest (an old notes? notes-bootstrap --build-only), left: $raw"
     proof_why "notes improve failed"
@@ -512,6 +514,20 @@ row_types() {
   proof_why "notes row types failed"; return 1
 }
 
+# door_held <text> <file args>...: whether this routed line is over the door's allowance and so is
+# kept as an improvement, no board row. Never held: the person's words (--want), a dup (--dup, it joins
+# an open row and files none), a row on no agent
+# board, a row with an urgent #why (the board cap exempts the same), or a door whose record was not
+# read (the board cap still holds).
+door_held() {
+  local text="$1" a; shift
+  [ -n "$DOOR_ALLOWANCE" ] || return 1
+  for a in "$@"; do [ "$a" = --want ] || [ "$a" = --dup ] && return 1; done
+  [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]] || return 1
+  ! grep -qiE "$(door_urgent_re "$REASONS_TSV")" <<<"$text" || return 1
+  [ "$(door_room)" = 0 ]
+}
+
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
 # rows and is dropped again when the intake gate refuses them, so no epic is left with none. 0 filed,
@@ -519,6 +535,12 @@ row_types() {
 file_routed() {
   local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
+  # The door's own allowance (door-allowance.sh), before an epic is made for rows it would refuse.
+  if door_held "$raw $text ${rows[*]}" "$@"; then
+    say "$p: held, $(door_reason): $raw"
+    improve_line "$src" "$raw" "$text" "$p" "door allowance: $(door_reason)" && return 2
+    return 1
+  fi
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
@@ -531,6 +553,8 @@ file_routed() {
     as+=(--as "$r")
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
+  # Counted as the record will count it (a written row); a dup writes none, and a twin is counted anyway, never fewer.
+  [ "$rc" != 0 ] || [[ " $* " == *" --dup "* ]] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
   [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
   [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were kept as an improvement" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the intake gate refused them"
@@ -888,17 +912,18 @@ prio_rank() { case "$1" in urgent) echo 4 ;; high) echo 3 ;; normal) echo 2 ;; l
 # improve_words <raw>: a backlog row's words, no checkbox, tags or marker.
 improve_words() { sed -E 's/^[[:space:]]*- \[.\] //; s/[[:space:]]*<!--.*-->[[:space:]]*$//; s/(^|[[:space:]])#[A-Za-z][^[:space:]]*//g; s/^[[:space:]]+//' <<<"$1"; }
 
-# improve_ok <project> <raw>: whether a row's words may go to improvements.md, asked of `notes
-# improve --check` (writes nothing) before backlog_row drops the row. Exit 3 is health work, which
-# stays on the board: no failure, the row is kept.
+# improve_ok <project> <raw> [<was>]: whether a row's words may go to improvements.md, asked of
+# `notes improve --check` (writes nothing) before backlog_row drops the row. <was> is the row's
+# `was:` session line (ROW_WAS), whose #from/ a verify pass's gap is known by (ar-6520). Exit 3 is
+# board work (health work or a verify gap), which stays on the board: no failure, the row is kept.
 improve_ok() {
   local p="$1" words rc=0
   words="$(improve_words "$2")"
   [ -n "$words" ] || return 1
-  notes improve "$p" --check -- "$words" >/dev/null 2>&1 || rc=$?
+  notes improve "$p" --check --line="$2 ${3-}" -- "$words" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) return 0 ;;
-    3) say "$p: health work, not an improvement, kept: $2" ;;
+    3) say "$p: board work, not an improvement, kept: $2" ;;
     *) say "$p: not kept as an improvement (an old notes? notes-bootstrap --build-only): $2"
        [ "$DRY" = 1 ] || { proof_why "notes improve --check failed"; FAILED=$((FAILED + 1)); } ;;
   esac
@@ -1019,7 +1044,7 @@ backlog_row() {
       # The human's own board and a row they asked for are theirs: never an improvement.
       why="$(clean 100 <<<"$why")"
       if [ "$lane" = agent ] && [ -n "$why" ] && ! [[ " $raw " =~ [[:space:]]#requested[[:space:]] ]] &&
-        improve_ok "$p" "$raw" &&
+        improve_ok "$p" "$raw" "${own:+${ROW_WAS[$own]-}}" &&
         pt "$p" "$lane" --exact drop --why "triage: improvement: kept in improvements.md" -- "$raw"; then
         # A write that fails after the drop reopens the row, so its words stay on the board.
         if improve_row "$p" "$raw" "$why"; then
@@ -1586,6 +1611,7 @@ sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
   if [ "$WATCH" = 1 ] && [ -e "$PAUSED" ]; then say "the fleet is paused; the sweep waits for the resume"; return 0; fi
+  door_load "$NAME" "$RECORD" || say "the door allowance is unread (no ingest record): the board cap alone holds"
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     pass || rc=1

@@ -7,6 +7,7 @@
 #   sessions resume <id|prefix|--pick>       reopen a session (claude-acct run -r), cd'ing to its repo
 #   sessions prompts <id|prefix>             every prompt you typed in it; enter jumps to it in the live pane
 #   sessions compact <id|prefix|--pick>      distill a transcript into a digest .md
+#   sessions plans <topic>                   the plans on a topic, found by title (Phases, Results, epic)
 #
 # Registry: ~/.agent/sessions/{project}/sessions.jsonl (one JSON line/session).
 # Live state: ~/.claude/sessions/<pid>.json, written by the Claude CLI itself -
@@ -227,8 +228,8 @@ resolve_id() {
   if [ -z "$matches" ]; then
     matches=$(live_lines | cut -f1 | sort -u | grep -i "^${want}")
   fi
-  # Sessions that made no file edit are never registered at all - and a session
-  # killed before it got going is exactly the one you most need to pick back up.
+  # A headless session that did no work is never registered, and a session killed
+  # before its first Stop is exactly the one you most need to pick back up.
   # Fall back to the transcripts on disk.
   if [ -z "$matches" ]; then
     matches=$(find_transcripts "${want}*.jsonl" \
@@ -426,6 +427,117 @@ index_rows() {
   sort -t"$TAB" -k4,4nr "$INDEX" 2>/dev/null
 }
 
+# ------------------------------------------------------------------ plans ---
+#
+# A plan is the written record of what a past session set out to do and what landed: its
+# `## Phases` and `## Results`. `sessions plans <topic>` finds plans by their `# ` title, never
+# their file name: 147 _live plans were named pasted-content-id-..., so `ls | grep ci` found
+# none of the board or CI plans a status question was about (2026-11-28). The title is scored by
+# `lessons pick`, the one word scorer; titles alone rank the plans on a topic first, where a
+# Context section pulls in the human's own wording of an unrelated ask.
+#
+# Cache: mtime \t path \t title, one row per plan file, oldest first, less a project copy of a
+# plan that is also in _live (live_plans.rs reads the _live one); rebuilt when a plan is newer
+# than it, or a plan dir is (a plan moved, renamed or deleted). Each machine builds its own, so it
+# lives in ~/.cache, never the synced ~/.agent store: committed there, two hosts rebuilt it and the
+# text merge stopped razer-laptop's store sync for an hour (ar-3439).
+
+PLANS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sessions"
+PLANS_CACHE="$PLANS_DIR/plans.tsv"
+PLANS_DAYS=30
+PLANS_N=10
+
+plan_lib() {
+  # shellcheck source=../lib/plan-phases.sh
+  declare -F plan_headings >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
+}
+
+plans_build() {
+  local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
+  # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
+  trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
+  plan_lib
+  # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
+  find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
+  # The stamp is taken before the walk, so a plan written during it is newer than the cache.
+  touch "$tmp.stamp"
+  # Every plan file is a row, except a project copy of a plan that also sits in _live.
+  find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
+    | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); n++; mt[n] = int($1); p[n] = $2; base[n] = b
+        if ($2 ~ /\/_live\/[^\/]*$/) live[b] = 1; else proj[n] = 1 }
+        END { for (i = 1; i <= n; i++) if (!(proj[i] && live[base[i]])) printf "%s\t%s\n", mt[i], p[i] }' > "$tmp.m"
+  cut -f2 "$tmp.m" | tr '\n' '\0' | plan_headings > "$tmp.h"
+  awk -F'\t' 'NR == FNR { h[$1] = $2; next } ($2 in h) && h[$2] != "" { print $1 "\t" $2 "\t" h[$2] }' \
+    "$tmp.h" "$tmp.m" | sort -t"$TAB" -k1,1n > "$tmp"
+  mv "$tmp" "$PLANS_CACHE" && touch -r "$tmp.stamp" "$PLANS_CACHE"
+}
+
+plans_cache() {
+  plan_lib
+  [ -d "$PLAN_STORE" ] || return 0
+  mkdir -p "$PLANS_DIR" 2>/dev/null || return 0
+  # A new or edited plan is newer than the cache; a moved, renamed or deleted one changes its dir.
+  if [ ! -s "$PLANS_CACHE" ] || [ -n "$(find "$PLAN_STORE" -maxdepth 2 \( -type d -o -name '*.md' \) \
+      -newer "$PLANS_CACHE" -print -quit 2>/dev/null)" ]; then
+    plans_build || true
+  fi
+}
+
+cmd_plans() {
+  # [--days N] [-n N] [--brief] <topic words> -> the plans whose titles best match, newest
+  # first among equals, each with its age, phases done of total, a Results mark and its epic.
+  # --days 0 reads every plan. --brief is one line per plan, for the first-prompt preflight.
+  local days="$PLANS_DAYS" n="$PLANS_N" brief=0 q=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --days) days="${2:-}"; shift ;;
+      -n)     n="${2:-}"; shift ;;
+      --brief) brief=1 ;;
+      *) q="${q:+$q }$1" ;;
+    esac
+    shift
+  done
+  case "$days" in ''|*[!0-9]*) echo "sessions plans: --days takes a number" >&2; return 2 ;; esac
+  case "$n" in ''|0|*[!0-9]*) echo "sessions plans: -n takes a number above 0" >&2; return 2 ;; esac
+  [ -n "$q" ] || { echo "usage: sessions plans [--days N] [-n N] <topic words>" >&2; return 2; }
+  plans_cache
+  [ -s "$PLANS_CACHE" ] || return 0
+  plan_lib
+  local since=0 doc picks
+  [ "$days" -eq 0 ] || since=$(( $(date +%s) - days * 86400 ))
+  doc="$(mktemp "$PLANS_DIR/.plans-doc.XXXXXX")" || return 1
+  # Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
+  awk -F'\t' -v s="$since" '$1 >= s { printf "## %s [%d]\n\n", substr($3, 1, 160), NR }' \
+    "$PLANS_CACHE" > "$doc"
+  picks="$("$(dirname "$SELF")/lessons" pick -n "$n" --matched "$doc" "$q" 2>/dev/null \
+    | sed -n 's/^- .*\[\([0-9][0-9]*\)\]$/\1/p')"
+  rm -f "$doc"
+  if [ -z "$picks" ]; then
+    [ "$brief" = 1 ] || printf 'No plan title in the last %s days matched %s.\nTry other words, --days 0 for every plan, or the transcripts: %s search %s\n' \
+      "$([ "$days" -eq 0 ] && echo all || echo "$days")" "'$q'" "$RECALL" "'$q'" >&2
+    return 0
+  fi
+  [ "$brief" = 1 ] || printf '%-5s  %-6s  %-7s  %-8s  %s\n' AGE PHASES RESULTS EPIC TITLE
+  local nr mt path title d t res epic ph
+  for nr in $picks; do
+    IFS="$TAB" read -r mt path title < <(sed -n "${nr}p" "$PLANS_CACHE")
+    [ -f "$path" ] || continue
+    IFS="$TAB" read -r d t _ < <(plan_phases "$path")
+    ph="-"; [ "$t" = - ] || ph="$d/$t"
+    res="-"; grep -q '^## Results' "$path" 2>/dev/null && res="yes"
+    # The hook (--brief) reads the epic line only: plan_epic asks notes about an `epic: new` plan.
+    if [ "$brief" = 1 ]; then epic="$(_epic_line epic "$path")"
+    else epic="$(plan_epic "$path" 2>/dev/null | awk 'NR == 1')"; fi
+    if [ "$brief" = 1 ]; then
+      printf -- '- %s (%s old, phases %s, results %s%s): %s\n' "$title" "$(_age "$mt")" "$ph" "$res" \
+        "${epic:+, epic $epic}" "${path/#$HOME/\~}"
+    else
+      printf '%-5s  %-6s  %-7s  %-8s  %s\n%35s%s\n' "$(_age "$mt")" "$ph" "$res" "${epic:--}" "$title" "" "${path/#$HOME/\~}"
+    fi
+  done
+  return 0
+}
+
 # ------------------------------------------------------------------- show ---
 
 cmd_show() {
@@ -447,7 +559,7 @@ cmd_show() {
   dir="$(session_cwd "$id")"
   # Unregistered sessions carry no project or edit count; derive what we can.
   [ -n "$proj" ] || proj="$([ -n "$dir" ] && resolve_project "$dir")"
-  [ -n "$edits" ] || edits="? (never registered - no file edits)"
+  [ -n "$edits" ] || edits="? (never registered)"
   mark="$(live_marker "$id")"
 
   printf '%s\n' "${title:-(untitled)}"
@@ -628,7 +740,9 @@ prompt_rows() {
 
 cmd_prompts() {
   # $1 = id or prefix. A terminal gets a window over the prompts; a pipe gets the plain list.
-  # In the window, enter jumps to that prompt in the session's live pane (`_jump`), ctrl-r
+  # In the window, typing matches like the session list: each word a case-insensitive
+  # substring, words ANDed in any order (fzf's default fuzzy match lit scattered letters and
+  # kept nearly every prompt). fzf's operators (^ $ ! ') still apply. Enter jumps to that prompt in the session's live pane (`_jump`), ctrl-r
   # reads the whole session in less from that prompt, and esc goes back. To carry on from
   # an old prompt, resume the session and pick it with Esc Esc.
   local id t rows
@@ -643,7 +757,7 @@ cmd_prompts() {
     return 0
   fi
   printf '%s\n' "$rows" | fzf \
-      --delimiter="$TAB" --with-nth=2 --wrap --no-sort --tac \
+      --delimiter="$TAB" --with-nth=2 --wrap --no-sort --tac --exact --ignore-case \
       --bind="enter:execute('$SELF' _jump $id {1} {3})" \
       --bind="ctrl-r:execute('$SELF' _read $id {1})" \
       --prompt="prompt> " \
@@ -842,6 +956,7 @@ sessions - list / resume / compact important Claude sessions
   sessions list [project] [--all] [-n N]   registered sessions, newest first
   sessions live                            only what is running right now
   sessions show <id|prefix>                where that session got to
+  sessions plans [--days N] [-n N] <topic> the plans on a topic, by title: phases, results, epic
   sessions index [--rebuild]               refresh the search index
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
@@ -855,9 +970,10 @@ so it is scriptable. Typing searches each session's whole card - every AI title
 it has carried, its first and last prompt, the files it touched, project and
 branch - which is why "email" finds the session that now goes by "aerc-nested-
 folders-config". In the window: the bottom pane is `sessions show` for the row
-under the cursor, enter resumes, ctrl-t lists that session's prompts (enter on
-one jumps to it in the session's live pane, in copy mode; ctrl-r reads the
-session from there in less, which is what enter does for a session not open),
+under the cursor, enter resumes, ctrl-t lists that session's prompts (typing
+narrows them the same way, each word a substring; enter on one jumps to it in
+the session's live pane, in copy mode; ctrl-r reads the session from there in
+less, which is what enter does for a session not open),
 ctrl-g escalates the query to a full-text sweep. To carry on from an old
 prompt: resume, then Esc Esc to it.
 
@@ -879,6 +995,7 @@ summary, `sessions compact <id>` is the explicit LLM escalation.
 Registry:    ~/.agent/sessions/{project}/sessions.jsonl
 Live state:  ~/.claude/sessions/<pid>.json
 Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
+Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of ~/.agent/plans/*/*.md, for `plans`)
 EOF
 }
 
@@ -889,7 +1006,9 @@ case "$sub" in
   rows)          cmd_rows "$@" ;;
   search)        cmd_search "$@" ;;
   index)         cmd_index "$@" ;;
+  plans)         cmd_plans "$@" ;;
   _filter)       cmd_filter "$@" ;;
+  _branch)       t="$(transcript_path "${1:-}")"; last_branch "$t" ;;   # the branch a conversation last ran on (fleet-dispatch restore)
   _window)       session_window "$(resolve_id "${1:-}" 2>/dev/null)" ;;
   show)          cmd_show "$@" ;;
   prompts)       cmd_prompts "$@" ;;

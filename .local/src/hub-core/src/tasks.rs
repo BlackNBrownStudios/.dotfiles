@@ -213,7 +213,32 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
         .collect()
 }
 
+/// The write actions a row's opened view offers, by the verb a surface sends back.
+pub const ACTION_DONE: &str = "done";
+pub const ACTION_DROP: &str = "drop";
+
 impl Row {
+    /// The actions an open row takes: a closed row is the record and takes none; a playtest
+    /// check has no version and no edit, so `notes` takes add, done and drop there; any other
+    /// open row can also be started (when `open`, not yet doing), moved a release, edited,
+    /// re-prioritised and re-tagged.
+    pub fn actions(&self) -> Vec<&'static str> {
+        if self.state == "done" {
+            return Vec::new();
+        }
+        let mut a = Vec::new();
+        let versioned = self.lane != "playtest";
+        if versioned && self.state == "open" {
+            a.push("start");
+        }
+        a.push(ACTION_DONE);
+        if versioned {
+            a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
+        }
+        a.push(ACTION_DROP);
+        a
+    }
+
     /// What a board draws beside the row, the same words on every surface: a closed row's day
     /// and PRs (`11-07 pr 63`), else its queue item's state and its forecast day (`queued
     /// ~11-12`).
@@ -680,6 +705,10 @@ pub struct Feed {
     pub rows: Vec<Row>,
     /// Closed rows, newest first (the feed's `done`).
     pub done: Vec<Row>,
+    /// Every closed row by the epic its `of/<id>` tag names (lower-cased id), counted over the
+    /// sheets' Done and the rolled version notes: `done` is a window, so an epic's done count
+    /// reads this. `None` from a notes that predates it: the count then reads the window.
+    pub closed_of: Option<std::collections::HashMap<String, usize>>,
     /// Each profile with open Focus rows, in feed order.
     pub focus: Vec<FocusOpen>,
     /// What a board read could not join on (`sheet_view::feed`: the stats, the queue), so a
@@ -721,6 +750,18 @@ impl Feed {
             .collect();
         rows.sort_by_key(|r| (section_order(r.section.as_deref()), r.rank));
         rows
+    }
+
+    /// Lines still in the inboxes of `scope`'s project, or of every project with no scope: rows
+    /// the triager has not filed.
+    pub fn inbox(&self, scope: Option<(&str, &str)>) -> usize {
+        self.projects
+            .iter()
+            .filter(|p| {
+                scope.is_none_or(|(profile, project)| p.profile == profile && p.project == project)
+            })
+            .map(|p| p.inbox)
+            .sum()
     }
 
     /// The release windows, agent board and backlog counts and the feature epics in
@@ -772,7 +813,8 @@ impl Feed {
 
     /// Give every row its [`row_title`] (plan files under `home`), each row
     /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by (project, parent).
+    /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
+    /// window cuts).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
             (r.title, r.summary) = row_title(home, &r.text);
@@ -788,9 +830,12 @@ impl Feed {
                 ))
             })
             .collect();
-        let mut kids: std::collections::HashMap<(String, String), Children> =
+        // The rows link (`Kind::Children`) is the `of/<id>` tag filter, so the count reads the
+        // same tag: a row with a second `#of/` tag counts under each epic, and another project's
+        // row counts too. A sub-epic lists on the epics chip, not among the epic's rows, so it is
+        // not counted.
+        let mut kids: std::collections::HashMap<String, Children> =
             std::collections::HashMap::new();
-        // A sub-epic lists on the epics chip, not among the epic's rows, so it is not counted.
         for (r, closed) in self
             .rows
             .iter()
@@ -798,8 +843,8 @@ impl Feed {
             .chain(self.done.iter().map(|r| (r, true)))
             .filter(|(r, _)| !r.is_epic())
         {
-            if let (Some(p), Some(e)) = (r.project.as_deref(), r.parent.as_deref()) {
-                let c = kids.entry((p.to_lowercase(), e.to_string())).or_default();
+            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                let c = kids.entry(e.to_lowercase()).or_default();
                 if closed {
                     c.done += 1;
                 } else {
@@ -812,12 +857,15 @@ impl Feed {
                 (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
                 _ => None,
             };
-            r.children = match (r.is_epic(), r.project.as_deref(), r.id.as_deref()) {
-                (true, Some(p), Some(id)) => Some(
-                    kids.get(&(p.to_lowercase(), id.to_string()))
-                        .copied()
-                        .unwrap_or_default(),
-                ),
+            r.children = match (r.is_epic(), r.id.as_deref()) {
+                (true, Some(id)) => {
+                    let id = id.to_lowercase();
+                    let mut c = kids.get(&id).copied().unwrap_or_default();
+                    if let Some(closed) = &self.closed_of {
+                        c.done = closed.get(&id).copied().unwrap_or_default();
+                    }
+                    Some(c)
+                }
                 _ => None,
             };
         }
@@ -971,6 +1019,20 @@ pub enum Verb {
         remove: Vec<String>,
     },
 }
+
+/// The write that sets a row's one priority: a `Tag` add of the level, which `ptask tag` swaps
+/// for the tag the row had. None when `level` is not one of `PRIORITIES`.
+pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
+    let level = level.trim().trim_start_matches('#');
+    PRIORITIES.contains(&level).then(|| Verb::Tag {
+        raw: raw.into(),
+        add: vec![level.into()],
+        remove: vec![],
+    })
+}
+
+/// What a refused `set_priority` says.
+pub const NOT_A_PRIORITY: &str = "priority is urgent, high, normal or low";
 
 /// A tag as a row carries it, without the `#`: one word that cannot read as a flag.
 fn is_tag(t: &str) -> bool {
@@ -1254,6 +1316,46 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_offers_the_actions_its_lane_and_state_take() {
+        let row = |lane: &str, state: &str| Row {
+            lane: lane.into(),
+            state: state.into(),
+            ..Row::default()
+        };
+        assert_eq!(
+            row("agent", "open").actions(),
+            ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"]
+        );
+        assert_eq!(
+            row("agent", "doing").actions()[0],
+            "done",
+            "a started row is not started again"
+        );
+        assert_eq!(row("playtest", "open").actions(), ["done", "drop"]);
+        assert!(
+            row("agent", "done").actions().is_empty(),
+            "a closed row is the record"
+        );
+    }
+
+    #[test]
+    fn the_inbox_count_is_the_scope_s_or_every_projects() {
+        let p = |project: &str, inbox| Project {
+            profile: "bnb".into(),
+            project: project.into(),
+            inbox,
+            ..Project::default()
+        };
+        let f = Feed {
+            projects: vec![p("a", 2), p("b", 3)],
+            ..Feed::default()
+        };
+        assert_eq!(f.inbox(None), 5);
+        assert_eq!(f.inbox(Some(("bnb", "b"))), 3);
+        assert_eq!(f.inbox(Some(("bnb", "none"))), 0);
+    }
     use std::cell::RefCell;
 
     #[test]
@@ -1802,6 +1904,42 @@ mod tests {
         );
     }
 
+    // The done sheet is a window, so a long-running epic's closed rows mostly sit outside it:
+    // the count reads the feed's `closed_of`, and falls back to the window for an older notes.
+    #[test]
+    fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
+        let json = |closed_of: &str| {
+            format!(
+                r#"{{"today":"2026-11-12","rows":[
+                {{"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode"}},
+                {{"project":"ucp","lane":"agent","id":"ucp-2","section":"next","text":"feat(net): one","tags":["of/ucp-1"]}}],
+                "done":[
+                {{"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","tags":["of/ucp-1"]}}]{closed_of}}}"#
+            )
+        };
+        let read = |closed_of: &str| {
+            let fake = Fake {
+                out: Ok(Box::leak(json(closed_of).into_boxed_str())),
+                calls: RefCell::default(),
+            };
+            feed(&fake).unwrap().rows[0].children
+        };
+        assert_eq!(
+            read(r#","closed_of":{"ucp-1":372}"#),
+            Some(Children { open: 1, done: 372 })
+        );
+        assert_eq!(
+            read(""),
+            Some(Children { open: 1, done: 1 }),
+            "a notes with no closed_of leaves the window's count"
+        );
+        assert_eq!(
+            read(r#","closed_of":{}"#),
+            Some(Children { open: 1, done: 0 }),
+            "closed_of is the truth when present: an epic it does not name has none closed"
+        );
+    }
+
     #[test]
     fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         use crate::table::{Row as _, View};
@@ -1809,23 +1947,28 @@ mod tests {
             out: Ok(r#"{"today":"2026-11-12","rows":[
                 {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
                 {"project":"ucp","lane":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
-                {"project":"ucp","lane":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1"},
-                {"project":"ucp","lane":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1"},
-                {"project":"other","lane":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1"},
+                {"project":"ucp","lane":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1","tags":["of/ucp-1"]},
+                {"project":"ucp","lane":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1","tags":["of/ucp-1","of/ucp-7"]},
+                {"project":"other","lane":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1","tags":["of/ucp-1"]},
                 {"project":"ucp","lane":"agent","id":"ucp-4","section":"next","text":"fix(ui): loose"},
                 {"project":"ucp","lane":"human","id":"ucp-7","type":"epic","section":"epics","text":"epic(net): sub","parent":"ucp-1"}],
                 "done":[
-                {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1"}]}"#),
+                {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
             calls: RefCell::default(),
         };
         let f = feed(&fake).unwrap();
         let kids = |i: usize| f.rows[i].children;
         assert_eq!(
             kids(0),
-            Some(Children { open: 2, done: 1 }),
-            "a sub-epic lists on the epics chip, so it is not one of the rows"
+            Some(Children { open: 3, done: 1 }),
+            "a sub-epic lists on the epics chip, so it is not one of the rows; another project's row is"
         );
-        assert_eq!(f.rows[0].val("rows"), Val::Text("2 open / 1 done".into()));
+        assert_eq!(
+            kids(6),
+            Some(Children { open: 1, done: 0 }),
+            "a row with a second #of tag counts under that epic too"
+        );
+        assert_eq!(f.rows[0].val("rows"), Val::Text("3 open / 1 done".into()));
         assert_eq!(
             kids(1),
             Some(Children { open: 0, done: 0 }),
@@ -1838,6 +1981,22 @@ mod tests {
         );
         assert!(f.rows[2].link("rows").is_none());
         let rows = f.board_rows(None);
+        // The count and the link select the same rows: the link is the tag filter.
+        let linked = |i: usize| -> Children {
+            let q = f.rows[i].link("rows").unwrap().href();
+            let q = q.split_once("?q=").unwrap().1.to_string();
+            let hit = View::new::<Row>(&q, "", "", "").apply(&rows);
+            Children {
+                open: hit.iter().filter(|r| r.state != "done").count(),
+                done: hit.iter().filter(|r| r.state == "done").count(),
+            }
+        };
+        assert_eq!(
+            Some(linked(0)),
+            kids(0),
+            "ucp-1's link lists what its count says"
+        );
+        assert_eq!(Some(linked(6)), kids(6), "and so does the sub-epic's");
         let on = |s: &str| -> Vec<String> {
             View::new::<Row>("", s, "", "")
                 .apply(&rows)
@@ -2095,6 +2254,22 @@ mod tests {
             argv(&w("human", edit)).unwrap()[5..],
             ["--exact", "edit", "--text", "-ship it today", "--", RAW]
         );
+    }
+
+    #[test]
+    fn priority_is_a_tag_add_of_one_level_and_refuses_any_other_word() {
+        let verb = |p: &str| set_priority(RAW, p).unwrap();
+        assert_eq!(
+            argv(&w("agent", verb(" #urgent "))).unwrap()[5..],
+            ["--agent", "--exact", "tag", "--add=urgent", "--", RAW]
+        );
+        assert_eq!(
+            argv(&w("human", verb("low"))).unwrap()[5..],
+            ["--exact", "tag", "--add=low", "--", RAW]
+        );
+        for bad in ["", "medium", "p0", "size/s", "high low", "-high"] {
+            assert!(set_priority(RAW, bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

@@ -496,6 +496,76 @@ load 'fleet_sessions/common'
   assert_output 'NEEDS 1 pending ask(s)'
 }
 
+@test "an open PR another open item names in its pr: is handed to it: DONE naming the item, close --self now (ar-5184)" {
+  # 2026-11-24: agent-60 handed red #3320 to the re-gate item ucp-3413 and read STALLED CI red, close --self keep
+  local h='handed:ucp-3413 pr 9'
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  assert_output 'DONE PR #9 handed to item ucp-3413, which owns it'
+  session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item ucp-3413, which owns it"}' | cut -d: -f1)" = now ]
+  # negative controls: dirt, HEAD past the PR, a live gate or queue job, or the item naming another PR
+  run b idle 0 0 0 30 1 3 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  assert_output 'STALLED PR #9 CI red'
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 0 - - - - - - - "$h"
+  assert_output 'STALLED PR #9 CI red'
+  local j
+  for j in 'gate' 'queue'; do
+    run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - "$j" - - "$h"
+    assert_output 'STALLED PR #9 CI red'
+  done
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'handed:ucp-3413 pr 5'
+  assert_output 'STALLED PR #9 CI red'
+  ! session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'handed:ucp-3413 pr 5'
+  # pr_owner: an open item whose pr: lists <repo>#<pr>, the repo the clone's origin (any case) or a sibling repo's
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q
+  q="$(jq -nc '{slug: "own", state: "done", pr: "o/c#9"}, {slug: "bare", state: "queued", pr: "9"},
+    {slug: "other", state: "queued", pr: "o/c#90 o/d#9"}, {slug: "ucp-3413", state: "queued", pr: "o/x#1 O/C#9"},
+    {slug: "sib", state: "running", pr: "o/s#9"}')"
+  run pr_owner "$q" "$SANDBOX/c" - 9
+  assert_output 'ucp-3413'
+  run pr_owner "$q" "$SANDBOX/c" o/s 9
+  assert_output 'sib'
+  # no open item names it: a done one, a bare number, another repo's or another number's
+  run pr_owner "$(grep -v ucp-3413 <<<"$q")" "$SANDBOX/c" - 9
+  assert_output ''
+  run pr_owner "$q" - - 9
+  assert_output ''
+  run pr_owner "$q" "$SANDBOX/c" - -
+  assert_output ''
+  # an item running, waiting or parked in this session is its own even when item_of could not join it; a queued
+  # one that last ran here was requeued and owns the PR, and a stateless row stops nothing
+  local mine
+  mine="$(jq -nc '{slug: "x"}, {slug: "r1", state: "running", session: "lab:s1", pr: "o/c#9"},
+    {slug: "r2", state: "waiting", sessions: "sid-1 sid-9", pr: "o/c#9"}, {slug: "q1", state: "queued", session: "lab:s1", pr: "o/c#9"}')"
+  run pr_owner "$mine" "$SANDBOX/c" - 9 sid-9 lab:s1
+  assert_output 'q1'
+  run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-9 lab:s1
+  assert_output ''
+  run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-2 lab:s2
+  assert_output 'r1'
+  # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
+  # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
+  local m='moved:a moved on (queued)'
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'handed:ucp-3413 pr 9'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'handed:ucp-3413 pr 9'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1
+  assert_output "$m"
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 0 - sid-9 lab:s1
+  assert_output "$m"
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
+  assert_output "$m"
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'review:a pr 9' review OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'review:a pr 9'
+  run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  [ "$output" = - ]
+}
+
 @test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
   local start=1000 t=$'\t'
   qi() { printf '%s\n' "$@"; }
@@ -893,6 +963,31 @@ load 'fleet_sessions/common'
   pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
 }
 
+@test "live_wait reads a time-use.conf line only where it starts the argv, never inside another command's arguments (ar-3521)" {
+  # 2026-11-18 ar-1284 review: the short lines (bats, make test, gh pr view) matched as a substring of any command line,
+  # so `vim x.bats` and `grep make test` read as a test run. The shipped conf, as the other three readers match it.
+  # `exec -a <argv0> bash <script> <args>` makes /proc show exactly `<argv0> <script> <args>`, the argv a real run has.
+  mkdir -p "$SANDBOX/wt/scripts/test"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  local row a0 script rest want pid
+  # argv0|script|args|class: first the commands that only name a test or a gate, then the real runs, wrapped and not
+  for row in 'vim|x.bats||' 'grep|make|test|' 'grep|gh|pr view|' 'less|pytest.log||' 'vim|scripts/test/run.sh||' \
+             'bats|x.bats||test' 'make|test||test' 'gh|pr|view 3|gate' '/bin/bash|scripts/test/run.sh||test' \
+             'python3|pytest|-q|test' 'node|vitest|run|test' 'env|gh-run-wait|12 checks|gate'; do
+    IFS='|' read -r a0 script rest want <<<"$row"
+    printf 'sleep 60\n' > "$SANDBOX/wt/$script"
+    # shellcheck disable=SC2086  # rest is a word list
+    (cd "$SANDBOX/wt" && exec -a "$a0" bash "$script" $rest) >/dev/null 2>&1 3>&- &
+    pid=$!
+    # the process is the event: wait until /proc shows the exec, not for a delay
+    until grep -qa "$script" "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the $row stand-in exited before it started"; done
+    run live_wait "$SANDBOX/wt"
+    assert_output "$want"
+    kill "$pid"; wait "$pid" 2>/dev/null || true
+    rm -f "$SANDBOX/wt/$script"
+  done
+}
+
 @test "live_wait finds a gate or test process running in the session worktree, and only there" {
   # 2026-11-07 unity-core-playground-agent-30: a gate detached with & left only its until-loop in the
   # transcript (open job jobs), so a Tests run in progress read STALLED.
@@ -1089,7 +1184,7 @@ MD
   printf 'sleep 60\n' > "$SANDBOX/wt/scripts/authoring/unity-method.sh"
   printf 'gate agent-land\ntest bats\nbuild unity-method.sh\n' > "$SANDBOX/time-use.conf"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/authoring/unity-method.sh RenderCli) >/dev/null 2>&1 3>&- &
+  (cd "$SANDBOX/wt" && exec bash scripts/authoring/unity-method.sh RenderCli) >/dev/null 2>&1 3>&- &
   local pid=$!
   # the process is the event: wait until /proc shows its exec, not for a delay
   until grep -q unity-method.sh "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the build stand-in exited before it started"; done
@@ -1123,8 +1218,8 @@ MD
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   local pid
   # a gate that is not queue-shaped stays a gate: gh-run-wait is a conf gate line, not a queue gate
-  printf 'sleep 60\n' > "$SANDBOX/wt/waiter.sh"
-  (cd "$SANDBOX/wt" && exec -a x bash waiter.sh gh-run-wait) >/dev/null 2>&1 3>&- &
+  printf 'sleep 60\n' > "$SANDBOX/wt/gh-run-wait"
+  (cd "$SANDBOX/wt" && exec bash gh-run-wait 12 checks) >/dev/null 2>&1 3>&- &
   pid=$!
   until grep -q gh-run-wait "/proc/$pid/cmdline" 2>/dev/null; do :; done
   run live_wait "$SANDBOX/wt"
@@ -1284,7 +1379,8 @@ MD
   until [ -n "$tl" ] && grep -q tail "/proc/$tl/cmdline" 2>/dev/null; do
     kill -0 "$root" || fail 'the stand-in exited before tail started'
     [ $((++spins)) -lt 20000 ] || fail 'tail never started'
-    tl="$(pgrep -P "$(pgrep -P "$root" -n bash || echo 0)" -x tail || :)"   # none yet is exit 1, not a failure
+    # its own session only: before the inner bash forked, `pgrep -P 0` found a CI job pod's PID 1, `tail -f /dev/null`
+    tl="$(pgrep -s "$root" -x tail || :)"   # none yet is exit 1, not a failure
   done
   run self_wait "$root"
   assert_output 'hung'
@@ -1513,6 +1609,99 @@ MD
   echo 3 > "$SANDBOX/wt/h"; "${g[@]}" add h; "${g[@]}" commit -q -m 'add h'
   run ahead_files "$SANDBOX/wt" origin/main
   assert_output 1
+}
+
+@test "ahead counts 0 for a squash-merged file the base has changed again since (ar-89)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  echo 0 > "$SANDBOX/wt/f"; echo 0 > "$SANDBOX/wt/d"; "${g[@]}" add f d; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo 1 > "$SANDBOX/wt/f"; "${g[@]}" rm -q d; "${g[@]}" add f; "${g[@]}" commit -q -m 'feat f'
+  # origin squash-merges the branch, then moves f on and brings d back
+  "${g[@]}" checkout -q -b squash origin/main 2>/dev/null
+  echo 1 > "$SANDBOX/wt/f"; "${g[@]}" rm -q d; "${g[@]}" add f; "${g[@]}" commit -q -m 'feat f (#9)'
+  echo 2 > "$SANDBOX/wt/f"; echo 3 > "$SANDBOX/wt/d"; "${g[@]}" add f d; "${g[@]}" commit -q -m 'main moves f'
+  "${g[@]}" push -q origin squash:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  # the old read: both differ from the base tip and from the merge base
+  [ "$("${g[@]}" diff --name-only "$("${g[@]}" merge-base origin/main HEAD)" HEAD | wc -l)" -eq 2 ]
+  run ahead_files "$SANDBOX/wt" origin/main
+  assert_output 0
+  # a base that reverted f to the merge base's blob holds none of the branch's work: f counts again
+  "${g[@]}" checkout -q squash; echo 0 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'revert f'
+  "${g[@]}" push -q origin squash:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+  # negative control: a blob the base never had still counts, by name; the landed deletion does not
+  echo 4 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'f again'
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts a mode change whose blob the base once had under another mode (ar-89)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  echo 0 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  chmod +x "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'f executable'
+  # origin moves f away and back to the same blob, still 100644, then on again
+  "${g[@]}" checkout -q -b m origin/main 2>/dev/null
+  for v in 1 0 2; do echo "$v" > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am "f $v"; done
+  "${g[@]}" push -q origin m:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts 0 for a submodule pin the base landed or descends from, and counts one it does not (ar-89)" {
+  local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always)
+  git init -q --bare "$SANDBOX/sub.git"; git init -q --bare "$SANDBOX/super.git"
+  git clone -q "$SANDBOX/sub.git" "$SANDBOX/subw" 2>/dev/null
+  "${g[@]}" -C "$SANDBOX/subw" commit -q --allow-empty -m s0; "${g[@]}" -C "$SANDBOX/subw" push -q origin HEAD:master 2>/dev/null
+  git clone -q "$SANDBOX/super.git" "$SANDBOX/wt" 2>/dev/null
+  local w="$SANDBOX/wt" sm="$SANDBOX/wt/External/core"
+  "${g[@]}" -C "$w" commit -q --allow-empty -m init
+  "${g[@]}" -C "$w" submodule -q add "$SANDBOX/sub.git" External/core 2>/dev/null
+  "${g[@]}" -C "$w" commit -q -m pin; "${g[@]}" -C "$w" push -q origin HEAD:main 2>/dev/null
+  # pin <msg>: a new submodule commit, pinned by the superproject's current branch
+  pin() { "${g[@]}" -C "$sm" commit -q --allow-empty -m "$1"; "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m "pin $1"; }
+  # the branch pins c1; origin squash-merges that pin, then pins c2 on top of it
+  "${g[@]}" -C "$w" checkout -q -b feat/x
+  pin c1
+  "${g[@]}" -C "$w" checkout -q -b squash origin/main 2>/dev/null
+  "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m 'pin c1 (#9)'
+  pin c2
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  [ "$("${g[@]}" -C "$w" diff --name-only origin/main HEAD)" = External/core ]   # the old read: 1
+  run ahead_files "$w" origin/main
+  assert_output 0
+  # negative control: a pin the base neither had nor descends from still counts
+  pin c3
+  run ahead_paths "$w" origin/main
+  assert_output External/core
+  # origin pins c4 on top of c3, never c3 itself: c3 is an ancestor of the base's pin, so landed
+  "${g[@]}" -C "$w" checkout -q squash
+  pin c4
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  run ahead_files "$w" origin/main
+  assert_output 0
+  # a pin moved back below the merge base's is the branch's change, though the base descends from it
+  "${g[@]}" -C "$w" merge -q -m 'take main' origin/main                 # the merge base now pins c4
+  "${g[@]}" -C "$w" checkout -q squash
+  pin c5
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  git -C "$sm" checkout -q --detach HEAD~3                                # c2, an ancestor of c4 and c5
+  "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m 'pin back to c2'
+  run ahead_paths "$w" origin/main
+  assert_output External/core
 }
 
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
@@ -2649,10 +2838,69 @@ SH
   # exit 3, a repo the ledger does not sync, is no runs: no NIGHTLY row and nothing unreadable
   rm "$LEDGER_DIR/FAIL"
   # (runs only: a GitHub repo the PR store does not list is unreadable by design)
-  printf '#!/usr/bin/env bash\n[ "$1" = runs ] && exit 3\necho "[]"\n' > "$SCHEDULES_SYNC"
+  ss_script '[ "$1" = runs ] && exit 3; echo "[]"'
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   [ "$(jq -r '.main | length' "$SANDBOX/state.json")" = 0 ]
   [ "$(jq -r '.unreadable | length' "$SANDBOX/state.json")" = 0 ]
+}
+
+@test "a run ledger down for every repo (a gh rate limit) is one NIGHTLY row naming its reset, never a CI unreadable row per repo (ar-230)" {
+  # 2026-10-26 13:32: one 403 left all 3 repos' ledger entries stale, and each became a NIGHTLY
+  # "main CI unreadable" row, three urgent due lines the shepherd would page high for one cause.
+  local i red reset rows
+  git init -q --bare "$SANDBOX/origin1.git"
+  git clone -q "$SANDBOX/origin1.git" "$SANDBOX/wt1" 2>/dev/null
+  git -C "$SANDBOX/wt1" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  git -C "$SANDBOX/wt1" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'feat: x (#875)'
+  red="$(git -C "$SANDBOX/wt1" rev-parse HEAD)"
+  git -C "$SANDBOX/wt1" push -q origin HEAD:main 2>/dev/null
+  for i in 2 3; do
+    git init -q --bare "$SANDBOX/origin$i.git"
+    git -C "$SANDBOX/wt1" push -q "$SANDBOX/origin$i.git" HEAD:main 2>/dev/null
+    git clone -q "$SANDBOX/origin$i.git" "$SANDBOX/wt$i" 2>/dev/null
+  done
+  rows=""
+  for i in 1 2 3; do
+    git -C "$SANDBOX/wt$i" fetch -q origin
+    git -C "$SANDBOX/wt$i" checkout -q -b feat/x
+    rows+="$(printf '{"target":"lab/s%s:1","pane":"lab/%%%s","status":"idle","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":""}' \
+      "$i" "$i" "$i" "$SANDBOX/wt$i" "$(( $(date +%s) - 3600 ))")"$'\n'
+  done
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/panel.jsonl" > "$SANDBOX/bin/agent-panel"
+  printf '%s' "$rows" > "$SANDBOX/panel.jsonl"
+  ledger main "[$(r Tests failure "$red" 2)]"
+  gh_script 'exit 1'
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/fleet-assess"
+  local doc="$XDG_STATE_HOME/fleet/state.json"
+
+  # a good read: each repo red on its own row
+  "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  [ "$(jq -r '[.main[].reason | select(endswith(" red: Tests (no green in window)"))] | length' "$doc")" = 3 ]
+  cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
+  : > "$FLEET_SHEPHERD_DIR/watch.log"
+
+  # rate limited: one row, its reset in local time, nothing per repo
+  reset="$(date -u -d '+20 min' +%FT%TZ)"
+  echo "ledger down: GitHub API rate limit hit, resets $reset" > "$LEDGER_DIR/DOWN"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  [ "$(jq -r '.main | length' "$doc")" = 1 ]
+  [ "$(jq -r '.main[0].id' "$doc")" = main-run-ledger ]
+  [ "$(jq -r '.main[0].fact' "$doc")" = "NIGHTLY CI run ledger unreadable: GitHub API rate limit hit, resets $(date -d "$reset" +%H:%M)" ]
+  [ "$(jq -r '.main[0].reason' "$doc")" = "CI run ledger unreadable: GitHub API rate limit hit, resets $(date -d "$reset" +%H:%M) (main CI of origin1, origin2, origin3 waits on it)" ]
+  [ "$(jq -r '.main[0].wait_until' "$doc")" = "$(( $(date -d "$reset" +%s) + 15 * 60 ))" ]
+  [ "$(jq -r '[.main[].reason | select(test("CI unreadable"))] | length' "$doc")" = 0 ]
+  [ "$(jq -c '[.unreadable[] | select(startswith("run ledger"))]' "$doc")" = '["run ledger: GitHub API rate limit hit, resets '"$reset"'"]' ]
+  # each repo's session rows keep their last cells: the tick logs no blink for them
+  cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
+  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+
+  # negative control: one repo stale for its own reason is still its own CI unreadable row
+  rm "$LEDGER_DIR/DOWN"; touch "$LEDGER_DIR/FAIL"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  [ "$(jq -r '[.main[].reason | select(endswith("main CI unreadable (the run ledger has no fresh sync of it)"))] | length' "$SANDBOX/state.json")" = 3 ]
+  [ "$(jq -r '[.main[] | select(.id == "main-run-ledger")] | length' "$SANDBOX/state.json")" = 0 ]
 }
 
 @test "a session working a queue item carries the item as dispatch; others carry null" {
@@ -3029,6 +3277,35 @@ SH
   sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/apociseum/Old1.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+}
+
+@test "end to end: the item running here holds another session's pending ask through its ask: tag, so the session is NEEDS, not STALLED (ar-5878)" {
+  # 2026-11-28: dotfiles-agent-39 tagged its adopted item ask:OtPvmy=merge (an approval agent-16 posted) and
+  # waited 9h on a green PR; the ar-764 hand-over took the ask from its poster and gave it to nobody.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  printf 'id: Ap1\nstatus: pending\nsession: s0\nclaude_session: sid-gone\n' > "$ASK_ROOT/apociseum/Ap1.md"
+  queue_item running lab:s1
+  local f="$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  # negative control: no ask: tag, the poster's ask is nobody's here
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  # tagged, with an option or without: this session waits on it
+  for tag in 'ask:Ap1=merge' 'ask:Ap1'; do
+    sed -i '/^tags: /d' "$f"; sed -i "/^---\$/i tags: adopt $tag" "$f"
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+    [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+    [ "$(jq -r .asks <<<"$output")" = 1 ]
+    [ "$(jq -r .own_asks <<<"$output")" = 1 ]
+    [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Ap1' ]
+  done
+  # an answered ask holds nothing
+  sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/apociseum/Ap1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
 }
 
 @test "end to end: a landed session whose next phases are other queue items is DONE once its own item is done; that item is not a next phase" {
@@ -3810,13 +4087,16 @@ SH
   git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
   "${g[@]}" remote add forgejo "$SANDBOX/fj.git"
   mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  "${g[@]}" add .forgejo; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  # the branch changes site.yml; Forgejo squash-merges it as #1084, then master rewrites the same file
+  printf 'a\nb\nc\n' > "$SANDBOX/wt/site.yml"
+  "${g[@]}" add .forgejo site.yml; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
+  # the branch changes site.yml; master changes another line of it, Forgejo squash-merges the branch as
+  # #1084 (a 3-way blob the branch never held, so ar-89's blob match misses it), then master rewrites the file
   "${g[@]}" checkout -q -b fix/pxe
-  echo 1 > "$SANDBOX/wt/site.yml"; "${g[@]}" add site.yml; "${g[@]}" commit -q -m 'pxe'
+  printf 'pxe\nb\nc\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe'
   local head; head="$("${g[@]}" rev-parse HEAD)"
   "${g[@]}" checkout -q -b m HEAD~1
-  echo 1 > "$SANDBOX/wt/site.yml"; "${g[@]}" add site.yml; "${g[@]}" commit -q -m 'pxe (#1084)'
+  printf 'a\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
+  printf 'pxe\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe (#1084)'
   echo 2 > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'later (#1090)'
   # the mirror has run too, so origin/master is the same tip
   "${g[@]}" push -q forgejo m:master 2>/dev/null; "${g[@]}" push -q origin m:master 2>/dev/null
@@ -3866,8 +4146,7 @@ SH
   # the ledger syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3)
   ledger master "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2)]"
   cp "$LEDGER_DIR/master.json" "$SANDBOX/fj-runs.json"; rm "$LEDGER_DIR/master.json"
-  cat > "$SCHEDULES_SYNC" <<SS
-#!/usr/bin/env bash
+  ss_script <<SS
 echo "\$*" >> "$LEDGER_DIR/calls"
 [ "\$1 \$2" = "runs forgejo:o/r" ] && { cat "$SANDBOX/fj-runs.json"; exit 0; }
 exit 3

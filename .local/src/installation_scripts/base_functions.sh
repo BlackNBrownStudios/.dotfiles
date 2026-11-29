@@ -367,22 +367,35 @@ setup_kubernetes() {
     fi
 }
 
-# Install Rust
+# Install Rust: rustup, the one Rust installer on every OS but Termux. The guard is
+# rustup, not rustc or cargo: a distro rust has both but cannot honor
+# tests/rust-toolchain, so tests/rust.sh fails on it (razer-laptop, hc-1096).
 install_rust() {
     log_section "Installing Rust"
-    
-    if command -v rustc &>/dev/null; then
-        log_info "Rust already installed ($(rustc --version))"
+
+    # A shell that never read .zshrc or .zprofile (a unit, sudo, ssh -c) lacks ~/.cargo/bin:
+    # an installed rustup there counts, so it is not installed again over the live toolchain.
+    [[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
+    if command -v rustup &>/dev/null; then
+        log_info "rustup already installed ($(rustup --version 2>/dev/null))"
         return 0
     fi
-    
-    log_info "Downloading and installing Rust..."
-    if curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; then
-        # Source cargo environment
-        source "$HOME/.cargo/env"
-        log_info "✓ Rust installed successfully"
+
+    # A distro rust stays: other packages may depend on it. ~/.cargo/env puts rustup's
+    # proxies first on PATH; removing the package is the human's call.
+    if command -v pacman &>/dev/null && pacman -Q rust &>/dev/null; then
+        log_warning "Distro package rust is installed; rustup's toolchain shadows it. Remove it with: sudo pacman -R rust"
+    elif command -v dpkg &>/dev/null && dpkg -s rustc &>/dev/null; then
+        log_warning "Distro package rustc is installed; rustup's toolchain shadows it. Remove it with: sudo apt remove rustc cargo"
+    fi
+
+    log_info "Downloading and installing rustup..."
+    # pipefail: a failed curl would otherwise feed sh an empty script that exits 0
+    if (set -o pipefail; curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y) &&
+        source "$HOME/.cargo/env" && command -v rustup &>/dev/null; then
+        log_info "rustup installed ($(rustup --version 2>/dev/null))"
     else
-        log_error "Failed to install Rust"
+        log_error "Failed to install rustup"
         return 1
     fi
 }
@@ -402,7 +415,7 @@ build_local_rust_tools() {
     mkdir -p "$HOME/.local/bin"
 
     # name:relative-source-dir pairs
-    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "timebox:.local/src/timebox")
+    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "timebox:.local/src/timebox")
     local entry name src
     for entry in "${tools[@]}"; do
         name="${entry%%:*}"
@@ -435,6 +448,7 @@ fleet_steps() {
     step fleet      install_agent_harnesses
     step fleet      install_rust
     step fleet      build_fleet_tools
+    step fleet      install_fleet_build_tools
 }
 
 # tmux 3.8 with tree-mode-self-kill.patch, built from the release tarball into
@@ -469,8 +483,16 @@ install_agent_harnesses() {
     if [[ -x "$HOME/.local/bin/claude" ]]; then
         log_info "claude already installed ($("$HOME/.local/bin/claude" --version 2>/dev/null))"
     else
-        # pipefail: a failed curl would otherwise feed bash an empty script that exits 0
-        (set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash) || { log_error "claude install failed"; return 1; }
+        # pipefail: a failed curl would otherwise feed bash an empty script that exits 0. Three
+        # tries with the npm loop's backoff below: the download drops now and then (image run
+        # 46116188081, curl 56 mid-transfer).
+        local claude_try
+        for claude_try in 1 2 3; do
+            (set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash) && break
+            [[ $claude_try -eq 3 ]] && { log_error "claude install failed"; return 1; }
+            log_warning "claude install failed, try $claude_try of 3"
+            sleep $((claude_try * ${HARNESS_NPM_BACKOFF_S:-15}))
+        done
     fi
     local entry bin pkg try out got failed=0
     for entry in codex:@openai/codex opencode:opencode-ai; do
@@ -513,6 +535,44 @@ install_agent_harnesses() {
         log_warning "agy install failed"
     fi
     rm -rf "$scratch"
+    return "$failed"
+}
+
+# pnpm and uv, what the standard fleet_repos build with (personal-sites is a pnpm workspace, trader's
+# checks install their pins with uv). Arch's catalog carries both (PACKAGES_FLEET_ARCH); apt carries
+# neither, so on Debian and the fleet-agent image pnpm comes from npm into ~/.local and uv from its
+# standalone installer into ~/.local/bin, told to leave the shell rc files alone (home-config hc-746).
+# Unpinned, like codex and opencode: the image tag pins what a node runs. Last in fleet_steps, so a
+# failed download fails the install only after the session tools are built.
+install_fleet_build_tools() {
+    log_section "Installing fleet build tools (pnpm, uv)"
+    mkdir -p "$HOME/.local/bin"
+    local bin try out failed=0
+    for bin in pnpm uv; do
+        if command -v "$bin" &>/dev/null; then
+            log_info "$bin already installed"
+            continue
+        fi
+        if [[ $bin == pnpm ]] && ! command -v npm &>/dev/null; then
+            log_error "pnpm install failed: npm not found"
+            failed=1
+            continue
+        fi
+        for try in 1 2 3; do
+            case $bin in
+                pnpm) out=$(npm install -g --prefix "$HOME/.local" pnpm 2>&1) ;;
+                uv) out=$( (set -o pipefail; curl -LsSf https://astral.sh/uv/install.sh |
+                    UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh) 2>&1) ;;
+            esac && [[ -x "$HOME/.local/bin/$bin" ]] && break
+            [[ $try -eq 3 ]] || { log_warning "$bin install failed, try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
+        done
+        if [[ -x "$HOME/.local/bin/$bin" ]]; then
+            log_info "$bin installed ($("$HOME/.local/bin/$bin" --version 2>/dev/null))"
+        else
+            log_error "$bin install failed: $(tail -n 3 <<<"$out")"
+            failed=1
+        fi
+    done
     return "$failed"
 }
 
@@ -915,7 +975,7 @@ export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
 export -f install_nvim install_tmux install_kitty install_lazygit install_rust build_local_rust_tools
-export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses build_fleet_tools
+export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools build_fleet_tools
 export -f install_kubernetes setup_kubernetes setup_printing setup_sunshine
 export -f install_fonts setup_ssh_key apply_dotfiles setup_dotfiles_private deploy_skills install_npm_packages setup_ai_memory
 export -f setup_keyd setup_theme install_music post_install_notes

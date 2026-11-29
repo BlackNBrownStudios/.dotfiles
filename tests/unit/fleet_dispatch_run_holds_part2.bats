@@ -96,6 +96,32 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
+# 2026-11-25: tuf-b550 read 101-105 C at under 1x cores and powered off at 110 C, so heat holds a worker at any load.
+@test "a worker whose CPU reads at or over the critical mark takes nothing, and the skip names its temperature" {
+  game_ready
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  worker '2.0 16 1 50 0 1 101.5'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: CPU at 101.5 C is at or over the 100 C critical mark'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_not_called 'wt new --host'
+  # At the mark exactly it still holds; the mark is cpu-temp.sh's knob.
+  worker '2.0 16 1 50 0 1 100.0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: CPU at 100.0 C is at or over the 100 C critical mark'
+  # Negative control: under the mark, no sensor (-) and an older probe with no field all take the item.
+  for p in '2.0 16 1 50 0 1 99.9' '2.0 16 1 50 0 1 -' '2.0 16 1 50 0 1'; do
+    worker "$p"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+    refute_output --partial 'critical mark'
+  done
+  worker '2.0 16 1 50 0 1 96'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+}
+
 # 2026-11-18: canary work filled the workstation first while razer-laptop sat idle.
 @test "fleet_first: a canary item goes to a worker that lists canary while this machine has room" {
   project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
@@ -258,7 +284,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
 }
 
 # ar-6060: a human ask deduped into a chain left its phases without #requested; the cap then held every ready
-# phase 8h (2026-11-25) and share_return sent them back to their rows.
+# phase 8h (2026-11-25) and held_return sent them back to their rows.
 @test "project share: a phase behind the previous phase of its own plan has no share_why at any priority; the first phase of a session's plan and a plan-less item are held" {
   local phase first plain
   share_state() { :; }
@@ -276,7 +302,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
   agent-queue add --project app --slug fix-app --priority low "fix the app" >/dev/null
-  for t in "--tags canary" "--priority urgent --from session"; do
+  for t in "--from canary --tags canary" "--priority urgent --from session"; do
     agent-queue list --json --state active 2>/dev/null | jq -r 'select(.project == "game") | .slug' | while read -r s; do agent-queue move "$s" done --status cancelled >/dev/null; done
     # shellcheck disable=SC2086 # $t is several words on purpose
     agent-queue add --project game --slug "fleet-$RANDOM" $t "the fleet's own work" >/dev/null
@@ -564,7 +590,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   export DISPATCH_CANARY_KEEP=2
   stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued'"
   # A Claude canary the cap holds keeps no lane busy, so it is not counted.
-  agent-queue add --project game --slug ca-held --tags canary "a claude canary" >/dev/null
+  agent-queue add --project game --slug ca-held --from canary --tags canary "a claude canary" >/dev/null
   share_history 1 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'canary top-up (keep 2, 0 queued, 2 wanted, Claude lanes skip the full share of game): canary: 1 queued'
@@ -580,8 +606,8 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   local full sourced claude plain
   share_state() { :; }
   SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":["codex"]}'
-  sourced='{"slug":"ca-cx","project":"game","agent":"codex","tags":"canary"}'
-  claude='{"slug":"ca-cl","project":"game","agent":"claude","tags":"canary"}'
+  sourced='{"slug":"ca-cx","project":"game","agent":"codex","from":"canary","tags":"canary"}'
+  claude='{"slug":"ca-cl","project":"game","agent":"claude","from":"canary","tags":"canary"}'
   plain='{"slug":"fix-cx","project":"game","agent":"codex","tags":""}'
   [ -z "$(share_why "$sourced")" ] || fail "the sourced canary was held: $(share_why "$sourced")"
   [[ "$(share_why "$claude")" == "project share: "* ]] || fail "the Claude canary passed the cap"
@@ -636,4 +662,59 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_output --partial 'LOW'
   assert_called 'judge called'
   assert_not_called 'wt new'
+}
+
+# ar-6531: agent-runtime read 77% of starts against its cap (2026-11-25) with no way to see which door
+# each start came through. SHARE_JQ is the one home of what counts; share_door_of names the door.
+@test "project share: share_door_of names each start's door; red, continuation, a sourced canary and the human's own pass a full share, a plain item, an agent's #requested and a Claude canary are held and start only as let-go" {
+  local it want got
+  share_state() { :; }
+  SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":["agy"]}'
+  while IFS='|' read -r want it; do
+    got=$(share_door_of "$it")
+    [ "$got" = "$want" ] || fail "door of $it: wanted $want, got $got"
+    if [ "$want" = let-go ]; then
+      [[ "$(share_why "$it")" == "project share: "* ]] || fail "a gated item passed the full share: $it"
+    else
+      [ -z "$(share_why "$it")" ] || fail "a $want item was held: $(share_why "$it")"
+    fi
+  done <<'ITEMS'
+red|{"slug":"a","project":"game","tags":"red watch"}
+continuation|{"slug":"b","project":"game","pr":"o/game#1"}
+continuation|{"slug":"b2","project":"game","requeued":"2026-11-29T10:00:00Z"}
+canary|{"slug":"c","project":"game","from":"canary","tags":"canary","agent":"agy"}
+let-go|{"slug":"d","project":"game","from":"canary","tags":"canary"}
+let-go|{"slug":"e","project":"game","tags":"requested","asker":"agent"}
+human|{"slug":"f","project":"game","tags":"requested"}
+human|{"slug":"g","project":"game","priority":"urgent","from":"human"}
+let-go|{"slug":"g2","project":"game","priority":"urgent","from":"session"}
+let-go|{"slug":"h","project":"game","priority":"high","from":"board:ar-1"}
+ITEMS
+  [ "$(SPRINT_PASS=1 HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = sprint ] || fail "a sprint floor start is not sprint"
+  [ "$(HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = "human floor" ] || fail "a human floor start is not human floor"
+  [ "$(TRAINEE_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = trainee ] || fail "a trainee floor start is not trainee"
+  SHARE_STATE='{"full":false,"total":2,"projects":{"game":{"cap":90,"n":1,"full":false}}}'
+  [ "$(share_door_of '{"slug":"h","project":"game"}')" = gated ] || fail "an item under its cap is not gated"
+}
+
+@test "project share: a pass's start records its door; headroom splits a project's starts by door, hand starts and --running adds on their own line; a requeue drops the door" {
+  two_items
+  share_history 1 1
+  agent-queue add --project game --slug by-hand "a hand start" >/dev/null
+  agent-queue move by-hand running >/dev/null; agent-queue set by-hand origin=hand >/dev/null
+  export DISPATCH_PROJECT_SHARE=game:90
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_output --partial 'project share: game 2 of 3 items started in 24h'
+  assert_output --partial '    through the cap: none; passed it: none'
+  assert_output --partial '    outside a pass: hand 1, running add 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1: game: fix-game'
+  assert_equal "$(qfield "$(qitem running fix-game)" share_door)" gated
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_output --partial '    through the cap: gated 1; passed it: none'
+  assert_output --partial '    outside a pass: hand 1, running add 1'
+  # Back in the queue, the next start records its own door.
+  agent-queue move fix-game queued >/dev/null
+  assert_equal "$(qfield "$(qitem queued fix-game)" share_door)" ""
 }

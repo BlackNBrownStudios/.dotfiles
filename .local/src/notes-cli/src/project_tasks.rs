@@ -1274,6 +1274,11 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 const TRIAGE: &str = "inbox-triage";
 
+/// Machine filers the daily intake cap never refuses: the nightly docs-cleanup passes, at most five
+/// rows a night that fire at 05:05, after the other filers have used the day's cap by 00:05, so under it
+/// no pass was ever filed (ar-5130). Their rows still count toward the day, as an urgent red's do.
+const CAP_EXEMPT_FILERS: [&str; 1] = ["docs-cleanup"];
+
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
 /// checks it against the board and files it, joins it to a twin or drops it). The class is the
 /// environment's, never a flag's:
@@ -1421,11 +1426,23 @@ impl Writer {
         self.hand && !self.direct()
     }
 
-    /// Whether the daily intake cap counts this writer's agent-lane row: a hand session, a plan's
-    /// phases and a machine filer. Not a person at a terminal (the human's own words), and not
-    /// agent-queue's story row, which mirrors an item already started (`ingest::ORIGIN_STORY`).
+    /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: a hand
+    /// session, an unapproved plan's phases and a machine filer. Not a person at a terminal (the
+    /// human's own words), not agent-queue's story row, which mirrors an item already started
+    /// (`ingest::ORIGIN_STORY`), not a [`CAP_EXEMPT_FILERS`] runner, and not the phases of a plan the
+    /// human approved ([`approved_plan_env`]): the cap held ar-6363's approved CI fix for a day,
+    /// behind alert rows that fill the day's cap early. Every row still counts toward the day.
     fn capped(&self) -> bool {
-        !self.person && self.name.as_deref() != Some(crate::ingest::ORIGIN_STORY)
+        self.capped_by(approved_plan_env)
+    }
+
+    /// [`Writer::capped`] with the approved-plan check `approved` passed in, read only for a plan writer.
+    fn capped_by(&self, approved: impl Fn() -> bool) -> bool {
+        let name = self.name.as_deref();
+        !self.person
+            && name
+                .is_none_or(|n| n != crate::ingest::ORIGIN_STORY && !CAP_EXEMPT_FILERS.contains(&n))
+            && !(name == Some(ORIGIN_PLAN) && approved())
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -1433,6 +1450,42 @@ impl Writer {
     fn checks_epic_system(&self) -> bool {
         self.self_checks() || self.name.as_deref() == Some(TRIAGE)
     }
+}
+
+/// The days an approval in the ledger counts, as `PLAN_LEDGER_DAYS` in `.local/lib/plan-phases.sh`
+/// for fleet-dispatch's reap.
+const PLAN_LEDGER_DAYS: i64 = 30;
+
+/// Whether `AQ_ITEM_PLAN`, the plan agent-queue is filing phases for, is in the approved-plan
+/// ledger (`PLAN_LEDGER`, else `~/.agent/plans/approved.jsonl`) that `plan-approved.sh` writes when
+/// the human approves a plan, within the last [`PLAN_LEDGER_DAYS`]. False when either cannot be read.
+fn approved_plan_env() -> bool {
+    let Some(plan) = std::env::var_os("AQ_ITEM_PLAN").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let ledger = std::env::var_os("PLAN_LEDGER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::config::home().join(".agent/plans/approved.jsonl"));
+    let since = chrono::Utc::now().timestamp() - PLAN_LEDGER_DAYS * 86_400;
+    fs::read_to_string(ledger).is_ok_and(|l| plan_approved(Path::new(&plan), &l, since))
+}
+
+/// Whether `ledger` (one `{"epoch": <s>, "plan": <path>, ...}` object a line) records `plan` at or
+/// after `since`. Paths compare by their real path, since a session's plans dir is a link to
+/// `~/.agent/plans/_live` and the ledger keeps the account's own path.
+fn plan_approved(plan: &Path, ledger: &str, since: i64) -> bool {
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let want = real(plan);
+    ledger
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| {
+            v.get("epoch")
+                .and_then(|e| e.as_i64())
+                .is_some_and(|e| e >= since)
+        })
+        .filter_map(|v| v.get("plan")?.as_str().map(PathBuf::from))
+        .any(|p| real(&p) == want)
 }
 
 /// The parent process's argv: `/proc/<ppid>/cmdline` on Linux, `ps -o args=` elsewhere (macOS),
@@ -1541,7 +1594,7 @@ fn intake_refusal(
     };
     let why = match gate {
         Some(why) => Some(why),
-        None if writer.capped() => crate::gate::cap_refusal(p, canon, row, want, 0)?,
+        None if writer.capped() => crate::gate::cap_refusal(p, canon, row, want, 0, || false)?,
         None => None,
     };
     Ok(why.map(|why| {
@@ -1566,14 +1619,18 @@ fn followup_refusal(
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
-        // A plan phase's pass is admitted as the phase is (gate::split_admits); read only on a refusal.
+        // A plan phase's pass is admitted as the phase is (gate::split_admits), and so is a verify
+        // pass's gap under its epic (gate::verify_gap), which passes the cap too (ask KchbZD); each
+        // reads the record only on a refusal.
+        let seen = std::cell::OnceCell::new();
+        let gap = || *seen.get_or_init(|| crate::gate::verify_gap(p, &line.text, row));
         if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
-            if !crate::gate::split_admits(p, &line.text, row) {
+            if !crate::gate::split_admits(p, &line.text, row) && !gap() {
                 return Ok(Some(why));
             }
         }
         // The rows this filing already wrote count against the day too.
-        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i)? {
+        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i, gap)? {
             return Ok(Some(why));
         }
     }
@@ -2807,6 +2864,7 @@ pub fn reopen(
                 .find(|l| md::row_id(l).as_deref() == Some(id))
                 .unwrap_or_default();
             done("reopened", row, &sheet);
+            settle_parent_or_warn(p, log, name, row);
             return Ok(0);
         }
         // A row rolled off its sheet is in an agent note, under its lane's section.
@@ -2829,6 +2887,7 @@ pub fn reopen(
                 md::write_atomic(&note, &kept)?;
                 write_sheet(&sheet, &reopened)?;
                 done("reopened from the archive", &block[0], &note);
+                settle_parent_or_warn(p, log, name, &block[0]);
                 return Ok(0);
             }
         }
@@ -2840,6 +2899,46 @@ pub fn reopen(
         "no closed task with id {id} in {name}, on its sheet, its agent board or their archives"
     );
     Ok(1)
+}
+
+/// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
+/// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
+/// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
+/// parent, or loses the tag when none is open. A parent that is no row of this project's tree
+/// (another project's) is left as written: this tree cannot judge it.
+/// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
+fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
+    if let Err(e) = settle_parent(p, log, name, row) {
+        eprintln!("warning: reopened, but its #of/ parent was not settled: {e:#}");
+    }
+}
+
+fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) -> Result<()> {
+    let (Some(id), Some(parent)) = (md::row_id(row), crate::epics::parent_of(row)) else {
+        return Ok(());
+    };
+    let dir = projects::project_dir(p, name)?;
+    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
+    let Some(onto) = ix.open_above(&parent) else {
+        return Ok(());
+    };
+    let from = format!("#of/{parent}");
+    let to = onto.map(|q| format!("#of/{q}"));
+    let why = match &to {
+        Some(t) => format!("-{from} +{t}: {parent} closed while {id} was closed"),
+        None => {
+            format!("-{from}: {parent} closed while {id} was closed, and no open row is above it")
+        }
+    };
+    let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
+    let moved = |l: &str| {
+        let l = md::drop_tag(l, &from);
+        to.as_deref()
+            .map_or_else(|| l.clone(), |t| md::add_tag(&l, t))
+    };
+    rewrite_rows(p, log, name, "tagged", &why, hit, moved)?;
+    println!("  {why}");
+    Ok(())
 }
 
 /// `line` open again: `[ ]`, and the marker without what a close stamped. `done` puts its
@@ -4223,8 +4322,11 @@ pub(crate) fn write_sheet(sheet: &Path, content: &str) -> Result<()> {
     md::write_atomic(sheet, swept.as_deref().unwrap_or(content))
 }
 
-/// The done rows on a sheet, as line ranges: each top-level checked task with the indented
-/// lines under it. A checked subtask under an open row is part of that row and stays.
+/// The done rows on a sheet, as line ranges: each top-level checked task with its block, the
+/// row's brief as the sweep keeps it ([`md::brief_end`], a paragraph break included). A checked
+/// subtask under an open row is part of that row and stays. Why: this stopped at a blank, so the
+/// archive moved a brief's first paragraph and left the rest, which the row above then read as
+/// its own (ar-4554 took 70 lines of other items' steps, 2026-11-29, ar-6527).
 pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
     let lines: Vec<&str> = content.lines().collect();
     let mut out = Vec::new();
@@ -4235,13 +4337,7 @@ pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
             i += 1;
             continue;
         }
-        let mut end = i + 1;
-        while end < lines.len()
-            && !lines[end].trim().is_empty()
-            && lines[end].starts_with([' ', '\t'])
-        {
-            end += 1;
-        }
+        let end = md::brief_end(&lines, i);
         out.push(i..end);
         i = end;
     }
@@ -5790,6 +5886,38 @@ Version: v0.0.1
         );
     }
 
+    // ar-6527: a validate row's brief opens with a paragraph, a blank, then its steps. The
+    // archive took the row up to the blank, and the steps stayed on the sheet under the row
+    // above it (ar-4554), so its next item's brief carried every one.
+    #[test]
+    fn a_done_rows_brief_moves_whole_past_a_paragraph_break() {
+        let sheet = "## Tasks\n- [/] open row <!-- id:x-1 -->\n  its own brief\n\
+- [x] check(validate): x-9 <!-- id:x-2 done:2026-11-28 -->\n  This is a review.\n\n\
+\x20 1. Work at the PR's head.\n  2. Land it.\n\n- [x] next done <!-- id:x-3 -->\n";
+        let lines: Vec<&str> = sheet.lines().collect();
+        let rows: Vec<Vec<&str>> = done_rows(sheet)
+            .into_iter()
+            .map(|r| lines[r].to_vec())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                vec![
+                    "- [x] check(validate): x-9 <!-- id:x-2 done:2026-11-28 -->",
+                    "  This is a review.",
+                    "",
+                    "  1. Work at the PR's head.",
+                    "  2. Land it.",
+                ],
+                vec!["- [x] next done <!-- id:x-3 -->"],
+            ]
+        );
+        let at: Vec<std::ops::Range<usize>> = done_rows(sheet);
+        let kept = cut_rows(sheet, &at);
+        assert!(!kept.contains("Work at the PR's head"), "{kept}");
+        assert!(kept.contains("id:x-1 -->\n  its own brief\n"), "{kept}");
+    }
+
     #[test]
     fn done_rows_join_the_end_of_their_section() {
         let note = "# n\n\n## Notes\n";
@@ -5950,6 +6078,90 @@ Version: v0.0.1
         );
         // a second run has nothing left to move
         assert_eq!(rehome_rows(&dir, "demo", false).unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ar-6522: a row reopened under a parent that closed meanwhile moves under the nearest open
+    // row above it, or loses #of/ when none is; an open parent, or another project's, stays.
+    #[test]
+    fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
+        let root = std::env::temp_dir().join(format!("ptask-reopen-parent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut p = crate::config::test_profile(&root.to_string_lossy());
+        let projects = root.join("lab/projects/current");
+        let dir = projects.join("demo");
+        fs::create_dir_all(dir.join("agent")).unwrap();
+        let index = root.join("lab/projects/index.md");
+        fs::write(
+            &index,
+            "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
+        )
+        .unwrap();
+        fs::write(dir.join("summary.md"), "# demo\n").unwrap();
+        fs::write(
+            dir.join("README.md"),
+            "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("agent/README.md"),
+            "# demo - agent board\n\n## Tasks\n\
+             - [x] feat(a): split parent #size/m #of/dm-1 <!-- id:dm-2 dropped: split into dm-6 -->\n\
+             - [x] chore(a): pin bump #size/s #of/dm-2 <!-- id:dm-3 dropped: on the sheet -->\n\
+             - [x] feat(b): lone parent #size/m <!-- id:dm-4 dropped: stale -->\n\
+             - [x] chore(b): under the lone one #size/s #of/dm-4 <!-- id:dm-5 dropped: on the sheet -->\n\
+             - [ ] feat(a): the split row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
+             - [x] chore(c): under an open row #size/s #of/dm-6 <!-- id:dm-7 dropped: x -->\n\
+             - [x] chore(d): under another project #size/s #of/ar-9 <!-- id:dm-8 dropped: x -->\n\
+             - [x] feat(e): closed, under another project #size/m #of/ar-9 <!-- id:dm-9 dropped: x -->\n\
+             - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n",
+        )
+        .unwrap();
+        p.projects = Some(projects);
+        p.project_index = Some(index);
+        let log = Logger::new(root.join(".state/log"), false);
+        for id in ["dm-3", "dm-5", "dm-7", "dm-8", "dm-10"] {
+            assert_eq!(
+                reopen(&p, &log, "demo", id, "false close", Lane::Agent).unwrap(),
+                0,
+                "{id}"
+            );
+        }
+        let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+        let row = |id: &str| {
+            board
+                .lines()
+                .find(|l| l.contains(&format!("id:{id} ")))
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            row("dm-3").contains("#of/dm-1") && !row("dm-3").contains("#of/dm-2"),
+            "{board}"
+        );
+        assert!(
+            !row("dm-5").contains("#of/"),
+            "no open row above dm-4: {board}"
+        );
+        assert!(
+            row("dm-7").contains("#of/dm-6"),
+            "an open parent stays: {board}"
+        );
+        assert!(
+            row("dm-8").contains("#of/ar-9"),
+            "another project's parent stays: {board}"
+        );
+        assert!(
+            row("dm-10").contains("#of/dm-9"),
+            "a chain that leaves the project is left as written: {board}"
+        );
+        let events = fs::read_to_string(crate::ingest::path(&p)).unwrap_or_default();
+        assert!(
+            events
+                .lines()
+                .any(|l| l.contains("\"tagged\"") && l.contains("-#of/dm-2 +#of/dm-1")),
+            "the move is recorded with its why: {events}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -6202,6 +6414,9 @@ Version: v0.0.1
         );
         fs::write(&bin, script).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        // Another test's fork can still hold the stub's write fd: the exec the asserts depend on
+        // would fail with ETXTBSY, `rehome_items` would only warn, and `log` would never be written.
+        crate::config::test_exec_ready(&bin, &[]);
         rehome_items(
             bin.to_str().unwrap(),
             "ar-9",
@@ -6877,6 +7092,78 @@ mod inbox_tests {
         let person = |o| Writer::of(None, None, None, o, &argv(zsh), false, filers());
         assert!(!person(Some("anything")).inboxes() && !person(Some("anything")).self_checks());
         assert!(person(None).person);
+    }
+
+    #[test]
+    fn the_daily_cap_holds_every_writer_but_a_person_the_story_row_and_the_docs_cleanup_runner() {
+        let run = |name: &str| {
+            let filers = vec![name.to_string()];
+            Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
+        };
+        assert!(
+            !run("docs-cleanup").capped(),
+            "the nightly pass is never refused"
+        );
+        assert!(
+            !Writer::of(None, None, None, None, &[], false, Vec::new()).capped(),
+            "a person"
+        );
+        // NEGATIVE CONTROLS: another machine filer, and a hand session, stay under the cap.
+        assert!(run("fleet-bench").capped());
+        assert!(Writer::of(None, Some("c1".into()), None, None, &[], false, Vec::new()).capped());
+        // An approved plan's phases pass; an unapproved plan's stay under it, and the check is
+        // never read for any other writer.
+        let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+        let plan = Writer::of(
+            Some("i1".into()),
+            None,
+            None,
+            Some(ORIGIN_PLAN),
+            &parent,
+            true,
+            Vec::new(),
+        );
+        assert_eq!(
+            plan.name.as_deref(),
+            Some(ORIGIN_PLAN),
+            "agent-queue vouches the plan origin"
+        );
+        assert!(
+            !plan.capped_by(|| true),
+            "an approved plan's phases are never refused"
+        );
+        assert!(plan.capped_by(|| false));
+        assert!(run("fleet-bench").capped_by(|| true));
+    }
+
+    #[test]
+    fn an_approved_plan_is_the_one_the_ledger_names_by_its_real_path() {
+        let d = std::env::temp_dir().join(format!("notes-plan-ledger-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let live = d.join("_live");
+        fs::create_dir_all(&live).unwrap();
+        let plan = live.join("ci-fix.md");
+        fs::write(&plan, "# plan\n").unwrap();
+        let link = d.join("account-plans");
+        std::os::unix::fs::symlink(&live, &link).unwrap();
+        let line = |p: &Path| {
+            format!(
+                "{{\"epoch\":100,\"plan\":\"{}\",\"session\":\"s\"}}\n",
+                p.display()
+            )
+        };
+        let ledger = format!("not json\n{}", line(&link.join("ci-fix.md")));
+        assert!(
+            plan_approved(&plan, &ledger, 100),
+            "the account's linked path is the same plan"
+        );
+        // NEGATIVE CONTROLS: an approval older than the window, another plan, and an empty ledger.
+        assert!(!plan_approved(&plan, &ledger, 101));
+        let other = live.join("other.md");
+        fs::write(&other, "# other\n").unwrap();
+        assert!(!plan_approved(&other, &ledger, 0));
+        assert!(!plan_approved(&plan, "", 0));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

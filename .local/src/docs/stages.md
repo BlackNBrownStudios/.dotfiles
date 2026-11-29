@@ -68,7 +68,7 @@ The `Dept` cell names the department that owns the row, one id from Departments 
 | alpha | game, app | An event catalogue: each event the product sends and its properties, in one file the Analytics tab of its page reads | `event-catalogue check "$NAME"` | analytics |
 | beta | base | A CHANGELOG | `doc CHANGELOG.md` | engineering |
 | beta | base | The external-channel pipeline green; one rollback actually done; a load test at the brief's number | human | ops |
-| beta | base | A Sentinel health watch | not yet | ops |
+| beta | base | A Sentinel health watch: a live standing watch of the project (`project:` in its manifest, no expiry, a probe, not paused, not `bookkeeping: true`) in `~/.agent/watches` of the machine that runs the check, the workstation; a host without the directory FAILs | `[ -n "$(sentinel-manifest standing "$NAME")" ]` | ops |
 | beta | base | A STATUS line under 14 days old | `d="$(notes projects --stats --json \| jq -r --arg n "$NAME" '.[] \| select(.name == $n) \| .status_date')"; [ -n "$d" ] && [[ ! "$(date -d "$d 14 days" +%F)" < "$(date +%F)" ]]` | product |
 | beta | game | Content rating done: `rating.answers` in `store/<id>/game.json`, by `content-rating` | `{ [ -n "$REPO" ] && [ "$ROOT" = "$REPO" ]; } \|\| { g="$(basename "$ROOT" \| tr '[:upper:]' '[:lower:]')"; repo_text "store/$g/game.json" \| jq -e '.rating.answers \| length > 0' >/dev/null; }` | legal |
 | beta | game | A finished playtest on this version | human | product |
@@ -83,7 +83,7 @@ The `Dept` cell names the department that owns the row, one id from Departments 
 | beta | game, app | A support intake: where store reviews, in-app feedback and crash reports land, and who reads them, written in `docs/support.md` by `docs-write` (a game's `playtest.md` rows, by `playtest-ops`, are one intake it names) | `doc docs/support.md` | support |
 | beta | game, app | Costs recorded per product: hosting, Edgegap, LLM and marketing spend | not yet: LLM cost per project is in `~/.agent/outcomes/`; the rest has no exporter | money |
 | prod | base | A prod smoke suite; a credentials inventory with an expiry alarm | not yet | ops |
-| prod | base | An incident runbook, `docs/operations/runbook.md`: how to tell it is down, who is paged, how to roll back, by `docs-write` | `t="$(doc_text docs/operations/runbook.md)" && grep -qiw down <<<"$t" && grep -qi page <<<"$t" && grep -qi rollback <<<"$t"` | ops |
+| prod | base | An incident runbook, `docs/operations/runbook.md`: how to tell it is down, who is paged, how to roll back, by `docs-write` | `t="$(doc_text docs/operations/runbook.md)" && grep -qiw down <<<"$t" && grep -qi page <<<"$t" && grep -qiE '(^\|[^a-z])roll(ed\|ing)?[ -]?back' <<<"$t"` | ops |
 | prod | base | Approval of the public publish | human | product |
 | prod | game, app | Live on a public channel (a store, Steam `default`, the prod cluster): a registry target on the `prod` channel | `release-state show --json \| jq -e --arg n "$NAME" '.stages[$n].rungs \| index("prod")'` | ops |
 | prod | game, app | The product's rows in the marketing lab project's `docs/metrics.md` scorecard dated within the last 30 days | not yet: needs the marketing scorecard | marketing |

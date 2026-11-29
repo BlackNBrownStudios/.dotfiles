@@ -39,8 +39,10 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
 
 # 2026-11-05/06: every account over its pace held dispatch for a day, and each run-floor start
 # cleared the only alarm. The hold is what stopped; a floor start goes past it without ending it.
-@test "a hold stands across a run-floor start, and a start past an open gate ends it" {
-  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+# 2026-11-26/27 (ar-4387): 43 run-floor starts went past an account hold over 4h and none ended it, so the
+# Stopped line counted from the first BLOCKED pass of the night. A hold says passes are stopped: a start ends it.
+@test "a run-floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch" t0
   two_items
   export DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
@@ -48,6 +50,9 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_equal "$(outcome)" BLOCKED
   [ -s "$d/held_since" ] || fail "a BLOCKED pass left no held_since"
   echo "$(( $(date +%s) - 13 * 3600 - 30 ))" > "$d/held_since"
+  # Negative control: with no start, a BLOCKED pass keeps the hold's first pass, so it still grows.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(outcome)" BLOCKED
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output 'Dispatch stopped 13h00m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
@@ -56,15 +61,16 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-game on the run floor'
   assert_equal "$(outcome)" WORKED
+  [ ! -e "$d/held_since" ] || fail "a run-floor start left the hold standing"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_failure
-  assert_output --partial 'Dispatch stopped 13h00m: no account has room'
-  # Negative control: an account with room again, and the next start ends the hold.
-  acct alt:ok:/home/u/.claude-personal
+  assert_success
+  assert_output ''
+  t0=$(date +%s)
+  export DISPATCH_RUN_FLOOR=0
+  acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item fix-app'
-  assert_equal "$(outcome)" WORKED
-  [ ! -e "$d/held_since" ] || fail "a start past an open gate left the hold standing"
+  assert_equal "$(outcome)" BLOCKED
+  [ "$(cat "$d/held_since")" -ge "$t0" ] || fail "the BLOCKED pass after a start kept the old hold: $(cat "$d/held_since") < $t0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
@@ -211,6 +217,77 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_output --partial 'started game-agent-1: app: '
   assert_equal "$(outcome)" WORKED
   [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
+}
+
+# 2026-11-28 (ar-5767): 26 of 29 queued items were unity-core-playground rows the fill promoted while
+# starved pool:unity and the repo's landing queue held them, so the queue sat at the admission cap.
+@test "the fill leaves a row a firing finding would hold on the board, promotes the rest, and takes it once the finding clears" {
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  row game human 'fix game crash' "- [ ] fix game crash #high $T"
+  verdict game human 'fix game crash' dispatch
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  verdict app human 'fix app crash' dispatch
+  findings "$(finding starved pool:unity '["game"]')"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'fill: finding firing: fix game crash (starved pool:unity), every board row it holds waits'
+  assert_output --partial 'queued app: '
+  refute_output --partial 'queued game: '
+  [ -z "$(agent-queue list --json 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the held game row was queued"
+  # A landing queue over its max holds the repo's rows the same way, but an urgent one.
+  findings
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'fill: finding firing: fix game crash (landing queue game 16 PRs over 15)'
+  refute_output --partial 'would queue: game'
+  # Negative control: with nothing firing the row is promoted.
+  landing_rows game 15
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'every board row it holds waits'
+  assert_output --partial 'would queue: game'
+}
+
+# 2026-11-28 (ar-4554): the landing-queue finding held 19 unity-core-playground items in queued/ 5h and more,
+# and the queued age p90 read 667m against its 420m bound (watch queue-age): the fill kept new rows back,
+# but nothing returned the items queued before the finding began.
+@test "a board item a firing finding has held DISPATCH_STARVED_MIN goes back to its row; a fresh, a red or a handed-off one stays" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
+  verdict game human 'fix crash on load' dispatch
+  row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
+  verdict game human 'fix crash on save' dispatch
+  row game human 'fix crash on quit' "- [ ] fix crash on quit #high $T"
+  verdict game human 'fix crash on quit' dispatch
+  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  assert_success
+  local old fresh red hand=hand-it
+  old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
+  fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
+  red=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("quit")) | .slug')
+  [ -n "$old" ] && [ -n "$fresh" ] && [ -n "$red" ] || fail "the fill queued no item for each row"
+  agent-queue add --project game --slug "$hand" --from board:game:gm-98 "finish the handed-off fix" >/dev/null
+  sed -i '0,/^queued: .*/s//&\nhandoff: 1 of 2, batch branch unpushed/' "$(qitem queued "$hand")"
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")" "$(qitem queued "$red")" "$(qitem queued "$hand")"
+  export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
+  # The negative control: with nothing firing nothing goes back.
+  findings
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'to its board row'
+  [ -n "$(qitem queued "$old")" ] || fail "an item went back with no finding firing"
+  # Tagged red only now: with nothing firing, the red floor would have started it.
+  agent-queue set "$red" tags=red >/dev/null
+  findings "$(finding starved pool:unity '["game"]' capacity)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial "returned queue item $old to its board row: the finding starved pool:unity"
+  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | .slug')" ] || fail "the held item stayed in the queue"
+  [ -n "$(qitem queued "$fresh")" ] || fail "the item held under DISPATCH_STARVED_MIN left the queue"
+  # A red item and a handed-off one are the share cap's exemptions (share_passes): they stay queued.
+  refute_output --partial "returned queue item $red"
+  refute_output --partial "returned queue item $hand"
+  [ -n "$(qitem queued "$red")" ] || fail "the red item went back to its row"
+  [ -n "$(qitem queued "$hand")" ] || fail "the handed-off item went back to its row"
 }
 
 @test "a pass past held queue items that starts no board row either is BLOCKED by the hold, never NOOP" {
@@ -464,17 +541,20 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_not_called 'wt new'
 }
 
-@test "a start past the account hold leaves it standing: the Stopped line keeps its duration" {
+@test "a start routed past the account hold ends it: the Stopped line counts no start" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   route_ready
   srcs codex:ok:5
   mkdir -p "$d"; echo "$(( $(date +%s) - 3 * 3600 - 30 ))" > "$d/held_since"; printf 'no account has room; alt is the closest, 4 points over its weekly pace' > "$d/held_why"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
+  assert_failure
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-menu on codex'
   assert_equal "$(outcome)" WORKED
+  [ ! -e "$d/held_since" ] || fail "a start past the account hold left it standing"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_failure
-  assert_output --partial 'Dispatch stopped 3h00m: no account has room'
+  assert_success
+  assert_output ''
 }
 
 @test "a red past the ceiling routes only to a harness that can hold the red-fix gate" {
@@ -520,4 +600,58 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
+}
+
+# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
+# reads activity.log's words. The gate is held_short once, here, at the writer.
+last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | jq -c 'del(.ts)'; }
+
+@test "pass record: a held pass writes its gate, started 0 and no floor (ar-5022)" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+  two_items
+  export DISPATCH_RUN_FLOOR=0
+  acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(outcome)" BLOCKED
+  [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "$(cat "$d/passes.jsonl")"
+  assert_equal "$(last_pass)" '{"outcome":"BLOCKED","gate":"no account has room","started":0,"floor":false}'
+  jq -e '.ts | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' "$d/passes.jsonl" >/dev/null || fail "no ISO ts: $(cat "$d/passes.jsonl")"
+  # NEGATIVE CONTROL: a dry run is no pass and writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "a dry run wrote a record: $(cat "$d/passes.jsonl")"
+}
+
+@test "pass record: a pass at the pace target writes the gate 'at the pace target' (ar-5022)" {
+  six_of_six_units
+  export DISPATCH_TARGET_AWAY=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
+}
+
+@test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
+  game_ready
+  room_on_floor
+  stub wt 'echo "game-agent-1"'
+  export DISPATCH_RUN_FLOOR=2
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'
+}
+
+@test "pass record: a start with room under the pace writes floor false, the negative control of the floor start (ar-5022)" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false}'
+}
+
+@test "pass record: a start that failed writes FAILED with the gate 'a start failed' (ar-5022)" {
+  game_ready
+  stub wt 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure
+  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
 }

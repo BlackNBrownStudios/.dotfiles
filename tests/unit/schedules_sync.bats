@@ -895,6 +895,51 @@ lrow() {
   assert_output --partial 'keeps 30 days'
 }
 
+@test "runs exits 5, ledger down, for a staleness every repo shares: a rate limit with its reset, the exporter feed, no sync pass; a repo's own error stays 1 (ar-230)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"generated_at":"2025-11-06T11:55:00Z","repos":{"github:o/rl":{"synced_at":"2025-11-06T11:00:00Z","error":"GitHub API rate limit hit","error_shared":"budget","error_reset":"2025-11-06T11:40:00Z"},"github:o/nr":{"synced_at":"2025-11-06T11:00:00Z","error":"GitHub API rate limit hit","error_shared":"budget"},"github:o/feed":{"synced_at":"2025-11-06T11:00:00Z","error":"exporter feed: HTTP 503","error_shared":"feed"},"github:o/old":{"synced_at":"2025-11-06T11:00:00Z","error":"HTTP 502"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  lrow 1 1 main 2025-11-06T09:00:00Z success
+  # the reset the pass kept, past or not: the row naming it stays one fact until a good read
+  run "$SUBJECT" runs o/rl
+  assert_failure 5
+  assert_output 'ledger down: GitHub API rate limit hit, resets 2025-11-06T11:40:00Z'
+  run "$SUBJECT" runs o/nr
+  assert_failure 5
+  assert_output 'ledger down: GitHub API rate limit hit'
+  run "$SUBJECT" runs o/feed
+  assert_failure 5
+  assert_output 'ledger down: exporter feed: HTTP 503'
+  # negative control: a repo's own error is its own staleness
+  run "$SUBJECT" runs o/old
+  assert_failure 1
+  assert_output --partial 'HTTP 502'
+  # no pass in STALE: every repo is down for it, its own error or none
+  jq '.generated_at = "2025-11-06T11:00:00Z"' "$XDG_STATE_HOME/ci/sync.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$XDG_STATE_HOME/ci/sync.json"
+  run "$SUBJECT" runs o/old
+  assert_failure 5
+  assert_output 'ledger down: no sync pass since 2025-11-06T11:00:00Z (schedules-sync.timer)'
+}
+
+@test "a pass that hits a rate limit or the reserve marks each repo's error shared; a good read clears it (ar-230)" {
+  game_files
+  export GH_CALLS_DIR="$SANDBOX/gh-calls"; mkdir -p "$GH_CALLS_DIR"
+  echo "0 $((SCHEDULES_NOW + 1200)) $SCHEDULES_NOW" > "$GH_CALLS_DIR/budget"
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  echo 'gh: API rate limit exceeded for user ID 1.' > "$GHD/fail-o_game"
+  run "$SUBJECT"
+  run jq -c '.repos | map_values([.error_shared, .error_reset])' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":["budget","2025-11-06T12:20:00Z"],"github:o/empty":[null,null]}'
+  rm "$GHD/fail-o_game"; touch "$GHD/defer"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  run jq -c '.repos | map_values(.error_shared)' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":"budget","github:o/empty":"budget"}'
+  # negative control: a repo's own error is not shared, and a good read clears the mark and the reset
+  rm "$GHD/defer"; echo 'HTTP 502' > "$GHD/fail-o_game"
+  SCHEDULES_NOW=1762431600 run "$SUBJECT"
+  run jq -c '.repos | map_values([.error_shared, .error_reset])' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":[null,null],"github:o/empty":[null,null]}'
+}
+
 @test "runs: a window that closed before the last sync is complete even when that sync is stale" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:00:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
@@ -1477,6 +1522,15 @@ night_file() {
   assert_output '[[{"test.yml":"Tests (all)","soak.yml":"Soak (all)"},{},"n2",null],[null,null,null,"2025-11-07T12:00:00Z"]]'
   run grep -c 'o/empty/contents/config/ci/nightly.json' "$GHD/calls"
   assert_output 1
+}
+
+@test "night set: the core and extended tiers read as the state's night and held" {
+  game_files; runs | page1
+  night_file n1 '{"core": {"test.yml": "Tests (all)"}, "wide": {}, "extended": {"multi.yml": "Multi (all)"}}'
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].night | [.night, .wide, .held, .sha]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},{},{"multi.yml":"Multi (all)"},"n1"]'
 }
 
 @test "night set: a failed read of nightly.json keeps the last set with its error, and the repo's sync stays good" {

@@ -13,6 +13,7 @@
 //! job starts a pod, and GitHub lists that pod's runner with no labels, so a pool's labels come
 //! from the exporter's `ci_runner_pool` row (`Pool`) and it holds them like a runner (ar-5477).
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
@@ -296,7 +297,7 @@ pub struct Down {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Long {
     /// `ms-a2 Multi game#2210`.
-    pub what: String,
+    pub what: crate::display::Shown,
     pub ran: i64,
 }
 
@@ -352,6 +353,10 @@ pub struct Glance {
     pub units: Option<Units>,
     /// Job pods no node has room for, by kind and size (`jobpods::pending`).
     pub pending: Vec<Pending>,
+    /// The head line and the waiting-for-room line, worded once (`head`, `pending_line`) for the
+    /// surfaces that only draw them: agent-web reads these, never rebuilds them.
+    pub head: String,
+    pub pending_line: Option<String>,
 }
 
 impl Glance {
@@ -398,12 +403,40 @@ impl Glance {
     }
 }
 
+/// With the CI job pods unread (`Infra::pods_unread`), an ARC runner keeps the exporter's host
+/// (unknown, arc, arc-<set>): its jobs go on one last row that says so, never a machine of that
+/// name, and no machine shows a taken cell nor the pool its units, which other namespaces' pods
+/// alone would make read near empty.
+fn unread_rows(infra: &Infra, g: &mut Glance) {
+    if infra.pods_unread().is_none() {
+        return;
+    }
+    g.units = None;
+    let mut cluster = Host {
+        host: "cluster (pods unread)".into(),
+        state: "up".into(),
+        ..Default::default()
+    };
+    g.machines.retain_mut(|h| {
+        h.booked = None;
+        if !crate::infra::ephemeral_host(&h.host) {
+            return true;
+        }
+        cluster.busy += h.busy;
+        cluster.running.append(&mut h.running);
+        false
+    });
+    if cluster.busy > 0 || !cluster.running.is_empty() {
+        g.machines.push(cluster);
+    }
+}
+
 /// The glance, from the board `infra` has built (`Infra::derive`): its machines and pools.
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
     let mut g = Glance {
         level: Level::of(v.get("cc:domain_status/ci").copied()),
-        feed: infra.feed().map(String::from),
+        feed: infra.ci_feed(),
         ..Default::default()
     };
     for s in infra.get("cc") {
@@ -482,6 +515,7 @@ pub fn glance(infra: &Infra) -> Glance {
             .then_with(|| a.host.cmp(&b.host))
     });
     g.units = crate::jobpods::units(&ci_nodes, &infra.pods, real);
+    unread_rows(infra, &mut g);
     g.next = infra.ci.queue.iter().take(NEXT).cloned().collect();
     let mut down: BTreeMap<(String, String), u32> = BTreeMap::new();
     for s in &infra.down {
@@ -511,16 +545,20 @@ pub fn glance(infra: &Infra) -> Glance {
         .iter()
         .filter(|r| r.state == "busy" && r.ran.is_some_and(|t| t > LONG_RUN_SECS))
         .map(|r| Long {
-            what: [r.host.as_str(), r.job.as_str(), &r.reference()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join(" "),
+            what: Shown::note(
+                &[r.host.as_str(), r.job.as_str(), &r.reference()]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
             ran: r.ran.unwrap_or(0),
         })
         .collect();
     long.sort_by_key(|a| std::cmp::Reverse(a.ran));
     g.long = long;
+    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
+    g.pending_line = g.pending_line();
     g
 }
 
@@ -546,8 +584,8 @@ pub fn slots_by_host(infra: &Infra) -> BTreeMap<String, (u32, u32)> {
 /// The jobs running on each machine, each by kind and repo, the most of a kind first:
 /// `[arc-org-light] x3, [unity] unity-core-playground`. A job pod is its scale set
 /// (`jobpods::running_by_node`, by the kind of job it runs); a running fixed slot says the kind
-/// of job it runs (`Slot::pool`), `job` when that is not known; a local gate is `[gates]`. Only running jobs: an idle
-/// slot says nothing, and the runners table keeps each slot's state.
+/// of job it runs (`Slot::pool`), `job` when that is not known. Only running jobs: an idle slot
+/// says nothing, and the runners table keeps each slot's state.
 pub fn running_by_host(infra: &Infra) -> BTreeMap<String, Vec<String>> {
     let mut by = crate::jobpods::running_by_node(&infra.pods, &infra.job_kinds());
     for r in infra.ci.rows.iter().filter(|r| r.state == "busy" && !r.pod) {
@@ -2182,6 +2220,8 @@ mod tests {
     fn the_ci_alert_is_red_only_while_a_runner_is_down() {
         let mut i = crate::machines::tests::fleet();
         let mut rows = i.get("runners").to_vec();
+        // The fleet's offline burst-1 aside, every GitHub runner is up.
+        rows.retain(|s| s.label("name") != "burst-1");
         rows.extend(series(vec![(
             json!({"__name__": "github_runner_state",
             "host": "cachyos-x8664-main", "name": "ws-forgejo", "state": "offline",
@@ -2267,6 +2307,23 @@ mod tests {
         assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
     }
 
+    /// The head line is served worded, so agent-web draws the TUI's own line (ar-3372).
+    #[test]
+    fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
+        let mut i = crate::machines::tests::fleet();
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(g.head, g.head(|s| crate::display::fmt::dur_secs(s as f64)));
+        assert!(
+            g.head.starts_with("1 running, 2 queued (oldest 15m)"),
+            "{}",
+            g.head
+        );
+        assert_eq!(g.pending_line, g.pending_line());
+        let json = serde_json::to_value(g).unwrap();
+        assert_eq!(json["head"], g.head.as_str());
+    }
+
     /// ar-3326: the glance every surface renders counts each slot once and names what the slots
     /// are doing.
     #[test]
@@ -2305,9 +2362,28 @@ mod tests {
         assert_eq!(
             keys(&v),
             [
-                "alert", "busy", "done", "done_1h", "done_5h", "down", "expected", "feed", "kinds",
-                "level", "long", "machines", "next", "oldest", "parts", "pass", "pending",
-                "queued", "units", "up"
+                "alert",
+                "busy",
+                "done",
+                "done_1h",
+                "done_5h",
+                "down",
+                "expected",
+                "feed",
+                "head",
+                "kinds",
+                "level",
+                "long",
+                "machines",
+                "next",
+                "oldest",
+                "parts",
+                "pass",
+                "pending",
+                "pending_line",
+                "queued",
+                "units",
+                "up"
             ]
         );
         assert_eq!(
@@ -2440,6 +2516,44 @@ mod tests {
         };
         assert_eq!(can(".dotfiles"), ["arc-repo-dotfiles"]);
         assert_eq!(can("platform"), ["arc-org-light"]);
+    }
+
+    /// A failed pod read (2026-11-28: every CI node read 0.2/20 while 44 jobs ran on `unknown`,
+    /// `arc` and `arc-org`) is the feed line; the exporter's ARC hosts fold into one row that
+    /// says so, and no taken figure is drawn from other namespaces alone.
+    #[test]
+    fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
+        let mut i = clustered();
+        i.instant.remove("job_pods");
+        i.unread.push((
+            "job_pods",
+            "prom did not answer (curl exit status: 28)".into(),
+        ));
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(
+            g.feed.as_deref(),
+            Some("cluster pods unread (job_pods: prom did not answer (curl exit status: 28)): ARC jobs on one cluster row, taken hidden; \
+             runner exporter missed its last scrape: runner rows may be missing")
+        );
+        let hosts: Vec<&str> = g.machines.iter().map(|h| h.host.as_str()).collect();
+        assert!(
+            !hosts.iter().any(|h| crate::infra::ephemeral_host(h)),
+            "{hosts:?}"
+        );
+        let cluster = g
+            .machines
+            .iter()
+            .find(|h| h.host == "cluster (pods unread)")
+            .unwrap();
+        assert_eq!(cluster.busy, 1);
+        assert!(g.machines.iter().all(|h| h.booked.is_none()));
+        assert!(g.units.is_none());
+        // A read that answers puts the runner back on its pod's node.
+        let mut ok = clustered();
+        ok.derive();
+        assert_eq!(ok.ci.glance.feed, i.feed().map(String::from));
+        assert!(ok.ci.glance.units.is_some());
     }
 
     /// ar-6344: a scale-set runner GitHub still lists after its pod is gone has no row and no slot,

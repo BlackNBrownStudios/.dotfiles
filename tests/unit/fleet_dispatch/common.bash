@@ -176,7 +176,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -186,6 +186,7 @@ while [ $# -gt 0 ]; do
   case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
+  log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
   improve)   # exit 3 is the real notes' refusal of health work, when $F/improve.health exists
     [ ! -f "$F/improve.health" ] || { echo "health work, not an improvement" >&2; exit 3; } ;;
   projects)
@@ -607,9 +608,9 @@ fj_item() {
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; printf "%s %s\n" "$url" "$(cat)" >> "$NOTES_FIXTURE/fj.auth"
-case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/status) cat "$NOTES_FIXTURE/fj.status" ;; *) exit 22 ;; esac'
+case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;; *) exit 22 ;; esac'
   fj_pr "$1" "${3:-}"
-  jq -cn --arg s "$2" '{state: $s, statuses: [{status: $s}, {status: "success"}]}' > "$NOTES_FIXTURE/fj.status"
+  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
 }
 # fj_pr <state> [merge sha] [body] -- what Forgejo's API says of PR 12
 fj_pr() {
@@ -853,7 +854,7 @@ harness_sandboxed() {
 }
 
 # canary_item <slug> <canary id> -- the queued item is a fleet-bench canary that names its task.
-canary_item() { agent-queue set "$1" tags=canary canary="$2" >/dev/null; }
+canary_item() { agent-queue set "$1" from=canary tags=canary canary="$2" >/dev/null; }
 
 # --- claude-cloud: a #cloud-ok item runs as a Claude cloud session ---------------------------
 

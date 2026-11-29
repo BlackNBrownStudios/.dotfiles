@@ -11,7 +11,7 @@
 // A watch's state change and a queue change push (main.rs classify); Prometheus does not, so the
 // open tab also re-reads on its rules' cadence, as Infra does.
 const ALERTS_REFRESH_MS = 60e3;
-const ALERT_COLS = { sev: ["sev"], what: ["what"], project: ["project"], source: ["source"], since: ["since", "n"], owner: ["owner"], state: ["state"] };
+const ALERT_COLS = { sev: ["sev"], what: ["what"], project: ["project"], system: ["system"], source: ["source"], since: ["since", "n"], owner: ["owner"], state: ["state"] };
 // Each section's fold, kept across the redraw on every read; a section with no entry is open.
 const alertsOpen = {};
 // Three tables share the tab, so Watches' view keys carry this prefix (wq, ws, wsort, wdir) in the
@@ -21,7 +21,7 @@ const WATCH_PRE = "w", HIST_PRE = "h", FIX_PRE = "f";
 // One read draws all three: Firing's tblTab reads and paints the page, the other two draw after
 // Fixes inside it.
 const alst = tblTab({
-  tab: "alerts", id: "al", el: "alerts", api: "/api/alerts", hint: "search, or project:dotfiles source:sentinel state:no owner",
+  tab: "alerts", id: "al", el: "alerts", api: "/api/alerts", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
   open: () => alertsOpen,
   lead: () => innerStrip("alerts"),
   params: (p) => { for (const pre of [WATCH_PRE, HIST_PRE, FIX_PRE]) for (const [k, v] of tblParams(st.views.alerts, pre)) p.set(k, v); },
@@ -30,7 +30,7 @@ const alst = tblTab({
   draw: (html) => paint($("alerts"), html + watT.html() + hisT.html(), alertsOpen),
 });
 const watT = tblTab({
-  tab: "alerts", id: "al-w", el: "alerts", pre: WATCH_PRE, hint: "search, or project:dotfiles severity:high", open: () => alertsOpen,
+  tab: "alerts", id: "al-w", el: "alerts", pre: WATCH_PRE, hint: "search, or project:dotfiles system:fleet severity:high", open: () => alertsOpen,
   refresh: () => alst.refresh(), render: () => alst.render(), table: () => alst.data?.watches_table,
   wrap: (html) => alertsWatches(alst.data, html), body: () => watchesBody(alst.data),
 });
@@ -59,7 +59,6 @@ const ALERT_HUE = { red: "bad", warn: "warn", ok: "ok", nodata: "" };
 const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "ALL CLEAR", nodata: NO_DATA.toUpperCase() };
 // A health chip's level as Home's strip words it.
 const HEALTH_WORD = { red: "RED", warn: "WARN", ok: "OK", nodata: NO_DATA.toUpperCase() };
-const alertState = (s) => (s === "error" || s === "no owner" || s === "unfixed" ? "bad" : s === "fixing" || s === "queued" ? "running" : "");
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${a.what}|${a.place}`;
 
@@ -89,9 +88,9 @@ function alertRow(a) {
   const open = alertKey(a) === alst.sel;
   const owner = a.owner_href ? `<a href="${esc(a.owner_href)}">${esc(a.owner)}</a>` : esc(a.owner);
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(alertKey(a))}">` +
-    `<td class="${a.sev === "urgent" || a.sev === "high" ? "bad" : "muted"}">${esc(a.sev || "-")}</td><td class="wrap">${esc(a.what)}${alertCount(a)}</td>` +
-    `<td class="muted">${esc(a.project || "-")}</td><td class="muted">${esc(a.source)}</td><td class="n">${a.since ? ago(a.since) : "-"}</td><td class="wrap">${owner}</td>` +
-    `<td>${cchip(alertState(a.state), esc(a.state))}</td></tr>`;
+    `<td class="${levelClass(a.sev_level)}">${esc(a.sev || "-")}</td><td class="wrap">${esc(a.what)}${alertCount(a)}</td>` +
+    `<td class="muted">${esc(a.project || "-")}</td><td class="muted">${esc(a.system || "-")}</td><td class="muted">${esc(a.source)}</td><td class="n">${a.since ? ago(a.since) : "-"}</td><td class="wrap">${owner}</td>` +
+    `<td>${cchip(levelClass(a.state_level), esc(a.state))}</td></tr>`;
   return open ? row + alertDetail(a) : row;
 }
 
@@ -108,7 +107,7 @@ function alertDetail(a) {
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
   const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
   const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
-  return `<tr class="wdet"><td colspan="7"><div class="sdet">` + line("What it checks", a.about) + line("Where", a.place) +
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + line("What it checks", a.about) + line("Where", a.place) +
     line("What to do", a.action) + pr + ev + none + `</div></td></tr>`;
 }
 
@@ -123,16 +122,15 @@ function alertsBody(d) {
 // worst first, with the description and what to do that are that alert's own.
 function alertPages(a) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = a.pages.map((p) => `<tr><td class="${p.sev === "high" ? "bad" : "muted"}">${esc(p.sev)}</td><td class="wrap">${esc(p.what)}${own(p)}</td>` +
+  const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(p.what)}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${esc(v)}</div>` : "");
-  return `<tr class="wdet"><td colspan="7"><div class="sdet">` + line("What it checks", a.about) + line("What to do", a.action) +
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + line("What it checks", a.about) + line("What to do", a.action) +
     `<table class="tbl"><tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>${rows}</table></div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the settled fold to a count.
-const ALERTS_FIX_COLOR = { "came back": "var(--b-needs)", "still red": "var(--b-needs)", "no fix": "var(--b-needs)", "needs merge": "var(--b-stalled)",
-  fixing: "var(--b-working)", queued: "var(--b-working)", fixed: "var(--b-done)", cleared: "var(--b-done)" };
+const FIX_LEVEL_COLOR = { bad: "var(--b-needs)", warn: "var(--b-stalled)", ok: "var(--b-done)", neutral: "var(--b-working)" };
 // A fix's row leads with its ticket (the board row id), then the run, session, PR and CI pages
 // hub-core's `Red::links` names.
 function alertsFixRow(r) {
@@ -140,7 +138,7 @@ function alertsFixRow(r) {
   const rest = links.filter((l) => l !== ticket).map((l) => `<span class="by">${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, l.text)}</span>`).join("");
   // Each PR that names no repo (a bare number) has no page, so it stays as its label.
   const bare = (r.pr || "").split(/[\s,]+/).filter((t) => t && !/^https?:/.test(t) && !t.includes("/")).map((t) => `<span class="by">PR ${esc(t)}</span>`).join("");
-  return `<div class="pr"><span class="chip sm" style="--c:${ALERTS_FIX_COLOR[r.outcome] || "var(--c-other)"}">${esc(r.outcome.toUpperCase())}</span>` +
+  return `<div class="pr"><span class="chip sm" style="--c:${FIX_LEVEL_COLOR[r.level] || "var(--c-other)"}">${esc(pillWord(r.outcome))}</span>` +
     `${ticket ? `<span class="by">${tblLink(ticket.href, ticket.text)}</span>` : ""}<span class="pt">${esc(r.red)}</span>${r.project ? `<span class="by">${esc(r.project)}</span>` : ""}${rest}${bare}<span class="by">${r.queued ? ago(r.queued) : "-"}</span></div>`;
 }
 
@@ -167,12 +165,11 @@ const alertsHistory = (d, html) => innerWrap("alerts", "history",
 
 // Watches: every one, tripped and failing first (the reader's order). The state tiles say how many
 // tripped or failed and filter to them, so the head is its title and count alone.
-const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"] };
+const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], system: ["system"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"] };
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
-  const cls = (w) => (w.state === "TRIP" || w.state === "ERROR" ? "bad" : w.state === "OK" ? "" : "muted");
   return rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, WATCH_COLS)}` +
-    rows.map((w) => `<tr><td>${esc(w.name)}</td><td class="${cls(w)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td>` +
+    rows.map((w) => `<tr><td>${esc(w.name)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
       `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>`).join("") + `</table></div>`
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }

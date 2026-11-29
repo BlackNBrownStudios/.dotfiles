@@ -14,6 +14,7 @@ mod clickup;
 mod comms;
 mod config;
 mod daily;
+mod dispatch;
 mod doctor;
 mod epics;
 mod find;
@@ -312,193 +313,7 @@ enum Cmd {
     /// No arg lists each as `name<TAB>summary-path<TAB>status`; `<name>` lists that
     /// project's note files as `path<TAB>label` (summary first).
     #[command(group(clap::ArgGroup::new("hours_with").args(["commit", "prio"]).multiple(true)))]
-    Projects {
-        /// Project to list files for. Omit to list all indexed projects.
-        name: Option<String>,
-        /// Create a new project under `current/` + the index's `## Current` lane
-        #[arg(long, value_name = "NAME")]
-        new: Option<String>,
-        /// Archive a project: move to `archived/` + the `## Archived` lane
-        #[arg(long, value_name = "NAME")]
-        archive: Option<String>,
-        /// Restore an archived project back into `current/` + `## Current`
-        #[arg(long, value_name = "NAME")]
-        restore: Option<String>,
-        /// List archived projects instead of the current ones
-        #[arg(long)]
-        archived: bool,
-        /// Close a project's open version: its closed rows freeze into versions/ and
-        /// `Version:` moves to the next one, at any stage. With no level the bump is derived:
-        /// minor when a feature epic closed on proof in the version, else patch
-        #[arg(long, value_name = "NAME")]
-        release: Option<String>,
-        /// Split the open version's closed record (its agent note) into one version per ISO
-        /// week before this one, numbered by the release rule, and open the next patch. A
-        /// project with no frozen version starts at a v0.1.0 baseline. Needs --weekly
-        #[arg(long, value_name = "NAME", requires = "weekly")]
-        backfill: Option<String>,
-        /// With --backfill: one version per week (the only split there is)
-        #[arg(long, requires = "backfill")]
-        weekly: bool,
-        /// With --backfill: a repo whose commits before the first week the baseline counts by
-        /// system. Repeatable
-        #[arg(long, value_name = "PATH", requires = "backfill")]
-        repo: Vec<std::path::PathBuf>,
-        /// Consolidate a project onto the one version layout: fold changelog/ and loose
-        /// root vX.Y.Z.md notes into versions/ and backfill each version's agent note.
-        /// Works on archived projects too. Never overwrites; idempotent.
-        #[arg(long, value_name = "NAME")]
-        migrate: Option<String>,
-        /// Move a project to another profile (with --to-profile): same lifecycle dir
-        /// (current/ or archived/) and same index lane on the other side. Links to the
-        /// old path elsewhere are counted, not rewritten
-        #[arg(long = "move", value_name = "NAME", requires = "to_profile")]
-        move_project: Option<String>,
-        /// With --move: the destination profile
-        #[arg(long, value_name = "PROFILE", requires = "move_project")]
-        to_profile: Option<String>,
-        /// Remove the retired `#ai` tag from live project sheets (the lane is the agent
-        /// sheet now). Bare = every project in the profile; with a NAME = just that one.
-        /// Frozen versions/ notes keep their tags as history. Idempotent.
-        #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
-        retire_ai_tag: Option<String>,
-        /// Migrate every project sheet and agent board, in every profile, onto `## Tasks`
-        /// and the row grammar: ids, `#c` tags, no retired tags, done rows under `### Done`.
-        /// Exact duplicates are reported, never removed. Idempotent
-        #[arg(long)]
-        migrate_rows: bool,
-        /// Sweep every project sheet and agent board, in every profile, into Now / Next up /
-        /// Board (agent boards) / Backlog / Done, rolling closed rows past the `[sheet]` window into versions notes
-        #[arg(long)]
-        sweep: bool,
-        /// With --retire-ai-tag, --migrate-rows, --sweep or --backfill: report what would change and write nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// With --release: step the patch (v0.1.2 -> v0.1.3). With no level the bump is
-        /// derived: minor when a feature epic closed on proof in the version, else patch
-        #[arg(long, conflicts_with_all = ["minor", "major"])]
-        patch: bool,
-        /// With --release: step the minor (v0.1.2 -> v0.2.0)
-        #[arg(long, conflicts_with = "major")]
-        minor: bool,
-        /// With --release: step the major (v0.1.2 -> v1.0.0)
-        #[arg(long)]
-        major: bool,
-        /// With --release: close the version even though it still has open rows; they stay open
-        #[arg(long)]
-        force: bool,
-        /// With --release: aim every open row at the next version (retagged, `carried:N`
-        /// counted) before closing, and append to an existing versions/ note rather than
-        /// refusing. What a release tag does to its sheet (`agentctl-wave-roll`)
-        #[arg(long)]
-        carry: bool,
-        /// With --release: open exactly this version next (vX.Y.Z, above the current one)
-        /// instead of stepping. For a sheet a release tag has already passed, so it lands
-        /// after the tag in one release rather than creeping up a patch at a time
-        #[arg(long, value_name = "VERSION")]
-        next: Option<String>,
-        /// With --release --next: allow a version BELOW the open one, to realign a sheet whose
-        /// number ran ahead of the app's release tags (it could never be tagged, so tags
-        /// would never close it). `notes-roll` checks the target is above the newest tag
-        #[arg(long)]
-        renumber: bool,
-        /// With --release: the release tag closing the version (vX.Y.Z). The frozen note is
-        /// named from it; a tag below the open version gets a note with no planned rows and
-        /// leaves the sheet open (`agentctl-wave-roll`)
-        #[arg(long, value_name = "VERSION")]
-        tag: Option<String>,
-        /// With --release --tag: the project's release tags, one `vX.Y.Z<TAB><tag name>` a
-        /// line, so each closed row freezes under the first tag containing its `commit:`
-        /// (`notes-roll` passes it with --checkout)
-        #[arg(long, value_name = "FILE", requires_all = ["tag", "checkout"])]
-        family: Option<std::path::PathBuf>,
-        /// With --family: the checkout the tags are in
-        #[arg(long, value_name = "PATH", requires = "family")]
-        checkout: Option<std::path::PathBuf>,
-        /// Print a project's current version
-        #[arg(long, value_name = "NAME")]
-        version_of: Option<String>,
-        /// Print a project's roadmap: the open version, then the releases rows are aimed at
-        /// (TSV: `version<TAB>state<TAB>open<TAB>done<TAB>open_weight<TAB>done_weight<TAB>
-        /// unsized_open`, both lanes' leaf rows; --json adds closes, scope growth and epics)
-        #[arg(long, value_name = "NAME")]
-        roadmap: Option<String>,
-        /// Print a project's past sprints, oldest cut first (TSV: `version<TAB>opened<TAB>cut<TAB>
-        /// committed<TAB>delivered<TAB>carried<TAB>dropped<TAB>interrupted<TAB>timing`), one per
-        /// scored `sprints/vX.Y.Z.md`; --json adds each score line. With --version vX.Y.Z (and
-        /// --json): that one sprint's page instead, its head and every row with its outcome
-        #[arg(long, value_name = "NAME")]
-        sprints: Option<String>,
-        /// Every profile's indexed projects with their open work, for the projects popup
-        /// (TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>
-        /// low<TAB>planned<TAB>agent<TAB>sheet`; the counts are the open version's, planned
-        /// is the rows aimed at a later release, agent is the agent board's)
-        #[arg(long)]
-        stats: bool,
-        /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (README "The project page"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
-        #[arg(long)]
-        json: bool,
-        /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
-        /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
-        #[arg(long, value_name = "NAME")]
-        stage: Option<String>,
-        /// Print the maturity ladder, least to most real, on one line. Shell readers take
-        /// the vocabulary from here instead of keeping a copy
-        #[arg(long)]
-        stages: bool,
-        /// Print the file the project in DIR declares its stage and priority on: its working
-        /// sheet, else, for a game its parent versions, its README, else its summary.md. The
-        /// shell's head-tag readers (lab-feed.sh `lab_front_page`) take the path from here
-        #[arg(long, value_name = "DIR")]
-        front_page: Option<std::path::PathBuf>,
-        /// Print a project's index group; with --set, declare it. Unset means the
-        /// project's own profile (bnb, personal); `tooling` is the tooling lane.
-        #[arg(long, value_name = "NAME")]
-        group: Option<String>,
-        /// Print `focus` while a project is on focus; with --set focus, put it on focus (its
-        /// release windows run as sprints), --set normal takes it off. It ranks nothing: a row's
-        /// own priority orders work. The retired high and low are refused
-        #[arg(long, value_name = "NAME")]
-        prio: Option<String>,
-        /// Every profile's projects on a live focus, as `name<TAB>focus`
-        #[arg(long)]
-        prios: bool,
-        /// Print the version a project promises and its day (`vX.Y.Z YYYY-MM-DD`, the sheet's
-        /// `Target:` line); with --set 'vX.Y.Z YYYY-MM-DD', promise it; --set none clears it.
-        /// The human's promise, beside the cadence cut; --stats --json emits it
-        #[arg(long, value_name = "NAME")]
-        target: Option<String>,
-        /// Record the rows the open version commits to (its release window: the rows that fit its
-        /// capacity), once, in the `## Committed` section of its `sprints/<version>.md`. A cut records the next
-        /// window itself; this is for a window already open. On a focus project a later add then
-        /// goes to the next window unless it is an interrupt (stages.md, "Release windows")
-        #[arg(long, value_name = "NAME")]
-        commit: Option<String>,
-        /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
-        /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
-        /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
-        /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
-        /// end the project is off focus
-        #[arg(long, value_name = "H", requires = "hours_with")]
-        hours: Option<f64>,
-        /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
-        /// the last sprint already queued, so any number chain, or the version named
-        /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts
-        /// at the cut of the window before it. A roll opens the next one as it is
-        #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
-        queue: Option<String>,
-        /// The value to write, for --stage / --group / --prio / --target. Omit to read.
-        #[arg(long, value_name = "VALUE")]
-        set: Option<String>,
-        /// Print (creating if absent) the path to a version's agent note,
-        /// `agent/versions/<vX.Y.Z>.md`
-        #[arg(long, value_name = "NAME")]
-        agent_note: Option<String>,
-        /// With --agent-note: which version (defaults to the open one). With --sprints --json: print only
-        /// this sprint's page; without it, list every scored window
-        #[arg(long, value_name = "VERSION")]
-        version: Option<String>,
-    },
+    Projects(ProjectsArgs),
     /// Surface multi-account email triage into the daily note's `## Comms` section.
     /// No subcommand = list the currently-surfaced items for the active profile.
     /// The pull/label/classify work is done out-of-band by the triage poller.
@@ -573,7 +388,7 @@ enum Cmd {
         /// `fleet-bench chain` sets against the live inbox as chain_inbox_drift
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
-        /// One line's whole path, from the record's 30 days: the events whose words hold WORDS
+        /// One line's whole path, from the record's week: the events whose words hold WORDS
         /// (or whose row is the id WORDS), then every event of the rows it was filed as and of
         /// the queue items they became, to the merge. For "where did my line go?"
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps"])]
@@ -591,6 +406,196 @@ enum Cmd {
         #[arg(long, conflicts_with = "profiles")]
         machine_profile: bool,
     },
+}
+
+/// Flags of `notes projects`: one process, many lifecycle and read flags, so one struct.
+#[derive(clap::Args)]
+struct ProjectsArgs {
+    /// Project to list files for. Omit to list all indexed projects.
+    name: Option<String>,
+    /// Create a new project under `current/` + the index's `## Current` lane
+    #[arg(long, value_name = "NAME")]
+    new: Option<String>,
+    /// Archive a project: move to `archived/` + the `## Archived` lane
+    #[arg(long, value_name = "NAME")]
+    archive: Option<String>,
+    /// Restore an archived project back into `current/` + `## Current`
+    #[arg(long, value_name = "NAME")]
+    restore: Option<String>,
+    /// List archived projects instead of the current ones
+    #[arg(long)]
+    archived: bool,
+    /// Close a project's open version: its closed rows freeze into versions/ and
+    /// `Version:` moves to the next one, at any stage. With no level the bump is derived:
+    /// minor when a feature epic closed on proof in the version, else patch
+    #[arg(long, value_name = "NAME")]
+    release: Option<String>,
+    /// Split the open version's closed record (its agent note) into one version per ISO
+    /// week before this one, numbered by the release rule, and open the next patch. A
+    /// project with no frozen version starts at a v0.1.0 baseline. Needs --weekly
+    #[arg(long, value_name = "NAME", requires = "weekly")]
+    backfill: Option<String>,
+    /// With --backfill: one version per week (the only split there is)
+    #[arg(long, requires = "backfill")]
+    weekly: bool,
+    /// With --backfill: a repo whose commits before the first week the baseline counts by
+    /// system. Repeatable
+    #[arg(long, value_name = "PATH", requires = "backfill")]
+    repo: Vec<std::path::PathBuf>,
+    /// Consolidate a project onto the one version layout: fold changelog/ and loose
+    /// root vX.Y.Z.md notes into versions/ and backfill each version's agent note.
+    /// Works on archived projects too. Never overwrites; idempotent.
+    #[arg(long, value_name = "NAME")]
+    migrate: Option<String>,
+    /// Move a project to another profile (with --to-profile): same lifecycle dir
+    /// (current/ or archived/) and same index lane on the other side. Links to the
+    /// old path elsewhere are counted, not rewritten
+    #[arg(long = "move", value_name = "NAME", requires = "to_profile")]
+    move_project: Option<String>,
+    /// With --move: the destination profile
+    #[arg(long, value_name = "PROFILE", requires = "move_project")]
+    to_profile: Option<String>,
+    /// Remove the retired `#ai` tag from live project sheets (the lane is the agent
+    /// sheet now). Bare = every project in the profile; with a NAME = just that one.
+    /// Frozen versions/ notes keep their tags as history. Idempotent.
+    #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
+    retire_ai_tag: Option<String>,
+    /// Migrate every project sheet and agent board, in every profile, onto `## Tasks`
+    /// and the row grammar: ids, `#c` tags, no retired tags, done rows under `### Done`.
+    /// Exact duplicates are reported, never removed. Idempotent
+    #[arg(long)]
+    migrate_rows: bool,
+    /// Sweep every project sheet and agent board, in every profile, into Now / Next up /
+    /// Board (agent boards) / Backlog / Done, rolling closed rows past the `[sheet]` window into versions notes
+    #[arg(long)]
+    sweep: bool,
+    /// With --retire-ai-tag, --migrate-rows, --sweep or --backfill: report what would change and write nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// With --release: step the patch (v0.1.2 -> v0.1.3). With no level the bump is
+    /// derived: minor when a feature epic closed on proof in the version, else patch
+    #[arg(long, conflicts_with_all = ["minor", "major"])]
+    patch: bool,
+    /// With --release: step the minor (v0.1.2 -> v0.2.0)
+    #[arg(long, conflicts_with = "major")]
+    minor: bool,
+    /// With --release: step the major (v0.1.2 -> v1.0.0)
+    #[arg(long)]
+    major: bool,
+    /// With --release: close the version even though it still has open rows; they stay open
+    #[arg(long)]
+    force: bool,
+    /// With --release: aim every open row at the next version (retagged, `carried:N`
+    /// counted) before closing, and append to an existing versions/ note rather than
+    /// refusing. What a release tag does to its sheet (`agentctl-wave-roll`)
+    #[arg(long)]
+    carry: bool,
+    /// With --release: open exactly this version next (vX.Y.Z, above the current one)
+    /// instead of stepping. For a sheet a release tag has already passed, so it lands
+    /// after the tag in one release rather than creeping up a patch at a time
+    #[arg(long, value_name = "VERSION")]
+    next: Option<String>,
+    /// With --release --next: allow a version BELOW the open one, to realign a sheet whose
+    /// number ran ahead of the app's release tags (it could never be tagged, so tags
+    /// would never close it). `notes-roll` checks the target is above the newest tag
+    #[arg(long)]
+    renumber: bool,
+    /// With --release: the release tag closing the version (vX.Y.Z). The frozen note is
+    /// named from it; a tag below the open version gets a note with no planned rows and
+    /// leaves the sheet open (`agentctl-wave-roll`)
+    #[arg(long, value_name = "VERSION")]
+    tag: Option<String>,
+    /// With --release --tag: the project's release tags, one `vX.Y.Z<TAB><tag name>` a
+    /// line, so each closed row freezes under the first tag containing its `commit:`
+    /// (`notes-roll` passes it with --checkout)
+    #[arg(long, value_name = "FILE", requires_all = ["tag", "checkout"])]
+    family: Option<std::path::PathBuf>,
+    /// With --family: the checkout the tags are in
+    #[arg(long, value_name = "PATH", requires = "family")]
+    checkout: Option<std::path::PathBuf>,
+    /// Print a project's current version
+    #[arg(long, value_name = "NAME")]
+    version_of: Option<String>,
+    /// Print a project's roadmap: the open version, then the releases rows are aimed at
+    /// (TSV: `version<TAB>state<TAB>open<TAB>done<TAB>open_weight<TAB>done_weight<TAB>
+    /// unsized_open`, both lanes' leaf rows; --json adds closes, scope growth and epics)
+    #[arg(long, value_name = "NAME")]
+    roadmap: Option<String>,
+    /// Print a project's past sprints, oldest cut first (TSV: `version<TAB>opened<TAB>cut<TAB>
+    /// committed<TAB>delivered<TAB>carried<TAB>dropped<TAB>interrupted<TAB>timing`), one per
+    /// scored `sprints/vX.Y.Z.md`; --json adds each score line. With --version vX.Y.Z (and
+    /// --json): that one sprint's page instead, its head and every row with its outcome
+    #[arg(long, value_name = "NAME")]
+    sprints: Option<String>,
+    /// Every profile's indexed projects with their open work, for the projects popup
+    /// (TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>
+    /// low<TAB>planned<TAB>agent<TAB>sheet`; the counts are the open version's, planned
+    /// is the rows aimed at a later release, agent is the agent board's)
+    #[arg(long)]
+    stats: bool,
+    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (README "The project page"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    #[arg(long)]
+    json: bool,
+    /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
+    /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
+    #[arg(long, value_name = "NAME")]
+    stage: Option<String>,
+    /// Print the maturity ladder, least to most real, on one line. Shell readers take
+    /// the vocabulary from here instead of keeping a copy
+    #[arg(long)]
+    stages: bool,
+    /// Print the file the project in DIR declares its stage and priority on: its working
+    /// sheet, else, for a game its parent versions, its README, else its summary.md. The
+    /// shell's head-tag readers (lab-feed.sh `lab_front_page`) take the path from here
+    #[arg(long, value_name = "DIR")]
+    front_page: Option<std::path::PathBuf>,
+    /// Print a project's index group; with --set, declare it. Unset means the
+    /// project's own profile (bnb, personal); `tooling` is the tooling lane.
+    #[arg(long, value_name = "NAME")]
+    group: Option<String>,
+    /// Print `focus` while a project is on focus; with --set focus, put it on focus (its
+    /// release windows run as sprints), --set normal takes it off. It ranks nothing: a row's
+    /// own priority orders work. The retired high and low are refused
+    #[arg(long, value_name = "NAME")]
+    prio: Option<String>,
+    /// Every profile's projects on a live focus, as `name<TAB>focus`
+    #[arg(long)]
+    prios: bool,
+    /// Print the version a project promises and its day (`vX.Y.Z YYYY-MM-DD`, the sheet's
+    /// `Target:` line); with --set 'vX.Y.Z YYYY-MM-DD', promise it; --set none clears it.
+    /// The human's promise, beside the cadence cut; --stats --json emits it
+    #[arg(long, value_name = "NAME")]
+    target: Option<String>,
+    /// Record the rows the open version commits to (its release window: the rows that fit its
+    /// capacity), once, in the `## Committed` section of its `sprints/<version>.md`. A cut records the next
+    /// window itself; this is for a window already open. On a focus project a later add then
+    /// goes to the next window unless it is an interrupt (stages.md, "Release windows")
+    #[arg(long, value_name = "NAME")]
+    commit: Option<String>,
+    /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
+    /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
+    /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
+    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
+    /// end the project is off focus
+    #[arg(long, value_name = "H", requires = "hours_with")]
+    hours: Option<f64>,
+    /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
+    /// the last sprint already queued, so any number chain, or the version named
+    /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts
+    /// at the cut of the window before it. A roll opens the next one as it is
+    #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
+    queue: Option<String>,
+    /// The value to write, for --stage / --group / --prio / --target. Omit to read.
+    #[arg(long, value_name = "VALUE")]
+    set: Option<String>,
+    /// Print (creating if absent) the path to a version's agent note,
+    /// `agent/versions/<vX.Y.Z>.md`
+    #[arg(long, value_name = "NAME")]
+    agent_note: Option<String>,
+    /// With --agent-note: which version (defaults to the open one). With --sprints --json: print only
+    /// this sprint's page; without it, list every scored window
+    #[arg(long, value_name = "VERSION")]
+    version: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -801,7 +806,7 @@ enum PtaskCmd {
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
     /// either lane, so `--agent` is not needed
     Reopen {
-        /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps about 30 days); the row keeps no trace of it
+        /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
         /// The row's id, as `ar-142`
@@ -1715,626 +1720,7 @@ fn main() -> Result<()> {
     let prof = config::resolve(cli.profile.as_deref())?;
     let log = logging::Logger::new(prof.log_file.clone(), cli.verbose);
 
-    let code = match cli.cmd {
-        Cmd::Today { all } => {
-            if all {
-                // The daily note is per-profile and `focus --all` only reads notes that
-                // already EXIST, so on a fresh day an uncreated profile silently reads
-                // as zero in a cross-profile cockpit. Bootstrap every profile so each
-                // lane's Focus carries forward. One bad profile warns, never aborts.
-                for name in config::all_profile_names()? {
-                    match config::resolve(Some(&name)) {
-                        Ok(p) => {
-                            if let Err(e) = daily::run(&p, &log) {
-                                log.warn("today", &format!("{name}: {e}"));
-                            }
-                        }
-                        Err(e) => log.warn("today", &format!("{name}: {e}")),
-                    }
-                }
-            } else {
-                daily::run(&prof, &log)?;
-            }
-            0
-        }
-        Cmd::Show { target, json } => show::run(&prof, &target, json)?,
-        Cmd::Put { target, base } => show::put(&prof, &log, &target, &base, &read_stdin()?)?,
-        Cmd::Path { target } => match daily::resolve_path(&prof, &target) {
-            Some(path) => {
-                println!("{}", path.display());
-                0
-            }
-            None => {
-                eprintln!(
-                    "unknown path target '{target}' (want: daily, daily-dir, refs, refs-today, root, backlog, scheduled, recurring, zettel, meetings, archive, index, projects, captures, captures-today, inbox)"
-                );
-                2
-            }
-        },
-        Cmd::LinkRefs => {
-            daily::link_refs(&prof, &log)?;
-            0
-        }
-        Cmd::Report { sub } => report::run(&prof, &log, sub)?,
-        Cmd::Summarize { date, force } => {
-            summarize_nightly(&prof, &log, date.as_deref(), force)?;
-            0
-        }
-        Cmd::Archive {
-            month,
-            dry_run,
-            backfill,
-        } => {
-            archive::run(&prof, &log, month.as_deref(), dry_run, backfill)?;
-            0
-        }
-        Cmd::Backlog { name, add } => {
-            backlog::run(&prof, &log, &name, add)?;
-            0
-        }
-        Cmd::Focus { all, sub } => {
-            // `--all` is a read-only cross-profile dump; pairing it with a write verb is
-            // always a mistake. Reject it rather than silently discarding the write.
-            // (Clap's `conflicts_with` takes an arg id and cannot reference a subcommand,
-            // so the check lives here.)
-            if all && !matches!(sub, None | Some(FocusCmd::List)) {
-                bail!("`--all` is read-only and cannot be combined with a write subcommand");
-            }
-            if all {
-                focus::list_all(&log)?
-            } else {
-                match sub {
-                    None | Some(FocusCmd::List) => focus::list(&prof, &log)?,
-                    Some(FocusCmd::Add { text }) => focus::add(&prof, &log, &text.join(" "))?,
-                    Some(FocusCmd::Done { query }) => focus::done(&prof, &log, &query.join(" "))?,
-                    Some(FocusCmd::Rm { query }) => focus::rm(&prof, &log, &query.join(" "))?,
-                    Some(FocusCmd::Ingest { query }) => {
-                        focus::ingest(&prof, &log, &query.join(" "))?
-                    }
-                    Some(FocusCmd::Mv {
-                        query,
-                        to,
-                        tag,
-                        untag,
-                    }) => focus_move::mv(
-                        &prof,
-                        &log,
-                        &query.join(" "),
-                        to.as_deref(),
-                        tag.as_deref(),
-                        untag,
-                    )?,
-                    Some(FocusCmd::Start { query }) => {
-                        focus_sweep::start(&prof, &log, &query.join(" "))?
-                    }
-                    Some(FocusCmd::Sweep) => focus_sweep::sweep(&prof, &log)?,
-                }
-            }
-        }
-        Cmd::Ptask {
-            name,
-            playtest: true,
-            exact,
-            sub,
-            ..
-        } => {
-            let name = project_map::canonical(&name);
-            let op = playtest_op(sub, exact)?;
-            let _lock = match op {
-                playtest::Op::List => None,
-                _ => Some(project_tasks::lock(&prof)?),
-            };
-            if let playtest::Op::Done { pick, .. } | playtest::Op::Drop { pick, .. } = &op {
-                pick.sole_in(&playtest::path(&projects::project_dir(&prof, &name)?))?;
-            }
-            playtest::run(&prof, &log, &name, op)?
-        }
-        Cmd::Ptask {
-            name,
-            agent,
-            exact,
-            sub,
-            ..
-        } => {
-            let name = project_map::canonical(&name);
-            let lane = if agent { Lane::Agent } else { Lane::Human };
-            let sheet = project_tasks::sheet_of(&prof, &name, lane)?;
-            let pick = |query: &[String]| -> anyhow::Result<Pick> {
-                let pick = Pick::new(&query.join(" "), exact)?;
-                match &sheet {
-                    Some(sheet) => pick.resolve_in(sheet),
-                    None => Ok(pick),
-                }
-            };
-            // Every verb that writes holds the ptask lock across its read-modify-write and id
-            // minting, so two writers never lose a row or mint one id twice.
-            let _lock = match &sub {
-                None
-                | Some(
-                    PtaskCmd::List { .. }
-                    | PtaskCmd::Inbox { .. }
-                    | PtaskCmd::Similar { .. }
-                    | PtaskCmd::Propose { .. }
-                    | PtaskCmd::Redate { dry_run: true, .. },
-                ) => None,
-                Some(_) => Some(project_tasks::lock(&prof)?),
-            };
-            let writer = project_tasks::Writer::from_env(None, Vec::new());
-            match sub {
-                None => project_tasks::list(&prof, &name, None, false, lane)?,
-                Some(PtaskCmd::List { version, all }) => {
-                    project_tasks::list(&prof, &name, version.as_deref(), all, lane)?
-                }
-                Some(add @ PtaskCmd::Add { .. }) => ptask_add(&prof, &log, &name, lane, add)?,
-                Some(PtaskCmd::Move { to, project, query }) => ptask_move(
-                    &prof,
-                    &log,
-                    &name,
-                    &pick(&query)?,
-                    to,
-                    project,
-                    lane,
-                    &writer,
-                )?,
-                Some(cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. })) => {
-                    ptask_close(&prof, &log, &name, &pick, cmd, lane)?
-                }
-                Some(PtaskCmd::Redate { on, dry_run, id }) => {
-                    project_tasks::redate(&prof, &log, &name, &id, &on, dry_run, lane)?
-                }
-                Some(PtaskCmd::Reopen { why, id }) => {
-                    project_tasks::reopen(&prof, &log, &name, &id, &why, lane)?
-                }
-                Some(PtaskCmd::Start { query }) => {
-                    project_tasks::start(&prof, &log, &name, &pick(&query)?, lane)?
-                }
-                Some(PtaskCmd::Run { query }) => {
-                    project_tasks::run(&prof, &log, &name, &pick(&query)?, lane)?
-                }
-                Some(PtaskCmd::Unstart { query }) => {
-                    project_tasks::unstart(&prof, &log, &name, &pick(&query)?, lane)?
-                }
-                Some(PtaskCmd::Inbox { json }) => project_tasks::inbox(&prof, &name, json, lane)?,
-                Some(PtaskCmd::Split) => project_tasks::inbox_split(&prof, &name, lane)?,
-                Some(PtaskCmd::Propose { text }) => {
-                    println!("{}", propose::proposed_row(&text.join(" "), &name));
-                    0
-                }
-                Some(PtaskCmd::Similar(a)) => project_tasks::similar_rows(&prof, &name, &a, lane)?,
-                Some(PtaskCmd::File {
-                    rows,
-                    dup,
-                    skip,
-                    project,
-                    lane: to_lane,
-                    to,
-                    detail,
-                    want,
-                    why,
-                    query,
-                }) => {
-                    let to_lane = match to_lane.as_str() {
-                        "human" => Lane::Human,
-                        "agent" => Lane::Agent,
-                        other => bail!("--lane is human or agent, not '{other}'"),
-                    };
-                    let how = project_tasks::Filing {
-                        project,
-                        lane: to_lane,
-                        want: want.as_deref().map(projects::want_channel).transpose()?,
-                        why,
-                        how: match dup {
-                            _ if skip => project_tasks::How::Skip,
-                            Some(id) => project_tasks::How::Dup(id),
-                            None => project_tasks::How::Rows {
-                                texts: rows,
-                                to,
-                                details: detail,
-                            },
-                        },
-                    };
-                    let q = query.join(" ");
-                    let pick = if exact {
-                        Pick::Exact(q.trim_end().to_string())
-                    } else {
-                        Pick::new(&q, false)?
-                    };
-                    project_tasks::file(&prof, &log, &name, &pick, &how, lane)?
-                }
-                Some(PtaskCmd::Tag(t)) => {
-                    ptask_tag(&prof, &log, &name, &pick(&t.query)?, t, lane, &writer)?
-                }
-                Some(PtaskCmd::Pass { .. }) => bail!("pass applies only with --playtest"),
-                Some(PtaskCmd::Edit {
-                    text,
-                    append,
-                    detail,
-                    brief,
-                    was,
-                    link,
-                    query,
-                }) => match brief {
-                    Some(b) => {
-                        project_tasks::rebrief(&prof, &log, &name, &pick(&query)?, &b, lane)?
-                    }
-                    None => project_tasks::retext(
-                        &prof,
-                        &log,
-                        &name,
-                        &pick(&query)?,
-                        text.as_deref(),
-                        append.as_deref(),
-                        &detail,
-                        was,
-                        link.then_some(standing::SYSTEMS_BIN),
-                        lane,
-                        &writer,
-                    )?,
-                },
-                Some(PtaskCmd::Promote { query }) => {
-                    project_tasks::step(&prof, &log, &name, &pick(&query)?, -1, lane, &writer)?
-                }
-                Some(PtaskCmd::Demote { query }) => {
-                    project_tasks::step(&prof, &log, &name, &pick(&query)?, 1, lane, &writer)?
-                }
-                Some(PtaskCmd::Sweep { dry_run }) => {
-                    project_tasks::sweep(&prof, &log, &name, dry_run, lane)?
-                }
-                Some(PtaskCmd::Archive { dry_run, rehome }) => {
-                    project_tasks::archive_verb(&prof, &log, &name, dry_run, rehome, lane)?
-                }
-            }
-        }
-        Cmd::Board {
-            json,
-            done_days,
-            agent,
-            version,
-            projects,
-            ids,
-            weigh: _,
-        } => {
-            if let Some(v) = version {
-                board::print_version(&v, &projects, json)?
-            } else if !ids.is_empty() {
-                board::print_ids(&ids)?
-            } else if json {
-                board::print_json(done_days)?
-            } else if agent {
-                board::print_agent(&projects)?
-            } else {
-                board::run(&log)?
-            }
-        }
-        Cmd::Outbox { sub } => match sub {
-            None => outbox::list(&prof, false)?,
-            Some(OutboxCmd::List { json }) => outbox::list(&prof, json)?,
-            Some(OutboxCmd::Split) => outbox::split(&prof)?,
-            Some(OutboxCmd::Show { json }) => outbox::show(&prof, json)?,
-            Some(OutboxCmd::Put { base }) => outbox::put(&prof, &log, &base, &read_stdin()?)?,
-            Some(OutboxCmd::Add { text }) => outbox::add(&prof, &log, &text.join(" "))?,
-            Some(OutboxCmd::Move { project, why, raw }) => {
-                outbox::move_line(&prof, &log, &project, why.as_deref(), &raw.join(" "))?
-            }
-            Some(OutboxCmd::Answer { raw }) => {
-                outbox::answer(&prof, &log, &raw.join(" "), &read_stdin()?)?
-            }
-            Some(OutboxCmd::Drop { why, raw }) => {
-                outbox::drop_line(&prof, &log, &raw.join(" "), why.as_deref())?
-            }
-            Some(OutboxCmd::Tags { json }) => outbox::tags(json)?,
-        },
-        Cmd::Log {
-            steps: true, json, ..
-        } => steps::print(&prof, json)?,
-        Cmd::Log {
-            trace: Some(words),
-            json,
-            ..
-        } => ingest::trace(&prof, &words, json)?,
-        Cmd::Log {
-            day,
-            days,
-            project,
-            id,
-            action,
-            by,
-            item,
-            json,
-            ..
-        } => {
-            let filter = ingest::Filter::new(project, id, action, by, item);
-            ingest::log(&prof, day.as_deref(), days, &filter, json)?
-        }
-        Cmd::Improve(a) => improve::run(&prof, &log, a)?,
-        Cmd::Ingest { sub } => ingest_sub(&prof, &log, sub)?,
-        Cmd::Inbox { sub } => {
-            match sub {
-                None | Some(InboxCmd::List) => inbox::list(&prof, &log)?,
-                Some(InboxCmd::Add { text }) => inbox::add(&prof, &log, &text.join(" "))?,
-                Some(InboxCmd::Archive {
-                    target,
-                    stale,
-                    before,
-                }) => inbox::archive(&prof, &log, target.as_deref(), stale, before.as_deref())?,
-            }
-            0
-        }
-        Cmd::Knowledge { sub } => knowledge_cmd(&prof, &log, sub)?,
-        Cmd::Zettel { sub } => match sub {
-            ZettelCmd::New { title } => {
-                zettel::new_note(&prof, &log, &title.join(" "))?;
-                0
-            }
-        },
-        Cmd::Meeting { sub } => match sub {
-            MeetingCmd::New { title } => {
-                meeting::new_note(&prof, &log, &title.join(" "))?;
-                0
-            }
-        },
-        Cmd::Index { rebuild } => {
-            index::run(&prof, &log, rebuild)?;
-            0
-        }
-        Cmd::Tags { name, kind } => {
-            match name {
-                Some(n) => tags::show(&prof, &n)?,
-                None => tags::list(&prof, kind)?,
-            }
-            0
-        }
-        Cmd::Find {
-            query,
-            limit,
-            json,
-            eval,
-        } => {
-            match eval {
-                Some(f) => find::run_eval(&prof, &f)?,
-                None => find::run(&prof, &query.join(" "), limit, json)?,
-            }
-            0
-        }
-        Cmd::Projects {
-            name,
-            new,
-            archive,
-            restore,
-            archived,
-            release,
-            backfill,
-            weekly: _,
-            repo,
-            migrate,
-            move_project,
-            to_profile,
-            retire_ai_tag,
-            migrate_rows,
-            sweep,
-            dry_run,
-            patch,
-            minor,
-            major,
-            force,
-            carry,
-            next,
-            renumber,
-            tag,
-            family,
-            checkout,
-            version_of,
-            roadmap,
-            sprints,
-            stats,
-            json,
-            agent_note,
-            version,
-            stage,
-            stages,
-            front_page,
-            group,
-            prio,
-            prios,
-            target,
-            commit,
-            hours,
-            queue,
-            set,
-        } => {
-            let level = if major {
-                Some(projects::Bump::Major)
-            } else if minor {
-                Some(projects::Bump::Minor)
-            } else if patch {
-                Some(projects::Bump::Patch)
-            } else {
-                None
-            };
-            // A whole-vault sweep, so it is handled before the name-keyed match below:
-            // an empty NAME means "every project" and must not fall through as a lookup.
-            if let Some(n) = retire_ai_tag {
-                let which = if n.is_empty() { None } else { Some(n.as_str()) };
-                projects::retire_ai_tag(&prof, &log, which, dry_run)?;
-                std::process::exit(0);
-            }
-            if let Some(n) = backfill {
-                if backfill::backfill(&prof, &log, &n, &repo, dry_run)? {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            if sweep {
-                // Exits 1 when a sheet failed, so the nightly runner reads the failure.
-                let rc = project_tasks::sweep_all(&log, dry_run)?;
-                if !dry_run {
-                    lab_refresh::kick();
-                }
-                std::process::exit(rc);
-            }
-            if migrate_rows {
-                migrate_rows::run(&log, dry_run)?;
-                if !dry_run {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            // Handled before the match below because both take a VALUE (`--set`), which the
-            // name-keyed tuple has no room for.
-            if projects::ladder_read(stages, front_page.as_deref())? {
-                std::process::exit(0);
-            }
-            if let Some(n) = stage {
-                projects::stage(&prof, &log, &n, set.as_deref())?;
-                if set.is_some() {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            if let Some(n) = group {
-                projects::group(&prof, &log, &n, set.as_deref())?;
-                if set.is_some() {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            if prios {
-                projects::prios()?;
-                std::process::exit(0);
-            }
-            if let Some(n) = prio {
-                projects::prio(&prof, &log, &n, set.as_deref(), hours)?;
-                if set.is_some() {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            if let Some(n) = target {
-                projects::target(&prof, &log, &n, set.as_deref())?;
-                if set.is_some() {
-                    lab_refresh::kick();
-                }
-                std::process::exit(0);
-            }
-            if let Some(n) = commit {
-                let writer = project_tasks::Writer::from_env(None, Vec::new());
-                projects::commit_window(&prof, &log, &n, hours, queue.as_deref(), &writer)?;
-                std::process::exit(0);
-            }
-            // Two values (name + destination), so it sits beside --stage, not in the tuple.
-            if let (Some(n), Some(dest)) = (move_project, to_profile) {
-                projects::move_to_profile(&prof, &log, &n, &dest)?;
-                lab_refresh::kick();
-                std::process::exit(0);
-            }
-            if json && !stats && roadmap.is_none() && sprints.is_none() {
-                return project_space::print_or_bail(&prof, name.as_deref());
-            }
-            if projects::print_view(&prof, stats, sprints.as_deref(), version.as_deref(), json)? {
-                std::process::exit(0);
-            }
-            // lifecycle/version flags take precedence over the read paths
-            match (
-                new, archive, restore, release, migrate, version_of, roadmap, agent_note, archived,
-                name,
-            ) {
-                (Some(n), ..) => {
-                    projects::new_project(&prof, &log, &n, &projects::Overlays::load()?)?;
-                    lab_refresh::kick();
-                }
-                (_, Some(n), ..) => {
-                    projects::archive(&prof, &log, &n)?;
-                    lab_refresh::kick();
-                }
-                (_, _, Some(n), ..) => {
-                    projects::restore(&prof, &log, &n)?;
-                    lab_refresh::kick();
-                }
-                (_, _, _, Some(n), ..) => {
-                    let family = match (&checkout, &family) {
-                        (Some(c), Some(f)) => Some(shipped::Family::load(c, f)?),
-                        _ => None,
-                    };
-                    projects::release(
-                        &prof,
-                        &log,
-                        &n,
-                        level,
-                        force,
-                        carry,
-                        next.as_deref(),
-                        renumber,
-                        tag.as_deref(),
-                        family.as_ref(),
-                    )?;
-                    lab_refresh::kick();
-                }
-                (_, _, _, _, Some(n), ..) => {
-                    projects::migrate(&prof, &log, &n)?;
-                    lab_refresh::kick();
-                }
-                (_, _, _, _, _, Some(n), ..) => projects::show_version(&prof, &n)?,
-                (_, _, _, _, _, _, Some(n), ..) => projects::show_roadmap(&prof, &n, json)?,
-                (_, _, _, _, _, _, _, Some(n), ..) => {
-                    projects::show_agent_note(&prof, &n, version.as_deref())?
-                }
-                (_, _, _, _, _, _, _, _, true, _) => projects::list_archived(&prof)?,
-                (_, _, _, _, _, _, _, _, _, Some(n)) => projects::show(&prof, &n)?,
-                _ => projects::list(&prof)?,
-            }
-            0
-        }
-        Cmd::Comms { sub } => {
-            match sub {
-                None | Some(CommsCmd::List) => comms::list(&prof, &log)?,
-                Some(CommsCmd::Refresh) => comms::refresh_cmd(&prof, &log)?,
-                Some(CommsCmd::Status) => comms::status(&log)?,
-                Some(CommsCmd::Stats { fresh }) => comms::stats(fresh, &log)?,
-            }
-            0
-        }
-        Cmd::Row { .. } => unreachable!("handled before the profile resolves"),
-        Cmd::Clickup { sub } => match sub {
-            ClickupCmd::Sync => clickup::sync(&prof, &log)?,
-            ClickupCmd::Push => clickup::push(&prof, &log)?,
-        },
-        Cmd::SheetSweep {
-            path,
-            stdin,
-            layout_only,
-            dry_run,
-        } => std::process::exit(project_tasks::sheet_sweep(
-            &path,
-            stdin,
-            layout_only,
-            dry_run,
-        )?),
-        Cmd::Doctor { untyped: true, .. } => doctor::untyped()?,
-        Cmd::Doctor { projects: true, .. } => doctor::projects()?,
-        Cmd::Doctor {
-            projects: false, ..
-        } => doctor::run(&prof, &log)?,
-        Cmd::Config {
-            profiles,
-            machine_profile,
-        } => {
-            if machine_profile {
-                println!("{}", config::machine_profile()?);
-            } else if profiles {
-                for name in config::all_profile_names()? {
-                    println!("{name}");
-                }
-            } else {
-                config::print(&prof);
-                if let Ok(c) = config::comms_config() {
-                    if !c.accounts.is_empty() {
-                        config::print_comms(&c);
-                    }
-                }
-            }
-            0
-        }
-    };
+    let code = dispatch::cmd_dispatch(&prof, &log, cli.cmd)?;
 
     std::process::exit(code);
 }

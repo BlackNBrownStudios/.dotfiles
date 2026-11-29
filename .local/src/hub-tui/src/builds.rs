@@ -3,7 +3,7 @@
 //! `Scope::Release`), on the shared data table (`datatable`), with the selected run's detail
 //! (header, jobs and their cost, from `hub_core::builds::detail`) and failed-job log under it,
 //! both read when the row is opened. Each workflow's usual time is Infra's Pipelines
-//! (`pipetab`); money is a cloud machine's POWER cell and Costs', not this table's. The
+//! (`pipetab`); money is Costs', not this table's. The
 //! quarantine rides the same read and is drawn in Infra's Tests section (`quarantine`).
 
 use hub_core::builds::{self, Builds, Run, RunKey, Scope};
@@ -337,7 +337,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         p.head(),
     ));
     if !c.note.is_empty() {
-        row(out, c.note.clone(), p.dim(), w);
+        row(out, c.note.full().to_string(), p.dim(), w);
     }
     for k in &c.commits {
         let pr = k.pr.map(|n| format!(" (#{n})")).unwrap_or_default();
@@ -357,12 +357,12 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
     let t = &page.tests;
     out.push(Line::styled("Tests", p.head()));
     if !t.note.is_empty() {
-        row(out, t.note.clone(), p.dim(), w);
+        row(out, t.note.full().to_string(), p.dim(), w);
     }
     if !t.says.is_empty() {
         let broken = t.totals.as_ref().is_some_and(|x| x.failed > 0);
         let style = if broken { p.bad() } else { Style::default() };
-        row(out, t.says.clone(), style, w);
+        row(out, t.says.full().to_string(), style, w);
     }
     for f in &t.failed {
         let tag = match (f.quarantined, f.new) {
@@ -395,7 +395,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
 fn page_stages(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
     let s = &page.stages;
     if !s.note.is_empty() {
-        row(out, s.note.clone(), p.warn(), w);
+        row(out, s.note.full().to_string(), p.warn(), w);
     }
     for col in &s.columns {
         let jobs: Vec<String> = col
@@ -425,10 +425,10 @@ fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usiz
     let a = &page.artifacts;
     out.push(Line::styled("Artifacts", p.head()));
     if !a.note.is_empty() {
-        row(out, a.note.clone(), p.dim(), w);
+        row(out, a.note.full().to_string(), p.dim(), w);
     }
     if !a.says.is_empty() {
-        row(out, a.says.clone(), Style::default(), w);
+        row(out, a.says.full().to_string(), Style::default(), w);
     }
     for x in &a.items {
         let when = if x.expired {
@@ -951,6 +951,7 @@ pub mod tests {
 
     #[test]
     fn an_opened_run_draws_its_sections_in_order_within_80_columns() {
+        use hub_core::display::Shown;
         use hub_core::run_page::{
             Artifact, Artifacts, Chain, Changes, Commit, FailedTest, Hop, Stage, StageJob, Stages,
             TestsPart,
@@ -970,7 +971,7 @@ pub mod tests {
                 ..Default::default()
             },
             tests: TestsPart {
-                says: "10 tests in 2 suites: 1 failed".into(),
+                says: Shown::note("10 tests in 2 suites: 1 failed"),
                 failed: vec![FailedTest {
                     tier: "playmode".into(),
                     suite: "S".into(),
@@ -997,7 +998,7 @@ pub mod tests {
                 ..Default::default()
             },
             artifacts: Artifacts {
-                says: "2 artifacts, 88M live".into(),
+                says: Shown::note("2 artifacts, 88M live"),
                 items: vec![
                     Artifact {
                         name: "release-binks-mac".into(),
@@ -1059,11 +1060,12 @@ pub mod tests {
 
     #[test]
     fn a_run_with_no_jobs_still_says_why_under_its_jobs_heading() {
+        use hub_core::display::Shown;
         use hub_core::run_page::{Chain, Hop, Stages};
         let mut d = opened(vec![]);
         d.page = Some(Page {
             stages: Stages {
-                note: "jobs not read: gh: not logged in".into(),
+                note: Shown::note("jobs not read: gh: not logged in"),
                 ..Default::default()
             },
             chain: Chain {

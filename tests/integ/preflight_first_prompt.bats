@@ -107,3 +107,17 @@ prompt() { # SID PROMPT
   [ ! -e "$SANDBOX/x" ] && [ ! -e "$SANDBOX/run/x" ]
   [ -z "$(ls -A "$SANDBOX/run/lessons-shown" 2>/dev/null)" ] || fail "an unsafe id wrote: $(ls "$SANDBOX/run/lessons-shown")"
 }
+
+@test "the first prompt also gets the plans whose titles match it; none match, no section" {
+  ln -s "$REPO_ROOT/.local/bin/sessions" "$SANDBOX/bin/sessions"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf '# Agent-runtime board ledger, then cut it to reds\n\n## Phases\n\n- [ ] cut\n' \
+    > "$HOME/.agent/plans/_live/pasted-content-id-d99b-delightful-leaf.md"
+  run prompt s7 "did we finish the agent-runtime board ledger cut"
+  assert_success
+  ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$output")
+  [[ "$ctx" == "## Plans whose titles match the first prompt"* ]] || fail "header: $ctx"
+  [[ "$ctx" == *"- Agent-runtime board ledger, then cut it to reds ("*"phases 0/1"*"pasted-content-id-d99b-delightful-leaf.md"* ]] || fail "plan: $ctx"
+  run prompt s8 "set up the kubernetes ingress"
+  assert_output ""
+}

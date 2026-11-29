@@ -59,13 +59,23 @@ SO_PR_JQ='
 # assignments, wrappers with their options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!, any path,
 # the text and a boundary. agent-usage-burn.py matches the same way;
 # tests/fixtures/time-use-commands.tsv holds the three readers to it.
-# SO_TU_START: the regex (a jq string body) up to where a command word starts, shared by the lines below and
-# by time_use_wrapper_paths.
-SO_TU_START='(^|[;&|(\\n`])\\s*((\\w+=\\S*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)(\\s+-n\\s+[0-9]+|\\s+-\\S+)*|timeout(\\s+-\\S+)*\\s+[0-9]\\S*|flock(\\s+-\\S+)*\\s+\\S+|if|while|until|do|then|else|!)\\s+)*'
-SO_TIME_USE_LINES="$(jq -Rsc '[splits("\n") | gsub("^\\s+|\\s+$"; "") | capture("^(?<kind>gate|test|build)\\s+(?<text>.*)$")
-  | .re = "'"$SO_TU_START"'(\\S*/)?"
-      + (.text | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "($|[^\\w.])"]' \
-  "${TIME_USE_CONF:-$SO_LIB/../../.config/agent-panel/time-use.conf}" 2>/dev/null)" || SO_TIME_USE_LINES='[]'
+# SO_TU_WRAP: the regex (a jq string body) for what may stand before a command word: assignments, wrappers with their
+# options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!. SO_TU_START puts a command start before it (a
+# line start, ; & | ( or a backtick), shared by the lines below and by time_use_wrapper_paths. SO_TU_ARGV_START is the
+# start of one process's argv (fleet-sessions' live_wait): the line start only, since an argv holds no shell operator,
+# and first any interpreter a script runs under, by path or not (`/bin/bash run.sh`, `python3 /usr/bin/pytest`,
+# `node .../vitest`), which a command string rarely names and a /proc cmdline always does.
+SO_TU_WRAP='((\\w+=\\S*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)(\\s+-n\\s+[0-9]+|\\s+-\\S+)*|timeout(\\s+-\\S+)*\\s+[0-9]\\S*|flock(\\s+-\\S+)*\\s+\\S+|if|while|until|do|then|else|!)\\s+)*'
+SO_TU_START='(^|[;&|(\\n`])\\s*'"$SO_TU_WRAP"
+SO_TU_ARGV_START='^\\s*((\\S*/)?(env|sh|bash|zsh|python3?|node|ruby|perl)(\\s+-\\S+)*\\s+)*'"$SO_TU_WRAP"
+# time_use_lines_json <conf> [<start regex>] -> a JSON array of {kind, text, re} for each gate, test or build line of <conf>,
+# `re` wanting the line's text after <start regex> (default SO_TU_START) and any path, then a boundary.
+time_use_lines_json() {
+  jq -Rsc '[splits("\n") | gsub("^\\s+|\\s+$"; "") | capture("^(?<kind>gate|test|build)\\s+(?<text>.*)$")
+    | .re = "'"${2:-$SO_TU_START}"'(\\S*/)?"
+        + (.text | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "($|[^\\w.])"]' "$1"
+}
+SO_TIME_USE_LINES="$(time_use_lines_json "${TIME_USE_CONF:-$SO_LIB/../../.config/agent-panel/time-use.conf}" 2>/dev/null)" || SO_TIME_USE_LINES='[]'
 [ "$SO_TIME_USE_LINES" != '[]' ] ||
   echo "session-outcomes: no gate or test line in ${TIME_USE_CONF:-time-use.conf}; every command counts as jobs" >&2
 # edit_tools: the tools that write a file (edit-tools.conf), for the since-edit and lesson counts.
@@ -186,7 +196,7 @@ so_transcript_metrics() {
       { pr_ids: {}, lesson_ids: {}, done_ids: {}, prs: [], linked: [], looked: {}, entrypoint: null,
         interrupts: 0, lessons_written: 0, proof: 0, unverified: 0,
         api_error: 0, denied: 0, tool_errors: 0,
-        tool_calls: 0, test_runs: 0, ci_polls: 0, wrap: {}, messages: {}, since_edit: {},
+        tool_calls: 0, edit_calls: 0, test_runs: 0, ci_polls: 0, wrap: {}, messages: {}, since_edit: {},
         plan_exits: 0, plan_denied: 0, guards: {}, lesson_hits: {},
         compactions: { auto: 0, manual: 0 },
         uses: { subagents: {}, skills: {}, slash: {} } };
@@ -207,6 +217,7 @@ so_transcript_metrics() {
                elif $u.name == "Skill" and ($u.input.skill | type) == "string" then
                  .uses.skills[$u.input.skill] += 1
                else . end)
+            | (if (edit_tools | index($u.name)) != null then .edit_calls += 1 else . end)
             | (if (edit_tools | index($u.name)) != null
                   and (($u.input.file_path // $u.input.notebook_path // "") | test("/\\.agent/|/\\.claude/(plans|projects)/") | not) then
                  .since_edit = {}
@@ -283,7 +294,7 @@ so_transcript_metrics() {
         hard_errors: { api_error, denied, tool_errors },
         plan_gate: { exits: .plan_exits, denied: .plan_denied },
         guards, lesson_hits,
-        activity: { tool_calls, test_runs, ci_polls, api_messages: (.messages | length),
+        activity: { tool_calls, edit_calls, test_runs, ci_polls, api_messages: (.messages | length),
                     tokens: (.messages | add // 0), tokens_after_last_edit: (.since_edit | add // 0),
                     compactions },
         uses, wrap }
@@ -549,13 +560,26 @@ so_forgejo_pr() {
           additions, deletions, mergeCommit: (if .merge_commit_sha then {oid: .merge_commit_sha} else null end)}' <<<"$pr"
 }
 
-# so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, context}],
-# so pr-ci.sh CI_JQ reads them unchanged: a Forgejo status is pending, success, warning, error or
-# failure, and warning is a pass (Forgejo's own combined state does not fail on it). After so_forgejo_auth.
+# so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
+# detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a Forgejo status is pending, success, warning, error
+# or failure, and warning is a pass (Forgejo's own combined state does not fail on it). It reads every post
+# (commits/SHA/statuses, paged) and keeps the newest (highest id) of each context and Actions run (the
+# /actions/runs/N in target_url; a status with none is one per context); CI_JQ then keeps only each
+# context's newest run. The combined commits/SHA/status keeps whichever post came last, so on home-config
+# PR #1521 (head 1fbd16c8) run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green
+# at 13:14:08, and agent-land refused a head whose newer run was green (2026-11-25, ar-5884). A failed
+# page fails the read, which callers retry as a lost one. After so_forgejo_auth.
 so_forgejo_checks() {
-  local st
-  st="$(so_forgejo_get "$1" "commits/$2/status")" || return 1
-  jq -c '[.statuses // [] | .[] | {state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), context}]' <<<"$st"
+  local page=1 got all=''
+  while :; do
+    got="$(so_forgejo_get "$1" "commits/$2/statuses?limit=$SO_FORGEJO_PAGE&page=$page")" || return 1
+    all+="$got"$'\n'
+    [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || break
+    page=$((page + 1))
+  done
+  jq -cs 'add // [] | map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
+    | group_by([.context, ._run]) | map(max_by(.id))
+    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, detailsUrl: .target_url})' <<<"$all"
 }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
@@ -648,6 +672,11 @@ so_forge_remote() {
   fi
 }
 
+# so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO
+# (`schedules-sync runs` keys a Forgejo repo without its host); rc 1 for any other shape. fleet-sessions
+# ledger_repo and fleet-bench pr_ci read the ledger through it.
+so_ledger_repo() { [[ "$1" == */*/* ]] || return 1; printf 'forgejo:%s\n' "${1#*/}"; }
+
 # so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of so_forgejo_remote (home-config's remote is `forgejo`,
 # its origin the GitHub mirror); rc 1 when no remote is on a listed host.
 so_forgejo_repo() {
@@ -675,6 +704,31 @@ so_forgejo_auth() {
       SO_FORGEJO_ERR="${why#forgejo-token: }, $repo unread"; return 1
     fi
   fi
+}
+
+# so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
+# with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
+# never reaches: a submodule clone reads only the global config, so the repo-local helper home-config
+# role fleet-worker sets on its clones does not answer there. On razer-laptop every
+# unity-core-playground recycle failed on External/asset-library, "could not read Username"
+# (2026-11-29, ar-3218). The empty value first drops the global `store` helper, so the token is never
+# saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
+# workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
+# the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
+# token whatever the username.
+so_forgejo_git_env() {
+  [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
+  local n=${GIT_CONFIG_COUNT:-0} host helper bin="$SO_LIB/../bin/forgejo-token"
+  bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
+  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
+  helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
+  for host in $(so_forgejo_hosts); do
+    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="
+    n=$((n + 1))
+    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n=$helper"
+    n=$((n + 1))
+  done
+  export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
 
 # so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call, after so_forgejo_auth; on
