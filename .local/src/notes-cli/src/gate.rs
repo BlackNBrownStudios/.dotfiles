@@ -211,8 +211,7 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
 
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
-/// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
-/// cannot be read: the row is then not urgent, and the cap holds it.
+/// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
 pub(crate) fn cap_refusal(
     p: &Profile,
     project: &str,
