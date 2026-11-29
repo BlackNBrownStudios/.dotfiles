@@ -12,6 +12,7 @@
 //! Nothing here reads but [`read`], which both surfaces call: agent-web's
 //! `/api/releases/version` and the hub TUI's Releases pane.
 
+use crate::display::Shown;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -124,7 +125,7 @@ pub struct PrCell {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Row {
     pub id: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub priority: String,
     /// `doing`, `open`, `done` or `dropped`.
     pub state: String,
@@ -264,7 +265,7 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
             Link::to(Kind::Row, id.clone()).href()
         },
         id,
-        title: r.text.clone(),
+        title: Shown::title(&r.text),
         priority: r.priority.clone(),
         level: match r.state.as_str() {
             "done" | "doing" => Level::Ok,
@@ -560,7 +561,7 @@ pub fn lines(p: &Page) -> Vec<String> {
             } else {
                 prs.join(", ")
             },
-            r.title
+            r.title.full()
         ));
     }
     for a in &p.apps {

@@ -10,6 +10,7 @@
 //! reading a host lacks is `reading::NO_DATA`, never 0: a host with no node inventory (Macs,
 //! Windows, AWS) has no split and is named under the header instead.
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
@@ -98,7 +99,7 @@ pub struct Class {
     /// How many machines report it.
     pub machines: u32,
     /// What the row adds: the agents' run units, the apps' busiest namespaces.
-    pub note: String,
+    pub note: crate::display::Shown,
     /// The row as the table draws it (`COLUMNS`), so both surfaces say the same words.
     pub cells: Vec<String>,
 }
@@ -343,7 +344,7 @@ fn class(sp: &Space, name: &'static str, by_ns: &[(String, f64)]) -> Option<Clas
         total,
         room,
         machines: rows.len() as u32,
-        note,
+        note: Shown::note(&note),
         cells,
     })
 }

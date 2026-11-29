@@ -182,6 +182,37 @@ impl Shown {
     pub fn full(&self) -> &str {
         self.full.as_deref().unwrap_or(&self.text)
     }
+
+    /// No words: a part with nothing to say sends this, and a surface draws nothing for it.
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+}
+
+/// No words, as a note. A struct that derives `Default` holds this until its builder sets the
+/// field through a role constructor, which sets the role.
+impl Default for Shown {
+    fn default() -> Shown {
+        Shown::plain(Role::Note, "")
+    }
+}
+
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl PartialEq<str> for Shown {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<&str> for Shown {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
 }
 
 fn one_line(s: &str) -> String {

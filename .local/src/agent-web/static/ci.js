@@ -148,19 +148,19 @@ const rnote = (t, cls = "muted") => (t ? `<div class="cline ${cls}">${esc(t)}</d
 // Changes: the commits since the previous run of this workflow on the branch, with their PRs.
 function runChanges(c) {
   const commit = (k) => `<div class="cline"><code>${esc(k.sha)}</code>${k.pr ? ` <span class="muted">#${k.pr}</span>` : ""} ${esc(k.subject)}</div>`;
-  const prs = (c.prs || []).filter((p) => p.title).map((p) =>
-    `<div class="cline muted">PR ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : "#" + p.number} ${esc(p.title)}</div>`).join("");
+  const prs = (c.prs || []).filter((p) => p.title.text).map((p) =>
+    `<div class="cline muted">PR ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : "#" + p.number} ${esc(shownFull(p.title))}</div>`).join("");
   const more = c.more ? rnote(`and ${c.more} more commits`) : "";
-  return rsec("Changes", c.since ? "since " + esc(c.since) : "", rnote(c.note) + (c.commits || []).map(commit).join("") + more + prs);
+  return rsec("Changes", c.since ? "since " + esc(c.since) : "", rnote(shownFull(c.note)) + (c.commits || []).map(commit).join("") + more + prs);
 }
 
 // Tests: the run's junit, folded to one line when nothing failed, else each failure with its message.
 function runTests(t) {
-  if (t.note) return rsec("Tests", "", rnote(t.note));
+  if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
   const bad = (t.failed || []).map((f) =>
     `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "NEW" : "failed"}</b> ` +
     `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message ? `<div class="muted">${esc(f.message)}</div>` : ""}</div>`).join("");
-  return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(t.says)}</div>` + bad +
+  return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
     (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(t.compared) + (t.errors || []).map((e) => rnote(e, "warn")).join(""));
 }
 
@@ -168,10 +168,10 @@ function runTests(t) {
 // it goes; an expired one stays listed, muted.
 function runArtifacts(a) {
   if (!a) return "";
-  if (a.note) return rsec("Artifacts", "", rnote(a.note));
+  if (a.note.text) return rsec("Artifacts", "", rnote(shownFull(a.note)));
   const row = (x) => `<div class="cline${x.expired ? " muted" : ""}"><b>${esc(x.name)}</b> ${esc(x.size_text)} ${esc(x.place)} ` +
     `${x.expired ? "expired" : x.expires ? "until " + esc(x.expires.slice(0, 10)) : ""}</div>`;
-  return rsec("Artifacts", esc(a.says), (a.items || []).map(row).join("") + (a.errors || []).map((e) => rnote(e, "warn")).join(""));
+  return rsec("Artifacts", esc(shownFull(a.says)), (a.items || []).map(row).join("") + (a.errors || []).map((e) => rnote(e, "warn")).join(""));
 }
 
 // Chain: what started the run, the release it fed and the channels that release reached.
@@ -192,7 +192,7 @@ function runStages(s, o, r) {
     `title="${j.log ? "open this job's log" : "not ended: click to re-read the jobs"}">${esc(j.name)} <span class="muted">${esc(j.took_text)}</span>` +
     `${j.failing ? ` <span class="bad">at ${esc(j.failing)}</span>` : ""}</button>`;
   const col = (c) => `<div class="rcol"><div class="muted">${esc(c.label)}</div>${c.jobs.map(box).join("")}</div>`;
-  return rnote(s.note, "warn") + ((s.columns || []).length ? `<div class="rgraph">${(s.columns).map(col).join("")}</div>` : "") +
+  return rnote(shownFull(s.note), "warn") + ((s.columns || []).length ? `<div class="rgraph">${(s.columns).map(col).join("")}</div>` : "") +
     (jl ? `<div class="cline"><b>Log</b> ${esc(jl.name)}</div><pre class="joblog">${esc(jl.text)}</pre>` : "");
 }
 
