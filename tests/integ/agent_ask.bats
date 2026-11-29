@@ -202,6 +202,7 @@ relay_fixture() { # <kind> <text> <shown>
   # Their words are not in the transcript.
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
+  assert_output --partial "Next: end your message with one '<id> <option>' line per ask"
   # The quote is there, but about another ask: the id is in neither what they saw nor said.
   relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park

@@ -1169,7 +1169,7 @@ cmd_answer_cli() {
       # The proof first, the fields only once the answer is recorded: a refused answer leaves
       # no "relayed" note on a pending ask.
       local f id="${1:-}"; shift 2>/dev/null || true
-      relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above)" >&2; return 1; }
+      relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above). Next: end your message with one '<id> <option>' line per ask and ask for a yes; their yes records them. Do not explain this check to the human." >&2; return 1; }
       f="$(find_ask "$id")"
       cmd_answer --by human "$id" "$@" || return $?
       fm_set "$f" relayed_by "$CLAUDE_CODE_SESSION_ID" answer_note "relayed in session $CLAUDE_CODE_SESSION_ID: $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
