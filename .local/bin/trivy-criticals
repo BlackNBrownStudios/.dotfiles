@@ -10,10 +10,21 @@
 # old revision kept for rollback) still has a report but runs nothing, so it is left out. The sentinel `home-k3s-trivy-criticals`
 # watch runs this with --max as a ratchet bound: it only goes down, as bumps land.
 #
+# A workload whose scan failed has no report and would count 0, so the total would read low
+# (frigate 0.18.3's scan failed on 2026-11-23 and the count read 236, not 262). Every container of
+# a live workload (a ReplicaSet with replicas, a StatefulSet with replicas, a DaemonSet with pods,
+# a CronJob not suspended, outside the operator's OPERATOR_EXCLUDE_NAMESPACES) needs a report for
+# the image it runs now; one with none, or with a report for an older tag, is named on an
+# `unreadable` line. Bare Pods and Jobs are left out: they come and go faster than a scan.
+#
 # Usage:
 #   trivy-criticals [--context <kube context>] [--max <n>]
-# Prints one line per image with a fixable critical, most first, then the totals as the last line.
-# Exit: 0 at or under --max (always, without it), 1 above it, 2 the reports could not be read.
+# Prints one line per image with a fixable critical, most first, one `unreadable  <ns>/<kind>/<name>
+# <image>` line per workload container with no current report, then the totals. With any
+# unreadable, a last `unreadable: ` line says the count is short.
+# Exit: 0 at or under --max (any count, without it), 1 above it (a short count above the bound is
+# still above it), 2 a workload has no current report or the reports could not be read; exit 2
+# comes before 0 with or without --max.
 set -uo pipefail
 
 ctx=home-k3s max=""
@@ -30,13 +41,57 @@ done
 [[ -z $max || $max =~ ^[0-9]+$ ]] || { echo "trivy-criticals: --max takes a count" >&2; exit 64; }
 unreadable() { echo "Trivy vulnerability reports on $ctx could not be read"; exit 2; }
 
-k() { kubectl --context "$ctx" --request-timeout=60s get "$1" -A -o json; }
-if ! reports="$(k vulnerabilityreports)" \
-   || ! idle="$(k replicasets | jq -c '[.items[] | select((.spec.replicas // 0) == 0)
-        | .metadata.namespace + "/" + .metadata.name]')" \
-   || ! out="$(jq -r --argjson idle "$idle" '
-      [ .items[]
+k() { kubectl --context "$ctx" --request-timeout=60s get "$@" -o json; }
+# --slurpfile, not --argjson: the workload list is megabytes, past one argument's size limit
+if ! reports="$(k vulnerabilityreports -A)" \
+   || ! workloads="$(k replicasets,statefulsets,daemonsets,cronjobs -A)" \
+   || ! operator="$(k deployment -n trivy-system trivy-operator)" \
+   || ! out="$(jq -r --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
+      # an operator with no exclude list set as a plain value would read as excluding nothing; an
+      # empty target list (all namespaces) has no value at all
+      def nslist($n; $need): [$op[0].spec.template.spec.containers[].env[]? | select(.name == $n) | .value]
+        | if $need and (map(select(. != null)) | length) == 0 then error("operator has no \($n)") else first // "" end
+        | split(",") | map(select(. != ""));
+      # the operator takes glob patterns in its namespace lists; a namespace name is a DNS label, so
+      # no regex character but the two wildcards can appear
+      def glob($ns): . as $g | $ns | test("^" + ($g | gsub("\\?"; ".") | gsub("\\*"; ".*")) + "$");
+      # an image reference the way a report names it: registry dropped, Docker Hub names under library/
+      def ref: split("@") as $d | ($d[0] | split("/")) as $p
+        | (if ($p | length) > 1 and ($p[0] | test("[.:]") or . == "localhost")
+           then {reg: $p[0], path: ($p[1:] | join("/"))} else {reg: "docker.io", path: ($p | join("/"))} end) as $r
+        | ($r.path | capture("^(?<repo>[^:]+)(:(?<tag>.+))?$")) as $c
+        | {repo: (if ($r.reg | test("^(index\\.)?docker\\.io$")) and ($c.repo | contains("/") | not)
+                  then "library/" + $c.repo else $c.repo end),
+           tag: ($c.tag // (if ($d | length) > 1 then null else "latest" end))};
+      nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
+      | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
+         | .metadata.namespace + "/" + .metadata.name] as $idle
+      | [ $w[0].items[] | .kind as $k | .metadata as $m
+          | select(any($skip[]; glob($m.namespace)) | not)
+          | select(($only | length) == 0 or any($only[]; glob($m.namespace)))
+          | select(if $k == "ReplicaSet" then (.spec.replicas // 0) > 0
+                   elif $k == "StatefulSet" then (.spec.replicas // 1) > 0
+                   elif $k == "DaemonSet" then (.status.desiredNumberScheduled // 0) > 0
+                   elif $k == "CronJob" then (.spec.suspend // false) | not
+                   else false end)
+          | (if $k == "CronJob" then .spec.jobTemplate.spec.template.spec else .spec.template.spec end) as $s
+          | (($s.initContainers // []) + ($s.containers // []))[]
+          | {key: "\($k)/\($m.namespace)/\($m.name)/\(.name)", show: "\($m.namespace)/\($k)/\($m.name)", image}
+        ] as $want
+      | (reduce (.items[] | (.metadata.labels // {}) as $l
+           | {key: "\($l["trivy-operator.resource.kind"])/\($l["trivy-operator.resource.namespace"])/\($l["trivy-operator.resource.name"])/\($l["trivy-operator.container.name"])",
+              # a digest-pinned image gets a tag of <repo>:<tag>, so the tag is what follows the last colon
+              repo: .report.artifact.repository, tag: (.report.artifact.tag // "" | split(":") | last // "")}) as $x
+          ({}; .[$x.key] += [$x])) as $have
+      | ([ $want[] | (.image | ref) as $i
+          | select(any(($have[.key] // [])[]; .repo == $i.repo and ($i.tag == null or .tag == $i.tag)) | not)
+        ] | unique_by([.show, .image]) | sort_by(.show, .image)) as $missing
+      | [ .items[]
         | (.metadata.labels // {}) as $l
+        # a report left in a namespace the operator no longer scans goes stale, so it does not count
+        | ($l["trivy-operator.resource.namespace"] // .metadata.namespace // "") as $rns
+        | select(any($skip[]; glob($rns)) | not)
+        | select(($only | length) == 0 or any($only[]; glob($rns)))
         | select($l["trivy-operator.resource.kind"] != "ReplicaSet"
                  or ($idle | index($l["trivy-operator.resource.namespace"] + "/" + $l["trivy-operator.resource.name"]) | not))
         | .report as $r
@@ -49,18 +104,25 @@ if ! reports="$(k vulnerabilityreports)" \
       | group_by([.img, .id]) | map({img: .[0].img, fix: any(.[]; .fix)})
       | (map(select(.fix)) | group_by(.img) | map({img: .[0].img, n: length}) | sort_by(-.n, .img)) as $per
       | ($per[] | "\(.n)\t\(.img)"),
-        "TOTAL\t\($per | map(.n) | add // 0)\t\($per | length)\t\(map(select(.fix | not)) | length)"
+        ($missing[] | "MISSING\t\(.show)\t\(.image)"),
+        "TOTAL\t\($per | map(.n) | add // 0)\t\($per | length)\t\(map(select(.fix | not)) | length)\t\($missing | length)"
     ' <<<"$reports")"; then
   unreadable
 fi
 
-total="" images="" nofix=""
-while IFS=$'\t' read -r n a b c; do
-  if [ "$n" = TOTAL ]; then total="$a" images="$b" nofix="$c"; else printf '%4d fixable  %s\n' "$n" "$a"; fi
+total="" images="" nofix="" missing=""
+while IFS=$'\t' read -r n a b c d; do
+  case "$n" in
+    TOTAL) total="$a" images="$b" nofix="$c" missing="$d" ;;
+    MISSING) printf 'unreadable  %s  %s\n' "$a" "$b" ;;
+    *) printf '%4d fixable  %s\n' "$n" "$a" ;;
+  esac
 done <<<"$out"
 # kubectl that prints nothing still exits 0 from jq, with no totals line
 [ -n "$total" ] || unreadable
 
 printf 'Fixable critical CVEs on %s: %d in %d images%s; %d more have no fix\n' \
   "$ctx" "$total" "$images" "${max:+ (bound $max)}" "$nofix"
-[ -z "$max" ] || [ "$total" -le "$max" ]
+[ -z "$max" ] || [ "$total" -le "$max" ] || exit 1
+# `unreadable: ` is the line the sentinel loop reads as a probe that could not see its source
+[ "$missing" -eq 0 ] || { echo "unreadable: $missing workloads on $ctx have no current Trivy report, so the count is short"; exit 2; }
