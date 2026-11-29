@@ -130,12 +130,13 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   started_item big-one lab:lab-big-1 run '' human running
   started_item big-two lab:lab-big-2 run '' human running
   sed -i '/^started:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md
+  [ "$(grep -l '^weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md | wc -l)" = 2 ] || fail "the fixture items are not heavy"
   printf 'lab-big-1\nlab-big-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   export DISPATCH_TARGET_AWAY=4
   fleet_state 2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial 'kick: run units full (4 of 4 held, a heavy session holds 2; 2 of 4 sessions live), starting nothing'
+  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions; 2 of 4 sessions live), starting nothing'
   refute_output --partial 'at the pace target'
   assert_not_called 'wt new'
   # Negative control: one unit free and the item starts.

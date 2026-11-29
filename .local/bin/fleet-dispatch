@@ -9958,11 +9958,9 @@ kick_start() {
   pass_mark pace
   pass_room; pass_mark room
   if [ "$room" -le 0 ]; then
-    # Two bounds read as one "pace target" line: the sessions live (TOTAL_LIVE, the fleet state document) and the
-    # run units the runner's own sessions hold (live: a heavy one holds 2, and a floor starts past the target).
-    # With sessions under the target and every unit held, the line named the first and read as a fault (ar-6560).
-    if [ "$gap" -gt 0 ] && [ "$UNITS_FREE" -le 0 ]; then
-      settle NOOP "kick: run units full ($live of $TARGET held, a heavy session holds 2; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
+    # Sessions under the target with every run unit held (a heavy session holds 2) read as the pace target (ar-6560).
+    if [ "$gap" -gt 0 ] && [ "${UNITS_FREE:-1}" -le 0 ]; then
+      settle NOOP "kick: run units full ($live of $TARGET held by this runner's sessions; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
