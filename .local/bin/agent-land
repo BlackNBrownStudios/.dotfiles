@@ -51,7 +51,8 @@
 # held up by the other session's open item. An item carries at most
 # one PR per repo unless --partial lifts that limit, so a brief asking for two PRs in one repo is one
 # item (land the first with --partial, the last without). If the session ends first, reap requeues the
-# item and the next run makes that final landing.
+# item and the next run makes that final landing; one whose item holds a pending ask waits on it
+# instead, and the answer requeues it (fleet-dispatch settle_partial).
 # A full landing is refused, before anything is touched, while another open PR on GitHub names the item
 # on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate).
 # A PR on Forgejo (a checkout that commits the mirror marker, forge_canonical, or whose origin is on a

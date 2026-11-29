@@ -676,40 +676,61 @@ STUB
   assert_line 'problems over 24h: running 1'
 }
 
-@test "pipeline: dispatch reads held, not stopped, while floors start under the main lane's hold, and the headline says so (ar-4985)" {
+# ar-4387: any start ends the hold (agent-proof.sh), so a hold that stands is stopped. It once read "held,
+# floors started N" while floor starts kept it standing (ar-4985).
+@test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
   pipeline_fixture
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
   stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the present target is 40' 'Clears when a live session ends'
   jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the present target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
   {
-    echo "[$(lt 5000)] outcome=WORKED started queue item f0 on the run floor"
-    for a in 3000 2400 1800; do echo "[$(lt $a)] outcome=BLOCKED why: tagged 3 for a plan; pace target: 41 live sessions"; done
-    for a in 2000 1500 900; do echo "[$(lt $a)] outcome=WORKED started queue item f$a on the run floor"; done
-    echo "[$(lt 600)] outcome=WORKED under-used: started 1, room on bnb"
-  } > "$BENCH_DISPATCH_LOG"
+    echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
+    for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
+  } > "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
   assert_success
-  run jq -c '.steps[] | select(.step == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .floor_starts, .held_kind, .clears, .why]' <<<"$output"
-  assert_output '[50,64,60,1.07,"over",4,"slots","Clears when a live session ends",[{"reason":"started on a floor, the main lane held","n":4},{"reason":"pace target","n":3}]]'
+  run jq -c '.steps[] | select(.step == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .held_kind, .clears, .why, has("floor_starts")]' <<<"$output"
+  assert_output '[50,64,60,1.07,"stopped","slots","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.text' <<<"$output"
-  assert_output 'dispatch, main lane held 1h04m, floors started 4 (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
-  # NEGATIVE CONTROL: the same hold with no start under it is stopped
-  grep -v WORKED "$BENCH_DISPATCH_LOG" > "$BENCH_DISPATCH_LOG.new"; mv "$BENCH_DISPATCH_LOG.new" "$BENCH_DISPATCH_LOG"
+  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
+  # The hold is read live from fleet-dispatch, so an unreadable dispatch record still reads stopped
+  rm "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
-  run jq -r '(.steps[] | select(.step == "dispatch") | .verdict), .headline.text' <<<"$output"
-  assert_line 'stopped'
-  assert_line 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
-  # An unreadable dispatch record cannot say no floor started: over, never stopped
-  rm "$BENCH_DISPATCH_LOG"
-  run "$SUBJECT" pipeline --json
-  run jq -c '.steps[] | select(.step == "dispatch") | [.verdict, .floor_starts]' <<<"$output"
-  assert_output '["over",null]'
-  # A hold the pass cleared: `stopped` prints nothing, and the headroom the pass wrote first is no hold
+  run jq -r '.steps[] | select(.step == "dispatch") | .verdict' <<<"$output"
+  assert_output 'stopped'
+  # NEGATIVE CONTROL: a hold a start ended: `stopped` prints nothing, and the headroom the pass wrote first is no hold
   export BENCH_STOPPED_CMD=true
   run "$SUBJECT" pipeline --json
   run jq -c '.steps[] | select(.step == "dispatch") | [.measure, .verdict]' <<<"$output"
   assert_output '[0,"ok"]'
+}
+
+# ar-5022: the why tally reads fleet-dispatch's pass record (passes.jsonl), not the words of activity.log.
+@test "pipeline: the dispatch why reads the pass record: a start, a start on a floor and a failed start, the last hour only, a torn line skipped (ar-5022)" {
+  pipeline_fixture
+  lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
+  rec() { printf '{"ts":"%s","outcome":"%s","gate":"%s","started":%s,"floor":%s}\n' "$(lt "$1")" "$2" "$3" "$4" "$5"; }
+  {
+    rec 100 WORKED '' 1 false
+    rec 150 WORKED '' 1 false
+    rec 200 WORKED '' 1 true
+    rec 300 WORKED '' 1 true
+    rec 400 FAILED 'a start failed' 0 false
+    rec 500 BLOCKED 'no account has room' 0 false
+    rec 7200 BLOCKED 'older than the hour' 0 false
+    echo 'not json'
+  } > "$BENCH_PASSES"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output '[{"reason":"started","n":2},{"reason":"started on a floor","n":2},{"reason":"a start failed","n":1}]'
+  # NEGATIVE CONTROL: activity.log's words alone give no pass: the record is the only source
+  rm "$BENCH_PASSES"; echo "[$(lt 100)] outcome=WORKED started queue item f0" > "$SANDBOX/activity.log"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output 'null'
 }
 
 @test "pipeline: the dispatch stop reason reaches the snapshot whole, past the 160 the stop line keeps (ar-4985)" {
@@ -717,7 +738,7 @@ STUB
   why="no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and $(printf 'a great many more words %.0s' 1 2 3 4 5)"
   why=${why% }
   stop_stub "$((T0 - 600))" "$why" 'Clears when an account is back under its pace' 'Dispatch stopped 10m: no account has room'
-  : > "$BENCH_DISPATCH_LOG"   # a record that was read and holds no floor start
+  : > "$BENCH_PASSES"   # a record that was read and holds no pass
   run "$SUBJECT" pipeline --json
   assert_success
   json=$output
@@ -2623,6 +2644,24 @@ qstats_fixture() {
   assert_failure 2
 }
 
+@test "models: a run the union merge of ~/.agent doubled counts once, as its rated copy, whichever line comes last" {
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  echo '{"slug":"a","model":"sonnet","status":"ok","pr":"o/r#1"}' > "$ITEMS"
+  now_iso=$(date -u -d "@$T0" +%FT%T+00:00)
+  {
+    echo "{\"id\":\"r1\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"outcome\":\"redo\",\"rated\":\"$now_iso\"}"
+    echo "{\"id\":\"r2\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\"}"
+    echo "{\"id\":\"r1\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\"}"
+    echo "{\"id\":\"r2\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"outcome\":\"ok\"}"
+  } > "$BENCH_LANE_LOG"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | select(.harness == "claude") | [.runs, .rated, .approved, .redo]]' <<<"$output")" '[[2,2,1,1]]'
+}
+
 @test "models --by class: a trial item of a non-claude pair takes the class its lane run logged when its sessions carry none (ar-5362)" {
   export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
@@ -3553,6 +3592,35 @@ epics_fixture() {
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-ask"
   run "$SUBJECT" chain --json
   assert_success
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
+}
+
+@test "chain: plans_unqueued leaves out a plan an open row or a filing record carries; a record of other phases carries none (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  for p in rowed filed partial; do
+    printf '## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/$p.md"
+    # one plan approved from two account dirs is one plan: both copies link one file
+    for d in .claude .claude-x; do
+      jq -nc --arg p "$HOME/$d/plans/$p.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+    done
+    mkdir -p "$HOME/.claude/plans" "$HOME/.claude-x/plans"
+    ln -sf "$SANDBOX/$p.md" "$HOME/.claude/plans/$p.md"; ln -sf "$SANDBOX/$p.md" "$HOME/.claude-x/plans/$p.md"
+  done
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  jq -cn '{rows: [{type: "chore", state: "open", raw: "- [ ] chore(x): two", details: ["Phase 2 of the plan /p/rowed.md: two"]}]}' > "$SANDBOX/plan-board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/plan-board.json" > "$SANDBOX/bin/plan-board"
+  chmod +x "$SANDBOX/bin/plan-board"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # NEGATIVE CONTROL: partial's record filed phase 2 alone, so its open phase 3 is carried by nothing
+  printf '%s\t2,3\n%s\t2\n' "$HOME/.claude/plans/filed.md" "$HOME/.claude/plans/partial.md" > "$FLEET_DISPATCH_DIR/plans-filed"
+  BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+  # a board that cannot be read carries nothing it can show: unreadable, not 3
+  BENCH_BOARD_CMD=false run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
@@ -5085,25 +5153,40 @@ esac'
   assert_line 'startup_ready_ms_p50 9000 (max 5000)'
 }
 
-@test "canary dream: the sweeps compare by model over the window; a sweep with no cost still counts; no file is an empty answer" {
+@test "canary dream: the sweeps compare by model; cost is the sweep session's fleet_cost row, not the trial.tsv column; no file is an empty answer" {
   export TZ=UTC DREAM_TRIAL_FILE="$SANDBOX/trial.tsv" BENCH_NOW=$(date -d 2026-11-20T12:00:00Z +%s)
+  export BENCH_TOKENS_DIR="$SANDBOX/tokens" BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json"
   run "$SUBJECT" canary dream --json
   assert_success
   assert_output --partial 'no sweeps recorded yet'
+  # the trial.tsv cost column (5th) holds a decoy 99 on every row: the reader must not use it
   printf '%s\n' \
-    $'2026-11-18\ta\topus\ts1\t2.0\tWORKED\t2\t0' \
-    $'2026-11-19\tb\topus\ts2\t1.0\tSTALLED\t0\t1' \
-    $'2026-11-19\tc\tsonnet\ts3\t0.5\tWORKED\t1\t0' \
+    $'2026-11-18\ta\topus\ts1\t99\tWORKED\t2\t0' \
+    $'2026-11-19\tb\topus\ts2\t99\tSTALLED\t0\t1' \
+    $'2026-11-19\tc\tsonnet\ts3\t99\tWORKED\t1\t0' \
     $'2026-11-19\td\tsonnet\t-\t-\tFAILED\t-\t-' \
-    $'2026-10-01\te\tsonnet\ts0\t9\tWORKED\t9\t9' > "$DREAM_TRIAL_FILE"
+    $'2026-10-01\te\tsonnet\ts0\t99\tWORKED\t9\t9' > "$DREAM_TRIAL_FILE"
+  mkdir -p "$BENCH_TOKENS_DIR"
+  # s1 is in two snapshot days (its rows add), s2 in one, s3 only in the live file, s0 only in a snapshot older than the window
+  jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 1.5}, {sid: "s9", usd: 7}]}}' > "$BENCH_TOKENS_DIR/2026-11-18.json"
+  jq -nc '{fleet_cost: {by_session: [{sid: "s1", usd: 0.5}, {sid: "s2", usd: 1.0}]}}' > "$BENCH_TOKENS_DIR/2026-11-19.json"
+  jq -nc '{fleet_cost: {by_session: [{sid: "s0", usd: 50}]}}' > "$BENCH_TOKENS_DIR/2026-10-01.json"
+  # a stray file that is no day's snapshot is not read
+  jq -nc '{fleet_cost: {by_session: [{sid: "s2", usd: 500}]}}' > "$BENCH_TOKENS_DIR/2026-11-19-rerun.json"
+  # the live 24h overlaps the snapshots, so the larger of the two is the cost: s2's live 0.4 is under its snapshot 1.0,
+  # s1's live 3.0 covers a sweep the snapshots split across days (2.0 added)
+  jq -nc '{by_session: [{sid: "s2", usd: 0.4}, {sid: "s1", usd: 3.0}, {sid: "s3", usd: 0.5}]}' > "$BENCH_FLEET_COST_FILE"
   run "$SUBJECT" canary dream --json
   assert_success
-  assert_equal "$(jq -sc . <<<"$output")" '[{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":1.5,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5},{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}]'
+  assert_equal "$(jq -sc . <<<"$output")" '[{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":2,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5},{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}]'
+  # a truncated snapshot costs its own day only, and is named on stderr
+  printf '{' > "$BENCH_TOKENS_DIR/2026-11-17.json"
   run "$SUBJECT" canary dream
+  assert_output --partial 'unreadable snapshot'
   assert_line $'sonnet\t2 sweeps\t$0.5/sweep over 1\tlessons/sweep 0.5\trefused 0\tfailed or stalled 0.5'
-  # Negative control: the old row is outside 14 days and counts only when asked
+  # Negative control: the old row is outside 14 days and counts only when asked, with its snapshot's cost
   run "$SUBJECT" canary dream --days 90 --json
-  assert_equal "$(jq -s 'map(select(.model == "sonnet")) | .[0].sweeps' <<<"$output")" 3
+  assert_equal "$(grep '^{' <<<"$output" | jq -s 'map(select(.model == "sonnet")) | .[0] | [.sweeps, .costed, .cost_per_sweep]' -c)" '[3,2,25.25]'
   run "$SUBJECT" canary dream --days x
   assert_failure 2
 }

@@ -3279,6 +3279,35 @@ SH
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
 }
 
+@test "end to end: the item running here holds another session's pending ask through its ask: tag, so the session is NEEDS, not STALLED (ar-5878)" {
+  # 2026-11-28: dotfiles-agent-39 tagged its adopted item ask:OtPvmy=merge (an approval agent-16 posted) and
+  # waited 9h on a green PR; the ar-764 hand-over took the ask from its poster and gave it to nobody.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  printf 'id: Ap1\nstatus: pending\nsession: s0\nclaude_session: sid-gone\n' > "$ASK_ROOT/apociseum/Ap1.md"
+  queue_item running lab:s1
+  local f="$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  # negative control: no ask: tag, the poster's ask is nobody's here
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  # tagged, with an option or without: this session waits on it
+  for tag in 'ask:Ap1=merge' 'ask:Ap1'; do
+    sed -i '/^tags: /d' "$f"; sed -i "/^---\$/i tags: adopt $tag" "$f"
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+    [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+    [ "$(jq -r .asks <<<"$output")" = 1 ]
+    [ "$(jq -r .own_asks <<<"$output")" = 1 ]
+    [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Ap1' ]
+  done
+  # an answered ask holds nothing
+  sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/apociseum/Ap1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+}
+
 @test "end to end: a landed session whose next phases are other queue items is DONE once its own item is done; that item is not a next phase" {
   landed_fixture
   # its own item names the plan: still LANDED, told to queue the rest

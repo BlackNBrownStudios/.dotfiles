@@ -2185,8 +2185,9 @@ pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, S
     runner.run(&argv(&[CLI, "bump", slug, priority]))
 }
 
-/// The modes `agent-queue add` takes.
-pub const MODES: [&str; 2] = ["oneshot", "plan"];
+/// The modes `agent-queue add` takes from the human's Add: a session's task, a plan, or a `job`
+/// (an agentctl runner with no model, `Add::run`).
+pub const MODES: [&str; 3] = ["oneshot", "plan", "job"];
 
 /// A task to queue from the human (agent-web's Add and both Homes' "Queue a fix"): an empty
 /// mode or priority is a high oneshot.
@@ -2200,7 +2201,19 @@ pub struct Add {
     pub priority: String,
     #[serde(default)]
     pub tags: String,
+    /// What a `job` item runs, as `agent-queue add --run` takes it: an agentctl runner and its
+    /// arguments. Empty for any other mode, and refused there.
+    #[serde(default)]
+    pub run: String,
+    /// The task's words. A `job` item may leave it empty: agent-queue titles it from its `run`.
+    #[serde(default)]
     pub task: String,
+}
+
+/// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
+/// has; the runner checks its own grammar when it starts), the first a runner name.
+fn is_run(s: &str) -> bool {
+    s.split_whitespace().next().is_some() && s.split_whitespace().all(is_slug)
 }
 
 /// Tags are free words plus `at:HH:MM`; agent-queue checks the time, this only keeps them words.
@@ -2229,7 +2242,18 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
         return Err("pick a project");
     }
     if !MODES.contains(&mode) {
-        return Err("mode is oneshot or plan");
+        return Err("mode is oneshot, plan or job");
+    }
+    let job = mode == "job";
+    if job == a.run.trim().is_empty() {
+        return Err(if job {
+            "a job needs its run"
+        } else {
+            "only a job has a run"
+        });
+    }
+    if job && !is_run(&a.run) {
+        return Err("a job's run is a runner and its arguments, as words");
     }
     if !PRIORITIES.contains(&priority) {
         return Err("priority is urgent, high, normal or low");
@@ -2238,15 +2262,23 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
         return Err("tags are words, or at:HH:MM");
     }
     let task = a.task.trim();
-    if task.is_empty() {
+    if task.is_empty() && !job {
         return Err("type the task");
     }
     let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
     args.extend(["--mode", mode, "--priority", priority].map(String::from));
+    if job {
+        args.extend([
+            "--run".into(),
+            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
+        ]);
+    }
     if !a.tags.trim().is_empty() {
         args.extend(["--tags".into(), a.tags.trim().into()]);
     }
-    args.extend(["--".into(), task.into()]);
+    if !task.is_empty() {
+        args.extend(["--".into(), task.into()]);
+    }
     Ok(args)
 }
 
@@ -2300,6 +2332,7 @@ mod tests {
             priority: priority.into(),
             tags: tags.into(),
             task: task.into(),
+            ..Add::default()
         }
     }
 
@@ -2376,6 +2409,37 @@ mod tests {
         let fake = Fake::default();
         add(&fake, &add_of("dotfiles", "", "", "", "do it")).unwrap();
         assert!(fake.calls.borrow()[0].ends_with("-- do it"));
+    }
+
+    #[test]
+    fn a_job_add_carries_its_run_and_needs_no_task() {
+        let job = |run: &str, task: &str| Add {
+            project: "unity-core-playground".into(),
+            mode: "job".into(),
+            priority: "normal".into(),
+            tags: "night".into(),
+            run: run.into(),
+            task: task.into(),
+        };
+        let args = add_argv(&job("game-build  cut 0.5.6 abc1234", "")).unwrap();
+        assert_eq!(
+            args.join(" "),
+            "agent-queue add --from human --project unity-core-playground --mode job --priority normal --run game-build cut 0.5.6 abc1234 --tags night"
+        );
+        assert_eq!(
+            args[args.iter().position(|a| a == "--run").unwrap() + 1],
+            "game-build cut 0.5.6 abc1234"
+        );
+        assert!(add_argv(&job("game-build cut 0.5.6", "a note"))
+            .unwrap()
+            .ends_with(&["--".into(), "a note".into()]));
+        assert!(add_argv(&job("", "")).is_err(), "a job with no run");
+        assert!(add_argv(&job("--x", "")).is_err(), "the runner is a name");
+        assert!(add_argv(&job("game-build cut 0.5.6; rm", "")).is_err());
+        assert!(add_argv(&job("game-build --untested", "")).is_err());
+        let mut task = add_of("dotfiles", "oneshot", "", "", "x");
+        task.run = "game-build cut 0.5.6".into();
+        assert!(add_argv(&task).is_err(), "a run is only a job's");
     }
 
     #[test]

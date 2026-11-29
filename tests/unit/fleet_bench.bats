@@ -2846,6 +2846,41 @@ fix_item() {
   assert_output --partial '1 queued as red fixes'
 }
 
+# 2026-11-29 (ar-6326): ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip of 2026-11-17, aged out of the
+# 7-day items window, and triage filed the same owned red again; it would have every week until mkt-27's due date.
+@test "triage: an owned watch item closed ok this trip stands for it after the window, read from the trip" {
+  log_triage_setup
+  # the stub keeps --since as agent-queue does: items queued on or after that date
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
+    "$SANDBOX/since.log" "$ITEMS" > "$SANDBOX/bin/items-stub"
+  watch costs TRIP -$((12 * 86400)) low
+  route 'watch.: (costs) tripped' owned:ar-9 - 'its row owns it'
+  local want after before
+  want=$(printf '%s' 'check(watch):costs' | sha256sum | cut -c1-8)
+  after=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%TZ); before=$(date -u -d "@$((T0 - 13 * 86400))" +%FT%TZ)
+  jq -cn --arg t "red watch cause:$want" --arg q "$after" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  run grep -c -- "--since $(date -d "@$((T0 - 12 * 86400))" +%F)" "$SANDBOX/since.log"
+  assert_output 1
+  # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
+  : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  # a queue that cannot be read from the trip skips the row, never the narrow window's answer
+  printf '#!/usr/bin/env bash\n[ "$2" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
+    "$(date -d "@$((T0 - 12 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
+  : > "$PLOG"; run "$SUBJECT" triage
+  assert_success
+  assert_output --partial 'cannot read the queue since its trip: no item'
+  [ ! -s "$PLOG" ]
+}
+
 # 2026-11-20 (ar-4064): tries were counted over the whole TRIAGE_FIX_DAYS window, so a watch that
 # cleared and tripped again found both tries spent by the last trip: 12 of 22 tripped watches,
 # release-links and alertmanager-fleet among them, had no owner.
@@ -4399,10 +4434,21 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   grep -qx 'uncaused_close_share=-' "$FLEET_BENCH_DIR/chain.0.counts" || fail "$(cat "$FLEET_BENCH_DIR/chain.0.counts")"
-  printf 'FAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
+  # a stage-gate FAIL is a project short of its stage, owned by its gap rows: not counted (ar-6518)
+  printf 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' > "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_success
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf 'FAIL  line 4: an epic belongs on the human sheet\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
   assert_output 'doctor_fail 1 (max 0)'
+  # negative control: a FAIL that only names the tool is still a doctor break
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf 'FAIL  project-stage-check is missing, so no stage of "shooter" was read\n' >> "$BENCH_DOCTOR_LAST"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_failure 1
+  assert_output 'doctor_fail 2 (max 0)'
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
@@ -4426,7 +4472,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"plans_unqueued":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[4,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[null,"-"],"step_age_p90_queued":[null,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[null,"-"],"step_age_p90_waiting":[null,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"plans_unqueued":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[null,"-"],"step_age_p90_queued":[null,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[null,"-"],"step_age_p90_waiting":[null,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -4540,7 +4586,8 @@ LIB
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
   # the fixture's rows all carry a priority and a reason; d-2 has a priority and no reason, d-3 no priority
   # (both agent-queue's: its first event wins over a later one), d-4 was filed by the human, d-5 has no
-  # event; a closed row, a row of a project with automation off and a playtest check never count
+  # event; a closed row, a row of a project with automation off, a playtest check and an epic (notes
+  # refuses it a priority: it ranks as its most urgent open row, ar-6525) never count
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"})' "$BJSON" > "$BJSON.reasoned"
   jq -c '.rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: ["of/t-0"]},
@@ -4549,7 +4596,8 @@ LIB
     {project: "game", id: "d-5", lane: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
     {project: "game", id: "d-6", lane: "agent", state: "done", tags: []},
     {project: "off", id: "o-1", lane: "agent", state: "open", automation: false, tags: []},
-    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []}]' "$BJSON.reasoned" > "$BJSON"
+    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []},
+    {project: "game", id: "e-9", lane: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
   {
     jq -cn '{action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
@@ -4584,6 +4632,29 @@ LIB
   assert_output ''
   run bench_prom "$T0" '{"steps": []}'
   refute_line --partial 'kpi="prio_default",subject='
+}
+
+@test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
+  local tsv="$BATS_TEST_DIRNAME/../../.config/inbox-triage/rules/priority-reasons.tsv" key pri why
+  source "$SUBJECT"
+  # each kind of key at each priority triage files; the reason must exist and belong to that priority
+  for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
+             'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do
+    for pri in '#high' '#normal' '#low'; do
+      why=$(upsert_why "$key" "$pri")
+      [ -n "$why" ] || fail "$key at $pri files with no reason (ar-6525: a #normal watch row was a default)"
+      [ "$(awk -F'\t' -v w="$why" '$1 == w { print "#" $2 }' "$tsv")" = "$pri" ] || fail "$key at $pri: $why is not a $pri reason"
+    done
+  done
+  run upsert_why 'check(alert): a h firing' '#high'
+  assert_output firing-alert
+  run upsert_why 'check(watch): w tripped since' '#normal'
+  assert_output fault
+  run upsert_why 'check(lesson): guard 0123abcd:' '#low'
+  assert_output upkeep
+  # negative control: a priority triage never writes gets no reason, so the pass judges the row
+  run upsert_why 'check(watch): w tripped since' '#urgent'
+  assert_output ''
 }
 
 @test "inflow: every open row has a source, and each source's arrivals say how they ended" {
@@ -4681,6 +4752,20 @@ LIB
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
+  # that row reopened after the item finished is a new open (a watch row's next trip), not a lost close;
+  # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
+  open_g2() { jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  reopened() { printf '{"ts":"%s","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' "$1" > "$BENCH_INGEST"; }
+  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T05:00:00.25-08:00
+  run "$SUBJECT" chain --check
+  assert_success
+  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
+  check 'merged_open_rows 1 (max 0)'
+  rm -f "$BENCH_INGEST"
+  open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
   check 'ownerless_running 1 (max 0)'
@@ -4728,6 +4813,24 @@ LIB
   item fin3 done high board:game:g-4 '{"title":"fix: the part [ga-3].","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
+  restore
+  # negative control: an epic named in brackets closes on its leaves, and `<id> P<n>:` is one phase
+  # of that row's plan, so neither is a row the item landed (ar-6522: hc-183, ucp-2145)
+  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ga-5", type: "epic", tags: []}]' "$BJSON.ok" > "$BJSON"
+  item fin3 done high board:game:g-4 '{"title":"fix: the part (ga-5)","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  item fin4 done high board:game:g-4 '{"title":"ga-3 P3: one phase","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # and a first word with no phase colon after it is still the subject
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  item fin4 done high board:game:g-4 '{"title":"ga-3 p95 latency fix","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain
+  assert_line 'orphan_request_rows: game:ga-3 (fin4 landed it)'
   restore
   # an empty title falls through to the task's first line, as agent-queue named_row does
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"

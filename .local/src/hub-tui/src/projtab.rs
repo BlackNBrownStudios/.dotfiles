@@ -1801,7 +1801,7 @@ fn deliverables(
             out.extend(wrapped("", e, p.warn(), p, w));
         }
         Some(Ok(d)) => {
-            out.push(head(&d.says, hint));
+            out.push(head(d.says.text(), hint));
             out.push(clip_line(Line::from(dv.status(&d.rows, p)), w));
             let shown = dv.view.apply(&d.rows);
             if shown.is_empty() {
@@ -1866,7 +1866,7 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
     };
     vec![
         r.project.clone().into(),
-        r.title.clone().into(),
+        r.title.text().into(),
         dash(&r.system).into(),
         r.done_says.clone().into(),
         dash(&r.eta_day).into(),
@@ -2707,7 +2707,7 @@ pub(crate) mod tests {
             project: project.into(),
             profile: "personal".into(),
             id: id.into(),
-            title: title.into(),
+            title: Shown::title(title),
             system: system.into(),
             done: 8,
             total: 19,
@@ -2725,7 +2725,7 @@ pub(crate) mod tests {
                 deliverable("garden", "g-1", "school days", "gameplay", "behind"),
                 deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
             ],
-            says: "Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)".into(),
+            says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
             coverage_says: "Coverage: 4 linked / 9 open rows (44%)".into(),
             legend: hub_core::deliverables::LEGEND,
             ..Default::default()
@@ -2947,7 +2947,7 @@ pub(crate) mod tests {
             .collect();
         let d = Ok(Deliverables {
             rows,
-            says: "Deliverables (30 open)".into(),
+            says: Shown::note("Deliverables (30 open)"),
             ..Default::default()
         });
         let p = Palette { no_color: true };

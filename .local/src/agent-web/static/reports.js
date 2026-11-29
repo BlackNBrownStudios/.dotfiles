@@ -20,9 +20,6 @@ const rps = { data: null, err: null, open: {}, sel: null, body: {}, marked: new 
 // The arg when it names a record (a report id or a day) rather than an inner tab.
 const reportArg = () => (INNER_TABS.reports.tabs.some((t) => t[0] === st.arg) ? "" : st.arg || "");
 
-// A display::Shown's uncut words.
-const shownFull = (s) => s.full || s.text;
-
 const allReports = (d) => [...d.sections.flatMap((s) => s.rows), ...d.archive.flatMap((a) => a.rows)];
 
 function reportBody(r) {

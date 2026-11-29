@@ -196,6 +196,36 @@ esac; exit 0'
   assert_equal "$(adds)" 2
 }
 
+@test "reap records a plan whose open phases all landed unticked, so it is not retried each pass (ar-6523)" {
+  plan_reconcile_fixture
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: every phase of x.md already landed; tick its boxes (nothing was added)" >&2; exit 4 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  refute_output --partial 'could not file the phases of'
+  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+}
+
+@test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'true'
+  approved_plan orphan gone-session
+  jq -nc --arg p "$HOME/.claude-x/plans/orphan.md" --argjson e "$(( $(date +%s) + 1 ))" \
+    '{epoch: $e, plan: $p, project: "game", session: "new-session", cwd: "/x"}' >> "$PLAN_LEDGER"
+  mkdir -p "$HOME/.claude-x/plans"; ln -s "$SANDBOX/orphan.md" "$HOME/.claude-x/plans/orphan.md"
+  run plans_orphaned
+  assert_success
+  assert_equal "$(grep -c . <<<"$output")" 1
+  assert_equal "$(jq -r .plan <<<"$output")" "$HOME/.claude-x/plans/orphan.md"
+  # the older approval's session still runs: it holds the plan, whichever approval is newer
+  stub agent-ask 'echo gone-session'
+  run plans_orphaned
+  assert_success
+  assert_equal "$output" ''
+}
+
 @test "reap files nothing when the board cannot be read (ar-4900)" {
   plan_reconcile_fixture
   stub notes 'exit 1'

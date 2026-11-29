@@ -4,6 +4,7 @@
 //! owns the route table and the red items; the watches behind a row are Sentinel's own files. A
 //! source that cannot be read is named in `errors` and the rest still list.
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -290,7 +291,7 @@ impl Row for Schedule {
 pub struct Schedules {
     pub at: i64,
     /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
-    pub summary: String,
+    pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
@@ -1434,7 +1435,7 @@ pub fn read_with(
     rank(&mut rows);
     Schedules {
         at,
-        summary: summary(&rows, ci_at, at),
+        summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
         errors,
     }
