@@ -339,6 +339,72 @@ tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
   assert_line 'refused the jump is floaty'
 }
 
+# door_filed <door> <n> [merged]: n agent rows the door filed today, as the record keeps them (on a
+# project nothing else reads), each closed by a merge when `merged` is given.
+door_filed() {
+  local i ts; ts="$(date +%FT%T%:z)"; mkdir -p "$HOME/.local/state/notes"
+  for ((i = 1; i <= $2; i++)); do
+    printf '{"ts":"%s","action":"filed","from":"zz","to":"zz","lane":"agent","text":"fix(zz): row %s","id":"zz-%s","by":"%s"}\n' "$ts" "$i" "$i" "$1"
+    [ "${3:-}" != merged ] || printf '{"ts":"%s","action":"merged","from":"zz","to":"","lane":"","text":"fix(zz): row %s","id":"zz-%s","by":"s1"}\n' "$ts" "$i" "$i"
+  done >>"$HOME/.local/state/notes/ingest.jsonl"
+}
+
+@test "door allowance: a session's row past the door's allowance is kept as an improvement, no board row, and the reason is logged (ar-6540)" {
+  door_filed inbox-triage 6
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'held, inbox-triage allowance 6 a day (0 shipped in 7 days x 150%, floor 6), 6 taken today'
+  assert_output --partial 'improvements 1'
+  run cat "$PROJ/scratch/improvements.md"
+  assert_output --partial 'a nicer empty state'
+  [ "$(jq -r 'select(.action == "filed" and (.text | test("empty state"))) | .id' "$HOME/.local/state/notes/ingest.jsonl" | wc -l)" = 0 ] || fail "a row was filed past the allowance"
+  [ ! -e "$PROJ/scratch/agent/README.md" ] || ! grep -q 'empty state' "$PROJ/scratch/agent/README.md" || fail "the row reached the board"
+}
+
+@test "door allowance: the person's words, an urgent red and a door under its allowance are filed (negative control)" {
+  door_filed inbox-triage 6
+  sheet '- the gun sound is off\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  refute_output --partial 'held, inbox-triage'
+  sheet '- [ ] fix(ci): main is red since the merge #agent #from/ab12cd34 #why/outage\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): main is red since the merge #size/s #urgent #why/outage"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  refute_output --partial 'held, inbox-triage'
+}
+
+@test "door allowance: a session's dup of an open row joins it with the day spent: a dup files no row, so none is held (negative control)" {
+  door_filed inbox-triage 6
+  mkdir -p "$PROJ/scratch/agent"
+  printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): the menu flickers #agent <!-- id:sc-1 -->\n' >"$PROJ/scratch/agent/README.md"
+  sheet '- [ ] fix(ui): the menu flickers on open #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "dup", "id": "sc-1"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  refute_output --partial 'held, inbox-triage'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'the menu flickers on open'
+}
+
+@test "door allowance: the allowance follows the door's ship rate: the same day's rows, shipped, leave room (ar-6540)" {
+  door_filed inbox-triage 8 merged
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  DOOR_HEADROOM_PCT=1400 run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  refute_output --partial 'held, inbox-triage'
+  assert_output --partial 'filed 1'
+  # Unshipped, those 8 rows spent the floor of 6: the same line is held.
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  door_filed inbox-triage 8
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_output --partial 'held, inbox-triage allowance 6 a day'
+}
+
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
