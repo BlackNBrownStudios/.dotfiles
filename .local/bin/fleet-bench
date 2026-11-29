@@ -5569,8 +5569,11 @@ unit_reset_why() {
 # triage_reset_gone <dry> -> each failed user unit with nothing left to fix that it ran reset-failed
 # on, or would on a dry run, one a line: one whose unit file is gone (LoadState not-found: retired
 # while failed), or a hand `systemd-run` service left failed (auto-named run-u<N> or run-p<pid>-i<id>:
-# every fleet caller passes --collect, a --unit name or --scope, so only a one-off command typed by
-# a session or the human gets that name and keeps its failed state). A detached hand job's failure
+# every fleet caller passes --collect or a --unit name, so only a one-off command typed by a session
+# or the human gets that name and keeps its failed state). A failed scope is filed: one fails
+# 'resources' when a stop kills its systemd-run before the manager attaches it, and the callers whose
+# work a later run repeats (store-sync, worker_pull_live) pass --collect for that (ar-6516), so a failed
+# scope is a start nothing repeats (ask-resume, fleet-shepherd). A detached hand job's failure
 # is dropped on purpose: its owner reads it in the journal, which reset-failed keeps
 # (`journalctl --user -u <unit>`). Only the failed state systemd keeps is left, so triage clears it
 # rather than filing a row; a reset that fails is not printed, so triage_rows files it, with

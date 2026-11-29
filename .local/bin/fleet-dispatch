@@ -4883,14 +4883,15 @@ worker_record_one() {
 # line, so a read sees a line again for two hours: <pulled file> keeps the PR refs already pulled,
 # written once every launch started, so a failed one is said and tried on the next read. A oneshot
 # unit's cgroup is killed when it stops, so under systemd the pass starts in a scope of its own
-# (agent-ask's detach).
+# (agent-ask's detach), with --collect: a stop that kills systemd-run before the manager attaches it
+# fails that scope, and the next read pulls again (ar-6516).
 worker_pull_live() {
   local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull} wrap=()
   refs=$(jq -r 'select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#"))
     | ascii_downcase' <<<"$2" 2>/dev/null | sort -u)
   [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
   [ -n "$refs" ] || return 0
-  [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet)
+  [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
   for dir in "${DOTFILES_DIR:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
     want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
     "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||

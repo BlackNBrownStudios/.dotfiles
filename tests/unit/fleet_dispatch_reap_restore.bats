@@ -1777,6 +1777,13 @@ paced_restore() {
   run worker_pull_live razer "$done_priv"$'\n''{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' "$seen"
   assert_called "autopull --now $pub --bg"
   assert_not_called "autopull --now $priv --bg"
+  # Under a unit the pull starts in a scope that unloads if a stop kills systemd-run before the
+  # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  : > "$NOTES_FIXTURE/calls.log"
+  INVOCATION_ID=abc run worker_pull_live razer '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' "$seen"
+  assert_success
+  assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
 }
 
 # settle_fixture -- asks and stubs for the settle_answered_gates tests: agent-ask show reads the ask
