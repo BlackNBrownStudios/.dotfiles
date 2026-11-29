@@ -357,7 +357,7 @@ load 'fleet_dispatch/common'
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
-  agent-queue add --project game --slug ca1 --priority high --tags canary "check(canary): a 2026w47" >/dev/null
+  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
@@ -377,15 +377,15 @@ load 'fleet_dispatch/common'
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
   fleet_state 8
   stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"pull=\$AGENT_QUEUE_PULL \$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
-  agent-queue add --project game --slug ca1 --priority high --tags canary "check(canary): a 2026w47" >/dev/null
+  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(cat "$SANDBOX/bench.calls")" 'pull=dispatch canary queue --max 2'
   assert_output --partial 'canary top-up (keep 3, 1 queued, 2 wanted): canary: 2 queued for 2026w47'
   # Negative controls: a keep met by queued items, a held dispatch and a dry run ask for nothing.
   rm "$SANDBOX/bench.calls"
-  agent-queue add --project game --slug ca2 --priority high --tags canary "check(canary): b 2026w47" >/dev/null
-  agent-queue add --project game --slug ca3 --priority high --tags canary "check(canary): c 2026w47" >/dev/null
+  agent-queue add --project game --slug ca2 --priority high --from canary --tags canary "check(canary): b 2026w47" >/dev/null
+  agent-queue add --project game --slug ca3 --priority high --from canary --tags canary "check(canary): c 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ ! -e "$SANDBOX/bench.calls" ] || fail "a met keep asked: $(cat "$SANDBOX/bench.calls")"
   agent-queue move ca3 done --status ok >/dev/null
@@ -408,14 +408,14 @@ load 'fleet_dispatch/common'
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 AGENT_QUEUE_CAP=2
   fleet_state 8
   stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"pull=\$AGENT_QUEUE_PULL \$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"
-  agent-queue add --project game --slug ca1 --priority high --tags canary "check(canary): a 2026w47" >/dev/null
+  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(cat "$SANDBOX/bench.calls")" 'pull=dispatch canary queue --max 1'
   assert_output --partial 'canary top-up (keep 3, 1 queued, 2 wanted, 1 under the cap): canary: 1 queued for 2026w47'
   # At the cap: still one canary missing, and nothing is asked for.
   rm "$SANDBOX/bench.calls"
-  agent-queue add --project game --slug ca2 --priority high --tags canary "check(canary): b 2026w47" >/dev/null
+  agent-queue add --project game --slug ca2 --priority high --from canary --tags canary "check(canary): b 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ ! -e "$SANDBOX/bench.calls" ] || fail "a full queue asked: $(cat "$SANDBOX/bench.calls")"
