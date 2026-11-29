@@ -2297,10 +2297,10 @@ ledger_systems() {
 # (requested_unstarted_h, next_up_blocked) has no bar in kpi-thresholds, so it prints but never trips --check. ledger_coverage and
 # untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many an item
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
-# no active item names. merged_open_rows: done ok items with merge proof whose row is still open and
+# no active item names. merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the ingest record's newest reopened event, row_reopens): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
-# the landing lost (ar-6521). A cancelled or failed item never closes its row, whatever it merged.
+# the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged.
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
@@ -2659,7 +2659,7 @@ chain_links() {
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
       "merged_open_rows=\(n(if $d == null or $b == null then null
-        else $d | map(select(.merged and (.status // "ok") == "ok")
+        else $d | map(select(.merged and .status != "cancelled")
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
       "ownerless_running=\(n(if $a == null then null
