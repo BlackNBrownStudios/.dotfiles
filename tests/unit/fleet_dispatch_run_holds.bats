@@ -530,3 +530,57 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
 }
+
+# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
+# reads activity.log's words. The gate is held_short once, here, at the writer.
+last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | jq -c 'del(.ts)'; }
+
+@test "pass record: a held pass writes its gate, started 0 and no floor (ar-5022)" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+  two_items
+  export DISPATCH_RUN_FLOOR=0
+  acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(outcome)" BLOCKED
+  [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "$(cat "$d/passes.jsonl")"
+  assert_equal "$(last_pass)" '{"outcome":"BLOCKED","gate":"no account has room","started":0,"floor":false}'
+  jq -e '.ts | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' "$d/passes.jsonl" >/dev/null || fail "no ISO ts: $(cat "$d/passes.jsonl")"
+  # NEGATIVE CONTROL: a dry run is no pass and writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "a dry run wrote a record: $(cat "$d/passes.jsonl")"
+}
+
+@test "pass record: a pass at the pace target writes the gate 'at the pace target' (ar-5022)" {
+  six_of_six_units
+  export DISPATCH_TARGET_AWAY=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
+}
+
+@test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
+  game_ready
+  room_on_floor
+  stub wt 'echo "game-agent-1"'
+  export DISPATCH_RUN_FLOOR=2
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'
+}
+
+@test "pass record: a start with room under the pace writes floor false, the negative control of the floor start (ar-5022)" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false}'
+}
+
+@test "pass record: a start that failed writes FAILED with the gate 'a start failed' (ar-5022)" {
+  game_ready
+  stub wt 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure
+  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
+}

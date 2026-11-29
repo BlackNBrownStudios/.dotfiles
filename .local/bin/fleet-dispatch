@@ -8035,10 +8035,14 @@ start_item() {
     # The route is recorded beside the `agent:` cmd_start set, so a requeued item routes again.
     [ "$harness" = claude ] || item_pinned "$it" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
       say "could not record routed=$harness on queue item $slug"
+    # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
+    PASS_STARTED=1 PASS_FLOOR=0
+    { [ "$harness" = claude ] && [ -n "$floor" ]; } || [ "${TRAINEE_PASS:-0}" = 1 ] || [ "${BATCH_PASS:-0}" = 1 ] && PASS_FLOOR=1
     settle WORKED "started queue item $slug${PLACE_HOST:+ on $PLACE_HOST}$floor${PICK_NOTE:-}"
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4
   else
+    PASS_GATE="a start failed"
     settle FAILED "could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"; return 1
   fi
 }
@@ -8059,7 +8063,8 @@ held_state() {
 
 # held_short <why> -> the pass's reason without what the Stopped line says elsewhere: the pass's
 # notes ahead of its gate (tier-3 and plan counts, a judge that could not judge), the item that
-# waits, the run-out forecast and the parentheses.
+# waits, the run-out forecast and the parentheses. pass_gate is its one other caller: the pass record
+# (passes.jsonl) holds the result, so fleet-bench never strips these notes itself (ar-5022).
 held_short() {
   # A judge's reason can hold its own parentheses ("left-out row(s)") but never "; ". A "budget:"
   # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
@@ -8067,6 +8072,19 @@ held_short() {
     s/,? (queue item [^ ]+|every queue item) waits$//
     s/, runs out [^,]* at this rate//
     s/ \([^)]*\)//g' <<<"$1"
+}
+
+# pass_gate <why> -> the pass's gate in a few words, the form fleet-bench tallies: held_short, then the
+# first clause with its numbers as N. The record's gate (pass_record); the three named gates match on the whole reason, as held_short would cut their parentheses.
+pass_gate() {
+  local g
+  case "$1" in
+    *"pace target is"*) echo "at the pace target"; return ;;
+    *"held (agent-hold"*) echo "held by agent-hold"; return ;;
+    *"human is not away"*) echo "the human is here"; return ;;
+  esac
+  g=$(held_short "$1")
+  sed -E 's/^queue item [^ ]+ waits: //; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # held_clears <why> -> what ends the hold, in the words of the gate that holds.
@@ -9414,19 +9432,41 @@ settle() {
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
   say "$2"
-  [ "$DRY" = 0 ] || return 0
+  [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
   # Run by hand it has no unit and publishes nothing (proof_runner_outcome). The unit's own outcome keeps
   # agentctl from reading a run that said nothing as STALLED. Its start (WORKED), by hand too, still ends the
   # pass's standing hold, as a pass's start does (agent-proof.sh), so the Stopped line never counts through it.
   # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
-  if [ "${KICK:-0}" = 0 ]; then proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  if [ "${KICK:-0}" = 0 ]; then
+    proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
+    pass_record "$1" "$2"
   else
     proof_runner_outcome "$1" "$2" 2>/dev/null || true
     [ "$1" != WORKED ] || proof_hold_end fleet-dispatch
+    PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
   fi
+}
+
+# pass_record <outcome> <why> -- the outcome a pass publishes, one JSON line in passes.jsonl beside activity.log
+# (one for each activity.log outcome line: a pass that starts N items publishes N WORKED, and an under-used
+# line after them with started 0): {ts, outcome, gate, started, floor}. gate is the reason a pass that started nothing gives (pass_gate; empty
+# for a start, "a start failed" for a failed one: PASS_GATE names it), started the starts that outcome made (0 or 1)
+# and floor whether a start went past a pace floor (PASS_STARTED, PASS_FLOOR, set where the start settles).
+# fleet-bench pipeline_json reads this, never the log's words (ar-5022). Cleared for the next pass.
+pass_record() {
+  local dir gate
+  dir="$(proof_state_dir)/fleet-dispatch"
+  case "$1" in
+    WORKED) gate='' ;;
+    *) gate=${PASS_GATE:-$(pass_gate "$2")} ;;
+  esac
+  mkdir -p "$dir" 2>/dev/null &&
+    jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
+      '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
+  PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held

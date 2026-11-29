@@ -424,7 +424,7 @@ BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes
 : "${BENCH_INBOX_CMD:=inbox_lines}"                # a JSON array of the line texts waiting untriaged
 : "${BENCH_STOPPED_CMD:=fleet-dispatch stopped --json}"   # why nothing is leaving the queue, when dispatch has stopped
 : "${BENCH_HEADROOM:=${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/headroom.json}"   # the last dispatch pass's gate and its standing hold
-: "${BENCH_DISPATCH_LOG:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch/activity.log}"   # one line per dispatch pass: how it ended
+: "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor} (fleet-dispatch pass_record)
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: more than a day of passes (about 1000 a day, 2026-11-23)
@@ -2806,11 +2806,11 @@ pipeline_json() {
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   hr=null; [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && { hr=$(jq -ce 'objects' "$BENCH_HEADROOM" 2>/dev/null) || hr=null; }
   # Reads of the records that already exist: the intake and land-failed events and the dispatch
-  # passes; each is cut to its window in the jq below.
+  # pass record (passes.jsonl); each is cut to its window in the jq below.
   ing=null; [ -r "$BENCH_INGEST" ] && ing=$({ grep -hE '"action":"(added|filed|moved|dup|dropped|refused|left|sweep-stopped|land-failed)"' "$BENCH_INGEST" || :; } \
     | jq -sc 'map(select(.stage == "intake" or .action == "land-failed") | {ts, action, text, why})')
-  acts=null; [ -r "$BENCH_DISPATCH_LOG" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_DISPATCH_LOG" \
-    | jq -Rnc '[inputs | capture("^\\[(?<ts>[^]]+)\\] outcome=(?<o>[A-Z]+) ?(?<rest>.*)$")]')
+  acts=null; [ -r "$BENCH_PASSES" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES" \
+    | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
   [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
   bench_profile && prof=$BENCH_PROFILE
   ev=$(ingest_flow "$t") || ev=null
@@ -2826,15 +2826,10 @@ pipeline_json() {
     def tally: map({reason: ., n: 1}) | top;
     def mdur: floor | if . >= 1440 then "\(. / 1440 | floor)d\(. % 1440 / 60 | floor)h"
       elif . >= 60 then "\(. / 60 | floor)h\(. % 60 | if . < 10 then "0\(.)" else tostring end)m" else "\(.)m" end;
-    # A dispatch pass in a few words: its outcome, past the pass notes ahead of the gate.
-    def pass_why: .o as $o | .rest | sub("^why: "; "")
-      | gsub("(tagged [0-9]+ for a plan|could not judge the new rows( \\([^)]*\\))?); "; "") as $r
-      | if $o == "WORKED" then "started"
-        elif $o == "FAILED" and ($r | test("could not start")) then "a start failed"
-        elif $r | test("pace target is") then "at the pace target"
-        elif $r | test("^held \\(agent-hold") then "held by agent-hold"
-        elif $r | test("human is not away") then "the human is here"
-        else $r | sub("^queue item [^ ]+ waits: "; "") | split(";")[0] | split(":")[0] | gsub(" \\([^)]*\\)"; "") | gsub("[0-9]+"; "N") | .[0:60] end;
+    # A dispatch pass in a few words, from its record: a start (on a floor or not), else the gate
+    # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
+    def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
+      else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
     $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v
     | ($g[0] | if . == null then null else map(. + {e: (.ts | epoch)}) end) as $g
     | $q[0] as $q
