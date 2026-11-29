@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # trivy-criticals: only critical CVEs with a fixed version count, each image and CVE once, the
-# bound trips above it, and reports that cannot be read are never read as all clear.
+# bound trips above it, and reports that cannot be read, or a live workload with no current
+# report, are never read as all clear.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -12,11 +13,16 @@ setup() {
   cat > "$SANDBOX/bin/kubectl" <<KUBECTL
 #!/usr/bin/env bash
 echo "\$*" >> "$SANDBOX/kubectl.log"
-for a; do case "\$a" in vulnerabilityreports|replicasets) cat "$SANDBOX/\$a.json" 2>/dev/null; exit; esac; done
+for a; do case "\$a" in
+  vulnerabilityreports) cat "$SANDBOX/reports.json" 2>/dev/null; exit ;;
+  replicasets,statefulsets,daemonsets,cronjobs) cat "$SANDBOX/workloads.json" 2>/dev/null; exit ;;
+  deployment) cat "$SANDBOX/operator.json" 2>/dev/null; exit ;;
+esac; done
 exit 1
 KUBECTL
   chmod +x "$SANDBOX/bin/kubectl"
-  echo '{"items":[]}' > "$SANDBOX/replicasets.json"
+  echo '{"items":[]}' > "$SANDBOX/workloads.json"
+  echo '{"spec":{"template":{"spec":{"containers":[{"name":"trivy-operator","env":[{"name":"OPERATOR_EXCLUDE_NAMESPACES","value":"kube-*,trivy-system"}]}]}}}}' > "$SANDBOX/operator.json"
 }
 
 # report <repository> <tag> <vulnerability json objects...>; OWNER="<kind> <ns> <name>" labels it
@@ -29,7 +35,21 @@ report() {
 }
 # vuln <id> <severity> <fixedVersion, empty for none>
 vuln() { printf '{"vulnerabilityID":"%s","severity":"%s","fixedVersion":"%s"}' "$1" "$2" "$3"; }
-reports() { local IFS=,; printf '{"items":[%s]}' "$*" > "$SANDBOX/vulnerabilityreports.json"; }
+reports() { local IFS=,; printf '{"items":[%s]}' "$*" > "$SANDBOX/reports.json"; }
+# workload <kind> <ns> <name> <replicas> <container> <image>: a ReplicaSet or StatefulSet, a DaemonSet
+# (its replicas as desiredNumberScheduled), or a CronJob (replicas 0 is suspended)
+workload() {
+  local kind="$1" ns="$2" name="$3" n="$4" pod
+  pod="$(printf '{"spec":{"containers":[{"name":"%s","image":"%s"}]}}' "$5" "$6")"
+  case "$kind" in
+    CronJob) printf '{"kind":"CronJob","metadata":{"namespace":"%s","name":"%s"},"spec":{"suspend":%s,"jobTemplate":{"spec":{"template":%s}}}}' "$ns" "$name" "$([ "$n" = 0 ] && echo true || echo false)" "$pod" ;;
+    DaemonSet) printf '{"kind":"DaemonSet","metadata":{"namespace":"%s","name":"%s"},"spec":{"template":%s},"status":{"desiredNumberScheduled":%s}}' "$ns" "$name" "$pod" "$n" ;;
+    *) printf '{"kind":"%s","metadata":{"namespace":"%s","name":"%s"},"spec":{"replicas":%s,"template":%s}}' "$kind" "$ns" "$name" "$n" "$pod" ;;
+  esac
+}
+workloads() { local IFS=,; printf '{"items":[%s]}' "$*" > "$SANDBOX/workloads.json"; }
+# report() labels the container "app"
+owned() { printf '%s' "$1" | jq -c --arg c "${2:-app}" '.metadata.labels["trivy-operator.container.name"] = $c'; }
 
 @test "only criticals with a fix count; high and no-fix ones do not" {
   reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-2 CRITICAL '')" "$(vuln CVE-3 HIGH 2.0)")"
@@ -67,7 +87,7 @@ Fixable critical CVEs on home-k3s: 3 in 2 images; 0 more have no fix'
   run "$REPO_ROOT/.local/bin/trivy-criticals" --max 0
   assert_failure 2
   assert_output 'Trivy vulnerability reports on home-k3s could not be read'
-  echo 'not json' > "$SANDBOX/vulnerabilityreports.json"
+  echo 'not json' > "$SANDBOX/reports.json"
   run "$REPO_ROOT/.local/bin/trivy-criticals" --max 0
   assert_failure 2
 }
@@ -80,9 +100,9 @@ Fixable critical CVEs on home-k3s: 3 in 2 images; 0 more have no fix'
 }
 
 @test "a ReplicaSet scaled to 0 runs nothing and does not count" {
-  echo '{"items":[{"metadata":{"namespace":"ns","name":"old"},"spec":{"replicas":0}},{"metadata":{"namespace":"ns","name":"live"},"spec":{"replicas":1}}]}' > "$SANDBOX/replicasets.json"
-  reports "$(OWNER='ReplicaSet ns old' report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")" \
-          "$(OWNER='ReplicaSet ns live' report app/a 2.0 "$(vuln CVE-4 CRITICAL 3)")" \
+  workloads "$(workload ReplicaSet ns old 0 app ghcr.io/app/a:1.0)" "$(workload ReplicaSet ns live 1 app ghcr.io/app/a:2.0)"
+  reports "$(owned "$(OWNER='ReplicaSet ns old' report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")")" \
+          "$(owned "$(OWNER='ReplicaSet ns live' report app/a 2.0 "$(vuln CVE-4 CRITICAL 3)")")" \
           "$(OWNER='CronJob ns old' report app/c 1.0 "$(vuln CVE-5 CRITICAL 3)")"
   run "$REPO_ROOT/.local/bin/trivy-criticals"
   assert_success
@@ -99,4 +119,65 @@ Fixable critical CVEs on home-k3s: 2 in 2 images; 0 more have no fix'
   assert_line --index 1 'Fixable critical CVEs on other: 1 in 1 images; 0 more have no fix'
   run grep -c -- '--context other .* get vulnerabilityreports -A -o json' "$SANDBOX/kubectl.log"
   assert_output 1
+}
+
+@test "a live workload with no report is named, and the count is short: exit 2 under the bound" {
+  workloads "$(workload StatefulSet db pg 1 pg ghcr.io/app/pg:17)" \
+            "$(workload DaemonSet ns agent 2 agent ghcr.io/app/agent:1)"
+  reports "$(owned "$(OWNER='StatefulSet db pg' report app/pg 17 "$(vuln CVE-1 CRITICAL 1.1)")" pg)"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --max 5
+  assert_failure 2
+  assert_output '   1 fixable  ghcr.io/app/pg:17
+unreadable  ns/DaemonSet/agent  ghcr.io/app/agent:1
+Fixable critical CVEs on home-k3s: 1 in 1 images (bound 5); 0 more have no fix
+unreadable: 1 workloads on home-k3s have no current Trivy report, so the count is short'
+}
+
+@test "a report for an older tag of the image a workload runs now counts as missing" {
+  workloads "$(workload StatefulSet db pg 1 pg postgres:17.2)"
+  reports "$(owned "$(OWNER='StatefulSet db pg' report library/postgres 17.1)" pg)"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_failure 2
+  assert_line --index 0 'unreadable  db/StatefulSet/pg  postgres:17.2'
+  # the same tag, named the Docker Hub way in the spec, is current
+  reports "$(owned "$(OWNER='StatefulSet db pg' report library/postgres 17.2)" pg)"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_success
+}
+
+@test "idle workloads and excluded namespaces, globs too, need no report" {
+  workloads "$(workload ReplicaSet ns old 0 app ghcr.io/app/a:1.0)" "$(workload StatefulSet ns off 0 app ghcr.io/app/b:1)" \
+            "$(workload DaemonSet ns none 0 app ghcr.io/app/c:1)" "$(workload CronJob ns paused 0 app ghcr.io/app/d:1)" \
+            "$(workload ReplicaSet trivy-system scanner 1 app ghcr.io/app/e:1)" "$(workload DaemonSet kube-system cni 1 app ghcr.io/app/f:1)" \
+            "$(workload DaemonSet kubex system 1 app ghcr.io/app/g:1)"
+  reports
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --max 0
+  assert_failure 2
+  assert_output 'unreadable  kubex/DaemonSet/system  ghcr.io/app/g:1
+Fixable critical CVEs on home-k3s: 0 in 0 images (bound 0); 0 more have no fix
+unreadable: 1 workloads on home-k3s have no current Trivy report, so the count is short'
+}
+
+@test "a digest-pinned image matches its report, whose tag carries the repository" {
+  workloads "$(workload CronJob ns backup 1 app ghcr.io/app/a:1.0@sha256:abc)"
+  reports "$(owned "$(OWNER='CronJob ns backup' report app/a app/a:1.0)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_success
+}
+
+@test "a short count already above the bound trips, exit 1, not unreadable" {
+  workloads "$(workload ReplicaSet ns web 1 app ghcr.io/app/web:1)" "$(workload ReplicaSet ns api 1 app ghcr.io/app/api:1)"
+  reports "$(owned "$(OWNER='ReplicaSet ns web' report app/web 1 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-2 CRITICAL 2)")")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --max 1
+  assert_failure 1
+  assert_line 'unreadable  ns/ReplicaSet/api  ghcr.io/app/api:1'
+  refute_line --regexp '^unreadable: '
+}
+
+@test "workloads or the operator's settings that cannot be read exit 2" {
+  reports
+  rm "$SANDBOX/operator.json"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_failure 2
+  assert_output 'Trivy vulnerability reports on home-k3s could not be read'
 }
