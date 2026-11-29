@@ -5,7 +5,7 @@ name: shell tests
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
 #          PATH (tests/Dockerfile). On a pull request only the files the change can
 #          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); on a main
-#          push gated does not skip, the schedule and a manual run, every file.
+#          push the gated job does not skip, the schedule and a manual run, every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
@@ -91,7 +91,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      skip: ${{ steps.check.outputs.skip }}
+      # A step that wrote skip=true and then failed is a full run, as the gate reads it.
+      skip: ${{ steps.check.outcome == 'success' && steps.check.outputs.skip || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,7 +119,7 @@ jobs:
 
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
-  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest green main run's
+  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest green main run that has
   # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
@@ -204,8 +205,8 @@ jobs:
             !*.wav
             !*.pb
       # A main push the gated job skipped has no JUnit, so the table comes from the newest green main
-      # run that has the first unit shard's artifact (a full push, the schedule or a manual run): the
-      # artifacts newest first, then that run's workflow, event and conclusion.
+      # run that has the first unit shard's artifact: a full push, a manual run, else the newest
+      # schedule run, which is always full. Not the repo's artifact list, which PR runs flood.
       - name: Weights from the newest green main run
         id: junit
         env:
@@ -214,13 +215,12 @@ jobs:
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
           d=$RUNNER_TEMP/junit table= id=
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=junit-unit-0&per_page=30" --jq '.artifacts[]
-            | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)
-            | .workflow_run.id') || runs=
+          main="repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?branch=main&status=success"
+          runs=$({ gh api "$main&per_page=30" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' &&
+            gh api "$main&event=schedule&per_page=1" --jq '.workflow_runs[].id'; }) || runs=
           for r in $runs; do
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r" --jq 'select(.conclusion == "success" and .event != "pull_request"
-              and (.path | startswith(".github/workflows/tests.yml"))) | .id') || id=
-            [ -z "$id" ] || break
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/artifacts?name=junit-unit-0" --jq '[.artifacts[] | select(.expired | not)] | length') || n=0
+            [ "$n" = 0 ] || { id=$r; break; }
           done
           if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -D "$d" &&
             table=$(tests/shard.sh --junit unit "$d"/junit-unit-* && tests/shard.sh --junit integ "$d"/junit-integ-*); then
