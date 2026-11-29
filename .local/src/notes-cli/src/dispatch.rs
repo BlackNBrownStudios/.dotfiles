@@ -18,6 +18,16 @@ use anyhow::{bail, Result};
 type Prof = config::Profile;
 type Log = logging::Logger;
 
+/// What a ptask verb on one sheet needs: where it writes, who writes, and how a query finds a row.
+struct PtaskCtx<'a> {
+    prof: &'a Prof,
+    log: &'a Log,
+    name: &'a str,
+    lane: Lane,
+    pick: &'a dyn Fn(&[String]) -> Result<Pick>,
+    writer: &'a project_tasks::Writer,
+}
+
 /// Run one parsed command against the resolved profile and return its exit code.
 pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
     Ok(match cmd {
@@ -288,23 +298,31 @@ fn cmd_ptask(
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
     };
+    let ctx = PtaskCtx {
+        prof,
+        log,
+        name: &name,
+        lane,
+        pick: &pick,
+        writer: &writer,
+    };
     match sub {
         PtaskCmd::File { .. } => cmd_ptask_file(prof, log, &name, lane, exact, sub),
-        PtaskCmd::Edit { .. } => cmd_ptask_edit(prof, log, &name, lane, &pick, &writer, sub),
-        _ => cmd_ptask_verb(prof, log, &name, lane, &pick, &writer, sub),
+        PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
+        _ => cmd_ptask_verb(&ctx, sub),
     }
 }
 
 /// The ptask verbs that take a row query and run one `project_tasks` call.
-fn cmd_ptask_verb(
-    prof: &Prof,
-    log: &Log,
-    name: &str,
-    lane: Lane,
-    pick: &dyn Fn(&[String]) -> Result<Pick>,
-    writer: &project_tasks::Writer,
-    sub: PtaskCmd,
-) -> Result<i32> {
+fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
+    let PtaskCtx {
+        prof,
+        log,
+        name,
+        lane,
+        pick,
+        writer,
+    } = *ctx;
     match sub {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
@@ -404,15 +422,15 @@ fn cmd_ptask_file(
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
-fn cmd_ptask_edit(
-    prof: &Prof,
-    log: &Log,
-    name: &str,
-    lane: Lane,
-    pick: &dyn Fn(&[String]) -> Result<Pick>,
-    writer: &project_tasks::Writer,
-    sub: PtaskCmd,
-) -> Result<i32> {
+fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
+    let PtaskCtx {
+        prof,
+        log,
+        name,
+        lane,
+        pick,
+        writer,
+    } = *ctx;
     let PtaskCmd::Edit {
         text,
         append,
