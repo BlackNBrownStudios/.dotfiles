@@ -341,8 +341,9 @@ unlock() {
   AQ_HELD=""
 }
 unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
-# item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process,
-# at the path it found under that lock; anything else dies, naming the calls that got here. Why: on
+# item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process;
+# anything else dies, naming the calls that got here. The path is the caller's to find under that lock,
+# and a rewrite of a file gone meanwhile writes nothing (fm_set, header_del). Why: on
 # 2026-11-29 a rewrite of P0's queued file that ran while a start moved it renamed its copy back as
 # queued/, beside the running one, and every set and claim after went to that copy (plan
 # cheerful-stardust P12). fm_set (FM_GUARD), header_del, move_to and retask's rewrite call it; add writes a new file under the lock it takes.
@@ -494,12 +495,17 @@ newest_done() {
 
 # find_item <slug> [any] -> the active item with that slug; `any` falls back to the latest
 # finished one, so `show` and `set` reach a done item. A slug with more than one active file is one
-# item written twice (item_write_ok's why): item_twins stops the command.
+# item written twice (item_write_ok's why): item_twins stops the command. A lookup with no lock can see
+# one file twice, in queued/ and then in running/ as a move renames it, so it looks again under the
+# shared lock before it calls that a twin.
 find_item() {
   local s f copies=()
   for s in $ACTIVE; do
     while IFS= read -r f; do copies+=("$f"); done < <(slug_files "$1" "$AQ_DIR/$s")
   done
+  if [ "${#copies[@]}" -gt 1 ] && [ -z "${AQ_HELD-}" ]; then
+    lock_read; find_item "$@"; s=$?; unlock; return "$s"
+  fi
   [ "${#copies[@]}" -le 1 ] || item_twins "$1" "${copies[@]}"
   [ "${#copies[@]}" -eq 0 ] || { printf '%s\n' "${copies[0]}"; return 0; }
   [ "${2:-}" = any ] || return 1

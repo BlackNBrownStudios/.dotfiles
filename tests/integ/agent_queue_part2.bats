@@ -3502,3 +3502,23 @@ STUB
   assert_success
   [ "$(field "$r" note)" = x ]
 }
+
+@test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
+  "$AQ" add --project game --slug solo "one item"
+  f="$(item queued solo)"
+  export AQ
+  # The functions without the entry point: a write that holds no lock is refused before it touches the file.
+  for w in 'fm_set "$1" note x' 'header_del "$1" priority' 'move_to "$1" running'; do
+    run bash -c '. "$AQ"; '"$w" _ "$f"
+    assert_failure
+    assert_output --partial 'was to be written without the queue lock'
+  done
+  [ -z "$(field "$f" note)" ] && [ -n "$(field "$f" priority)" ] && [ -f "$f" ] || fail "an unlocked write reached $f"
+  # A move under another holder's lock waits on it (75 at the wait's end), whatever its environment says.
+  exec {held}>"$AGENT_QUEUE_DIR/.lock"
+  flock -x "$held"
+  AQ_LOCKED=1 AQ_HELD=excl AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" move solo running {held}>&-
+  exec {held}>&-
+  assert_failure 75
+  [ -f "$f" ] || fail "a move with AQ_LOCKED from the environment took no lock"
+}
