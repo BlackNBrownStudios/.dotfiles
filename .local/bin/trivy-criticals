@@ -34,22 +34,32 @@
 # comes before 0 with or without --max. --ratchet exits the same, and lowers the bound only on 0.
 set -uo pipefail
 
-ctx=home-k3s max="" ratchet=""
+ctx="" max="" ratchet=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --context|--max|--ratchet)
-      [ $# -ge 2 ] || { echo "trivy-criticals: $1 needs a value" >&2; exit 64; }
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "trivy-criticals: $1 needs a value" >&2; exit 64; }
       case "$1" in --context) ctx="$2" ;; --max) max="$2" ;; *) ratchet="$2" ;; esac
       shift 2 ;;
     -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "trivy-criticals: unknown argument: $1" >&2; exit 64 ;;
   esac
 done
+bound_re='^expect_cmd: trivy-criticals( .*)? --max '
 if [ -n "$ratchet" ]; then
   [ -z "$max" ] || { echo "trivy-criticals: --ratchet reads its bound from the manifest, so it takes no --max" >&2; exit 64; }
-  max="$(sed -n 's/^expect_cmd: trivy-criticals.* --max \([0-9][0-9]*\)$/\1/p' "$ratchet" 2>/dev/null)"
-  [ -n "$max" ] || { echo "trivy-criticals: $ratchet has no 'expect_cmd: trivy-criticals ... --max <n>' line" >&2; exit 64; }
+  # the bound and the cluster both come from the one expect_cmd line, so a count of one cluster
+  # never lands in another's watch
+  line="$(grep -E "$bound_re[0-9]+\$" "$ratchet" 2>/dev/null)"
+  [ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] \
+    || { echo "trivy-criticals: $ratchet has no single 'expect_cmd: trivy-criticals ... --max <n>' line" >&2; exit 64; }
+  max="${line##* --max }"
+  mctx="$(printf '%s\n' "$line" | sed -n 's/.* --context \([^ ]*\) .*/\1/p')"
+  [ -z "$ctx" ] || [ "$ctx" = "${mctx:-home-k3s}" ] \
+    || { echo "trivy-criticals: $ratchet bounds ${mctx:-home-k3s}, not $ctx" >&2; exit 64; }
+  ctx="${mctx:-home-k3s}"
 fi
+ctx="${ctx:-home-k3s}"
 [[ -z $max || $max =~ ^[0-9]+$ ]] || { echo "trivy-criticals: --max takes a count" >&2; exit 64; }
 unreadable() { echo "Trivy vulnerability reports on $ctx could not be read"; exit 2; }
 
@@ -147,7 +157,10 @@ if [ "$missing" -ne 0 ]; then
 fi
 if [ -n "$ratchet" ]; then
   if [ "$total" -lt "$max" ]; then
-    sed -i "s/^\(expect_cmd: trivy-criticals.* --max \)$max\$/\1$total/" "$ratchet" || exit 2
+    # written back with cat, not sed -i, so a symlinked or hard-linked manifest stays linked
+    new="$(sed -E "s/($bound_re)$max\$/\1$total/" "$ratchet")" && printf '%s\n' "$new" > "$ratchet" \
+      && grep -qE "$bound_re$total\$" "$ratchet" \
+      || { echo "ratchet: could not write the bound $total to $ratchet, so it stays $max"; exit 2; }
     echo "ratchet: bound $max -> $total in $ratchet"
   else
     echo "ratchet: the count is at the bound, so it stays $max"

@@ -246,3 +246,36 @@ expect_exit: 0'
   run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/missing.yaml"
   assert_failure 64
 }
+
+@test "--ratchet counts the cluster the manifest's expect_cmd names, and refuses another" {
+  printf 'name: w\nexpect_cmd: trivy-criticals --context lab --max 9\n' > "$SANDBOX/w.yaml"
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --context home-k3s --ratchet "$SANDBOX/w.yaml"
+  assert_failure 64
+  assert_output --partial 'bounds lab, not home-k3s'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_success
+  assert_line --index -1 "ratchet: bound 9 -> 1 in $SANDBOX/w.yaml"
+  run grep -c -- '--context lab .* get vulnerabilityreports -A -o json' "$SANDBOX/kubectl.log"
+  assert_output 1
+  run grep -c '^expect_cmd: trivy-criticals --context lab --max 1$' "$SANDBOX/w.yaml"
+  assert_output 1
+}
+
+@test "--ratchet writes through a symlinked manifest, and two bound lines or an empty path are usage errors" {
+  manifest 9
+  ln -s "$SANDBOX/w.yaml" "$SANDBOX/link.yaml"
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/link.yaml"
+  assert_success
+  [ -L "$SANDBOX/link.yaml" ]
+  run grep -c '^expect_cmd: trivy-criticals --max 1$' "$SANDBOX/w.yaml"
+  assert_output 1
+  printf 'expect_cmd: trivy-criticals --max 3\nexpect_cmd: trivy-criticals --max 4\n' > "$SANDBOX/w.yaml"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 64
+  assert_output --partial 'has no single'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet ''
+  assert_failure 64
+  assert_output --partial 'needs a value'
+}
