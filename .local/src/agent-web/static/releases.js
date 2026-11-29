@@ -216,7 +216,76 @@ function releasesHead(d) {
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
   if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + relBuildFold(d);
+}
+
+// Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
+// (QUEUE.md "Job items"). The runner owns its grammar (`agentctl-game-build`: `cut <version> [<sha>]`,
+// `resend <tag> [<players>...]`), so the patterns and players below are its words, and its workflows own
+// every check (a cut reads the green Tests (all) run of its commit). The item keeps every queue hold:
+// `night`, `at:HH:MM`, and `hold:unity`, so a build never starts while urgent game work holds the pool.
+const REL_BUILD_PROJECT = "unity-core-playground";
+const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
+const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", busy: false };
+
+// The words the runner starts with, or why the form is not ready. Players ticked none means every player.
+function relBuildRun(b) {
+  if (b.action === "cut") {
+    if (!REL_BUILD_VERSION.test(b.version)) return { err: "A version is X.Y.Z, or 0.0.0-test." };
+    if (b.sha && !REL_BUILD_SHA.test(b.sha)) return { err: "A sha is a commit of main, 7 to 40 hex digits." };
+    return { run: ["game-build", "cut", b.version, b.sha].filter(Boolean).join(" ") };
+  }
+  if (!REL_BUILD_TAG.test(b.tag)) return { err: "A tag is vX.Y.Z or vX.Y.Z-<game>1." };
+  return { run: ["game-build", "resend", b.tag, ...b.players].join(" ") };
+}
+// The queue holds the item waits on: a build never starts under urgent game work (hold:unity).
+function relBuildTags(b) {
+  const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at:${b.at}`] : [];
+  return [...when, "hold:unity"].join(" ");
+}
+// The tags the page has seen on its apps' histories, newest first, for the resend field's list.
+const relBuildTagList = (d) => [...new Set((d.rows || []).flatMap((a) => (a.history || []).slice(0, 6).map((h) => h.tag)))];
+
+function relBuildForm(d) {
+  const b = relBuild, cut = b.action === "cut";
+  const sel = (f, list, cur) => `<select data-bf="${f}">${list.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  const field = cut
+    ? `<input data-bf="version" placeholder="version 0.5.6" size="12" value="${esc(b.version)}"><input data-bf="sha" placeholder="sha (default: newest green main)" size="26" value="${esc(b.sha)}">`
+    : `<input data-bf="tag" list="rel-build-tags" placeholder="tag v0.5.5" size="22" value="${esc(b.tag)}"><datalist id="rel-build-tags">${relBuildTagList(d).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
+      REL_BUILD_PLAYERS.map((p) => `<label class="muted"><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join(" ");
+  const at = b.when === "at" ? `<input data-bf="at" type="time" value="${esc(b.at)}">` : "";
+  const hint = cut
+    ? "A cut tags the newest green Tests (all) commit of main (or the sha), then builds every player and uploads."
+    : "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.";
+  return `<div class="card qadd relbuild" id="rel-build"><div class="opts">${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}${field}` +
+    `${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}${at}` +
+    `<button class="btn primary" data-bqueue${b.busy ? " disabled" : ""}>${b.busy ? "Queueing..." : "Queue"}</button></div>` +
+    `${errPanel(b.msg, { id: "rel-build-msg" })}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
+    `<a href="#queue?q=mode:job">Queued builds</a> are the Queue's job items.</div></div>`;
+}
+// The fold stays shut until opened (a phone sees one line); a repaint with focus in the form puts it back.
+function relBuildFold(d) {
+  const f = document.activeElement;
+  if (f?.closest?.("#rel-build")) {
+    const { id } = f, a = f.selectionStart, z = f.selectionEnd;
+    queueMicrotask(() => { const n = id && $(id); if (n) n.focus(); else document.querySelector(`#rel-build [data-bf="${f.dataset.bf}"]`)?.focus(); if (a != null) document.activeElement?.setSelectionRange?.(a, z); });
+  }
+  return cfold("rel-build-fold", "Queue build", relBuildForm(d), REL_OPEN);
+}
+async function relBuildQueue() {
+  const b = relBuild, r = relBuildRun(b);
+  if (!r.run) { b.msg = r.err; relst.render(); return; }
+  if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { b.msg = "Pick the time."; relst.render(); return; }
+  b.busy = true; b.msg = ""; relst.render();
+  try {
+    const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
+    b.msg = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+  } catch (e) {
+    b.msg = e.message;
+  }
+  b.busy = false;
+  relst.render();
 }
 // The Release runs inner tab: the CI runs the release graph tied to a release (Scope::Release,
 // scope=release), drawn by ci.js's run table under this tab's own view keys (bq, bs, bsort, bdir).
@@ -449,8 +518,14 @@ function appStatus() {
 }
 $("releases").addEventListener("toggle", (e) => { if (e.target.dataset?.k) REL_OPEN[e.target.dataset.k] = e.target.open; }, true);
 
+// The form's fields are kept as typed, so a repaint (a new snapshot) never empties it.
+$("releases").addEventListener("input", (e) => {
+  const f = e.target.dataset?.bf;
+  if (f && e.target.closest("#rel-build") && e.target.tagName === "INPUT") relBuild[f] = e.target.value.trim();
+});
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
+  if (t.dataset?.bqueue !== undefined) { relBuildQueue(); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
@@ -467,6 +542,9 @@ $("releases").addEventListener("click", (e) => {
 });
 
 $("releases").addEventListener("change", (e) => {
+  const bf = e.target.closest("#rel-build") && e.target.dataset;
+  if (bf?.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#rel-build [data-bplayer="${p}"]`)?.checked); return; }
+  if (bf?.bf && e.target.tagName === "SELECT") { relBuild[bf.bf] = e.target.value; relBuild.msg = ""; relst.render(); return; }
   const pick = e.target.closest("select.rel-tag");
   if (pick) loadChangelog(pick.dataset.project, pick.value);
   const flow = e.target.closest("select.rel-flow");

@@ -20,6 +20,7 @@ const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 const parts = { "rel-head": part(), "rel-facets": part(), "rel-tiles": part(), "rel-body": part(), "rel-tail": part(), "relrun-head": part(), "relrun-facets": part(), "relrun-tiles": part(), "relrun-body": part() };
 const doc = { body: el(), getElementById: (id) => (id === "releases" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, activeElement: null, hidden: false };
 const asked = [];
+const posted = [];
 let body = {};
 let cl = {};
 let builds = {};
@@ -38,8 +39,9 @@ const ctx = vm.createContext({
   clearInterval() {},
   location: loc,
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url) => {
+  fetch: async (url, o) => {
     asked.push(url);
+    if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
     const text = url.startsWith("/api/builds/log");
     const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
@@ -675,4 +677,48 @@ test("a version's page draws its status, the rows bar and table, then each app's
 test("a legacy release's neutral level reads muted, apart from ok and from attention", () => {
   const cls = (l) => vm.runInContext(`levelClass(${JSON.stringify(l)})`, ctx);
   assert.deepEqual(["neutral", "ok", "warn", "bad"].map(cls), ["muted", "", "warn", "bad"]);
+});
+
+// Queue build: a form on the head that posts one `mode: job` item running the game-build runner.
+const buildForm = (o = {}) => {
+  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', busy: false })");
+  Object.assign(run("relBuild"), o);
+  show();
+};
+const typed = (bf, value) => fire("input", { target: { dataset: { bf }, tagName: "INPUT", value, closest: (sel) => (sel === "#rel-build" ? {} : null) } });
+const queueBuild = async () => { fire("click", { type: "click", target: { dataset: { bqueue: "" }, closest: () => null } }); await settled(); };
+
+test("Queue build is a fold on the head, shut at first, holding the form and the way to the queued jobs", () => {
+  buildForm();
+  const h = box.innerHTML;
+  assert.match(h, /<details class="cfold" data-k="rel-build-fold"><summary>Queue build<\/summary>/);
+  assert.match(h, /data-bf="version"[^>]*placeholder="version 0\.5\.6"/);
+  assert.match(h, /<a href="#queue\?q=mode:job">Queued builds<\/a>/);
+  assert.ok(h.indexOf("rel-build-fold") < h.indexOf(`data-key="binks"`), "on the head, above the apps");
+});
+
+test("a cut queues a job item that runs game-build with the holds the queue knows", async () => {
+  buildForm({ when: "at" });
+  typed("version", "0.5.6"); typed("sha", "abc1234"); typed("at", "21:00");
+  posted.length = 0;
+  await queueBuild();
+  assert.deepEqual(posted, [{ url: "/api/queue", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
+});
+
+test("a resend names the tag and the players ticked, and the night window is a tag", async () => {
+  buildForm({ action: "resend", when: "night", tag: "v0.5.5-shapecity1", players: ["linux", "mac"] });
+  posted.length = 0;
+  await queueBuild();
+  assert.equal(posted[0].body.run, "game-build resend v0.5.5-shapecity1 linux mac");
+  assert.equal(posted[0].body.tags, "night hold:unity");
+});
+
+test("a form the runner would refuse posts nothing and says why", async () => {
+  for (const [o, why] of [[{ version: "0.5" }, /version is X\.Y\.Z/], [{ version: "0.5.6", sha: "main" }, /sha is a commit/], [{ action: "resend", tag: "0.5.5" }, /tag is vX/], [{ version: "0.5.6", when: "at" }, /Pick the time/]]) {
+    buildForm(o);
+    posted.length = 0;
+    await queueBuild();
+    assert.deepEqual(posted, [], JSON.stringify(o));
+    assert.match(run("relBuild.msg"), why);
+  }
 });
