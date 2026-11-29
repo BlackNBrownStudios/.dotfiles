@@ -213,12 +213,17 @@ esac; exit 0'
   stub agent-queue 'true'
   approved_plan orphan gone-session
   jq -nc --arg p "$HOME/.claude-x/plans/orphan.md" --argjson e "$(( $(date +%s) + 1 ))" \
-    '{epoch: $e, plan: $p, project: "game", session: "gone-session", cwd: "/x"}' >> "$PLAN_LEDGER"
+    '{epoch: $e, plan: $p, project: "game", session: "new-session", cwd: "/x"}' >> "$PLAN_LEDGER"
   mkdir -p "$HOME/.claude-x/plans"; ln -s "$SANDBOX/orphan.md" "$HOME/.claude-x/plans/orphan.md"
   run plans_orphaned
   assert_success
   assert_equal "$(grep -c . <<<"$output")" 1
   assert_equal "$(jq -r .plan <<<"$output")" "$HOME/.claude-x/plans/orphan.md"
+  # the older approval's session still runs: it holds the plan, whichever approval is newer
+  stub agent-ask 'echo gone-session'
+  run plans_orphaned
+  assert_success
+  assert_equal "$output" ''
 }
 
 @test "reap files nothing when the board cannot be read (ar-4900)" {

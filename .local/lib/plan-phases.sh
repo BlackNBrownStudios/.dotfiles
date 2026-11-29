@@ -483,7 +483,7 @@ PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 
 # plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
-# one file), its newest approval, that still has an
+# one file, and a live session of any of its approvals holds it), its newest approval, that still has an
 # open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
@@ -504,8 +504,9 @@ plans_orphaned() {
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
-    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last) | map(max_by(.epoch))[]
-    | . as $l | select(($live | index($l.session) | not) and ($items | any(.[]; names_plan($l.plan)) | not))' "$ledger")
+    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last)
+    | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
+    | . as $l | select($items | any(.[]; names_plan($l.plan)) | not)' "$ledger")
   rm -f "$items"
 }
 
