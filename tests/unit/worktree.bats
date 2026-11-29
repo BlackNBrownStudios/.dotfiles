@@ -538,11 +538,22 @@ make_unfillable_submodule() {
     export GIT_CONFIG_COUNT=$((n + 1))
   }
   so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
+  wt_gh_has_token() { true; }
   wt_recycle "$WT" 1 origin/main
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
   [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
   assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
+}
+
+@test "a host whose gh holds no token keeps GitHub on its own transport" {
+  make_empty_submodule
+  github_over_https() { : >"$SANDBOX/https-called"; }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { false; }
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  [ ! -e "$SANDBOX/https-called" ] || fail "github_over_https ran with no gh token"
 }
 
 @test "a failed update on an already-filled submodule still only warns" {

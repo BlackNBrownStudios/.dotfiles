@@ -2263,7 +2263,7 @@ link_fixture() {
   unset FORGEJO_TOKEN GIT_CONFIG_COUNT
   # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
   printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
-  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_TERMINAL_PROMPT=0
+  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
   fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
   # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
   run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'

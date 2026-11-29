@@ -440,6 +440,9 @@ wt_heal_submodule_urls() {
   done < <(wt_submodule_list "$1")
 }
 
+# wt_gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
+wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
+
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
 # have no checkout in <path>. A module with no index was cloned but never checked out: the
 # clone landed and the pinned commit was not in it.
@@ -1049,9 +1052,10 @@ wt_recycle() {
   # Over the credentials a headless host holds, in a subshell so nothing else here inherits them: a
   # fleet worker has no GitHub ssh key and no Forgejo entry in its store, and a submodule's clone
   # reads none of its superproject's config, so on razer-laptop every recycle of a tree with an
-  # empty submodule failed (ar-3218). GitHub goes over HTTPS with gh's token (github_over_https),
-  # a listed Forgejo host gets the worker's bot token (so_forgejo_git_env).
-  if ! (github_over_https; so_forgejo_git_env
+  # empty submodule failed (ar-3218). GitHub goes over HTTPS with gh's token (github_over_https)
+  # where gh holds one (hp-victus has none, and its ssh stays as it was), a listed Forgejo host gets
+  # the worker's bot token (so_forgejo_git_env).
+  if ! (! wt_gh_has_token || github_over_https; so_forgejo_git_env
     GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2); then
     empty=$(wt_empty_submodules "$path")
     [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
