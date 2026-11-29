@@ -192,3 +192,90 @@ unreadable: 1 workloads on home-k3s have no current Trivy report, so the count i
   assert_failure 2
   assert_line --index -1 'Trivy vulnerability reports on home-k3s could not be read'
 }
+
+# manifest <bound>: a watch manifest whose expect_cmd carries the bound
+manifest() { printf 'name: w\nexpect_cmd: trivy-criticals --max %s\nexpect_exit: 0\n' "$1" > "$SANDBOX/w.yaml"; }
+
+@test "--ratchet lowers the manifest's bound to a complete count, and leaves the rest of it alone" {
+  manifest 9
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-4 CRITICAL 3)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_success
+  assert_line 'Fixable critical CVEs on home-k3s: 2 in 1 images (bound 9); 0 more have no fix'
+  assert_line --index -1 "ratchet: bound 9 -> 2 in $SANDBOX/w.yaml"
+  run cat "$SANDBOX/w.yaml"
+  assert_output 'name: w
+expect_cmd: trivy-criticals --max 2
+expect_exit: 0'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_success
+  assert_line --index -1 'ratchet: the count is at the bound, so it stays 2'
+}
+
+@test "--ratchet never sets the bound from a short count: a missing report exits 2 and the bound stays" {
+  manifest 9
+  workloads "$(workload StatefulSet db pg 1 pg ghcr.io/app/pg:17)" \
+            "$(workload ReplicaSet nvr frigate 1 app ghcr.io/app/frigate:1)"
+  reports "$(owned "$(OWNER='StatefulSet db pg' report app/pg 17 "$(vuln CVE-1 CRITICAL 1.1)")" pg)"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 2
+  assert_line 'unreadable  nvr/ReplicaSet/frigate  ghcr.io/app/frigate:1'
+  assert_line --index -1 'ratchet: a short count never sets the bound, so it stays 9; run it again once those reports exist'
+  run grep -c '^expect_cmd: trivy-criticals --max 9$' "$SANDBOX/w.yaml"
+  assert_output 1
+}
+
+@test "--ratchet never raises the bound: above it exits 1 and the bound stays" {
+  manifest 1
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-4 CRITICAL 3)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 1
+  assert_line --index -1 'ratchet: 2 is above the bound 1, which never goes up; bump images until the count is at or under it'
+  run grep -c '^expect_cmd: trivy-criticals --max 1$' "$SANDBOX/w.yaml"
+  assert_output 1
+}
+
+@test "--ratchet takes no --max, and a manifest with no trivy-criticals bound is a usage error" {
+  manifest 9
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml" --max 3
+  assert_failure 64
+  printf 'name: w\nexpect_cmd: other --max 3\n' > "$SANDBOX/w.yaml"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 64
+  assert_output --partial 'has no'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/missing.yaml"
+  assert_failure 64
+}
+
+@test "--ratchet counts the cluster the manifest's expect_cmd names, and refuses another" {
+  printf 'name: w\nexpect_cmd: trivy-criticals --context lab --max 9\n' > "$SANDBOX/w.yaml"
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --context home-k3s --ratchet "$SANDBOX/w.yaml"
+  assert_failure 64
+  assert_output --partial 'bounds lab, not home-k3s'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_success
+  assert_line --index -1 "ratchet: bound 9 -> 1 in $SANDBOX/w.yaml"
+  run grep -c -- '--context lab .* get vulnerabilityreports -A -o json' "$SANDBOX/kubectl.log"
+  assert_output 1
+  run grep -c '^expect_cmd: trivy-criticals --context lab --max 1$' "$SANDBOX/w.yaml"
+  assert_output 1
+}
+
+@test "--ratchet writes through a symlinked manifest, and two bound lines or an empty path are usage errors" {
+  manifest 9
+  ln -s "$SANDBOX/w.yaml" "$SANDBOX/link.yaml"
+  reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/link.yaml"
+  assert_success
+  [ -L "$SANDBOX/link.yaml" ]
+  run grep -c '^expect_cmd: trivy-criticals --max 1$' "$SANDBOX/w.yaml"
+  assert_output 1
+  printf 'expect_cmd: trivy-criticals --max 3\nexpect_cmd: trivy-criticals --max 4\n' > "$SANDBOX/w.yaml"
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 64
+  assert_output --partial 'has no single'
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet ''
+  assert_failure 64
+  assert_output --partial 'needs a value'
+}
