@@ -524,6 +524,27 @@ make_unfillable_submodule() {
   assert_output "$C2"
 }
 
+@test "a recycle fills an empty submodule over the host's own credentials, scoped to the update" {
+  # ar-3218: on razer-laptop the clone of External/unity-core went to ssh with no GitHub key, and
+  # of External/asset-library to Forgejo with no credential in the store. Stubs stand in for
+  # github_over_https and so_forgejo_git_env (their own tests: origin_repo.bats, session_outcomes.bats),
+  # so a URL only the GitHub stub can rewrite proves the update ran under both, and nothing else did.
+  make_empty_submodule
+  git -C "$MAIN" config submodule.sub.url gh.invalid:o/sub.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$SUBORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/sub.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
+  wt_recycle "$WT" 1 origin/main
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+  [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
+  assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
+}
+
 @test "a failed update on an already-filled submodule still only warns" {
   # Behind is usable; only empty stops the start. C3 was never pushed, and the main checkout's
   # copy that wt_recycle would borrow it from is gone, so `update` cannot get it.
