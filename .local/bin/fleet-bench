@@ -2308,7 +2308,7 @@ ledger_systems() {
 # dup_pairs: instructions two homes restate, from the newest nightly docs-cleanup night's dups.json
 # (skill-drift --dups); the bound is dup_pairs_max, the same row skill-drift --dups --check holds.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session or item (plans_orphaned).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried).
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board, playtest_waiting_d and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
@@ -2699,10 +2699,16 @@ chain_local() {
   if [ -n "$dups" ] && dups=$(jq -er '.pairs | numbers' "${dups}dups.json" 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
 }
 
-# chain_plans -> plans_unqueued
+# chain_plans -> plans_unqueued: the orphans no open row or filing record carries (plan_carried), so the
+# count is what reconcile_plans could not file, not the plans it already put on the board (ar-6523)
 chain_plans() {
-  local orphans
-  if orphans=$(plans_orphaned); then echo "plans_unqueued=$(grep -c . <<<"$orphans")"; else echo "plans_unqueued=?"; fi
+  local orphans rows c n=0
+  if orphans=$(plans_orphaned) && rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); then
+    while IFS= read -r c; do
+      [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
+    done <<<"$orphans"
+    echo "plans_unqueued=$n"
+  else echo "plans_unqueued=?"; fi
 }
 
 # chain_routes -> routes_unresolved

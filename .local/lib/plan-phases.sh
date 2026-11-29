@@ -482,7 +482,8 @@ plan_phase_list() {
 PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 
-# plans_orphaned -> one ledger line for each approved plan, its newest approval, that still has an
+# plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
+# one file), its newest approval, that still has an
 # open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
@@ -503,7 +504,34 @@ plans_orphaned() {
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
-    | map(select(.epoch >= $since)) | group_by(.plan) | map(max_by(.epoch))[]
+    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last) | map(max_by(.epoch))[]
     | . as $l | select(($live | index($l.session) | not) and ($items | any(.[]; names_plan($l.plan)) | not))' "$ledger")
   rm -f "$items"
+}
+
+# plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines
+# joined, for plan_carried; fails when the feed is empty or has no rows array, since a board that cannot be
+# read would show every plan as carried by nothing.
+plan_board_rows() {
+  [ -n "$1" ] || return 1
+  jq -r 'if (.rows | type) != "array" then error("no rows") else .rows[] | select(.type != "epic" and .state != "done")
+    | [.raw, ((.details // [])[] | tostring)] | join(" ") end' <<<"$1"
+}
+
+# plan_carried <plan> <plan_board_rows output> -> 0 when the board carries an orphaned plan's open phases:
+# an open row names its file (`/<slug>.md`, as agent-queue's phase briefs do, or the older `<slug> P<n>`
+# title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
+# phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
+# fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
+plan_carried() {
+  local plan="$1" rows="$2" slug open filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-filed}"
+  slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
+  grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
+  [ -s "$filed" ] || return 1
+  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+  awk -F'\t' -v b="${plan##*/}" -v o="$open" \
+    '{ n = $1; sub(/.*\//, "", n) } n != b { next } NF == 1 { f = 1; next }
+      { split("", r); k = split($2, t, ","); for (i = 1; i <= k; i++) r[t[i]] = 1
+        ok = 1; m = split(o, c, ","); for (i = 1; i <= m; i++) if (!(c[i] in r)) ok = 0; if (ok) f = 1 }
+      END { exit !f }' "$filed"
 }
