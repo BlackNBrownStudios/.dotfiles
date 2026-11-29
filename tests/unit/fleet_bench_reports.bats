@@ -3595,6 +3595,35 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
+@test "chain: plans_unqueued leaves out a plan an open row or a filing record carries; a record of other phases carries none (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  for p in rowed filed partial; do
+    printf '## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/$p.md"
+    # one plan approved from two account dirs is one plan: both copies link one file
+    for d in .claude .claude-x; do
+      jq -nc --arg p "$HOME/$d/plans/$p.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+    done
+    mkdir -p "$HOME/.claude/plans" "$HOME/.claude-x/plans"
+    ln -sf "$SANDBOX/$p.md" "$HOME/.claude/plans/$p.md"; ln -sf "$SANDBOX/$p.md" "$HOME/.claude-x/plans/$p.md"
+  done
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  jq -cn '{rows: [{type: "chore", state: "open", raw: "- [ ] chore(x): two", details: ["Phase 2 of the plan /p/rowed.md: two"]}]}' > "$SANDBOX/plan-board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/plan-board.json" > "$SANDBOX/bin/plan-board"
+  chmod +x "$SANDBOX/bin/plan-board"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # NEGATIVE CONTROL: partial's record filed phase 2 alone, so its open phase 3 is carried by nothing
+  printf '%s\t2,3\n%s\t2\n' "$HOME/.claude/plans/filed.md" "$HOME/.claude/plans/partial.md" > "$FLEET_DISPATCH_DIR/plans-filed"
+  BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+  # a board that cannot be read carries nothing it can show: unreadable, not 3
+  BENCH_BOARD_CMD=false run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
+}
+
 # --- canary: a fixed eval set. canary_fixture makes a repo where greet.sh says "hi" at base and
 # "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
 canary_fixture() {
