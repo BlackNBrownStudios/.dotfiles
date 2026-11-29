@@ -284,7 +284,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
 }
 
 # ar-6060: a human ask deduped into a chain left its phases without #requested; the cap then held every ready
-# phase 8h (2026-11-25) and share_return sent them back to their rows.
+# phase 8h (2026-11-25) and held_return sent them back to their rows.
 @test "project share: a phase behind the previous phase of its own plan has no share_why at any priority; the first phase of a session's plan and a plan-less item are held" {
   local phase first plain
   share_state() { :; }
