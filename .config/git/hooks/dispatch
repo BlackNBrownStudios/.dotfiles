@@ -3,8 +3,9 @@
 # core.hooksPath to this directory, and each hook name here is a stub that calls
 #   dispatch <hook> <git's args...>
 # It runs, in this order, the first that applies:
-#   1. the repo's committed .githooks/<hook>, when its origin owner is listed in `owners` (a clone
-#      of someone else's repo never runs hooks it did not ask for);
+#   1. the repo's committed .githooks/<hook>, when its origin owner (the forgejo remote's, when there
+#      is no origin) is listed in `owners` (a clone of someone else's repo never runs hooks it did not
+#      ask for);
 #   2. the repo's own $(git rev-parse --git-common-dir)/hooks/<hook> (git-lfs, husky);
 #   3. git-lfs, for a repo whose .gitattributes use it and a hook name lfs owns (a fresh clone has no
 #      .git/hooks, because `git lfs install --local` refuses to write into this dir);
@@ -24,10 +25,15 @@ common=$(cd "$common" 2>/dev/null && pwd) || exit 0
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
 
 # ours: the origin's owner (the path part before the repo name, for any URL form) is in `owners` or
-# `owners.private` (the private overlay's, which holds the names this public repo may not).
+# `owners.private` (the private overlay's, which holds the names this public repo may not). A clone
+# with no origin (razer's home-config clones have only `forgejo`) is judged by its forgejo remote;
+# no other remote name counts, so a fork or mirror remote never opts a repo in.
 ours() {
-  local url owner
-  url=$(git remote get-url origin 2>/dev/null) || return 1
+  local url owner remote
+  for remote in origin forgejo; do
+    url=$(git remote get-url "$remote" 2>/dev/null) && break
+  done
+  [ -n "${url:-}" ] || return 1
   case $url in */*) ;; *) return 1 ;; esac
   url=${url%/}
   url=${url%.git}
