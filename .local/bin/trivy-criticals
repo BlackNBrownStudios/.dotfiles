@@ -17,27 +17,39 @@
 # the image it runs now; one with none, or with a report for an older tag, is named on an
 # `unreadable` line. Bare Pods and Jobs are left out: they come and go faster than a scan.
 #
+# Lowering the bound by hand from one reading is how it went wrong: a report expires every 24h and
+# is rescanned two at a time, so for minutes at a stretch an image counts 0, and on 2026-11-29 a
+# bound of 173 was set from a 169 read through a grep that hid frigate's unreadable line (the full
+# count was 204). --ratchet <manifest> is the only way down: it reads the bound from the watch's
+# expect_cmd, and writes the new count there only from a complete reading at or under it.
+#
 # Usage:
 #   trivy-criticals [--context <kube context>] [--max <n>]
+#   trivy-criticals [--context <kube context>] --ratchet <watch manifest>
 # Prints one line per image with a fixable critical, most first, one `unreadable  <ns>/<kind>/<name>
 # <image>` line per workload container with no current report, then the totals. With any
 # unreadable, a last `unreadable: ` line says the count is short.
 # Exit: 0 at or under --max (any count, without it), 1 above it (a short count above the bound is
 # still above it), 2 a workload has no current report or the reports could not be read; exit 2
-# comes before 0 with or without --max.
+# comes before 0 with or without --max. --ratchet exits the same, and lowers the bound only on 0.
 set -uo pipefail
 
-ctx=home-k3s max=""
+ctx=home-k3s max="" ratchet=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --context|--max)
+    --context|--max|--ratchet)
       [ $# -ge 2 ] || { echo "trivy-criticals: $1 needs a value" >&2; exit 64; }
-      if [ "$1" = --context ]; then ctx="$2"; else max="$2"; fi
+      case "$1" in --context) ctx="$2" ;; --max) max="$2" ;; *) ratchet="$2" ;; esac
       shift 2 ;;
     -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "trivy-criticals: unknown argument: $1" >&2; exit 64 ;;
   esac
 done
+if [ -n "$ratchet" ]; then
+  [ -z "$max" ] || { echo "trivy-criticals: --ratchet reads its bound from the manifest, so it takes no --max" >&2; exit 64; }
+  max="$(sed -n 's/^expect_cmd: trivy-criticals.* --max \([0-9][0-9]*\)$/\1/p' "$ratchet" 2>/dev/null)"
+  [ -n "$max" ] || { echo "trivy-criticals: $ratchet has no 'expect_cmd: trivy-criticals ... --max <n>' line" >&2; exit 64; }
+fi
 [[ -z $max || $max =~ ^[0-9]+$ ]] || { echo "trivy-criticals: --max takes a count" >&2; exit 64; }
 unreadable() { echo "Trivy vulnerability reports on $ctx could not be read"; exit 2; }
 
@@ -123,6 +135,21 @@ done <<<"$out"
 
 printf 'Fixable critical CVEs on %s: %d in %d images%s; %d more have no fix\n' \
   "$ctx" "$total" "$images" "${max:+ (bound $max)}" "$nofix"
-[ -z "$max" ] || [ "$total" -le "$max" ] || exit 1
+if [ -n "$max" ] && [ "$total" -gt "$max" ]; then
+  [ -z "$ratchet" ] || echo "ratchet: $total is above the bound $max, which never goes up; bump images until the count is at or under it"
+  exit 1
+fi
 # `unreadable: ` is the line the sentinel loop reads as a probe that could not see its source
-[ "$missing" -eq 0 ] || { echo "unreadable: $missing workloads on $ctx have no current Trivy report, so the count is short"; exit 2; }
+if [ "$missing" -ne 0 ]; then
+  echo "unreadable: $missing workloads on $ctx have no current Trivy report, so the count is short"
+  [ -z "$ratchet" ] || echo "ratchet: a short count never sets the bound, so it stays $max; run it again once those reports exist"
+  exit 2
+fi
+if [ -n "$ratchet" ]; then
+  if [ "$total" -lt "$max" ]; then
+    sed -i "s/^\(expect_cmd: trivy-criticals.* --max \)$max\$/\1$total/" "$ratchet" || exit 2
+    echo "ratchet: bound $max -> $total in $ratchet"
+  else
+    echo "ratchet: the count is at the bound, so it stays $max"
+  fi
+fi
