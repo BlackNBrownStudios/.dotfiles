@@ -2533,7 +2533,8 @@ mod tests {
         let g = &i.ci.glance;
         assert_eq!(
             g.feed.as_deref(),
-            Some("cluster pods unread (job_pods: prom did not answer (curl exit status: 28)): machine rows show no CI jobs")
+            Some("cluster pods unread (job_pods: prom did not answer (curl exit status: 28)): ARC jobs on one cluster row, taken hidden; \
+             runner exporter missed its last scrape: runner rows may be missing")
         );
         let hosts: Vec<&str> = g.machines.iter().map(|h| h.host.as_str()).collect();
         assert!(

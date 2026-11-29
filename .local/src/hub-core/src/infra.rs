@@ -536,13 +536,19 @@ impl Infra {
         self.unread
             .iter()
             .find(|(n, _)| ["job_pods", "job_requests"].contains(n))
-            .map(|(n, e)| format!("cluster pods unread ({n}: {e}): machine rows show no CI jobs"))
+            .map(|(n, e)| {
+                format!("cluster pods unread ({n}: {e}): ARC jobs on one cluster row, taken hidden")
+            })
     }
 
     /// The CI surfaces' one feed line: a failed pod read first, since it makes every machine row
-    /// wrong, then `feed`.
+    /// wrong, then `feed`, both when both hold.
     pub fn ci_feed(&self) -> Option<String> {
-        self.pods_unread().or_else(|| self.feed().map(String::from))
+        let why: Vec<String> = [self.pods_unread(), self.feed().map(String::from)]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!why.is_empty()).then(|| why.join("; "))
     }
 
     /// The `cc` series keyed as the boards key them: `name` or `name/<domain|host|pool|site>`.
