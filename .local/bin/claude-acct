@@ -495,10 +495,10 @@ gateway_refused() {
 # $CACHE/route-* to probe again.
 route_refused() {
     local info='' body cache="$CACHE/route-${2//[^A-Za-z0-9._-]/_}.txt" why='' re='crossed budget.*: ([0-9]+(\.[0-9]+)?) >= ([0-9]+[smhdw])'
-    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)' now held=0 t reset
+    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)' now held=0 last=0 t reset until
     now=$(date +%s)
-    if [[ -f "$cache" ]] && { (( now - $(stat -c %Y "$cache") < TTL )) \
-        || (( now < $(cat "$cache.until" 2>/dev/null || echo 0) )); }; then cat "$cache"; return 0; fi
+    until=$(cat "$cache.until" 2>/dev/null); [[ "$until" =~ ^[0-9]+$ ]] || until=0
+    if [[ -f "$cache" ]] && (( now - $(stat -c %Y "$cache") < TTL || now < until )); then cat "$cache"; return 0; fi
     # A route with no budget that is not shed is cached as room too, so a pass asks Prometheus once a TTL.
     if ! info=$(route_info "$1" "$2"); then
         info=''
@@ -514,11 +514,15 @@ route_refused() {
     elif [[ "$body" =~ $plan_re ]]; then
         why="the upstream refuses $2: its ${BASH_REMATCH[1]} usage limit is spent, resets in ${BASH_REMATCH[2]}"
         reset=${BASH_REMATCH[2]}
-        local -A unit=([d]=86400 [h]=3600 [m]=60 [s]=1)
+        # "13d 5h" drops its minutes, so the hold runs one smallest unit past it rather than just short.
+        local -A unit=([w]=604800 [d]=86400 [h]=3600 [m]=60 [s]=1)
         for t in $reset; do
-            [[ "$t" =~ ^([0-9]+)([dhms])$ ]] || { held=0; break; }
-            held=$((held + 10#${BASH_REMATCH[1]} * ${unit[${BASH_REMATCH[2]}]}))
+            [[ "$t" =~ ^([0-9]+)([wdhms])$ ]] || { held=0; last=0; break; }
+            last=${unit[${BASH_REMATCH[2]}]}
+            held=$((held + 10#${BASH_REMATCH[1]} * last))
         done
+        held=$((held + last))
+        (( held > 0 )) || echo "claude-acct: ${1##*/}: $2 resets in \"$reset\", which is not read; its refusal is cached for TTL only" >&2
     # Only on a shed route: on a budgeted one a 429 that Prometheus does not show may be a passing one.
     elif [[ -z "$info" && "$body" == *RateLimitError* ]]; then
         why="the upstream refuses $2: it answers 429, a rate limit or a spent quota"
@@ -527,7 +531,8 @@ route_refused() {
         return 0
     fi
     mkdir -p "$CACHE" && printf '%s' "$why" > "$cache"
-    if (( held > 0 )); then echo $((now + held)) > "$cache.until"; else rm -f "$cache.until"; fi
+    if (( held > 0 )); then echo $((now + held)) > "$cache.until.$$" && mv -f "$cache.until.$$" "$cache.until"
+    else rm -f "$cache.until"; fi
     printf '%s' "$why"
 }
 
