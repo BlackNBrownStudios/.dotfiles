@@ -2,7 +2,7 @@
 # fleet-dispatch - start one session per easy board row, for the shepherd to see through.
 #
 #   fleet-dispatch run [--dry-run]   one pass: start the queue items the gates allow, else fill from the board and start those
-#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most; no reap, triage, judge or board fill; it stands down while a pass runs, until that pass is past its starts
+#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most a round (another round while .wake moved, KICK_ROUNDS); no reap, triage, judge or board fill; it stands down while a pass runs, until that pass is past its starts
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later, a repo, not on DISPATCH_OFF_PROJECTS
@@ -4897,17 +4897,20 @@ worker_record_one() {
 # wakes only its own dispatch dir, where no kick runs (fleet-lease), and store-sync wakes here only when a
 # pull it runs brings the queue change in: on 2026-11-28, 18 of the 91 closes no kick read within 60 s were
 # razer-laptop's, read 1 to 5 minutes later (ar-6548). This minute read carries them, so a worker's close is
-# read within about a minute. <woke file> keeps the newest event instant already woken for, since the import
+# read within about a minute. <woke file> keeps the newest event already woken for (epoch ns), since the import
 # cursor repeats two hours of lines.
 worker_wake() {
-  local newest seen
-  newest=$(jq -rs '[.[] | select(.stage == "queue" and (.to == "done" or (.action == "item-added" and .to == "queued")))
-    | .ts] | max // empty' <<<"$2" 2>/dev/null)
-  [ -n "$newest" ] || return 0
-  seen=$(cat "$3" 2>/dev/null)
-  [[ "$newest" > "$seen" ]] || return 0
-  printf '%s\n' "$newest" > "$3"
-  dispatch_wake "record: $1 closed or queued an item ($newest)"
+  local ts newest seen
+  ts=$(jq -r 'select(.stage == "queue" and (.to == "done" or (.action == "item-added" and .to == "queued"))) | .ts // empty' \
+    <<<"$2" 2>/dev/null)
+  [ -n "$ts" ] || return 0
+  # Compared as epoch nanoseconds, since the worker's offset changes with DST and ISO strings then misorder.
+  newest=$(paste -d' ' <(date -f - +%s%N <<<"$ts" 2>/dev/null) - <<<"$ts" | sort -n | tail -n 1)
+  [[ "${newest%% *}" =~ ^[0-9]+$ ]] || return 0
+  seen=$(cat "$3" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
+  [ "${newest%% *}" -gt "$seen" ] || return 0
+  printf '%s\n' "${newest%% *}" > "$3"
+  dispatch_wake "record: $1 closed or queued an item (${newest#* })"
 }
 
 # worker_pull_live <worker> <lines> <pulled file> -- a worker's agent-land runs dotfiles-autopull on
@@ -9781,20 +9784,19 @@ cmd_kick() {
   # the cap counted over the whole kick, a capped kick broke off unread: on 2026-11-28, 20 closes landed during
   # one and no kick read them for minutes (ar-6548). A pass waiting on the lock reads the queue next, so it ends
   # the rounds and the wake is its.
-  local rc round
-  KICK_STARTED=0 PASS_TIMES='' PASS_MARK=$SECONDS
-  for ((round = 0; round < KICK_ROUNDS; round++)); do
+  local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
+  PASS_TIMES='' PASS_MARK=$SECONDS
+  for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     kick_start; start_failed_end $?; rc=$?
-    KICK_STARTED=$(( KICK_STARTED + ${STARTED:-0} ))
     kick_wake_moved || break
     if pass_waiting; then
       kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass reads the queue next"
       break
     fi
   done
-  if [ "$round" -ge "$KICK_ROUNDS" ]; then
-    kick_wake; settle "${SETTLED:-NOOP}" "kick: unserved, a wake landed during its last round (KICK_ROUNDS=$KICK_ROUNDS); the next wake or the timed pass reads it"
+  if [ "$round" -ge "$rounds" ]; then
+    kick_wake; settle "${SETTLED:-NOOP}" "kick: unserved, a wake landed during its last round (KICK_ROUNDS=$rounds); the next wake or the timed pass reads it"
   fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
@@ -9822,11 +9824,17 @@ pass_wait() {
   return "$rc"
 }
 
-# pass_waiting -- rc 0 when $DIR/.pass-wait names a live fleet-dispatch, as pass_past_starts reads its mark.
+# pass_waiting -- rc 0 when $DIR/.pass-wait names a live fleet-dispatch that started before the mark was
+# written. A pass killed mid-wait leaves its mark, and fleet-dispatch forks many subshells, any of which may
+# take that pid later: one started after the mark is not the pass that wrote it, and would end every kick's
+# rounds after one (/code-review high). Start time: /proc/<pid>/stat field 22, ticks since boot (btime).
 pass_waiting() {
-  local pid
+  local pid start
   pid=$(cat "$DIR/.pass-wait" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  grep -qa fleet-dispatch "/proc/$pid/cmdline" 2>/dev/null
+  grep -qa fleet-dispatch "/proc/$pid/cmdline" 2>/dev/null || return 1
+  start=$(awk -v t="$(getconf CLK_TCK)" -v b="$(awk '/^btime/ {print $2}' /proc/stat)" \
+    '{ sub(/.*\) /, ""); print int(b + $20 / t) }' "/proc/$pid/stat" 2>/dev/null) || return 1
+  [ -n "$start" ] && [ "$(stat -c %Y "$DIR/.pass-wait" 2>/dev/null || echo 0)" -ge "$start" ]
 }
 
 # pass_past_starts -- rc 0 when the pass holding the lock is past its starts: $DIR/.past-starts names its pid,
