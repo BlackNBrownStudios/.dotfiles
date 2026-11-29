@@ -2282,7 +2282,8 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   : > "$NOTES_FIXTURE/origin-close"
   run cmd_reap
   assert_success
-  grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "reap did not sync in the foreground before settling"
+  # A full sync: a clean `--now` fetches nothing (ar-6542).
+  grep -qxE 'store-sync *' "$NOTES_FIXTURE/calls.log" || fail "reap did not run a full sync in the foreground before settling"
   refute_output --partial 'failed queue item fix-crash'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok

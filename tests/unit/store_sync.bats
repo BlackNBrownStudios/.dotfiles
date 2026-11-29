@@ -1003,6 +1003,63 @@ move_item() {
   [ ! -e "$SANDBOX/d/queue/running/y.md" ]
 }
 
+# kept_close_lines <slug> <state> -> how many chain record lines (the notes stub's calls.log) close <slug>
+# as a store-sync merge that dropped its <state> copy writes it.
+kept_close_lines() { grep -c -- "--action item-moved .*--item $1 .*--to done --why store-sync kept the ok close over a stale $2 copy" "$NOTES_FIXTURE/calls.log"; }
+
+# razer-laptop closed after-deploy-3792-ce29a78-dotfiles at 19:53 and the fleet home's reap requeued its
+# stale copy at 19:55; the merge kept the close, but the record held the requeue, so drift counted it (ar-6542).
+@test "a merge that keeps a close over a stale open copy writes that close to the chain record, whichever syncs first (ar-6542)" {
+  peer a; queue_item a; peer b
+  move_item a done/2026-11-21 'status: ok'
+  move_item b running 'host: a'
+  on b --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on a --now
+  assert_success
+  run kept_close_lines x running
+  assert_output 1
+  # the other order: the close pushed first, the merge that drops the running copy is the open side's
+  ITEM=y
+  peer c; queue_item c; peer d
+  move_item c done/2026-11-21 'status: ok'
+  move_item d running 'host: c'
+  on c --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on d --now
+  assert_success
+  run kept_close_lines y running
+  assert_output 1
+  # a short item git pairs as no rename goes through drop_twins, and writes its close the same way
+  peer e
+  mkdir -p "$SANDBOX/e/queue/running"
+  printf -- 'slug: s\nhost: e\n---\nt\n' > "$SANDBOX/e/queue/running/s.md"
+  on e --now >/dev/null
+  peer f
+  # Each side rewrites most of the short file as it moves it out of running/: a close here, a requeue there.
+  mkdir -p "$SANDBOX/e/queue/done/2026-11-21" "$SANDBOX/f/queue/queued"
+  printf -- 'slug: s\nstatus: ok\nfinished: 2026-11-21T01:00:00Z\nhost: e\n---\nt\n' > "$SANDBOX/e/queue/done/2026-11-21/s.md"
+  printf -- 'slug: s\nrequeued: 2026-11-21T01:02:00Z\nnote: reaped\n---\nt\n' > "$SANDBOX/f/queue/queued/s.md"
+  rm "$SANDBOX/e/queue/running/s.md" "$SANDBOX/f/queue/running/s.md"
+  on f --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on e --now
+  assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
+  refute_output --partial 's.md'
+  run kept_close_lines s queued
+  assert_output 1
+  # Negative control: a sync whose merge drops no open copy writes no close.
+  printf -- 'slug: o\n---\nt\n' > "$SANDBOX/f/queue/queued/o.md"
+  on f --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  echo '{"n":"e"}' >> "$SANDBOX/e/queue/events.jsonl"
+  run on e --now
+  assert_success
+  run grep -c -- '--action item-moved' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 # razer-laptop 2026-11-23 18:05: an item closed between the pass's commit and its fetch went into the
 # pre-merge commit as a bare delete of its queued path, and the merge stopped on a modify/delete (ar-5087).
 @test "an item moved while the fetch runs goes into the pre-merge commit at both paths, so the merge keeps the close (ar-5087)" {
