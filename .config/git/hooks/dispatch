@@ -26,8 +26,8 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
 
 # ours: the origin's owner (the path part before the repo name, for any URL form) is in `owners` or
 # `owners.private` (the private overlay's, which holds the names this public repo may not). A clone
-# with no origin (razer's home-config clones have only `forgejo`) is judged by its forgejo remote;
-# no other remote name counts, so a fork or mirror remote never opts a repo in.
+# with no origin (razer's home-config clones have only `forgejo`) is judged by its forgejo remote,
+# used only when origin is absent; no other remote name counts, so a fork or mirror remote never opts a repo in.
 ours() {
   local url owner remote
   for remote in origin forgejo; do
