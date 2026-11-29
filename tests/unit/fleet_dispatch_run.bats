@@ -261,12 +261,13 @@ load 'fleet_dispatch/run'
   [ -n "$(qitem queued gm-1)" ] || fail "under the floor the cleanup row was not promoted"
 }
 
-@test "a held queue item whose board row is held too stays BLOCKED and starts nothing" {
+@test "a held queue item whose board row is held too stays BLOCKED, starts nothing and leaves the row on the board" {
   held_game_app_row
   findings "$(finding starved pool:unity '["game","app"]')"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'queued app: '
+  assert_output --partial 'fill: finding firing: fix app crash (starved pool:unity), every board row it holds waits'
+  refute_output --partial 'queued app: '
   assert_not_called 'wt new'
   assert_equal "$(outcome)" BLOCKED
 }

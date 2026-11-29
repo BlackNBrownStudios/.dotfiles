@@ -219,6 +219,36 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
 }
 
+# 2026-11-28 (ar-5767): 26 of 29 queued items were unity-core-playground rows the fill promoted while
+# starved pool:unity and the repo's landing queue held them, so the queue sat at the admission cap.
+@test "the fill leaves a row a firing finding would hold on the board, promotes the rest, and takes it once the finding clears" {
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  row game human 'fix game crash' "- [ ] fix game crash #high $T"
+  verdict game human 'fix game crash' dispatch
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  verdict app human 'fix app crash' dispatch
+  findings "$(finding starved pool:unity '["game"]')"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'fill: finding firing: fix game crash (starved pool:unity), every board row it holds waits'
+  assert_output --partial 'queued app: '
+  refute_output --partial 'queued game: '
+  [ -z "$(agent-queue list --json 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the held game row was queued"
+  # A landing queue over its max holds the repo's rows the same way, but an urgent one.
+  findings
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'fill: finding firing: fix game crash (landing queue game 16 PRs over 15)'
+  refute_output --partial 'would queue: game'
+  # Negative control: with nothing firing the row is promoted.
+  landing_rows game 15
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'every board row it holds waits'
+  assert_output --partial 'would queue: game'
+}
+
 @test "a pass past held queue items that starts no board row either is BLOCKED by the hold, never NOOP" {
   held_game_app_row
   # No row qualifies: the hold still names the pass.
