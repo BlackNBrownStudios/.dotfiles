@@ -105,6 +105,48 @@ push() { git -C "$T/repo" push -q bare HEAD:refs/heads/x 2>&1; }
   [ ! -e "$RAN" ]
 }
 
+@test "a clone with only a forgejo remote runs its .githooks when the owner is ours" {
+  git remote add forgejo https://git.example.test/kblack0610/home-config.git
+  committed_hook pre-push
+  run push
+  assert_success
+  run cat "$RAN"
+  assert_output --partial "committed pre-push bare"
+}
+
+@test "a red pre-push refuses a push from a forgejo-only clone" {
+  git remote add forgejo git@git.example.test:kblack0610/home-config.git
+  committed_hook pre-push 'exit 1'
+  run push
+  assert_failure
+  ! git -C "$T/bare.git" rev-parse -q --verify refs/heads/x
+}
+
+@test "a forgejo remote of someone else does not run its .githooks" {
+  git remote add forgejo https://git.example.test/someone-else/x.git
+  committed_hook pre-push
+  run push
+  assert_success
+  [ ! -e "$RAN" ]
+}
+
+@test "a third-party origin is not rescued by an owned forgejo remote" {
+  git remote add origin git@github.com:someone-else/x.git
+  git remote add forgejo https://git.example.test/kblack0610/x.git
+  committed_hook pre-push
+  run push
+  assert_success
+  [ ! -e "$RAN" ]
+}
+
+@test "a remote not named origin or forgejo never makes a repo ours" {
+  git remote add mirror https://git.example.test/kblack0610/x.git
+  committed_hook pre-push
+  run push
+  assert_success
+  [ ! -e "$RAN" ]
+}
+
 @test "a non-executable .githooks file is not run" {
   git remote add origin git@github.com:Kblack0610/x.git
   committed_hook pre-push
