@@ -50,7 +50,7 @@ if [ -n "$ratchet" ]; then
   [ -z "$max" ] || { echo "trivy-criticals: --ratchet reads its bound from the manifest, so it takes no --max" >&2; exit 64; }
   # the bound and the cluster both come from the one expect_cmd line, so a count of one cluster
   # never lands in another's watch
-  line="$(grep -E "$bound_re[0-9]+\$" "$ratchet" 2>/dev/null)"
+  line="$(grep -E "${bound_re}[0-9]+\$" "$ratchet" 2>/dev/null)"
   [ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] \
     || { echo "trivy-criticals: $ratchet has no single 'expect_cmd: trivy-criticals ... --max <n>' line" >&2; exit 64; }
   max="${line##* --max }"
