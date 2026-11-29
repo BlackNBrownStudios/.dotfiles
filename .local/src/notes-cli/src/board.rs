@@ -1033,6 +1033,10 @@ struct Feed {
     /// Closed rows, newest first: each sheet's `### Done`, and with `--done-days N` the rows
     /// rolled into `agent/versions/` too, closed in the last N days. Never dropped rows.
     done: Vec<FeedRow>,
+    /// Every closed row by the epic its `of/<id>` tag names (lower-cased id), the sheet's Done
+    /// and every rolled `versions/` note, never windowed: `done` is a window, so a count of an
+    /// epic's closed rows reads this. Epics and dropped rows are not counted.
+    closed_of: std::collections::BTreeMap<String, usize>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
@@ -1473,7 +1477,7 @@ pub(crate) fn shipped_weight(
     today: chrono::NaiveDate,
     days: i64,
 ) -> u32 {
-    done_for_dir("", project, dir, today, Some(days))
+    done_for_dir("", project, dir, today, Closed::Last(days))
         .iter()
         .filter(|r| r.lane == "agent" && !r.prs.is_empty())
         .map(|r| r.weight)
@@ -1488,6 +1492,17 @@ fn sheet_is_later(content: &str, r: &std::ops::Range<usize>, cur: Option<crate::
         .is_some_and(|l| crate::sheet::is_later(l, cur))
 }
 
+/// How far back [`done_for_dir`] reads closed rows.
+#[derive(Clone, Copy)]
+enum Closed {
+    /// Each sheet's `### Done` only, whatever the day (a row with no `done:` marker too).
+    Sheet,
+    /// The sheet's Done plus the rolled `versions/` rows closed in the last N days.
+    Last(i64),
+    /// Every rolled `versions/` row, whatever the day, and no sheet row.
+    Rolled,
+}
+
 /// The closed rows of one project dir, both lanes, newest first: each sheet's `### Done` rows
 /// (one aimed at a later version filed under that version), and with `days`, also the rows
 /// rolled into `agent/versions/*.md`, all closed in the last `days` days. Dropped rows never:
@@ -1497,12 +1512,13 @@ fn done_for_dir(
     project: &str,
     dir: &std::path::Path,
     today: chrono::NaiveDate,
-    days: Option<i64>,
+    days: Closed,
 ) -> Vec<FeedRow> {
-    let recent = |line: &str| {
-        days.is_none_or(|n| {
+    let recent = |line: &str| match days {
+        Closed::Sheet | Closed::Rolled => true,
+        Closed::Last(n) => {
             project_tasks::done_on(line).is_some_and(|d| (0..n).contains(&(today - d).num_days()))
-        })
+        }
     };
     let mut out = Vec::new();
     let mut take = |o: &Origin, content: &str, ranges: Vec<std::ops::Range<usize>>| {
@@ -1519,7 +1535,11 @@ fn done_for_dir(
             out.push(feed_row(o, (r.start + 1, line), details, today));
         }
     };
-    for (lane, name) in [(Lane::Human, "human"), (Lane::Agent, "agent")] {
+    let sheets: &[(Lane, &str)] = match days {
+        Closed::Rolled => &[],
+        _ => &[(Lane::Human, "human"), (Lane::Agent, "agent")],
+    };
+    for &(lane, name) in sheets {
         let ldir = lane.dir(dir);
         let Some(path) = project_tasks::task_sheet(&ldir) else {
             continue;
@@ -1559,9 +1579,12 @@ fn done_for_dir(
             );
         }
     }
-    let notes = days
-        .map(|_| crate::projects::version_notes(&crate::projects::agent_dir(dir).join("versions")))
-        .unwrap_or_default();
+    let notes = match days {
+        Closed::Sheet => Vec::new(),
+        Closed::Last(_) | Closed::Rolled => {
+            crate::projects::version_notes(&crate::projects::agent_dir(dir).join("versions"))
+        }
+    };
     for (v, note) in notes {
         let Ok(content) = fs::read_to_string(&note) else {
             continue;
@@ -1763,6 +1786,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         projects: Vec::new(),
         rows: Vec::new(),
         done: Vec::new(),
+        closed_of: Default::default(),
         sprints: Vec::new(),
     };
     let layout = config::board_layout().unwrap_or_default();
@@ -1778,7 +1802,29 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
                 continue;
             };
             let (mut fp, mut rows) = feed_for_dir(&name, &proj, dir, today);
-            let mut done = done_for_dir(&name, &proj, dir, today, done_days);
+            let mut done = done_for_dir(
+                &name,
+                &proj,
+                dir,
+                today,
+                done_days.map_or(Closed::Sheet, Closed::Last),
+            );
+            // The count of an epic's closed rows is no window: the sheet's Done (read above when
+            // no window is asked) plus every rolled version note.
+            let sheet = match done_days {
+                None => Vec::new(),
+                Some(_) => done_for_dir(&name, &proj, dir, today, Closed::Sheet),
+            };
+            let rolled = done_for_dir(&name, &proj, dir, today, Closed::Rolled);
+            let closed = if done_days.is_none() { &done } else { &sheet };
+            for r in closed.iter().chain(&rolled) {
+                if r.r#type.as_deref() == Some("epic") {
+                    continue;
+                }
+                for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                    *feed.closed_of.entry(e.to_lowercase()).or_default() += 1;
+                }
+            }
             fp.automation = automation;
             for r in rows.iter_mut().chain(done.iter_mut()) {
                 r.automation = automation;
@@ -2756,8 +2802,8 @@ mod tests {
         std::fs::write(
             dir.join("agent/versions/v0.3.0.md"),
             "# v0.3.0\n\n## Done rows\n\
-             - [x] rolled <!-- id:dm-4 done:2026-11-01 pr:50 -->\n\
-             - [x] ancient <!-- id:dm-5 done:2026-09-01 pr:9 -->\n\n\
+             - [x] rolled #of/dm-9 <!-- id:dm-4 done:2026-11-01 pr:50 -->\n\
+             - [x] ancient #of/dm-9 <!-- id:dm-5 done:2026-09-01 pr:9 -->\n\n\
              ## Sheet done rows\n- [x] human rolled <!-- id:dm-6 done:2026-11-02 -->\n",
         )
         .unwrap();
@@ -2767,7 +2813,7 @@ mod tests {
                 .map(|r| (r.id.unwrap_or_default(), r.lane))
                 .collect()
         };
-        let sheet_only = done_for_dir("bnb", "demo", &dir, today, None);
+        let sheet_only = done_for_dir("bnb", "demo", &dir, today, Closed::Sheet);
         assert_eq!(sheet_only[0].section, Some("done"));
         assert_eq!(sheet_only[0].state, "done");
         assert_eq!(sheet_only[0].prs, ["70"]);
@@ -2782,7 +2828,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ids(done_for_dir("bnb", "demo", &dir, today, Some(14))),
+            ids(done_for_dir("bnb", "demo", &dir, today, Closed::Last(14))),
             [
                 ("dm-3".into(), "agent"),
                 ("dm-7".into(), "agent"),
@@ -2791,6 +2837,16 @@ mod tests {
                 ("dm-4".into(), "agent"),
             ],
             "the window reads the rolled rows and leaves the ancient one out"
+        );
+        // `Rolled` is what a count of an epic's closed rows reads: the ancient row too, no window.
+        let all = done_for_dir("bnb", "demo", &dir, today, Closed::Rolled);
+        assert_eq!(all.len(), 3, "every rolled row, no sheet row");
+        assert_eq!(
+            all.iter()
+                .filter(|r| r.tags.iter().any(|t| t == "of/dm-9"))
+                .count(),
+            2,
+            "the rolled row and the ancient one both count under their epic"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
