@@ -8334,7 +8334,7 @@ cmd_stopped() {
 # low water starves: runnable under DISPATCH_LOW_WATER, rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
-  local items board low last cut started why stopped dead dry side queue qrc human mine
+  local items board low last cut started why stopped dead dry queue qrc human mine
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -8354,33 +8354,32 @@ cmd_starved() {
   fi
   stopped=$(cmd_stopped)
   started=$(last_run_start)
-  dead=$(dead_holds)
-  if [ -n "$dead" ]; then
-    echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
-    sed 's/^/  /' <<<"$dead"
-  fi
   # A dry trainee pool is named but does not trip: only the board's supply clears it, and an idle free
   # key costs nothing (ask 0BQraJ, 2026-11-27: it re-tripped six times from 11-24 with nothing to fix, ar-5747).
+  # It prints first, and the dead holds last on each return they alone trip (starved_side): triage
+  # files a red under the evidence's last line (watch_red_lines). A return that trips for more names
+  # them before its own lines. 2026-11-29: a dead #after/ask- gate tripped this, and its row read
+  # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
   [ -z "$dry" ] || echo "$dry"
-  side=$dead
+  dead=$(dead_holds)
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
   # four human urgent items sat 2h behind a weekly pace while run-floor starts kept this healthy; a fresh ask too, ar-3468).
   if [ -z "$stopped" ] && [ -n "$started" ] && [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -ge "$cut" ] &&
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
-    [ -z "$side" ]; return
+    starved_side "$dead"; return
   fi
   # Away, the target's carry and gate share one room read (ACCT_ROWS); here, a full fleet reads none.
   local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
   human_here || ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
-  [ "$qrc" = 0 ] || { echo "agent-queue unreadable"; return 1; }
+  [ "$qrc" = 0 ] || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
   items=$(jq -cs --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | . + {line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$queue") || { echo "agent-queue unreadable"; return 1; }
+    | sort_by(.t) | .[] | . + {line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$queue") || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
   # Each item names the firing finding that holds it (held_by, as pick_item reads it): the last pass's
   # line names another item's start when the passes go past this one. On 11-22 an urgent item sat
   # 100 min behind "starved pool:unity" while the probe showed only a run-floor start of another item (ar-3172).
@@ -8396,7 +8395,7 @@ cmd_starved() {
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
-  [ -n "$stopped$items$board$low" ] || { [ -z "$side" ]; return; }
+  [ -n "$stopped$items$board$low" ] || { starved_side "$dead"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
   # wait too (board_starved is not read). Only that case holds: an urgent item or fresh ask may preempt a runner session there, and the red
@@ -8406,7 +8405,7 @@ cmd_starved() {
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
     echo "held by a full fleet ($TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
-    [ -z "$side" ]; return
+    starved_side "$dead"; return
   fi
   # Held by load only when every closed gate is a load gate; an account with no room still starves,
   # and gate leaves that one out while another source has room, so room is read here from the verdict
@@ -8423,13 +8422,14 @@ cmd_starved() {
     if [ "${DISPATCH_PLAN_LOAD_FLOOR:-0}" -gt 0 ] 2>/dev/null && [ "$live_pl" -ge "$DISPATCH_PLAN_LOAD_FLOOR" ]; then
       human=$(jq -r 'select((.plan // "") == "") | '"$fmt" <<<"$mine")
     fi
-    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; [ -z "$side" ]; return; }
+    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead"; return; }
     echo "held by load ($why), and the human's urgent items wait on it ($note):"
     sed 's/^/  /' <<<"$human"
   fi
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
+  starved_side "$dead" || :
   [ -z "$stopped" ] || echo "$stopped"
   if [ -n "$items" ]; then
     echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
@@ -8438,6 +8438,15 @@ cmd_starved() {
   [ -z "$board" ] || echo "$board"
   [ -z "$low" ] || echo "$low"
   echo "last run start: ${started:-none in the log}; last pass: ${last:-none recorded}"
+  return 1
+}
+
+# starved_side <dead_holds lines> -> those rows under their header, and rc 1 when there are any:
+# what trips cmd_starved on a return nothing else trips.
+starved_side() {
+  [ -n "$1" ] || return 0
+  echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
+  sed 's/^/  /' <<<"$1"
   return 1
 }
 

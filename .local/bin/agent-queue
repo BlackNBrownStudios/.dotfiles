@@ -1082,13 +1082,19 @@ row_live_load() {
 }
 
 # after_fix <id> -> "; <the gate it should be>" for an #after/ id no board row has, when the id says
-# what was meant: a date or a time is an #at/ gate, and a queue item's slug is #after/ its row. Nothing
-# otherwise. Why: 2026-11-21, ucp-2891 waited #after/2026-11-23 and ucp-2786 #after/<a slug>, and
-# starved named both dead with only the generic fix (ar-4471).
+# what was meant: a date or a time is an #at/ gate, an agent-ask's id (bare or as ask-<id>) is an #ask/
+# gate, and a queue item's slug is #after/ its row. Nothing otherwise. Why: 2026-11-21, ucp-2891 waited
+# #after/2026-11-23 and ucp-2786 #after/<a slug>, and starved named both dead with only the generic fix
+# (ar-4471); 2026-11-29, ucp-3962 waited #after/ask-EZJJhS and kept queue-starved red (ar-5747).
 after_fix() {
-  local f row
+  local f row a prev
   if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then printf '; a date is an at gate: #at/%s/HHMM' "$1"; return; fi
   if [[ "$1" =~ ^[0-9]{4}$ ]]; then printf '; a time is an at gate: #at/%s' "$1"; return; fi
+  for a in "$1" "${1#ask-}"; do
+    [ "$a" != "${prev-}" ] || continue; prev=$a
+    [[ "$a" =~ ^[A-Za-z0-9_-]+$ ]] && [ -n "$(compgen -G "$AQ_ASKS/*/$a.md")" ] || continue
+    printf '; %s is an agent-ask, its gate is #ask/%s' "$a" "$a"; return
+  done
   f="$(find_item "$1" any)" && [ -n "$f" ] || return 0
   row="$(item_row "$f")"
   [ -n "$row" ] && printf '; %s is a queue item, its row is #after/%s' "$1" "${row#*:}"
