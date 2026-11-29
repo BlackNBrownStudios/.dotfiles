@@ -21,7 +21,12 @@ comment; the first matching line decides, and `*` matches across `/`. A down, up
 added line with a removed line of the same text once its numbers and a trailing comma are masked, and compares their
 numbers in order; a line with no such pair is an added or dropped line. --list reads the list from
 FILE instead (a test, or a count over past merges); --labels replaces the PR's labels, which come
-from $GITHUB_EVENT_PATH otherwise. Exit 0 pass (held but labelled passes too, with a notice), 1
+from $GITHUB_EVENT_PATH otherwise. The label counts on the run its applying starts, and carries to a
+later head only when a passed pull_request_target run of the caller exists on the earlier head (the
+push's `before`, or this head) and both heads hold for the same reasons with the same blobs of every
+held file at their merge base and head: a merge of main that leaves the held files and the list alone
+keeps it; any other change to them, or a new gate change, needs it again.
+Exit 0 pass (held but labelled passes too, with a notice), 1
 held, 2 usage or a git failure. The workflow is .github/workflows/gate-guard.yml; the plan is
 everything-should-wondrous-snail P3. Why: an agent could raise a baseline or drop a CI job in the
 same PR that needed it, and every merge gate trusted the PR it judged.
@@ -32,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.request
 
 LABEL = "gate-change"
 LIST = ".github/gate-files"
@@ -146,8 +152,8 @@ def ratchet(mode, removed, added):
     return out
 
 
-def holds(mb, head, rules):
-    """Every reason the change from mb to head loosens a gate."""
+def holds(mb, head, rules, paths=None):
+    """Every reason the change from mb to head loosens a gate; each file that gave one goes in paths."""
     rules = list(rules)
     for implicit in (LIST, CALLER):
         if show(mb, implicit) is not None:
@@ -155,6 +161,7 @@ def holds(mb, head, rules):
     out = []
     fields = run_git("diff", "--no-renames", "--name-status", "-z", mb, head).split("\0")
     for status, path in zip(fields[0::2], fields[1::2]):
+        n = len(out)
         mode = mode_of(path, rules)
         if mode == "edit":
             out.append("%s %s, a listed gate file" % ("deletes" if status == "D" else "edits", path))
@@ -171,13 +178,51 @@ def holds(mb, head, rules):
             out += ["%s: drops the job `%s`" % (path, j) for j in sorted(before - after)]
             if status != "D":
                 out += ["%s: adds `%s`" % (path, a.strip()) for a in changed_lines(mb, head, path)[1] if LOOSE.match(a)]
+        if paths is not None and len(out) > n:
+            paths.add(path)
     return out
 
 
-def event_labels():
-    """The PR's labels, counted only on the event of the human applying LABEL: that run judges the
-    head the human saw. Any later run (a push, a reopen, another label) gets none, so a commit pushed
-    after the label is held again until the human re-applies it."""
+def blob(rev, path):
+    r = subprocess.run(["git", "rev-parse", "-q", "--verify", "%s:%s" % (rev, path)], capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
+def judge(base, head, list_rules):
+    """(merge base, rules, holds, fingerprint): the fingerprint is the holds, the list's blob and each
+    held file's blobs at the merge base and head, so two heads match only on the same gate change."""
+    mb = run_git("merge-base", base, head).strip()
+    rules = list_rules if list_rules is not None else parse_list(show(mb, LIST))
+    paths = set()
+    found = holds(mb, head, rules, paths)
+    files = tuple((p, blob(mb, p), blob(head, p)) for p in sorted(paths))
+    return mb, rules, found, (tuple(found), blob(mb, LIST), files)
+
+
+def passed_run(sha, pr):
+    """True when the API lists a passed pull_request_target run of the caller on sha for PR number pr."""
+    api, repo = os.environ.get("GITHUB_API_URL"), os.environ.get("GITHUB_REPOSITORY")
+    if not (api and repo):
+        return False
+    req = urllib.request.Request("%s/repos/%s/actions/runs?head_sha=%s&event=pull_request_target&status=success"
+                                 "&per_page=100" % (api, repo, sha), headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GH_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            runs = json.load(r).get("workflow_runs") or []
+    except (OSError, ValueError) as e:
+        print("gate-guard: could not read the runs on %s (%s), so the label does not carry" % (sha[:9], e))
+        return False
+    return any(r.get("head_sha") == sha and r.get("path") == CALLER and r.get("event") == "pull_request_target"
+               and r.get("conclusion") == "success" and pr in [p.get("number") for p in r.get("pull_requests") or []]
+               for r in runs)
+
+
+def event_labels(carries):
+    """The PR's labels. LABEL counts on the event of the human applying it, since that run judges the
+    head the human saw, and on a later run only when carries(sha) says an earlier head (the push's
+    `before`, or this head) passed with the same gate change."""
     p = os.environ.get("GITHUB_EVENT_PATH")
     if not p or not os.path.isfile(p):
         return []
@@ -187,8 +232,14 @@ def event_labels():
     if ev.get("action") == "labeled" and (ev.get("label") or {}).get("name") == LABEL:
         return labels
     if LABEL in labels:
-        print("gate-guard: the `%s` label was applied before this head; it counts only on the run "
-              "its applying starts, so the human removes and re-applies it to pass this head" % LABEL)
+        head = ((ev.get("pull_request") or {}).get("head") or {}).get("sha")
+        for sha in dict.fromkeys(s for s in (ev.get("before"), head) if s and s.strip("0")):
+            if carries(sha, (ev.get("pull_request") or {}).get("number")):
+                print("gate-guard: the `%s` label carries from %s, whose run passed with this same gate change"
+                      % (LABEL, sha[:9]))
+                return labels
+        print("gate-guard: the `%s` label was applied before this head, and no passed run on an earlier head "
+              "has this same gate change, so the human removes and re-applies it to pass this head" % LABEL)
     return [l for l in labels if l != LABEL]
 
 
@@ -206,20 +257,27 @@ def check_cmd(argv):
         return 2
     base, head = pos
     try:
-        mb = run_git("merge-base", base, head).strip()
+        list_rules = None
         if list_file:
             with open(list_file) as f:
-                rules = parse_list(f.read())
-        else:
-            rules = parse_list(show(mb, LIST))
-        found = holds(mb, head, rules)
+                list_rules = parse_list(f.read())
+        mb, rules, found, mark = judge(base, head, list_rules)
     except RuntimeError as e:
         print("gate-guard: %s" % e, file=sys.stderr)
         return 2
     if not found:
         print("gate-guard: no gate loosened (%d listed patterns, base %s)" % (len(rules), mb[:9]))
         return 0
-    labelled = LABEL in (event_labels() if labels is None else labels)
+
+    def carries(sha, pr):
+        try:
+            if judge(base, sha, list_rules)[3] != mark:
+                return False
+        except RuntimeError:
+            return False  # the earlier head is not in this checkout: a rewritten branch
+        return passed_run(sha, pr)
+
+    labelled = LABEL in (event_labels(carries) if labels is None else labels)
     tag = "::notice::" if labelled else "::error::"
     for r in found:
         print("%sgate-guard: %s" % (tag, r))

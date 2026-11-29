@@ -26,8 +26,10 @@ on:
         type: boolean
         default: false
 
+# actions: read lets a later head find the passed run the label carries from (gate-guard's header).
 permissions:
   contents: read
+  actions: read
 
 jobs:
   guard:

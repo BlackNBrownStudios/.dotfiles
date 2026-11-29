@@ -143,6 +143,47 @@ check() { python3 "$GG" check "$@" main HEAD; }
   assert_failure 2
 }
 
+@test "the label carries to a new head only from a passed run on an earlier head with the same gate change" {
+  echo 'exit 0' >> tools/check.sh && commit loosen
+  local label a b c api="$BATS_TEST_TMPDIR/api"; label=$(python3 "$GG" label); a=$(git rev-parse HEAD)
+  git checkout -q main && echo other >> README.md && commit main-moves && git checkout -q pr
+  git merge -q --no-edit main && b=$(git rev-parse HEAD)
+  mkdir -p "$api/repos/o/r/actions"
+  runs() { printf '{"workflow_runs":[{"head_sha":"%s","path":"%s","event":"pull_request_target","conclusion":"%s","pull_requests":[{"number":%s}]}]}' "$1" "$2" "$3" "${4:-7}" > "$api/repos/o/r/actions/runs"; }
+  event() { printf '{"action":"synchronize","before":"%s","pull_request":{"number":7,"head":{"sha":"%s"},"labels":[{"name":"%s"}]}}' "$1" "$2" "$label" > "$BATS_TEST_TMPDIR/event.json"; }
+  export GITHUB_EVENT_PATH="$BATS_TEST_TMPDIR/event.json" GITHUB_API_URL="file://$api" GITHUB_REPOSITORY=o/r
+  event "$a" "$b"
+  runs "$a" .github/workflows/gate-guard.yml success
+  run check
+  assert_success
+  assert_output --partial "carries from ${a:0:9}"
+  runs "$a" .github/workflows/gate-guard.yml success 8
+  run check
+  assert_failure 1
+  runs "$a" .github/workflows/ci.yml success
+  run check
+  assert_failure 1
+  assert_output --partial 'applied before this head'
+  runs "$a" .github/workflows/gate-guard.yml failure
+  run check
+  assert_failure 1
+  rm "$api/repos/o/r/actions/runs"
+  run check
+  assert_failure 1
+  assert_output --partial 'could not read the runs'
+  event 1111111111111111111111111111111111111111 "$b"
+  runs 1111111111111111111111111111111111111111 .github/workflows/gate-guard.yml success
+  run check
+  assert_failure 1
+  refute_output --partial Traceback
+  echo 'exit 1' >> tools/check.sh && commit loosen-more && c=$(git rev-parse HEAD)
+  event "$b" "$c"
+  runs "$b" .github/workflows/gate-guard.yml success
+  run check
+  assert_failure 1
+  assert_output --partial 'applied before this head'
+}
+
 @test "digits inside a name or a date are text, so changing them is a new line; a removed line starting -- still counts" {
   printf '%s\n' 'skip tests/foo_2.bats' 'ar-500' '--no-foo' >> tests/baseline.txt
   printf '%s\n' '--strict' >> tests/floor.txt && commit seed
