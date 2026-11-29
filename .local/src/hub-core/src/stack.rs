@@ -12,6 +12,7 @@
 //! and names its day. A part that could not be read says so in `hub_core::reading`'s words,
 //! never as an empty table (rule 6).
 
+use crate::display::Shown;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -120,7 +121,7 @@ pub struct Skill {
 pub struct SkillRun {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub updated: String,
     pub calls: u64,
     pub link: Link,
@@ -951,7 +952,7 @@ impl From<outcomes::Ran> for SkillRun {
     fn from(r: outcomes::Ran) -> SkillRun {
         SkillRun {
             link: Link::to(Kind::Session, &r.session_id),
-            title: crate::text::headline(r.title.as_deref().unwrap_or("")).0,
+            title: Shown::title(&crate::text::headline(r.title.as_deref().unwrap_or("")).0),
             updated: r.updated.unwrap_or_default(),
             session_id: r.session_id,
             project: r.project,

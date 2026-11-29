@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
+
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
 const el = () => new Proxy({}, {
@@ -477,9 +480,9 @@ const space = {
   head: "cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
   done: 759, done_link: "#infra", columns: ["class", "cores used", "reserved", "room", "mem used", "reserved", "machines"],
   classes: [
-    { cells: ["ci", "31.2", "48", "16.8", "120G", "200G", "9"], note: "" },
-    { cells: ["agents", "9.1", "-", "-", "40G", "-", "6"], note: "run units 6.4 of 16" },
-    { cells: ["other", "no data", "-", "-", "no data", "-", "0"], note: "" },
+    { cells: ["ci", "31.2", "48", "16.8", "120G", "200G", "9"], note: sh("") },
+    { cells: ["agents", "9.1", "-", "-", "40G", "-", "6"], note: sh("run units 6.4 of 16") },
+    { cells: ["other", "no data", "-", "-", "no data", "-", "0"], note: sh("") },
   ],
 };
 

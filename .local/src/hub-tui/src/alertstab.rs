@@ -459,7 +459,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let summary = if r.summary.is_empty() {
         format!("{} open", r.open.len())
     } else {
-        r.summary.clone()
+        r.summary.full().to_string()
     };
     let mut out = vec![clip_line(head(summary, Style::default()), w)];
     for f in r.open.iter().take(FOLD_ROWS) {
@@ -560,6 +560,7 @@ fn history(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
 pub(crate) mod tests {
     use super::*;
     use crate::fit::plain;
+    use hub_core::display::Shown;
     use hub_core::fleet::runner::Watch;
     use hub_core::reds::Reds;
 
@@ -572,7 +573,7 @@ pub(crate) mod tests {
             severity: "high".into(),
             since: Some(NOW - 3 * 3600),
             place: "GitHub, unity".into(),
-            what: "the nightly on main".into(),
+            what: Shown::note("the nightly on main"),
             action: "read the run".into(),
             evidence: if state == "TRIP" {
                 "PlayMode 2 failed".into()

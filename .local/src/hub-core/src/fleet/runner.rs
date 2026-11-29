@@ -15,6 +15,7 @@
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
 use super::*;
+use crate::display::Shown;
 use crate::outbox::Step;
 
 /// How far back the runs go.
@@ -129,7 +130,7 @@ pub struct Watch {
     /// What it looks at: the text of its `where:`.
     pub place: String,
     /// What it checks: its `what:`.
-    pub what: String,
+    pub what: crate::display::Shown,
     /// What to do when it trips: its `action:`.
     pub action: String,
     /// Its last probe output (`<state>/<name>.out`, kept only while it is red), the first
@@ -700,7 +701,7 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
                 lastrun: read(&name, "lastrun").parse().ok(),
                 lasttrip: read(&name, "lasttrip").parse().ok(),
                 place: field(&yaml, "where"),
-                what: field(&yaml, "what"),
+                what: Shown::note(&field(&yaml, "what")),
                 action: field(&yaml, "action"),
                 evidence: out
                     .lines()
@@ -1167,7 +1168,7 @@ mod tests {
                 // The fields a row opens to: folded blocks on one line, the probe's output.
                 let b = &watches[0];
                 assert_eq!(
-                    (b.what.as_str(), b.place.as_str(), b.action.as_str()),
+                    (b.what.full(), b.place.as_str(), b.action.as_str()),
                     ("The pool has a slot free.", "one host", "Free a slot.")
                 );
                 assert_eq!(b.evidence, "line one\nline two");

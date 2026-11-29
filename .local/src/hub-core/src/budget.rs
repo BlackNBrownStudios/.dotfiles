@@ -7,6 +7,7 @@
 //! `fleet-budget-pace` watch, trips on), then any line not `ok` that those do not name (a bill
 //! someone else pays, past its cap; a reader that failed less than a day ago), then the file's age.
 
+use crate::display::Shown;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -88,7 +89,7 @@ pub struct Bill {
     pub spent: String,
     /// The month's estimate: the fee, the bill's pace, or AWS's own forecast.
     pub month: String,
-    pub note: String,
+    pub note: crate::display::Shown,
     /// `ok`, `over`, `unread` or `unpriced`; a surface draws anything but `ok` amber.
     pub status: String,
 }
@@ -318,7 +319,7 @@ fn bill(l: &Line) -> Bill {
         cap: l.cap.map_or("-".into(), usd_est),
         spent: l.spent.map_or("-".into(), usd_est),
         month: l.projected.map_or("-".into(), usd_est),
-        note: note(l),
+        note: Shown::note(&note(l)),
         status: l.status.clone(),
     }
 }
