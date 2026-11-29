@@ -136,8 +136,8 @@ plan_row() {
   why="$(( ${#dets[@]} / 2 )) plan lines"
   # The door's allowance (door-allowance.sh) bounds the split rows a day: those past it stay on the
   # plan as `held split:` detail lines, so no words are lost and no board row is made.
-  local room held=0
-  room="$(door_room)"
+  local room="" held=0
+  [ "$lane" = agent ] && room="$(door_room)"   # the allowance counts agent rows only
   if [ -n "$room" ] && [ "${#rows[@]}" -gt "$room" ]; then
     for r in "${rows[@]:room}"; do
       r="$(clean 150 <<<"$r")"; [ -n "$r" ] && dets+=(--detail "held split: $r")
@@ -179,7 +179,7 @@ plan_row() {
     notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
-      n=$((n + 1)); SPLIT=$((SPLIT + 1)); DOOR_TAKEN=$((DOOR_TAKEN + 1))
+      n=$((n + 1)); SPLIT=$((SPLIT + 1)); { [ "$lane" != agent ] || DOOR_TAKEN=$((DOOR_TAKEN + 1)); }
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
     elif [ "$rc" = 6 ]; then

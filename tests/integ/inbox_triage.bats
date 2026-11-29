@@ -377,6 +377,18 @@ door_filed() {
   refute_output --partial 'held, inbox-triage'
 }
 
+@test "door allowance: a session's dup of an open row joins it with the day spent: a dup files no row, so none is held (negative control)" {
+  door_filed inbox-triage 6
+  mkdir -p "$PROJ/scratch/agent"
+  printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): the menu flickers #agent <!-- id:sc-1 -->\n' >"$PROJ/scratch/agent/README.md"
+  sheet '- [ ] fix(ui): the menu flickers on open #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "dup", "id": "sc-1"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  refute_output --partial 'held, inbox-triage'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'the menu flickers on open'
+}
+
 @test "door allowance: the allowance follows the door's ship rate: the same day's rows, shipped, leave room (ar-6540)" {
   door_filed inbox-triage 8 merged
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''

@@ -515,13 +515,14 @@ row_types() {
 }
 
 # door_held <text> <file args>...: whether this routed line is over the door's allowance and so is
-# kept as an improvement, no board row. Never held: the person's words (--want), a row on no agent
+# kept as an improvement, no board row. Never held: the person's words (--want), a dup (--dup, it joins
+# an open row and files none), a row on no agent
 # board, a row with an urgent #why (the board cap exempts the same), or a door whose record was not
 # read (the board cap still holds).
 door_held() {
   local text="$1" a; shift
   [ -n "$DOOR_ALLOWANCE" ] || return 1
-  for a in "$@"; do [ "$a" = --want ] && return 1; done
+  for a in "$@"; do [ "$a" = --want ] || [ "$a" = --dup ] && return 1; done
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]] || return 1
   ! grep -qiE "$(door_urgent_re "$REASONS_TSV")" <<<"$text" || return 1
   [ "$(door_room)" = 0 ]
@@ -552,7 +553,8 @@ file_routed() {
     as+=(--as "$r")
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
-  [ "$rc" != 0 ] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
+  # Counted as the record will count it (a written row); a dup writes none, and a twin is counted anyway, never fewer.
+  [ "$rc" != 0 ] || [[ " $* " == *" --dup "* ]] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
   [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
   [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were kept as an improvement" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the intake gate refused them"
