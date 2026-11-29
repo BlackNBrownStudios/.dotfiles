@@ -44,7 +44,7 @@ A row's `Applies` narrows it inside its system: a `ui` row for `game` only skips
 | tests | base | Automated tests are in the repo | `repo_files \| grep -Eqi '(^\|/)(tests?\|__tests__\|spec)/\|\.(test\|spec)\.\|Tests?\.cs$'` | Untested code is re-broken by the next change to it |
 | tests | game | A play test loads the game and plays a round headless | not yet: `EveryGameLoadsPlayTests` covers the load only | Most game breaks only show once a round is running |
 | deploy | base | Deploys are a script or workflow, never hand steps | not yet | A hand step is the one that gets skipped under pressure |
-| deploy | base | The deploy doc says how to roll back | `doc_grep 'roll ?back' docs/operations \|\| repo_grep 'roll ?back' docs/operations` | A rollback first worked out during an outage takes hours |
+| deploy | base | The deploy doc says how to roll back | `doc_grep '(^\|[^a-z])roll(ed\|ing)?[ -]?back' docs/operations \|\| repo_grep '(^\|[^a-z])roll(ed\|ing)?[ -]?back' docs/operations` | A rollback first worked out during an outage takes hours |
 | telemetry | base | Errors and crashes from running builds reach a place the human reads | not yet | A fault nobody sees is found by a user |
 | docs | base | A README with build, run and test | `t="$(doc_text README.md)" && grep -qi build <<<"$t" && grep -qiw run <<<"$t" && grep -qi test <<<"$t"` | It is the first thing a new contributor or agent reads |
 | docs | base | `docs/architecture.md` | `doc docs/architecture.md` | Without it every session rebuilds the system's shape from the code |

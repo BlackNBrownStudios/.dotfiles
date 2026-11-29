@@ -336,6 +336,10 @@ EOF2
   assert_line --regexp '^FAIL +deploy +The deploy doc says how to roll back'
   assert_line --regexp '^FAIL +security +A secret scan gates'
   assert_line --regexp '^FAIL +netcode +The dedicated server image'
+  # NEGATIVE CONTROL: "scroll back" is not a rollback.
+  printf 'Scroll back up to the logs.\n' > "$REPO/docs/operations/deploy.md"
+  run "$CHECK" shooter --systems
+  assert_line --regexp '^FAIL +deploy +The deploy doc says how to roll back'
   # Two words, as a doc usually writes it, pass the same as "rollback".
   printf '## Roll back\n' > "$REPO/docs/operations/deploy.md"
   printf 'gitleaks protect\n' > "$REPO/.githooks/pre-commit"
@@ -1179,7 +1183,11 @@ real_depts() {
   run "$CHECK" shooter --stage prod
   # NEGATIVE CONTROL: a runbook that is only a rollback is not met.
   assert_line --regexp '^FAIL +prod +An incident runbook'
-  printf '# Runbook\n\n## Is it down\n\nThe health watch goes red.\n\n## Who is paged\n\nThe owner, by agent-notify.\n\n## Roll back\n\nRedeploy the last tag.\n' > "$d/runbook.md"
+  printf '# Runbook\n\n## Is it down\n\nThe health watch goes red.\n\n## Who is paged\n\nThe owner, by agent-notify.\n\n## Rollback\n\nRedeploy the last tag.\n' > "$d/runbook.md"
+  run "$CHECK" shooter --stage prod
+  assert_line --regexp '^PASS +prod +An incident runbook'
+  # Two words pass the same as "rollback".
+  sed -i 's/^## Rollback$/## Roll back/' "$d/runbook.md"
   run "$CHECK" shooter --stage prod
   assert_line --regexp '^PASS +prod +An incident runbook'
 }
