@@ -330,6 +330,7 @@ load 'agent_queue/common'
   run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
   assert_success
   # a row whose newest item was returned (cancelled) passes, whatever an older item on it did
+  rm "$NOTES_FIXTURE/reopened.jsonl"   # the stub answers every row with it
   "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
   "$AQ" move g-2 done --status ok >/dev/null
   run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
