@@ -666,14 +666,14 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
 
 # ar-6531: agent-runtime read 77% of starts against its cap (2026-11-25) with no way to see which door
 # each start came through. SHARE_JQ is the one home of what counts; share_door_of names the door.
-@test "project share: share_door_of names each start's door; red, continuation, a sourced canary and the human's own pass a full share, a plain item, an agent's #requested and a Claude canary are gated" {
+@test "project share: share_door_of names each start's door; red, continuation, a sourced canary and the human's own pass a full share, a plain item, an agent's #requested and a Claude canary are held and start only as let-go" {
   local it want got
   share_state() { :; }
   SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":["agy"]}'
   while IFS='|' read -r want it; do
     got=$(share_door_of "$it")
     [ "$got" = "$want" ] || fail "door of $it: wanted $want, got $got"
-    if [ "$want" = gated ]; then
+    if [ "$want" = let-go ]; then
       [[ "$(share_why "$it")" == "project share: "* ]] || fail "a gated item passed the full share: $it"
     else
       [ -z "$(share_why "$it")" ] || fail "a $want item was held: $(share_why "$it")"
@@ -683,17 +683,18 @@ red|{"slug":"a","project":"game","tags":"red watch"}
 continuation|{"slug":"b","project":"game","pr":"o/game#1"}
 continuation|{"slug":"b2","project":"game","requeued":"2026-11-29T10:00:00Z"}
 canary|{"slug":"c","project":"game","tags":"canary","agent":"agy"}
-gated|{"slug":"d","project":"game","tags":"canary"}
-gated|{"slug":"e","project":"game","tags":"requested","asker":"agent"}
+let-go|{"slug":"d","project":"game","tags":"canary"}
+let-go|{"slug":"e","project":"game","tags":"requested","asker":"agent"}
 human|{"slug":"f","project":"game","tags":"requested"}
 human|{"slug":"g","project":"game","priority":"urgent","from":"human"}
-gated|{"slug":"g2","project":"game","priority":"urgent","from":"session"}
-gated|{"slug":"h","project":"game","priority":"high","from":"board:ar-1"}
+let-go|{"slug":"g2","project":"game","priority":"urgent","from":"session"}
+let-go|{"slug":"h","project":"game","priority":"high","from":"board:ar-1"}
 ITEMS
-  [ "$(PICK_LET_GO=1 share_door_of '{"slug":"h","project":"game"}')" = let-go ] || fail "a gated item the cap let go is not let-go"
-  [ "$(PICK_LET_GO=1 share_door_of '{"slug":"a","project":"game","tags":"red"}')" = red ] || fail "a red read as let-go"
-  [ "$(SPRINT_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = sprint ] || fail "a sprint floor start is not sprint"
+  [ "$(SPRINT_PASS=1 HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = sprint ] || fail "a sprint floor start is not sprint"
+  [ "$(HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = "human floor" ] || fail "a human floor start is not human floor"
   [ "$(TRAINEE_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = trainee ] || fail "a trainee floor start is not trainee"
+  SHARE_STATE='{"full":false,"total":2,"projects":{"game":{"cap":90,"n":1,"full":false}}}'
+  [ "$(share_door_of '{"slug":"h","project":"game"}')" = gated ] || fail "an item under its cap is not gated"
 }
 
 @test "project share: a pass's start records its door; headroom splits a project's starts by door, hand starts and --running adds on their own line; a requeue drops the door" {
@@ -709,11 +710,11 @@ ITEMS
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: fix-game'
-  grep -q '^share_door: gated$' "$(qitem running fix-game)" || fail "the start recorded no share_door: gated: $(cat "$(qitem running fix-game)")"
+  assert_equal "$(qfield "$(qitem running fix-game)" share_door)" gated
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial '    through the cap: gated 1; passed it: none'
   assert_output --partial '    outside a pass: hand 1, running add 1'
   # Back in the queue, the next start records its own door.
   agent-queue move fix-game queued >/dev/null
-  ! grep -q '^share_door:' "$(qitem queued fix-game)" || fail "a requeue kept the old share_door"
+  assert_equal "$(qfield "$(qitem queued fix-game)" share_door)" ""
 }
