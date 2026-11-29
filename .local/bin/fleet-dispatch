@@ -9987,7 +9987,13 @@ kick_start() {
   fresh_starts
   pass_mark pace
   pass_room; pass_mark room
-  [ "$room" -gt 0 ] || { settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; return 0; }
+  if [ "$room" -le 0 ]; then
+    # Sessions under the target with every run unit held (a heavy session holds 2) read as the pace target (ar-6560).
+    if [ "$gap" -gt 0 ] && [ "${UNITS_FREE:-1}" -le 0 ]; then
+      settle NOOP "kick: run units full ($live of $TARGET held by this runner's sessions; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
+    else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
+    return 0
+  fi
   # The cap is a round's: a wake that moved during a capped round gets a round of its own (cmd_kick).
   if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt "$KICK_STARTS" ]; then
     room=$KICK_STARTS KICK_AT_CAP=1
