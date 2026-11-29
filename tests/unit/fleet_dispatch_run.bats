@@ -236,10 +236,11 @@ load 'fleet_dispatch/run'
   verdict game human 'big a' dispatch L 1 maps
   verdict game human 'big b' dispatch L 1 crash
   class_floors 0 0 2
+  "$REPO_ROOT/.local/bin/fleet-dispatch" suggest --write
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --regexp 'game floor short by 2, promoted 0: 2 open rows left: .*2 size/l'
-  grep -Eq 'game floor short by 2, promoted 0: 2 open rows left: .*2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
+  assert_output --regexp 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows \(last pass\): .*2 size/l'
+  grep -Eq 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows .*2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "an L row was promoted"
 }
 
@@ -251,7 +252,7 @@ load 'fleet_dispatch/run'
   class_floors 0 0 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  refute_output --partial 'floor short by'
+  refute_output --partial 'under its min_live, this fill promoted'
 }
 
 @test "share_let_go: a project floor counts as gated, so the share cap lets go only for a requested or cleanup floor" {

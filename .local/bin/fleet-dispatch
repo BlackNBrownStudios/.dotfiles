@@ -10401,31 +10401,35 @@ project_gaps() {
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
 }
 
-# floor_shortfall -- at the end of fill_day: for each project of a project floor (project_gaps' lines) that
-# promoted fewer rows than its gap, say and log one line naming the shortfall and, counted from `suggest`'s own
-# `blocked` (each open row once, under its first reason), why the rest of that project's open rows could not
-# fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass said why). FLOOR_SHORT carries the
-# lines to the pass's settle line. Reporting only: no gate, hold or judge rule reads it.
+# floor_shortfall -- at the end of fill_day: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
+# over all its projects) still under its min_live after this fill, say and log one line per project naming the shortfall
+# and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
+# said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
+# a read of it costs nothing, a live suggest costs seconds a pass), each open row once under its first reason.
+# FLOOR_SHORT carries the lines to the pass's settle line. Reporting only: no gate, hold or judge rule reads it.
 floor_shortfall() {
   local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
-  local gap ps p have short why cands='' line
+  local gap ps p have short why line log_tail
   while read -r gap ps; do
+    have=$(for p in $ps; do tr ' ' '\n' <<<"${FILLED_PROJECTS:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
+    short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
+    [ "$short" -gt 0 ] || continue
     for p in $ps; do
-      have=$(tr ' ' '\n' <<<"${FILLED_PROJECTS:-}" | grep -cxF -- "$p" || true)
-      short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps already net of it
-      [ "$short" -gt 0 ] || continue
-      [ -n "$cands" ] || cands=$(cmd_suggest --json 2>/dev/null | jq -c . 2>/dev/null || true)
-      why=$(jq -rs --arg p "$p" 'map(select(.project == $p)) as $r
-        | def cat: if . == null then "eligible but ranked out (area, rank or share)"
-            elif startswith("waits on") then "waits on a gate or an ask"
-            elif startswith("a parent") then "a parent with open children"
-            elif startswith("judge") then "judge skip" elif startswith("tier") then "tier gate"
-            else (sub(":.*$"; "") | .[0:40]) end;
-          "\($r | length) open rows left: " + ($r | map(.blocked[0] | cat) | group_by(.) | map("\(length) \(.[0])")
-            | join(", ") | if . == "" then "none" else . end)' <<<"$cands" 2>/dev/null) || why="the candidates could not be read"
-      line="$p floor short by $short, promoted $have: $why"
+      if [ -s "$CANDIDATES" ]; then
+        why=$(jq -rs --arg p "$p" 'map(select(.project == $p)) as $r
+          | def cat: if . == null then "eligible but ranked out (area, rank or share)"
+              elif startswith("waits on") then "waits on a gate or an ask"
+              elif startswith("a parent") then "a parent with open children"
+              elif startswith("judge") then "judge skip" elif startswith("tier") then "tier gate"
+              else (sub(":.*$"; "") | .[0:40]) end;
+            "\($r | length) open rows (last pass): " + ($r | map(.blocked[0] | cat) | group_by(.) | map("\(length) \(.[0])")
+              | join(", ") | if . == "" then "none" else . end)' "$CANDIDATES" 2>/dev/null) || why="the last pass's candidates could not be read"
+      else why="no candidates snapshot yet"; fi
+      line="$p still $short under its min_live, this fill promoted $have for its class: $why"
       FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
-      say "$line"; [ "$DRY" = 1 ] || logline "$line"
+      say "$line"
+      # one log line a project while it stays short, not one a pass
+      [ "$DRY" = 1 ] || tail -n 100 "$LOG" 2>/dev/null | grep -qF -- "$line" || logline "$line"
     done
   done <<<"$pgaps"
 }
