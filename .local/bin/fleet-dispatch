@@ -2,7 +2,7 @@
 # fleet-dispatch - start one session per easy board row, for the shepherd to see through.
 #
 #   fleet-dispatch run [--dry-run]   one pass: start the queue items the gates allow, else fill from the board and start those
-#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most; no reap, triage, judge or board fill; it stands down while a pass runs, until that pass is past its starts
+#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most; no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later, a repo, not on DISPATCH_OFF_PROJECTS
@@ -9778,8 +9778,8 @@ pass_room() {
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, KICK_STARTS at most.
 # The same gates, pace target and start as a pass (load_gates, pass_room, run_queue), over the queue as it
 # stands: no reap, triage, judge, board fill or floor, which the timed `run` keeps. A pass holding the lock
-# covers the event until its starts are done, so the kick stands down then; past them (pass_past_starts) the
-# kick starts alongside it. It publishes no outcome (settle, KICK).
+# covers the event only in its start phase (its starts, held return and PR adoption, which move queue
+# items), so the kick stands down then; before and after it (beside_open) the kick starts alongside it. It publishes no outcome (settle, KICK).
 cmd_kick() {
   KICK=1 DRY=0
   mkdir -p "$DIR"
@@ -9792,7 +9792,7 @@ cmd_kick() {
     local beside_fd
     exec {beside_fd}>"$DIR/.beside"
     flock -n "$beside_fd" || { settle NOOP "kick: another kick is starting beside the pass"; return 0; }
-    pass_past_starts || { settle NOOP "kick: a pass is running, it covers this"; return 0; }
+    beside_open || { settle NOOP "kick: a pass is in its start phase, it covers this"; return 0; }
     locked=0
   fi
   # The mark tells a timed pass that the lock is a kick's, held for seconds: it waits (cmd_run), where a
@@ -9817,16 +9817,44 @@ cmd_kick() {
   return "$rc"
 }
 
-# pass_past_starts -- rc 0 when the pass holding the lock is past its starts: $DIR/.past-starts names its pid,
-# written after its starts and held return and removed when it ends (main, run), and that pid is a live
-# fleet-dispatch. The rest of a pass (judge, headroom, snapshots) starts nothing and runs a minute or more,
-# and passes run back to back, so a kick that stood down there was served by no pass: on 2026-11-23 to 25,
-# 697 kicks logged "a pass is running" and 113 started something (ar-5069). A new pass clears a mark a
-# killed one left before it reads anything (cmd_run).
-pass_past_starts() {
+# beside_open -- rc 0 when the pass holding the lock is outside its start phase: $DIR/.beside-open names its
+# pid (beside_mark) and that pid is a live fleet-dispatch. A pass opens it once it holds the lock, shuts it
+# before its starts (beside_shut) and opens it again after them, held return and adoption, until it ends (main, run).
+# Outside its starts a pass starts nothing for minutes (reap 280 to 990 s, triage 35 to 45 s, then judge,
+# headroom and snapshots), and passes run back to back, so a kick that stood down there was served by no
+# pass: with the window open only past the starts, 369 of 438 closes on 2026-11-28 got "a pass is
+# running" and no start within 60 s (ar-5069, ar-6547). A killed pass's mark names a dead pid.
+beside_open() {
   local pid
-  pid=$(cat "$DIR/.past-starts" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  pid=$(cat "$DIR/.beside-open" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
   grep -qa fleet-dispatch "/proc/$pid/cmdline" 2>/dev/null
+}
+
+# beside_mark -- open the window (beside_open) for this pass. Writing it needs no .beside: it only lets a kick in.
+beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
+
+# beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
+# finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
+# room. Fails when a kick holds .beside past the wait; the mark stays shut either way.
+beside_shut() {
+  local fd rc=0
+  [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
+  exec {fd}>"$DIR/.beside"
+  flock -w "$KICK_WAIT_S" "$fd" || rc=1
+  rm -f "$DIR/.beside-open"
+  exec {fd}>&-
+  return "$rc"
+}
+
+# fresh_starts -- add to TOTAL_LIVE the sessions started since the fleet state document was written: it is a
+# snapshot, so a burst of kicks would each see the same gap, and a pass would count a slot a kick took
+# beside it as free. Read once after pace_target, before any start of the caller's own.
+fresh_starts() {
+  local since fresh
+  since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
+  fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
+    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
+  TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
 # kick_start -- cmd_kick past its lock: the gates, the room (KICK_STARTS caps it), the start.
@@ -9840,13 +9868,7 @@ kick_start() {
   pass_reset
   pace_target
   [ -n "$TOTAL_LIVE" ] || { settle NOOP "kick: live sessions unreadable (the fleet state document is missing or stale), the pass reads it"; return 0; }
-  # The state document is a snapshot: sessions started since it was written are not in it, and a burst of
-  # kicks would each see the same gap. Count them as live (a pass starts once a quarter hour, so has no burst).
-  local since fresh_started
-  since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
-  fresh_started=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
-    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
-  TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh_started:-0} ))
+  fresh_starts
   pass_mark pace
   pass_room; pass_mark room
   [ "$room" -gt 0 ] || { settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; return 0; }
@@ -9883,7 +9905,8 @@ cmd_run() {
   exec {beside_fd}>"$DIR/.beside"
   flock -w "$KICK_WAIT_S" "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
   exec {beside_fd}>&-
-  rm -f "$DIR/.past-starts"   # a killed pass's: a kick must not start beside this one's starts (pass_past_starts)
+  # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
+  beside_mark
 
   [ "$DRY" = 1 ] || { cmd_reap; pass_mark reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
@@ -9895,7 +9918,11 @@ cmd_run() {
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
   [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }
+  beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
+  # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
+  GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
+  [ -z "$TOTAL_LIVE" ] || fresh_starts
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, so the pace target cannot be read"; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
   unpark_preempted
@@ -10796,9 +10823,9 @@ main() {
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
-      # Past its starts: a kick may start beside the rest of this pass (pass_past_starts).
+      # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then printf '%s\n' "$$" > "$DIR/.past-starts" && past=1; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once).
@@ -10810,7 +10837,7 @@ main() {
       # read every board a second time beside the one running.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fi
       pass_mark "headroom, candidates and hosts"
-      [ -z "$past" ] || rm -f "$DIR/.past-starts"
+      [ -z "$past" ] || rm -f "$DIR/.beside-open"
       [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
       return "$rc" ;;
     kick) cmd_kick ;;
