@@ -2256,3 +2256,69 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
         "{board}"
     );
 }
+
+#[test]
+fn a_verify_pass_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_does() {
+    let h = Home::new("gate-cap-verify");
+    h.gate();
+    ok(&h.run(&[
+        "ptask",
+        "demo",
+        "add",
+        "epic(ui): the pause menu feels instant",
+    ]));
+    fill_the_day(&h);
+    // The record holds the verify item fleet-dispatch queued for epic dm-1 (agent-queue's item-added).
+    let record = h.0.join(".local/state/notes/ingest.jsonl");
+    let mut log = fs::read_to_string(&record).unwrap_or_default();
+    log.push_str(r#"{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"demo","to":"queued","lane":"","text":"check(epics): verify dm-1 the pause menu epic","item":"verify-dm-1-1"}"#);
+    log.push('\n');
+    fs::write(&record, log).unwrap();
+    let sheet = h.sheet().replace(
+        "## Inbox\n",
+        "## Inbox\n\
+         - #agent #from/verify-dm-1-1 the pause menu drops its focus ring\n\
+         - #agent #from/verify-dm-1-1 the pause menu logs twice\n\
+         - #agent #from/abcdef01 the pause menu drops input on resume\n",
+    );
+    fs::write(h.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
+    // inbox-triage files a session's outbox line, as its sweep does.
+    let file = |pick: &str, row: &str| {
+        h.cmd(&[
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
+        ])
+        .env("AGENTCTL_NAME", "inbox-triage")
+        .output()
+        .unwrap()
+    };
+    // The verify pass's gap under its epic is filed past the cap, with no evidenced reason.
+    ok(&file(
+        "focus ring",
+        "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
+    ));
+    // NEGATIVE CONTROLS, each an evidenced fault the gate admits: the same pass's row not under
+    // its epic, and another item's row under the epic, are both held by the cap.
+    for (pick, row) in [
+        (
+            "logs twice",
+            "fix(ui): the pause menu logs twice #high #why/runtime-fault #size/s",
+        ),
+        (
+            "drops input",
+            "fix(ui): the pause menu drops input on resume #high #why/runtime-fault #size/s #of/dm-1",
+        ),
+    ] {
+        let o = file(pick, row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("10 new agent rows"), "{err}");
+    }
+    let board = h.board();
+    assert!(board.contains("drops its focus ring"), "{board}");
+    assert!(
+        !board.contains("logs twice") && !board.contains("drops input"),
+        "{board}"
+    );
+    // The gap still counts toward the day; the two held rows are the refusals.
+    assert_eq!(h.cap_today(), (11, 2));
+}
