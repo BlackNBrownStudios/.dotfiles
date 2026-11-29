@@ -1581,7 +1581,7 @@ floor_open() {
 }
 
 # live_tagged <tag> -> the sessions of the items tagged <tag> the runner started that are live, one a
-# line: the red floor's count (live_reds) and the canaries canary_top_up keeps. live_plans -> those of
+# line: the red floor's count (live_reds); the canaries canary_top_up keeps are live_canaries (CANARY_JQ), never a tag. live_plans -> those of
 # the approved plan phases (human_plan_phases' items): the plan load floor's count.
 live_tagged() { live_where '(" " + (.tags // "") + " ") | contains(" '"$1"' ")'; }
 live_plans() { live_where "$HUMAN_ASK_JQ"' human_plan_item'; }
