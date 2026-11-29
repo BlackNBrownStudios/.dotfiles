@@ -27,6 +27,8 @@
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
 SEVERITY="${SHELLCHECK_SEVERITY:-error}"
+# The binary; a test points it at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
+SHELLCHECK="${SHELLCHECK:-shellcheck}"
 
 # No `-e`: this script reports on several tools and accumulates rc, so an individual failure
 # must not abort it. That makes the explicit `|| exit` on cd load-bearing (SC2164).
@@ -163,8 +165,8 @@ ran+=("house-rules")
 
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file named (--only)"
-elif command -v shellcheck >/dev/null 2>&1; then
-  if shellcheck --severity="$SEVERITY" -x "${FILES[@]}"; then
+elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
+  if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
   else
@@ -175,6 +177,12 @@ elif command -v shellcheck >/dev/null 2>&1; then
     ran+=("shellcheck")
     rc=1
   fi
+elif [ "${LINT_REQUIRE_SHELLCHECK:-0}" = 1 ]; then
+  # .githooks/pre-push sets this: a push that skipped shellcheck reached CI red on a finding
+  # (SC2115, ar-6538). An unmet requirement fails; the install line is the fix.
+  echo "shellcheck: NOT INSTALLED, and this run requires it. Install it: pacman -S shellcheck (Arch), apt install shellcheck (Debian), brew install shellcheck (macOS); the installers list it (packages.conf)." >&2
+  ran+=("shellcheck")
+  rc=1
 else
   echo "shellcheck: NOT INSTALLED (skipped)"
   skipped+=("shellcheck")

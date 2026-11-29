@@ -202,6 +202,21 @@ realrepo() {
   [[ "$stderr" == *"lint ok"* ]]
 }
 
+@test "the hook requires shellcheck, and lint.sh fails on a missing one only when required" {
+  mkrepo; stubs
+  stub tests/lint.sh 'echo "lint req=${LINT_REQUIRE_SHELLCHECK-unset} $*" >>"$CALLS"'
+  PREPUSH_CHANGED=a.sh run --separate-stderr hook
+  assert_success
+  grep -q 'lint req=1 --only a.sh' "$CALLS"
+  # the real lint.sh, shellcheck pointed at a path that does not exist
+  SHELLCHECK=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
+  assert_success
+  [[ "$output" == *"SKIPPED (not installed): shellcheck"* ]]
+  LINT_REQUIRE_SHELLCHECK=1 SHELLCHECK=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
+  assert_failure 1
+  [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
+}
+
 @test "a shellcheck error is refused" {
   command -v shellcheck >/dev/null || skip "shellcheck is not installed on this host; CI runs it"
   realrepo
