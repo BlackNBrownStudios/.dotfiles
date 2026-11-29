@@ -1466,6 +1466,45 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
 }
 
+# ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
+# that run's end would have parked it in review with a stuck row.
+@test "reap: a partial whose final landing waits on a pending ask waits on it, and the answer requeues it with the partial kept" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'waiting yes'
+  # Parked, it is settled: no second note, no stuck row.
+  run cmd_reap
+  refute_output --partial 'agent row for queue item fix-crash'
+  assert_not_called 'ptask game --agent add chore(land)'
+  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_DIR/log.md")" 1
+  ( unset AGENT_ASK_NO_RESUME; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
+  # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+}
+
+# Review of ar-6520: reap visits a waiting item each pass, so an ask closed without an answer (cancelled,
+# superseded) or answered before the move releases it there, not only through requeue_waiting.
+@test "reap: a partial waiting on an ask that closes with no delivered answer goes back for its final landing on the next pass" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  agent-ask cancel "$id" test >/dev/null 2>&1
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
+}
+
 # ar-2897: kblack0610/asset-library-hd#4, a repo gh does not know, logged "could not read PR" on every pass.
 @test "reap: a gone item whose PR cannot be read is logged once, and goes to the agent board as a red once it has stood DISPATCH_ORPHAN_HOURS" {
   pr_item OPEN
