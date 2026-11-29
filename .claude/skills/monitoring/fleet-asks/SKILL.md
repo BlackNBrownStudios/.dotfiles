@@ -38,6 +38,11 @@ Not for what is waiting on the human across the fleet (`fleet-bench`), or moving
 - `agent-ask list [project|--all] [--pending|--answered] [--since 3d]`, then `agent-ask show <id>`. The `answered_by` field says human, judge, shepherd, agent or hold; `agent` is an answer typed by a session, never the human.
 - An answer is typed into the live session when there is one, and a judge answer at post is read there on stderr; that session carries on, so a prompt `resume` is only marked consumed (a `run:` one still runs). Otherwise `ask-resume <id>` starts a headless run of the ask's `resume` command (`agentctl-run --agent ask-resume`, max turns `ASK_RESUME_MAX_TURNS`, log `ask-resume/<project>.log` under `~/.local/state/agentctl/`, made on its first run).
 
+## Relay the human's answer
+
+- In an attended session, when the human answers asks in their own words, end the message with one `<id> <option>` line per ask (for example `jDj89B not-now`) and ask for a yes. Their plain yes posts each with `agent-ask answer --by human --quote '<their yes>' <id> <option>` (#3830 matches the yes to the lines they were shown).
+- If the reply changes or drops one ("yes but skip Xbox"), show the corrected list and ask again. Never explain the matcher or the wording it needs to the human.
+
 ## Review the backlog
 
 When the human says "go over my asks", follow the `answer-pass` skill in its `--review` mode (read `~/.claude/skills/answer-pass/SKILL.md`; it is human-invoked, so it is not listed). It fetches the facts each pending ask defers on, scores it by `policy.md`, writes the Close, Answer, Park and Only the human tables, and acts on go.

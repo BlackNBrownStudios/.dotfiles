@@ -56,7 +56,7 @@ salvage() {
   [ -n "$item" ] || return 0
   it=$(agent-queue show "$item" --json 2>/dev/null) || return 0
   # A canary replays a merged PR and is scored on its tree, never resumed: nothing of it is kept.
-  jq -e '.state != "done" and (.pr // "") == "" and ((" " + (.tags // "") + " ") | contains(" canary ") | not)' <<<"$it" >/dev/null || return 0
+  jq -e '.state != "done" and (.pr // "") == "" and ((.from // "") != "canary")' <<<"$it" >/dev/null || return 0
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   branch="salvage/$item"
   trunk=$(merge_proof_ref . || echo origin/main)

@@ -342,6 +342,10 @@ item_filed_rows() {
   [ -z "$out" ] || awk '!seen[$0]++' <<<"$out"
 }
 
+# A board row agent-queue add --plan filed for a plan's phase, or for a whole plan: its brief opens with one of
+# these sentences. Such a row is the plan's own chain, never a loose row.
+_PLAN_PHASE_ROW_RE='(^|\s)(Phases? [0-9]+( and [0-9]+)* of the plan |Run the open phases of the approved plan )'
+
 # plan_loose_rows <plan file> <item> [<own row id>] -> each row <item> filed (item_filed_rows) still open on the
 # agent lane that no phase of the plan takes (plan_taken_rows): no phase or plan row of any plan (agent-queue
 # add --plan files those), and not <own row id>, the row the item works. A found blocker the plan does not
@@ -353,11 +357,133 @@ plan_loose_rows() {
   for id in $filed; do ids+=(--id "$id"); done
   board="$(notes board --json "${ids[@]}" 2>/dev/null)" && [ -n "$board" ] || return 1
   taken="$(plan_taken_rows "$1" | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  jq -r --arg own "${3:-}" --argjson taken "$taken" '.rows[]?
+  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --argjson taken "$taken" '.rows[]?
     | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[]) | not))
     | select((.details // []) | if type == "array" then join("\n") else tostring end
-        | test("(^|\\s)(Phases? [0-9]+( and [0-9]+)* of the plan |Run the open phases of the approved plan )") | not)
+        | test($phase_re) | not)
     | .id' <<<"$board"
+}
+
+# plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
+# `## Phases` section, so no existing phase moves (a chain in the queue carries `phases: <position>`). Written
+# in place, so a link stays a link. Fails with no such section.
+plan_phase_append() {
+  [ -f "$1" ] || return 1
+  local tmp
+  tmp="$(mktemp "${1}.XXXXXX")" || return 1
+  # the text by environment: awk -v reads a backslash in it as an escape
+  if ADD="- [ ] $2" awk '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) if (line[i] ~ /^## Phases([[:space:]]|$)/) { s = i; break }
+      if (!s) exit 1
+      e = NR + 1
+      for (i = s + 1; i <= NR; i++) if (line[i] ~ /^## /) { e = i; break }
+      at = s
+      for (i = s + 1; i < e; i++) if (line[i] !~ /^[[:space:]]*$/) at = i
+      for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print ENVIRON["ADD"] }
+    }' "$1" > "$tmp"; then
+    # cat, not mv: the plan may be a link, and a link stays a link
+    cat "$tmp" > "$1"; rm -f "$tmp"
+  else
+    rm -f "$tmp"; return 1
+  fi
+}
+
+# plan_next_label <plan file> -> the number after the highest phase number the plan's checklist has, for a new
+# `P<n>` line (plan_phase_list numbers a sub-phase like 3a by its digits).
+plan_next_label() {
+  plan_phase_list "$1" | jq -r '[.[] | .n | tostring | capture("^(?<d>[0-9]+)") | .d | tonumber] | (max // 0) + 1'
+}
+
+# plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
+# approved plan owns no phase for: a row tagged `#of/<its epic:>`, or one a queue item naming the plan filed
+# (`#from/<item>` in the ingest record), that no plan's phase takes (plan_taken_rows). Found work a plan has not
+# taken: dispatch files it a phase (reconcile_plans), and fleet-bench counts it (plan_rows_loose). The plans are
+# the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
+# the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
+# (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
+# alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
+# ingest record or the queue cannot be read: a blind pass finds none.
+plans_loose() {
+  local tmp rc=0
+  tmp="$(mktemp -d)" || return 1
+  _plans_loose "$tmp" "$@" || rc=$?
+  rm -rf -- "$tmp"
+  return "$rc"
+}
+
+_plans_loose() {
+  local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st
+  shift
+  if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
+  else
+    [ -s "$ledger" ] || return 0
+    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
+      | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
+  fi
+  # the queue first: an item naming a plan makes it a candidate, as an epic: line does
+  agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
+  jq -sc 'reduce .[] as $i ({by_base: {}, row: {}};
+      ([($i.plan // "" | split("/") | last // "")] + [($i.task // "") | match("/plans/(?:[^/\\s]+/)*([^/\\s]+\\.md)"; "g").captures[0].string]
+        | map(select(. != "")) | unique) as $bs
+      | reduce $bs[] as $b (.; .by_base[$b] += [$i.slug])
+      | .row[$i.slug] = ($i.row // ""))' "$tmp/items.raw" > "$tmp/items" 2>/dev/null || return 1
+  : > "$tmp/plans"
+  while IFS= read -r p; do
+    [ -f "$p" ] || continue
+    base="${p##*/}"; epic=""
+    if grep -q '^epic:' "$p" 2>/dev/null; then epic="$(_epic_line epic "$p")"; fi
+    [ -n "$epic" ] || jq -e --arg b "$base" '(.by_base[$b] // []) | length > 0' "$tmp/items" >/dev/null || continue
+    plan_superseded "$p" && continue
+    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" '{plan: $p, base: $b, epic: $e}' >> "$tmp/plans"
+  done < "$tmp/files"
+  [ -s "$tmp/plans" ] || return 0
+  notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] || return 1
+  jq -c --arg phase_re "$_PLAN_PHASE_ROW_RE" '
+    if (.rows | type) != "array" then error("no rows") else
+    [.rows[] | select(.state == "open" and (.lane // "agent") == "agent" and .type != "epic" and (.id // "") != "")
+      | select(((.text // "") | test("^(- \\[.\\] )?check\\(epics\\)")) | not)
+      | select((.details // []) | if type == "array" then join("\n") else tostring end | test($phase_re) | not)
+      | {id, project, parent: (.parent // ""),
+         title: ((.text // "") | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "") | gsub("(^|\\s)#[^\\s]+"; "") | gsub("[^ -~]"; "")
+                 | gsub("(?i)takes "; "takes_") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:90])}] end' "$tmp/board" > "$tmp/rows" || return 1
+  # who filed what: item slug -> rows, from the week's ingest record
+  notes log --days 7 --json 2>/dev/null | jq -nc 'reduce (inputs | select(.lane == "agent" and (.id // "") != "")) as $e ({};
+      (if $e.action == "added" and ($e.by // "") != "" then [$e.by]
+       elif $e.action == "filed" then [($e.text // "") | scan("(?:^|\\s)#from/([^\\s]+)") | .[0]] else [] end) as $by
+      | reduce $by[] as $s (.; .[$s] += [$e.id]))' > "$tmp/filed"
+  st=("${PIPESTATUS[@]}"); [ "${st[0]}" = 0 ] && [ "${st[1]}" = 0 ] || return 1
+  jq -c --slurpfile rows "$tmp/rows" --slurpfile filed "$tmp/filed" --slurpfile ix "$tmp/items" '
+    ($ix[0].by_base[.base] // []) as $slugs
+    | ([$slugs[] | ($ix[0].row[.] // "") | select(. != "")]) as $own
+    | ([$slugs[] | ($filed[0][.] // [])[]] | unique) as $filedids
+    | . as $pl | $rows[0][]
+    | select(((.parent == $pl.epic and $pl.epic != "") or (.id | IN($filedids[]))) and (.id | IN($own[]) | not))
+    | {plan: $pl.plan, row: .id, project, title}' "$tmp/plans" > "$tmp/cand" || return 1
+  [ -s "$tmp/cand" ] || return 0
+  # a row any of these plans takes is owned, whichever plan found it loose
+  : > "$tmp/taken"
+  while IFS= read -r p; do
+    jq -nc --argjson t "$(plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))')" '$t' >> "$tmp/taken"
+  done < <(jq -r .plan "$tmp/cand" | awk '!seen[$0]++')
+  jq -c --slurpfile t "$tmp/taken" '($t | add // []) as $taken | select(.row | IN($taken[]) | not)' "$tmp/cand" |
+    jq -c -s 'reduce .[] as $c ({seen: {}, out: []}; if .seen[$c.row] then . else .seen[$c.row] = 1 | .out += [$c] end) | .out[]'
+}
+
+# plan_open_loose_rows <plan file> -> each row id plans_loose finds loose for that plan, one a line. Fails when
+# the board, the ingest record or the queue cannot be read.
+plan_open_loose_rows() {
+  local out
+  out="$(plans_loose "$1")" || return 1
+  [ -z "$out" ] || jq -r .row <<<"$out"
+}
+
+# plan_loose_phase_text <row json> <label> -> the checklist text of the phase that takes a loose row
+# (plan_phase_append): `P<label> close out <row>: <its title> (takes <row>)`, the marker agent-queue add
+# --plan ranks and closes the row by.
+plan_loose_phase_text() {
+  jq -r --arg n "$2" '"P\($n) close out \(.row): \(.title) (takes \(.row))"' <<<"$1"
 }
 
 # plan_rows_add <plan file> <row id> -- put <row id> on the plan's `rows:` line, a new line under its
@@ -485,10 +611,13 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
 # one file, and a live session of any of its approvals holds it), its newest approval, that still has an
 # open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
-# is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
-# blind pass acts on nothing.
+# is neither running nor recently written to. A plan with no open phase is returned too when it has loose rows
+# (plans_loose), its line then carrying them as `loose`: an approved plan is unfinished while found work no phase
+# takes is open. Fails when the sessions or the queue cannot be read: a blind pass acts on nothing. Loose rows
+# that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
+# `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f loose="" read_loose=0 mine
   local -A recent=()
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
@@ -504,7 +633,17 @@ plans_orphaned() {
     plan=; sid=; { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
     [ -n "$plan" ] || continue
     [ -z "${recent[$sid.jsonl]-}" ] || continue
-    plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }' && printf '%s\n' "$line"
+    mine=""
+    if ! plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'; then
+      # no open phase: read the loose rows once, on the first plan that needs them
+      if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
+      [ -n "$loose" ] || continue
+      # plan_phase_append has no section to add to: left to the KPI (plan_rows_loose), not retried every pass
+      grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
+      mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
+      [ "$mine" != "[]" ] || continue
+    fi
+    if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live

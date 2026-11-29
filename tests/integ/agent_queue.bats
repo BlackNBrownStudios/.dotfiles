@@ -1403,6 +1403,19 @@ load 'agent_queue/common'
   [ "$(st after/nothing-here)" = "dead|after nothing-here: no board row has that id" ]
 }
 
+@test "gate names the fix for a dead after/ on an agent-ask, bare or as ask-<id>, and only for an ask that exists (ar-5747)" {
+  jq -n '{rows: [], done: []}' > "$NOTES_FIXTURE/board.json"
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: EZJJhS\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/EZJJhS.md"
+  run "$AQ" gate --json after/ask-EZJJhS after/EZJJhS after/ask-Nope12
+  assert_failure 3
+  st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
+  [ "$(st after/ask-EZJJhS)" = "dead|after ask-EZJJhS: no board row has that id; EZJJhS is an agent-ask, its gate is #ask/EZJJhS" ]
+  [ "$(st after/EZJJhS)" = "dead|after EZJJhS: no board row has that id; EZJJhS is an agent-ask, its gate is #ask/EZJJhS" ]
+  # Negative control: no ask has that id, so no ask fix is named.
+  [ "$(st after/ask-Nope12)" = "dead|after ask-Nope12: no board row has that id" ]
+}
+
 @test "a queued item whose body's last Blocked heading is not followed by an Unblocked one holds, and has no ready (ar-4471)" {
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nweight: light\n'
