@@ -122,6 +122,31 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   assert_not_called 'wt new'
 }
 
+# ar-6560: 21 to 23 of 25 sessions live and a close's kick started nothing, logged as "at the pace target". The
+# sessions were under the target; the run units were not (a heavy session holds 2), and the line named the wrong bound.
+@test "a kick with sessions under the pace target but every run unit held says the run units, not the pace target (ar-6560)" {
+  game_ready
+  agent-queue add --project game --slug mine "mine"
+  started_item big-one lab:lab-big-1 run '' human running
+  started_item big-two lab:lab-big-2 run '' human running
+  sed -i '/^started:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md
+  [ "$(grep -l '^weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md | wc -l)" = 2 ] || fail "the fixture items are not heavy"
+  printf 'lab-big-1\nlab-big-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  export DISPATCH_TARGET_AWAY=4
+  fleet_state 2
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions; 2 of 4 sessions live), starting nothing'
+  refute_output --partial 'at the pace target'
+  assert_not_called 'wt new'
+  # Negative control: one unit free and the item starts.
+  export DISPATCH_TARGET_AWAY=5
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial 'run units full'
+  [ -n "$(qitem running mine)" ] || fail "a free unit under the target did not start the item"
+}
+
 @test "kick waits on the dispatch hold and on the load gate, as a pass does" {
   game_ready
   agent-queue add --project game --slug mine "mine"
