@@ -275,7 +275,8 @@ def grow_hits(files, base, head, cwd):
     for was_path, path in files:
         head_text = blob(head, path, cwd)
         hit = file_hit(was_path, path, head_text, cap_for(size['files'], path), base, cwd)
-        hits += [hit] if hit else []
+        if hit:
+            hits.append(hit)
         limit = cap_for(size['functions'], path, LIMIT)
         new = keyed(funcs(path, head_text))
         if not any(length > limit for _, length in new.values()):
