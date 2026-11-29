@@ -488,7 +488,8 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f
+  local -A recent=()
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
@@ -496,11 +497,13 @@ plans_orphaned() {
   if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
+  # The transcripts written to inside PLAN_QUIET_MIN, read in one walk: a find per plan walked every
+  # project dir again, 106 times and 18 s of a reap (ar-6530).
+  while IFS= read -r f; do recent[$f]=1; done < <(find "$HOME"/.claude*/projects -maxdepth 2 -name '*.jsonl' -mmin "-$PLAN_QUIET_MIN" -printf '%f\n' 2>/dev/null)
   while IFS= read -r line; do
-    plan=$(jq -r .plan <<<"$line"); sid=$(jq -r .session <<<"$line")
+    { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
     plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }' || continue
-    t=$(find "$HOME"/.claude*/projects -maxdepth 2 -name "$sid.jsonl" -mmin "-$PLAN_QUIET_MIN" -print -quit 2>/dev/null)
-    [ -n "$t" ] || printf '%s\n' "$line"
+    [ -n "${recent[$sid.jsonl]-}" ] || printf '%s\n' "$line"
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
