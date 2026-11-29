@@ -2,7 +2,7 @@
 # ci_runners.sh: the waybar CI chip. It renders `hub ci --json` .glance, the slot model
 # hub-core computes for every CI surface. What these pin: the bar is
 # `CI r:<running> q:<queued>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
-# runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, CI POOL as hub-core words it, one row per machine with
+# runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block), what runs there and the next waiting job that fits it (red past the load chip's HOT_RATIO), the
 # the pods waiting for room on a line, down and long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
 
@@ -192,22 +192,19 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_line --index 3 "KIND          RUNNING WAITING OLDEST  DONE USUAL  PASS"
   assert_line --index 4 "unity               2       2    15m     2   21m  50%"
   assert_line --index 5 "github-hosted       -       -      -     2     -  100%"
+  refute_output --partial "WEIGHT"
   refute_output --partial "FREE"
   refute_output --partial "not measured yet"
 }
 
-@test "CI POOL sits above the machines: its head and line, then TAKEN BY as hub-core words it, the first column left, the rest right, free last" {
-  glance '{"units": {"rows": [["ci-build-slot", "2", "7.36", "14.7", "23%"], ["arc-org-light", "2", "1.69", "3.4", "5%"], ["other", "-", "-", "3.0", "5%"], ["free", "", "", "40.9", "64%"]]}}'
+@test "the machines follow the kinds with one blank line between: no CI POOL or TAKEN BY block, which is the hub CI tab's" {
   run "$MODULE"
   run plain
-  assert_line "CI POOL  32 units (1 unit = 1 CI core)"
-  assert_line "taken 4.4 of 32 (14%), free 27.6, real use 8.0 (25%)"
-  assert_line "TAKEN BY       PODS  EACH  UNITS  SHARE"
-  assert_line "ci-build-slot     2  7.36   14.7    23%"
-  assert_line "other             -     -    3.0     5%"
-  assert_line "free                        40.9    64%"
-  # The pool comes after the kinds and right before the MACHINE header, a blank line between.
-  [[ "$output" == *$'free                        40.9    64%\n\nMACHINE'* ]]
+  refute_output --partial "CI POOL"
+  refute_output --partial "TAKEN BY"
+  # The head still says the units taken; the last kind row, a blank line, then the MACHINE header.
+  assert_line --index 1 --partial "taken 4.4/32 units (14%)"
+  [[ "$output" =~ $'\n'github-hosted[^$'\n']*$'\n\n'MACHINE ]]
 }
 
 @test "a kind reads its own jobs running, never the busy slots that carry its cap" {
@@ -226,6 +223,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_line "MACHINE               TAKEN        RUNNING                               NEXT"
   assert_line "workstation               -        [gates], [unity] platform             -"
   assert_line "mac-mini                  -        -                                     Checks (web) 5m"
+  refute_output --partial "cloud:"
   refute_output --partial "held"
   refute_output --partial "WHERE"
   refute_output --partial "SPACE"
@@ -255,6 +253,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "nothing down draws no DOWN line" {
+  glance '{}'
   run "$MODULE"
   run plain
   refute_output --partial "cloud:"

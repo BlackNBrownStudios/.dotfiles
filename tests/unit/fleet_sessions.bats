@@ -1379,7 +1379,8 @@ MD
   until [ -n "$tl" ] && grep -q tail "/proc/$tl/cmdline" 2>/dev/null; do
     kill -0 "$root" || fail 'the stand-in exited before tail started'
     [ $((++spins)) -lt 20000 ] || fail 'tail never started'
-    tl="$(pgrep -P "$(pgrep -P "$root" -n bash || echo 0)" -x tail || :)"   # none yet is exit 1, not a failure
+    # its own session only: before the inner bash forked, `pgrep -P 0` found a CI job pod's PID 1, `tail -f /dev/null`
+    tl="$(pgrep -s "$root" -x tail || :)"   # none yet is exit 1, not a failure
   done
   run self_wait "$root"
   assert_output 'hung'
@@ -1608,6 +1609,99 @@ MD
   echo 3 > "$SANDBOX/wt/h"; "${g[@]}" add h; "${g[@]}" commit -q -m 'add h'
   run ahead_files "$SANDBOX/wt" origin/main
   assert_output 1
+}
+
+@test "ahead counts 0 for a squash-merged file the base has changed again since (ar-89)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  echo 0 > "$SANDBOX/wt/f"; echo 0 > "$SANDBOX/wt/d"; "${g[@]}" add f d; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo 1 > "$SANDBOX/wt/f"; "${g[@]}" rm -q d; "${g[@]}" add f; "${g[@]}" commit -q -m 'feat f'
+  # origin squash-merges the branch, then moves f on and brings d back
+  "${g[@]}" checkout -q -b squash origin/main 2>/dev/null
+  echo 1 > "$SANDBOX/wt/f"; "${g[@]}" rm -q d; "${g[@]}" add f; "${g[@]}" commit -q -m 'feat f (#9)'
+  echo 2 > "$SANDBOX/wt/f"; echo 3 > "$SANDBOX/wt/d"; "${g[@]}" add f d; "${g[@]}" commit -q -m 'main moves f'
+  "${g[@]}" push -q origin squash:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  # the old read: both differ from the base tip and from the merge base
+  [ "$("${g[@]}" diff --name-only "$("${g[@]}" merge-base origin/main HEAD)" HEAD | wc -l)" -eq 2 ]
+  run ahead_files "$SANDBOX/wt" origin/main
+  assert_output 0
+  # a base that reverted f to the merge base's blob holds none of the branch's work: f counts again
+  "${g[@]}" checkout -q squash; echo 0 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'revert f'
+  "${g[@]}" push -q origin squash:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+  # negative control: a blob the base never had still counts, by name; the landed deletion does not
+  echo 4 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'f again'
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts a mode change whose blob the base once had under another mode (ar-89)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  echo 0 > "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  chmod +x "$SANDBOX/wt/f"; "${g[@]}" add f; "${g[@]}" commit -q -m 'f executable'
+  # origin moves f away and back to the same blob, still 100644, then on again
+  "${g[@]}" checkout -q -b m origin/main 2>/dev/null
+  for v in 1 0 2; do echo "$v" > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am "f $v"; done
+  "${g[@]}" push -q origin m:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts 0 for a submodule pin the base landed or descends from, and counts one it does not (ar-89)" {
+  local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always)
+  git init -q --bare "$SANDBOX/sub.git"; git init -q --bare "$SANDBOX/super.git"
+  git clone -q "$SANDBOX/sub.git" "$SANDBOX/subw" 2>/dev/null
+  "${g[@]}" -C "$SANDBOX/subw" commit -q --allow-empty -m s0; "${g[@]}" -C "$SANDBOX/subw" push -q origin HEAD:master 2>/dev/null
+  git clone -q "$SANDBOX/super.git" "$SANDBOX/wt" 2>/dev/null
+  local w="$SANDBOX/wt" sm="$SANDBOX/wt/External/core"
+  "${g[@]}" -C "$w" commit -q --allow-empty -m init
+  "${g[@]}" -C "$w" submodule -q add "$SANDBOX/sub.git" External/core 2>/dev/null
+  "${g[@]}" -C "$w" commit -q -m pin; "${g[@]}" -C "$w" push -q origin HEAD:main 2>/dev/null
+  # pin <msg>: a new submodule commit, pinned by the superproject's current branch
+  pin() { "${g[@]}" -C "$sm" commit -q --allow-empty -m "$1"; "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m "pin $1"; }
+  # the branch pins c1; origin squash-merges that pin, then pins c2 on top of it
+  "${g[@]}" -C "$w" checkout -q -b feat/x
+  pin c1
+  "${g[@]}" -C "$w" checkout -q -b squash origin/main 2>/dev/null
+  "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m 'pin c1 (#9)'
+  pin c2
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  [ "$("${g[@]}" -C "$w" diff --name-only origin/main HEAD)" = External/core ]   # the old read: 1
+  run ahead_files "$w" origin/main
+  assert_output 0
+  # negative control: a pin the base neither had nor descends from still counts
+  pin c3
+  run ahead_paths "$w" origin/main
+  assert_output External/core
+  # origin pins c4 on top of c3, never c3 itself: c3 is an ancestor of the base's pin, so landed
+  "${g[@]}" -C "$w" checkout -q squash
+  pin c4
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  run ahead_files "$w" origin/main
+  assert_output 0
+  # a pin moved back below the merge base's is the branch's change, though the base descends from it
+  "${g[@]}" -C "$w" merge -q -m 'take main' origin/main                 # the merge base now pins c4
+  "${g[@]}" -C "$w" checkout -q squash
+  pin c5
+  "${g[@]}" -C "$w" push -q origin squash:main 2>/dev/null
+  "${g[@]}" -C "$w" checkout -q feat/x; "${g[@]}" -C "$w" fetch -q origin
+  git -C "$sm" checkout -q --detach HEAD~3                                # c2, an ancestor of c4 and c5
+  "${g[@]}" -C "$w" add External/core; "${g[@]}" -C "$w" commit -q -m 'pin back to c2'
+  run ahead_paths "$w" origin/main
+  assert_output External/core
 }
 
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
@@ -3185,6 +3279,35 @@ SH
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
 }
 
+@test "end to end: the item running here holds another session's pending ask through its ask: tag, so the session is NEEDS, not STALLED (ar-5878)" {
+  # 2026-11-28: dotfiles-agent-39 tagged its adopted item ask:OtPvmy=merge (an approval agent-16 posted) and
+  # waited 9h on a green PR; the ar-764 hand-over took the ask from its poster and gave it to nobody.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  printf 'id: Ap1\nstatus: pending\nsession: s0\nclaude_session: sid-gone\n' > "$ASK_ROOT/apociseum/Ap1.md"
+  queue_item running lab:s1
+  local f="$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  # negative control: no ask: tag, the poster's ask is nobody's here
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  # tagged, with an option or without: this session waits on it
+  for tag in 'ask:Ap1=merge' 'ask:Ap1'; do
+    sed -i '/^tags: /d' "$f"; sed -i "/^---\$/i tags: adopt $tag" "$f"
+    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+    [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+    [ "$(jq -r .asks <<<"$output")" = 1 ]
+    [ "$(jq -r .own_asks <<<"$output")" = 1 ]
+    [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Ap1' ]
+  done
+  # an answered ask holds nothing
+  sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/apociseum/Ap1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .own_asks <<<"$output")" = 0 ]
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+}
+
 @test "end to end: a landed session whose next phases are other queue items is DONE once its own item is done; that item is not a next phase" {
   landed_fixture
   # its own item names the plan: still LANDED, told to queue the rest
@@ -3964,13 +4087,16 @@ SH
   git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
   "${g[@]}" remote add forgejo "$SANDBOX/fj.git"
   mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  "${g[@]}" add .forgejo; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  # the branch changes site.yml; Forgejo squash-merges it as #1084, then master rewrites the same file
+  printf 'a\nb\nc\n' > "$SANDBOX/wt/site.yml"
+  "${g[@]}" add .forgejo site.yml; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
+  # the branch changes site.yml; master changes another line of it, Forgejo squash-merges the branch as
+  # #1084 (a 3-way blob the branch never held, so ar-89's blob match misses it), then master rewrites the file
   "${g[@]}" checkout -q -b fix/pxe
-  echo 1 > "$SANDBOX/wt/site.yml"; "${g[@]}" add site.yml; "${g[@]}" commit -q -m 'pxe'
+  printf 'pxe\nb\nc\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe'
   local head; head="$("${g[@]}" rev-parse HEAD)"
   "${g[@]}" checkout -q -b m HEAD~1
-  echo 1 > "$SANDBOX/wt/site.yml"; "${g[@]}" add site.yml; "${g[@]}" commit -q -m 'pxe (#1084)'
+  printf 'a\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
+  printf 'pxe\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe (#1084)'
   echo 2 > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'later (#1090)'
   # the mirror has run too, so origin/master is the same tip
   "${g[@]}" push -q forgejo m:master 2>/dev/null; "${g[@]}" push -q origin m:master 2>/dev/null

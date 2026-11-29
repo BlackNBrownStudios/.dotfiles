@@ -1,6 +1,6 @@
 //! One machine's page in place of Infra's Machines tab, drawn from the page `hub_core` reads for
 //! both surfaces (`hub_core::machine_page`): its parts, every temperature sensor and fan, the
-//! runner slots there with what each takes of it, the CI jobs running there, its pods, containers, busiest processes
+//! fixed runners and job pods there with what the pods request, the CI jobs running there, its pods, containers, busiest processes
 //! and services, its last days of CPU, temperature and downtime, the CI jobs that ran there and
 //! the alerts that name it. agent-web draws the same page at `#infra/machines/<host>`.
 
@@ -115,61 +115,50 @@ pub fn page(
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 
-/// Each runner with what it takes, what it does and what it uses, then the rest of the machine by class;
-/// TAKES is the first column to go when the width runs short.
+/// Each fixed runner and what it does, the job pods by kind with what they request, then the
+/// rest of the machine by class; a class row has no NOW.
 fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
     if page.slots.is_empty() {
         return vec![heading("SLOTS", "  no runner and no core reading", p)];
     }
-    let runners: Vec<_> = page.slots.iter().filter(|s| s.runner).collect();
-    let busy = runners.iter().filter(|s| s.now == "busy").count();
-    let mut head = format!("{busy} of {} busy", runners.len());
-    if let Some(age) = runners.iter().filter_map(|s| s.disk_age).reduce(f64::max) {
-        head += &format!(", disk read {} ago", dur_secs(age));
-    }
-    let no = hub_core::reading::NO_DATA;
-    let read = |t: String| {
-        if t == no {
-            cell(t, p.dim())
-        } else {
-            t.into()
-        }
+    let head = if page.slots_head.is_empty() {
+        String::new()
+    } else {
+        format!("  {}", page.slots_head)
     };
-    let mut out = vec![heading("SLOTS", format!("  {head}"), p)];
+    let mut out = vec![heading("SLOTS", head, p)];
     out.extend(
         Table {
-            header: vec!["SLOT", "TAKES", "NOW", "JOB", "CORES", "MEM", "DISK"],
+            header: vec!["SLOT", "NOW", "JOB", "CORES", "MEM"],
             rows: page
                 .slots
                 .iter()
                 .map(|s| {
-                    let name = if s.runner {
-                        s.slot.clone().into()
-                    } else {
+                    let name = if s.now.is_empty() {
                         cell(s.slot.clone(), p.dim())
+                    } else {
+                        s.slot.clone().into()
                     };
                     vec![
                         name,
-                        s.takes.join(" ").into(),
                         if s.now == "off" {
                             cell(s.now.clone(), p.warn())
                         } else {
                             s.now.clone().into()
                         },
-                        if s.runner {
-                            dash(&s.job).into()
-                        } else {
+                        if s.now.is_empty() {
                             "".into()
+                        } else {
+                            dash(&s.job).into()
                         },
-                        read(s.cores_text()),
-                        read(s.mem_text()),
-                        read(s.disk_text()),
+                        s.cores_text().into(),
+                        s.mem_text().into(),
                     ]
                 })
                 .collect(),
-            keep: vec![0, 2, 4, 5, 6, 3, 1],
-            right: vec![4, 5, 6],
-            flex: Some(3),
+            keep: vec![0, 1, 3, 4, 2],
+            right: vec![3, 4],
+            flex: Some(2),
             flexmin: 10,
             ..Default::default()
         }
@@ -703,24 +692,24 @@ mod tests {
                 )),
             ],
             cores: Some(24.0),
+            slots_head: "1 of 2 runners busy, 2 pods".into(),
             slots: vec![
                 SlotUse {
                     slot: "ms-a2-unity-1".into(),
-                    takes: vec!["unity".into(), "light".into(), "heavy".into()],
                     now: "busy".into(),
                     job: "playground / test PlayMode".into(),
+                    ..SlotUse::default()
+                },
+                SlotUse {
+                    slot: "arc-org-light".into(),
+                    now: "busy".into(),
+                    job: "2 pods".into(),
                     cores: Some(2.8),
-                    cores_max: Some(3.0),
                     mem: Some(11.2 * GIB),
-                    mem_max: Some(14.0 * GIB),
-                    disk: Some(58.0 * GIB),
-                    disk_age: Some(600.0),
-                    runner: true,
                 },
                 SlotUse {
                     slot: "ms-a2-unity-2".into(),
                     now: "idle".into(),
-                    runner: true,
                     ..SlotUse::default()
                 },
                 SlotUse {
@@ -822,12 +811,10 @@ mod tests {
             "cpu 62%",
             "var-host=workstation",
             "SLOTS",
-            "1 of 2 busy, disk read 10m ago",
-            "unity light",
-            "2.8/3",
-            "11.2/14G",
-            "58G",
-            "TAKES",
+            "1 of 2 runners busy, 2 pods",
+            "2 pods",
+            "2.8",
+            "11.2G",
             "RUNNING",
             "EditMode",
             "7 DAYS",
@@ -915,9 +902,9 @@ mod tests {
         assert!(t.contains("SENSORS  not read"), "{t}");
     }
 
-    /// At 80 columns TAKES goes first; a slot with no reading says no data, never 0.
+    /// At 80 columns every column fits; a fixed runner requests nothing and says nothing, never 0.
     #[test]
-    fn slots_drop_takes_at_80_columns_and_say_no_data_for_a_slot_unread() {
+    fn slots_fit_80_columns_and_a_fixed_runner_says_no_cores() {
         let page = fixture();
         let lines = super::page(
             &page.host,
@@ -927,16 +914,14 @@ mod tests {
             80,
         );
         let t = text(&lines);
-        assert!(!t.contains("TAKES"), "{t}");
         let row = t
             .lines()
             .find(|l| l.contains("ms-a2-unity-2"))
             .expect("its row");
-        assert!(row.contains("no data"), "{row}");
         assert!(!row.contains(" 0"), "{row}");
         assert!(t.lines().all(|l| fit::len(l) <= 80), "{t}");
         let head = t.lines().find(|l| l.contains("SLOT ")).expect("its header");
-        for col in ["NOW", "CORES", "MEM", "DISK"] {
+        for col in ["NOW", "JOB", "CORES", "MEM"] {
             assert!(head.contains(col), "{col}: {head}");
         }
     }

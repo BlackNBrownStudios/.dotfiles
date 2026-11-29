@@ -13,9 +13,9 @@
 # line less its runner count (jobs running, queued, the units taken of the CI pool, done
 # in 1h and 5h once reported, done in 24h, pass rate painted red under 70% and amber under 90%),
 # the ci domain's parts and why
-# runner rows may be short, then jobs by kind (running, waiting, oldest, done, usual, pass), CI POOL
-# (its units, taken, free and real use, and TAKEN BY: the units each job kind, other pods and free
-# hold, as hub_core words them), one row per machine: TAKEN (the CPU and memory pods take of its allocatable, then its cells like the
+# runner rows may be short (or that the cluster pods are unread), then jobs by kind (running,
+# waiting, oldest, done, usual, pass), one row per machine right under them (the CI POOL and
+# TAKEN BY breakdown is the hub CI tab's and agent-web's, not this hover's): TAKEN (the CPU and memory pods take of its allocatable, then its cells like the
 # title's, `-` on no CI node), RUNNING (each job by kind and repo: a pod's scale set or
 # ScaledJob, a Unity slot's pool) and NEXT (the oldest waiting job that fits it, how long it has
 # waited). A machine's name and booking are red when its load per core is past HOT_RATIO (the
@@ -96,7 +96,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     else "\(.cpu | u1)/\(.cpu_alloc | u0) \(.mem | bytes)/\(.mem_alloc | bytes)" end;
   def share: [(if .cpu_alloc > 0 then .cpu / .cpu_alloc else 0 end), (if .mem_alloc > 0 then .mem / .mem_alloc else 0 end)] | max;
   def bbar: if .booked == null then "" else ubar(.booked | share * BAR; BAR) end;
-  # hub_core::jobpods::Pending::line, the cores as jobpods::request: `arc-org-light x3 (1.69 cpu 1.2G each)`.
+  # hub_core::jobpods::Pending::line, the cores as jobpods::cpu_text: `arc-org-light x3 (1.69 cpu 1.2G each)`.
   def ptext: "\(.kind)\(if .n > 1 then " x\(.n)" else "" end) (\(.cpu * 100 | round / 100 | tostring) cpu \(.mem | bytes)\(if .n > 1 then " each" else "" end))";
   [$grn, $yel, $red] as $colour
   | (.red // []) as $nobody
@@ -130,8 +130,8 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
       | ((.host | pad($mw) | esc) + " " + (.bcell | lpad($uw))
          | if $hotrow then paint($red) else . end)
       + "  " + bbar + (" " * (if .booked == null then BAR else 0 end)) + "  " + (.runlist | pad($rw) | esc) + "  " + (.nextline | esc)]) as $machines
-  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the slot state
-  # when that is no idle or busy slot), and when it starts.
+  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the runner state
+  # when that is no idle or busy runner), and when it starts.
   | ([$g.next[] | . as $q
       | ($q.can | map(select(.host == $q.at)) | first | .state // "") as $st
       | {what: ($q.job + (if $q.repo == "" then "" else " (\($q.repo))" end)), n: $q.n,
@@ -145,16 +145,10 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | ((("WAITING" | pad($jw)) + "  N WAITED  " + ("WHERE" | pad($ww)) + "  STARTS")) as $nhead
   | ([$nx[] | (.what | pad($jw) | esc) + " " + (.n | tostring | lpad(2)) + " " + (.wait | lpad(6)) + "  "
       + (.where | pad($ww) | esc) + "  " + .when]) as $next
-  # CI POOL (hub_core::jobpods::Units): its head, its line and TAKEN BY, every cell as Rust words it;
-  # the first column left, the rest right, each as wide as its widest cell.
-  | (if $g.units == null then [] else $g.units as $u
-      | ([range($u.columns | length) as $i | [$u.columns[$i], ($u.rows[][$i])] | map(length) | max]) as $w
-      | ([$u.columns] + $u.rows | map([range(length) as $i | .[$i] | if $i == 0 then pad($w[$i]) else lpad($w[$i]) end] | join("  ") | esc)) as $t
-      | [($u.head | esc), ($u.line | esc), ""] + $t + [""] end) as $pool
   | (("KIND" | pad($kw)) + " RUNNING WAITING OLDEST  DONE USUAL  PASS") as $khead
   | (("MACHINE" | pad($mw)) + " " + ("TAKEN" | lpad($uw)) + "  " + ("" | pad(BAR)) + "  " + ("RUNNING" | pad($rw)) + "  NEXT") as $mhead
   | ([$khead] + (if ($kinds | length) > 0 then $kinds else ["no job kind reports"] end)
-     + [""] + $pool + [$mhead] + (if ($machines | length) > 0 then $machines else ["no machine reports"] end)
+     + [""] + [$mhead] + (if ($machines | length) > 0 then $machines else ["no machine reports"] end)
      + (if ($g.pending | length) > 0 then ["waiting for room: " + ([$g.pending[] | ptext] | join(", ")) | esc | paint($yel)] else [] end)
      + (if ($g.down | length) > 0 then ["", "DOWN:"] + [$g.down[] | "  \(.host | esc)  \(.n) \(.state | esc)"] else [] end)
      + (if ($g.long | length) > 0 then ["", ("long runs: " + ([$g.long[] | "\(.what | esc) \(.ran | dur)"] | join(", ")) | paint($yel))] else [] end)

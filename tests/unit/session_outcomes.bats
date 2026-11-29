@@ -546,6 +546,15 @@ fj_alias_setup() {
   assert_output --partial "claims dropped, not in the PR store: git.example.test/o/audio"
 }
 
+@test "so_ledger_repo: HOST/OWNER/REPO is the ledger's forgejo:OWNER/REPO; any other shape is rc 1 and prints nothing" {
+  # shellcheck source=/dev/null
+  . "$SO_LIB_DIR/session-outcomes.sh"
+  assert_equal "$(so_ledger_repo forge.test/o/r)" forgejo:o/r
+  run so_ledger_repo o/r
+  assert_failure 1
+  assert_output ""
+}
+
 @test "so_forgejo_hosts: SO_FORGEJO_HOSTS when set, even empty; else the runner conf's" {
   # shellcheck source=/dev/null
   . "$SO_LIB_DIR/session-outcomes.sh"
@@ -2248,6 +2257,29 @@ link_fixture() {
     so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
+}
+
+@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
+  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
+  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
+  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
+  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
+  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
+  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
+  assert_output n=unset
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
+  . "$SO_LIB_DIR/session-outcomes.sh"
+  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
+  run fill git.example.test
+  assert_success
+  assert_line password=worker-tok
+  run fill other.example.test # a host not listed never gets it
+  assert_failure
+  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
+  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
+  assert_equal "$(git config user.name)" kept
 }
 
 @test "pruned transcript writes prs null and prs_merged null, not [] and 0; queue landed PR still counts" {

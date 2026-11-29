@@ -142,6 +142,9 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
   # The answer is delivered worded as an agent's: the board row for an unsent one says so.
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "answered: later (answered by an agent session, not the human; to override: agent-ask answer $b <option>)"
+  # An agent's answer files no want, so the daily intake cap still holds its row.
+  assert_called "(ask $b) #size/s --origin agent-ask"
+  assert_not_called "(ask $b) #size/s --origin agent-ask --want"
   # An agent answer is no human decision: `decision` prints nothing for it.
   run "$AGENT_ASK" decision "$b"; assert_output ''
   # Negative control: outside a session (a board) the default is still human.
@@ -199,6 +202,7 @@ relay_fixture() { # <kind> <text> <shown>
   # Their words are not in the transcript.
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
+  refute_output --partial "line per ask"
   # The quote is there, but about another ask: the id is in neither what they saw nor said.
   relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
@@ -211,6 +215,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'Park them' "Ask $id: park?"
   run env CLAUDE_CODE_SESSION_ID=sid-r AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
   assert_failure 1; assert_output --partial 'no human at it'
+  refute_output --partial "line per ask"
   # --quote with no --by human, or from a board, is a usage error; a bare --by human stays refused.
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --quote 'park them' "$id" park
   assert_failure 2
@@ -230,10 +235,12 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'Park them' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" 'merge past red'
   assert_failure 1; assert_output --partial "names none (or more than one) of ask $id's options"
+  refute_output --partial "line per ask"
   # Words that name another option pick that one, not this.
   relay_fixture answer 'wait for CI' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'wait for CI' "$id" park
   assert_failure 1; assert_output --partial "does not pick 'park'"
+  assert_output --partial "line per ask and take their yes"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
   # A fragment of a longer message that names the option does not pick it when the whole message names another.
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
@@ -3389,9 +3396,13 @@ audit_of() {
   run "$AGENT_ASK" show "$b"
   assert_line 'judge_reason: the judge call timed out after 1s, at post and again on the next pass'
   assert_line 'status: pending'
+  # The third pass calls nothing: no new call line and the same judged_at. Not a total of 3, since a
+  # 1s guard on a loaded runner can end a stub before its first line logs the call (run 46159532473).
+  local calls judged; calls=$(wc -l < "$BATS_TEST_TMPDIR/stuck.calls"); judged=$(grep '^judged_at:' <<<"$output")
   "$AGENT_ASK" assume-due 2>/dev/null
-  # Posts of a and b, then b once more: the third pass called nothing.
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/stuck.calls")" 3
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/stuck.calls")" "$calls"
+  run "$AGENT_ASK" show "$b"
+  assert_line "$judged"
 }
 
 @test "override: the human's next message naming another option labels the live answer; one miss does not demote" {
@@ -3638,6 +3649,8 @@ delay_setup() {
   assert_line 'assume_at: 2026-01-01T00:00:00+0000'
   run "$AGENT_ASK" show "$b"; assert_line 'status: pending'; assert_line 'assume_answer: fix'
   assert_equal "$(grep -c 'answered: fix (the judge; to override: agent-ask answer' "$NOTES_FIXTURE/calls.log")" 1
+  # The judge's answer is no human want, so the daily intake cap still holds its row.
+  assert_not_called "(ask $a) #size/s --origin agent-ask --want"
   # a second pass changes nothing and files nothing
   local at; at="$(grep '^answered_at: ' "$HOME/.agent/asks/demo/$a.md")"
   "$AGENT_ASK" assume-due; "$AGENT_ASK" deliver --all 2>/dev/null

@@ -115,7 +115,10 @@ fleet_roster_fresh() {
 # fleet_hosts -> one JSON object a line per host of the group, in file order:
 #   {name, dest: user@host, port, max_live, place, repos: [dir], first: [class], harnesses: [name]}
 # host is fleet_ssh_host when set, else ansible_host: a cloud worker's ansible_host is an instance
-# id that Ansible reaches through SSM, and fleet_ssh_host its tailnet name. first is fleet_first,
+# id that Ansible reaches through SSM, and fleet_ssh_host its tailnet name. user and port are
+# fleet_ssh_user and fleet_ssh_port over ansible_user and ansible_port the same way: a worker on
+# the fleet-agent image runs its sessions in a container whose sshd (kblack0610, 2223) is not the
+# one Ansible manages the box through (home-config fleet-worker runbook). first is fleet_first,
 # the item classes (canary) this worker takes ahead of the dispatching machine.
 # harnesses is fleet_harnesses, the headless harnesses (nim) it runs besides claude, each only
 # while its probe says it is ready (fleet-dispatch harness-ready).
@@ -177,13 +180,13 @@ for h in members.get(group, []):
     v = dict(base)
     v.update(gmerged.get(h, {}))
     v.update(hmerged.get(h, {}))
-    user = v.get("ansible_user")
+    user = v.get("fleet_ssh_user") or v.get("ansible_user")
     host = v.get("fleet_ssh_host") or v.get("ansible_host", h)
     repos = [os.path.expanduser(str(r.get("dest") if isinstance(r, dict) else r)) for r in (v.get("fleet_repos") or []) + (v.get("fleet_repos_extra") or [])]
     print(json.dumps({
         "name": h,
         "dest": f"{user}@{host}" if user else str(host),
-        "port": int(v.get("ansible_port", 22)),
+        "port": int(v.get("fleet_ssh_port") or v.get("ansible_port", 22)),
         "max_live": int(v.get("fleet_max_live", 1)),
         "place": bool(v.get("fleet_place", True)),
         "repos": repos,
@@ -225,7 +228,7 @@ fleet_host_run() {
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
-# facts read on the worker in the same ssh call (agent-merge-proof.sh, for merge_proof_ref, and fleet-worker-panel.sh, sent as text). The one reader of a
+# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, and fleet-worker-panel.sh, sent as text). The one reader of a
 # worker's sessions: fleet-sessions (which publishes what it read, fleet_panel_publish) and the walk of
 # the peers when no snapshot is fresh (fleet_panel_row) go through it.
 # Rc is the call's: 255 the host did not answer, 3 a read with a gap (its rows still print), any
@@ -234,7 +237,7 @@ fleet_host_run() {
 _FH_PANEL_SECS=45
 fleet_host_panel() {
   local out rc=0
-  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
+  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   jq -c --arg h "$1" 'select(type == "object") | . + {host: $h, target: ($h + "@" + (.target // ""))}' <<<"$out" 2>/dev/null
   return "$rc"
@@ -330,7 +333,18 @@ _fh_ssh() {
   # no pane and the worker panel read razer-laptop as empty, and an attach draws every glyph as `_`.
   # shellcheck disable=SC2016 # $HOME, $PATH and $LANG are the remote shell's
   ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
-    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_sq "$@")"
+    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")"
+}
+
+# _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue
+# command only, so a worker add files as this session's and its cancel is not refused as the human's
+# (ar-5070). Any other command gets none: a forwarded AGENT_QUEUE_ITEM would make a hand
+# `fleet-dispatch start` a dispatch pull, and a tmux server the call booted would keep the ids for
+# every later window.
+_fh_identity() {
+  [ "${1##*/}" = agent-queue ] || return 0
+  [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || _fh_sq "CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
+  [ -z "${AGENT_QUEUE_ITEM:-}" ] || _fh_sq "AGENT_QUEUE_ITEM=$AGENT_QUEUE_ITEM"
 }
 
 # _fh_sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh

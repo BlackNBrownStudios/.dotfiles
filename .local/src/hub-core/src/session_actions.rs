@@ -362,6 +362,12 @@ pub trait Runner {
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
         self.run(argv).map(|o| (0, o))
     }
+
+    /// Where `queue::list` and `queue::stats` keep what `agent-queue` printed, until the store
+    /// moves. None for a runner that reads no real store (a test's fake), so it runs every time.
+    fn memo(&self) -> Option<&crate::queue::Memo> {
+        None
+    }
 }
 
 /// The real runner: the command with no shell and no stdin, marked as audited by its caller
@@ -371,6 +377,10 @@ pub trait Runner {
 pub struct System;
 
 impl Runner for System {
+    fn memo(&self) -> Option<&crate::queue::Memo> {
+        Some(crate::queue::Memo::system())
+    }
+
     fn run(&self, argv: &[String]) -> Result<String, String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let out = Command::new(cmd)

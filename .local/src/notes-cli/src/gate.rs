@@ -10,14 +10,16 @@
 //! phase into rows files them as follow-ups, which do: one whose `#from/<id>` names a row a plan
 //! filed and whose reason is a fault or epic work is that phase's pass and is admitted
 //! ([`split_admits`]; ar-5824, where the rest pass of a split phase went to improvements as no
-//! evidenced fault). Polish from the same session is still refused.
+//! evidenced fault). Polish from the same session is still refused. A verify pass's gap under the
+//! epic it checks is admitted the same way ([`verify_gap`]; ar-6520).
 //!
 //! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not
 //! (the human, 2026-11-25: "lets make sure rows dont come in aggressively"): a board takes at most
 //! that many new agent rows a local day, whoever filed them, bar the nightly `docs-cleanup` runner
-//! (`project_tasks::CAP_EXEMPT_FILERS`, counted but never refused). The person's `--want` and an urgent
-//! `#why` pass it, except `quick-fault`, which ranks a row already on the board.
+//! (`project_tasks::CAP_EXEMPT_FILERS`, counted but never refused). The person's `--want`, an urgent
+//! `#why` (except `quick-fault`, which ranks a row already on the board) and a verify pass's gap
+//! under its epic ([`verify_gap`]; the human's answer to ask KchbZD, 2026-11-29) pass it.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -121,6 +123,49 @@ fn phase_of(events: &[Event], id: &str) -> bool {
     })
 }
 
+/// Whether `row`, filed for a session's follow-up `line`, is a gap a verify pass found in the epic
+/// it checks: `line`'s `#from/<item>` is a `check(epics): verify <epic>` item in the record
+/// ([`verified_epic`]; fleet-dispatch reconcile_epics) and `row` sits under that epic (`#of/<epic>`).
+/// The gate admits it as a plan phase's pass and `notes improve` refuses it: a gap kept as an
+/// improvement leaves its epic with every leaf landed and its verify slug spent, so nothing ever
+/// checks it again (ar-6520: 33 gaps of 13 passes went to improvements, 14 epics stuck).
+pub(crate) fn verify_gap(p: &Profile, line: &str, row: &str) -> bool {
+    verify_epic_of(p, line).is_some_and(|epic| under_epic(row, &epic))
+}
+
+/// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
+/// item in the record ([`verified_epic`]), else None. `notes improve` refuses any follow-up of one.
+pub(crate) fn verify_epic_of(p: &Profile, line: &str) -> Option<String> {
+    let from = crate::project_tasks::origin_item(line)?;
+    let mark = format!("\"item\":\"{from}\"");
+    verified_epic(&ingest::matching(p, |l| l.contains(&mark)), &from)
+}
+
+/// The epic queue item `item` verifies, from its `check(epics): verify <epic> ...` text in the
+/// record (agent-queue's `item-added`), lower-cased; None for any other item.
+fn verified_epic(events: &[Event], item: &str) -> Option<String> {
+    events
+        .iter()
+        .filter(|e| {
+            e.item
+                .as_deref()
+                .is_some_and(|i| i.eq_ignore_ascii_case(item))
+        })
+        .filter(|e| crate::epics::is_epic_check(&e.text))
+        .find_map(|e| {
+            let mut words = e.text.split_whitespace().skip_while(|w| *w != "verify");
+            words.next()?;
+            words.next().map(str::to_lowercase)
+        })
+}
+
+/// Whether `row` carries `#of/<epic>`.
+fn under_epic(row: &str, epic: &str) -> bool {
+    crate::md::find_hashtags(row)
+        .iter()
+        .any(|t| t.strip_prefix("of/") == Some(epic))
+}
+
 /// The record's action for a row the cap turned away, which `notes ingest cap` and fleet-bench's
 /// churn KPIs count. Not `refused`: the inbox page lists those for the person, and a row held by the
 /// cap is no ask of theirs.
@@ -181,14 +226,16 @@ fn cap_exempt(all: &[Reason], row: &str, wanted: bool) -> bool {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), a firing alert (--why firing-alert) and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), the phases of a plan the human approved in the last 30 days (its path in ~/.agent/plans/approved.jsonl), a firing alert (--why firing-alert), a verify pass's gap under its epic and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
         )
     })
 }
 
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
-/// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
+/// too. `exempt` is read only for a row past the cap: true lets it through unrecorded (a verify
+/// pass's gap under its epic, [`verify_gap`], which the human exempted on ask KchbZD, 2026-11-29).
+/// A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
 /// cannot be read: the row is then not urgent, and the cap holds it.
 pub(crate) fn cap_refusal(
     p: &Profile,
@@ -196,6 +243,7 @@ pub(crate) fn cap_refusal(
     row: &str,
     wanted: bool,
     pending: usize,
+    exempt: impl FnOnce() -> bool,
 ) -> Result<Option<String>> {
     let cap = crate::config::intake_daily_cap() as usize;
     if cap == 0 || cap_exempt(&reasons::load().unwrap_or_default(), row, wanted) {
@@ -204,7 +252,7 @@ pub(crate) fn cap_refusal(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
     let taken = admitted(&events, project) + pending;
-    let why = cap_why(project, taken, cap);
+    let why = cap_why(project, taken, cap).filter(|_| !exempt());
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
@@ -351,6 +399,62 @@ mod tests {
                 "--want, not --why requested: {e}"
             );
         }
+    }
+
+    #[test]
+    fn a_gap_a_verify_pass_files_under_its_epic_is_tied_to_that_epic_and_nothing_else_is() {
+        let item = |action: &str, slug: &str, text: &str| {
+            let mut e = Event::new(action, "agent-runtime", "", text);
+            e.item = Some(slug.into());
+            e
+        };
+        let events = [
+            item(
+                "item-added",
+                "verify-ar-4819-2",
+                "check(epics): verify ar-4819 Home's cards are the overview",
+            ),
+            item(
+                "item-moved",
+                "verify-ar-4819-2",
+                "check(epics): verify ar-4819 Home's cards",
+            ),
+            item(
+                "item-added",
+                "ar-6520",
+                "check(watch): chain-landed_unverified tripped",
+            ),
+            item(
+                "item-added",
+                "verify-ar-1-1",
+                "fix(views): verify ar-1 is not a check(epics) row",
+            ),
+        ];
+        assert_eq!(
+            verified_epic(&events, "verify-ar-4819-2").as_deref(),
+            Some("ar-4819")
+        );
+        assert_eq!(
+            verified_epic(&events, "VERIFY-AR-4819-2").as_deref(),
+            Some("ar-4819")
+        );
+        // NEGATIVE CONTROLS: an item that checks no epic, a verify-named slug whose row is not a
+        // check(epics) row, and an item the record never held.
+        for slug in ["ar-6520", "verify-ar-1-1", "verify-ar-9-9"] {
+            assert_eq!(verified_epic(&events, slug), None, "{slug}");
+        }
+        // The row must sit under the epic the pass checked, not another one or none.
+        let row = "- [ ] fix(views): see the CI card with data #size/s #of/ar-4819";
+        assert!(under_epic(row, "ar-4819"));
+        assert!(!under_epic(row, "ar-48"));
+        assert!(!under_epic(
+            "- [ ] fix(views): see the CI card #size/s #of/ar-1282",
+            "ar-4819"
+        ));
+        assert!(!under_epic(
+            "- [ ] fix(views): see the CI card #size/s",
+            "ar-4819"
+        ));
     }
 
     #[test]

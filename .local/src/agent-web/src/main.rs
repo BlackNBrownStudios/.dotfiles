@@ -58,6 +58,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
 use assets::LOGIN;
@@ -265,6 +266,7 @@ fn router(state: Shared) -> Router {
         .route("/api/board", get(board::feed).post(board::write))
         .route("/api/sprints", get(sprints::get))
         .route("/api/sprints/page", get(sprints::page))
+        .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
         .route("/api/stages", get(stages::get))
         .route("/api/stages/requirements", get(stages::get_requirements))
@@ -616,7 +618,7 @@ fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> {
     {
         targets.push((dir, flat));
     }
-    let notes_state = session::home().join(".local/state/notes");
+    let notes_state = agent_core::paths::home_state("notes");
     if notes_state.is_dir() {
         targets.push((notes_state, flat));
     }
@@ -710,15 +712,12 @@ const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
 fn classify(p: &Path) -> Option<String> {
-    if p.ends_with(".local/state/fleet/state.json") || p.ends_with(".agent/shepherd/watch.log") {
+    if p == agent_core::vocab::fleet_state_file() || p.ends_with(".agent/shepherd/watch.log") {
         return Some(r#"{"kind":"watch"}"#.to_string());
     }
     // The token snapshots are named by day too, so they go before day-log's rule below.
     if p.parent()? == boards::token_usage_dir().as_path() {
-        return p
-            .extension()
-            .is_some_and(|e| e == "json")
-            .then(|| COSTS_EVENT.to_string());
+        return agent_core::paths::has_suffix(p, JSON).then(|| COSTS_EVENT.to_string());
     }
     if boards::is_release_snapshot(&boards::releases_dir(), p) {
         return Some(r#"{"kind":"releases"}"#.to_string());
@@ -740,7 +739,7 @@ fn classify(p: &Path) -> Option<String> {
         return Some(CANDIDATES_EVENT.to_string());
     }
     // Only day-log names its files by day; its `.tmp` and `.lock` never match.
-    if let Some(day) = p.file_name()?.to_str()?.strip_suffix(".json") {
+    if let Some(day) = agent_core::paths::strip_suffix(p.file_name()?.to_str()?, JSON) {
         if boards::is_day(day) {
             return Some(serde_json::json!({"kind": "log", "date": day}).to_string());
         }
@@ -783,18 +782,18 @@ fn classify(p: &Path) -> Option<String> {
         return Some(r#"{"kind":"fleet"}"#.to_string());
     }
     match ext {
-        "json" if parent == "sessions" => Some(r#"{"kind":"sessions"}"#.to_string()),
-        "json" if boards::is_proposal_file(&boards::proposals_dir(), p) => {
+        JSON if parent == "sessions" => Some(r#"{"kind":"sessions"}"#.to_string()),
+        JSON if boards::is_proposal_file(&boards::proposals_dir(), p) => {
             Some(r#"{"kind":"proposals"}"#.to_string())
         }
-        "md" if p.ancestors().any(|a| a.ends_with(".agent/queue")) => {
+        MD if p.ancestors().any(|a| a.ends_with(".agent/queue")) => {
             Some(r#"{"kind":"queue"}"#.to_string())
         }
-        "md" if p.ancestors().any(|a| a.ends_with(".agent/asks")) => {
+        MD if p.ancestors().any(|a| a.ends_with(".agent/asks")) => {
             Some(r#"{"kind":"asks"}"#.to_string())
         }
-        "md" if parent == "rundowns" => Some(r#"{"kind":"shepherd"}"#.to_string()),
-        "jsonl" => {
+        MD if parent == "rundowns" => Some(r#"{"kind":"shepherd"}"#.to_string()),
+        JSONL => {
             let stem = p.file_stem()?.to_str()?;
             Some(serde_json::json!({"kind": "transcript", "session": stem}).to_string())
         }
@@ -2067,7 +2066,7 @@ mod tests {
     /// The caches read on their first open, and why that is fine. Times are each tab's first open
     /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
     /// cold belongs in `warm`. Revisit when a tab's first open passes 1.5 s.
-    const ON_OPEN: [(&str, &str); 10] = [
+    const ON_OPEN: [(&str, &str); 13] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -2084,11 +2083,23 @@ mod tests {
             "queue-candidates",
             "Queue's Candidates fold, read when it opens",
         ),
+        (
+            "releases-checks",
+            "Releases' CHECKS cell, two VictoriaMetrics calls, kept 30 s; the page re-reads every minute",
+        ),
+        (
+            "project-checks",
+            "a project page's checks line, one app's groups; the same two calls, kept 30 s",
+        ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),
         (
             "machine-page",
             "one per name: nothing to warm before a name is opened",
+        ),
+        (
+            "sprints-across",
+            "one per project, keyed by the Sprint tab opened; its open window draws without it",
         ),
     ];
     /// Like `machine-page`: a page per name.
@@ -2520,7 +2531,7 @@ mod tests {
             None
         );
         assert_eq!(
-            classify(Path::new("/h/.local/state/fleet/state.json")).as_deref(),
+            classify(&agent_core::vocab::fleet_state_file()).as_deref(),
             Some(r#"{"kind":"watch"}"#)
         );
         assert_eq!(

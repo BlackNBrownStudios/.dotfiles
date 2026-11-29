@@ -153,7 +153,7 @@ mod tests {
         let mut red = item("pr", State::Review);
         red.extra.insert("fix_human".into(), "abc".into());
         let mut green = item("pg", State::Review);
-        green.extra.insert("fix_human".into(), "abc".into());
+        green.extra.insert("fix_human".into(), "abc land".into());
         green.extra.insert("pr_owner".into(), "land".into());
         let stalled = crate::queue::Health {
             bucket: "STALLED".into(),
