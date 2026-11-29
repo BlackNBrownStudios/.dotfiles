@@ -829,6 +829,24 @@ agent_board() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   refute_output --partial 'nightly CI'
 }
 
+@test "--backlog: a verify pass's gap is never an improvement, its #from/ read off the was: line (ar-6520; negative control: another item's polish leaves)" {
+  sheet '' ''
+  mkdir -p "$HOME/.local/state/notes"
+  echo '{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"scratch","to":"queued","lane":"","text":"check(epics): verify sc-40 the menu epic","item":"verify-sc-40-2"}' >>"$HOME/.local/state/notes/ingest.jsonl"
+  agent_board '- [ ] fix(ui): the menu drops its focus ring #low #of/sc-40 <!-- id:sc-1 -->\n  was: fix(ui): the menu drops its focus ring #agent #from/verify-sc-40-2\n- [ ] fix(ui): a glow on the menu #low <!-- id:sc-2 -->\n  was: fix(ui): a glow on the menu #agent #from/sc-9\n'
+  answer '{"n": 1, "action": "improvement", "why": "a nice-to-have"}' \
+    '{"n": 2, "action": "improvement", "why": "polish nobody asked for"}'
+  run "$TRIAGE" --backlog --project scratch
+  assert_success
+  assert_output --partial 'board work, not an improvement, kept'
+  assert_output --partial 'kept 1, refused 0, raised 0, improvements 1'
+  board="$PROJ/scratch/agent/README.md"
+  grep -q '\[ \] fix(ui): the menu drops its focus ring' "$board" || fail "the verify gap left the board"
+  grep -q '\[ \] fix(ui): a glow' "$board" && fail "the polish stayed on the board"
+  run cat "$PROJ/scratch/improvements.md"
+  refute_output --partial 'focus ring'
+}
+
 @test "session line: a health-work line with an improvement verdict stays where it is and files nothing (negative control: polish is kept)" {
   sheet '- [ ] chore(ui): meet the prod stage standard #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "a nice-to-have"}' \
