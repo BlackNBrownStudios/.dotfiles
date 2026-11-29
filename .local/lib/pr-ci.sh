@@ -50,9 +50,10 @@ pr_ci_regate() {
   [ -n "$PR_CI_REGATE" ] && [ "${2:--}" != - ] || return 1
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    msgs=$(gh api "repos/$1/check-runs/$id/annotations" \
-      -q '[.[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]
-          | if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end' 2>/dev/null) || return 2
+    # Every page, read as one list: a job's notices can push its failures past the first page.
+    msgs=$(set -o pipefail; gh api "repos/$1/check-runs/$id/annotations?per_page=100" --paginate 2>/dev/null | jq -rs '
+      [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]
+      | if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end') || return 2
     [ "$msgs" = regate ] || return 1
   done
 }

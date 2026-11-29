@@ -6388,15 +6388,18 @@ infra_rerun() {
 # (a member the train dropped, which it never re-gates) the red reads FAIL and the fix-ci try counts.
 regate_wait() {
   local h t j pr project dir rc now
-  [ -n "$PR_CI_REGATE" ] && [ "${4:--}" != - ] || return 1
+  # A pr: of several PRs: its red jobs are the picked PR's (item_pr_state), whose repo the line does not say.
+  [ -n "$PR_CI_REGATE" ] && [ "${4:--}" != - ] && [[ "$(jq -r '.pr // ""' <<<"$2")" != *" "* ]] || return 1
   read -r h t j < <(jq -r '.regate_wait // ""' <<<"$2")
   now=$(date +%s)
   if [ "$h" != "$3" ] || [ "$j" != "$4" ]; then
     IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
     if [[ "$pr" == */*#* ]]; then pr_ci_regate "${pr%#*}" "$4"
-    else dir=$(repo_dir "$project") && (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4"); fi
+    elif dir=$(repo_dir "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
+    else (exit 2); fi
     rc=$?
-    # A read that failed is no verdict: nothing is stamped, and this pass counts the red as before.
+    # A read that failed (gh, or no checkout to read from) is no verdict: nothing is stamped, and this
+    # pass counts the red as before, so an API that stays down costs the tries it did before ar-6427.
     [ "$rc" != 2 ] || return 1
     if [ "$rc" = 0 ]; then
       [ "$h" = "$3" ] && [[ "$t" =~ ^[0-9]+$ ]] || t=$now

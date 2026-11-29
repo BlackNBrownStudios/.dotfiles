@@ -631,12 +631,12 @@ fix_ended() {
   agent-queue move fix-crash review >/dev/null
 }
 
-# regate_gh -- pr_item's gh, plus `gh api .../check-runs/<id>/annotations -q <filter>` answering
-# $NOTES_FIXTURE/ann.<id> through the filter, as gh does; a job with no file is one gh cannot read.
+# regate_gh -- pr_item's gh, plus `gh api .../check-runs/<id>/annotations` answering $NOTES_FIXTURE/ann.<id>;
+# a job with no file is one gh cannot read.
 # ann <job id> <message>... writes one: those failure annotations, then the runner's "Process completed" line.
 regate_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/ann.$id"; exit; fi
+if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
 ann() {

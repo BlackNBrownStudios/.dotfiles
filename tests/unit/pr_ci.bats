@@ -65,7 +65,7 @@ gh() {
   echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"
   local id=${2#*check-runs/}; id=${id%%/*}
   [ -f "$BATS_TEST_TMPDIR/ann.$id" ] || return 1
-  jq -r "$4" "$BATS_TEST_TMPDIR/ann.$id"
+  cat "$BATS_TEST_TMPDIR/ann.$id"
 }
 
 # 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
@@ -74,7 +74,11 @@ gh() {
   ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
   run pr_ci_regate o/r 51
   assert_success
-  run grep -c '^gh api repos/o/r/check-runs/51/annotations -q ' "$BATS_TEST_TMPDIR/calls.log"
+  # read across pages: a page of notices first, the gate line on the next
+  { jq -cn '[range(100) | {annotation_level: "notice", message: "warm cache"}]'; cat "$BATS_TEST_TMPDIR/ann.51"; } > "$BATS_TEST_TMPDIR/ann.52"
+  run pr_ci_regate o/r 52
+  assert_success
+  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
   assert_output 1
 }
 
@@ -86,6 +90,10 @@ gh() {
   ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
   ann 52 'Expected 3 but was 4'
   run pr_ci_regate o/r 51,52
+  assert_failure 1
+  # a real failure on the second page, behind a page of re-gate lines
+  { jq -cn '[range(100) | {annotation_level: "failure", message: "re-gate: main changed Assets/A.cs"}]'; jq -cn '[{annotation_level: "failure", message: "Expected 3 but was 4"}]'; } > "$BATS_TEST_TMPDIR/ann.54"
+  run pr_ci_regate o/r 54
   assert_failure 1
   # a job with only the runner's line names no gate problem
   ann 53
