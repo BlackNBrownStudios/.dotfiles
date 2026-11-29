@@ -521,7 +521,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
