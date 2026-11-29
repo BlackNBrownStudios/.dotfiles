@@ -22,8 +22,9 @@
 # Prints one line per image with a fixable critical, most first, one `unreadable  <ns>/<kind>/<name>
 # <image>` line per workload container with no current report, then the totals. With any
 # unreadable, a last `unreadable: ` line says the count is short.
-# Exit: 0 at or under --max (always, without it), 1 above it (a short count above the bound is
-# still above it), 2 a workload has no current report or the reports could not be read.
+# Exit: 0 at or under --max (any count, without it), 1 above it (a short count above the bound is
+# still above it), 2 a workload has no current report or the reports could not be read; exit 2
+# comes before 0 with or without --max.
 set -uo pipefail
 
 ctx=home-k3s max=""
@@ -46,9 +47,13 @@ if ! reports="$(k vulnerabilityreports -A)" \
    || ! workloads="$(k replicasets,statefulsets,daemonsets,cronjobs -A)" \
    || ! operator="$(k deployment -n trivy-system trivy-operator)" \
    || ! out="$(jq -r --slurpfile w <(printf '%s' "$workloads") --slurpfile op <(printf '%s' "$operator") '
-      def nslist($n): [$op[0].spec.template.spec.containers[].env[]? | select(.name == $n) | .value // ""]
-        | first // "" | split(",") | map(select(. != ""));
-      # the operator takes glob patterns in its namespace lists; a namespace name has no dots
+      # an operator with no exclude list set as a plain value would read as excluding nothing; an
+      # empty target list (all namespaces) has no value at all
+      def nslist($n; $need): [$op[0].spec.template.spec.containers[].env[]? | select(.name == $n) | .value]
+        | if $need and (map(select(. != null)) | length) == 0 then error("operator has no \($n)") else first // "" end
+        | split(",") | map(select(. != ""));
+      # the operator takes glob patterns in its namespace lists; a namespace name is a DNS label, so
+      # no regex character but the two wildcards can appear
       def glob($ns): . as $g | $ns | test("^" + ($g | gsub("\\?"; ".") | gsub("\\*"; ".*")) + "$");
       # an image reference the way a report names it: registry dropped, Docker Hub names under library/
       def ref: split("@") as $d | ($d[0] | split("/")) as $p
@@ -58,7 +63,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
         | {repo: (if ($r.reg | test("^(index\\.)?docker\\.io$")) and ($c.repo | contains("/") | not)
                   then "library/" + $c.repo else $c.repo end),
            tag: ($c.tag // (if ($d | length) > 1 then null else "latest" end))};
-      nslist("OPERATOR_EXCLUDE_NAMESPACES") as $skip | nslist("OPERATOR_TARGET_NAMESPACES") as $only
+      nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
       | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
          | .metadata.namespace + "/" + .metadata.name] as $idle
       | [ $w[0].items[] | .kind as $k | .metadata as $m
@@ -83,6 +88,10 @@ if ! reports="$(k vulnerabilityreports -A)" \
         ] | unique_by([.show, .image]) | sort_by(.show, .image)) as $missing
       | [ .items[]
         | (.metadata.labels // {}) as $l
+        # a report left in a namespace the operator no longer scans goes stale, so it does not count
+        | ($l["trivy-operator.resource.namespace"] // .metadata.namespace // "") as $rns
+        | select(any($skip[]; glob($rns)) | not)
+        | select(($only | length) == 0 or any($only[]; glob($rns)))
         | select($l["trivy-operator.resource.kind"] != "ReplicaSet"
                  or ($idle | index($l["trivy-operator.resource.namespace"] + "/" + $l["trivy-operator.resource.name"]) | not))
         | .report as $r

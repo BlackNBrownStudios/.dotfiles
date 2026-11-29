@@ -22,7 +22,7 @@ exit 1
 KUBECTL
   chmod +x "$SANDBOX/bin/kubectl"
   echo '{"items":[]}' > "$SANDBOX/workloads.json"
-  echo '{"spec":{"template":{"spec":{"containers":[{"name":"trivy-operator","env":[{"name":"OPERATOR_EXCLUDE_NAMESPACES","value":"kube-*,trivy-system"}]}]}}}}' > "$SANDBOX/operator.json"
+  echo '{"spec":{"template":{"spec":{"containers":[{"name":"trivy-operator","env":[{"name":"OPERATOR_EXCLUDE_NAMESPACES","value":"kube-*,trivy-system"},{"name":"OPERATOR_TARGET_NAMESPACES"}]}]}}}}' > "$SANDBOX/operator.json"
 }
 
 # report <repository> <tag> <vulnerability json objects...>; OWNER="<kind> <ns> <name>" labels it
@@ -180,4 +180,15 @@ unreadable: 1 workloads on home-k3s have no current Trivy report, so the count i
   run "$REPO_ROOT/.local/bin/trivy-criticals"
   assert_failure 2
   assert_output 'Trivy vulnerability reports on home-k3s could not be read'
+}
+
+@test "an operator with no exclude list, or a report in an excluded namespace, never reads as counted" {
+  reports "$(OWNER='ReplicaSet kube-system old' report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_success
+  assert_output 'Fixable critical CVEs on home-k3s: 0 in 0 images; 0 more have no fix'
+  echo '{"spec":{"template":{"spec":{"containers":[{"name":"trivy-operator","env":[]}]}}}}' > "$SANDBOX/operator.json"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_failure 2
+  assert_line --index -1 'Trivy vulnerability reports on home-k3s could not be read'
 }
