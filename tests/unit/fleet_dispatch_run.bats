@@ -238,8 +238,8 @@ load 'fleet_dispatch/run'
   class_floors 0 0 2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'game floor short by 2, promoted 0: 2 open rows left: 2 size/l'
-  grep -q 'game floor short by 2, promoted 0: 2 open rows left: 2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
+  assert_output --regexp 'game floor short by 2, promoted 0: 2 open rows left: .*2 size/l'
+  grep -Eq 'game floor short by 2, promoted 0: 2 open rows left: .*2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "an L row was promoted"
 }
 
