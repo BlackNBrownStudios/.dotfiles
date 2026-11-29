@@ -268,14 +268,13 @@ impl Row for Watch {
 
     fn text(&self) -> String {
         [
-            &self.name,
+            self.name.as_str(),
             &self.project,
             &self.system,
             &self.place,
             &self.severity,
-            &self.what,
+            self.what.full(),
         ]
-        .map(String::as_str)
         .join("\n")
         .to_lowercase()
     }
@@ -790,7 +789,7 @@ pub fn join(
             source: "sentinel".into(),
             since: w.since,
             state: if error { "error".into() } else { String::new() },
-            about: w.what.clone(),
+            about: w.what.full().to_string(),
             place: w.place.clone(),
             action: w.action.clone(),
             evidence: w.evidence.clone(),

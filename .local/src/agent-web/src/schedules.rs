@@ -89,7 +89,7 @@ mod tests {
         };
         let s = Schedules {
             at: 300,
-            summary: "2 scheduled, 1 red".into(),
+            summary: hub_core::display::Shown::sub("2 scheduled, 1 red"),
             rows: vec![
                 row("ci", "app / Tests", JobState::Failing),
                 row("timer", "dream", JobState::Ok),

@@ -59,7 +59,10 @@ impl SchedulesView {
             format!("    {} of {}", self.shown(s).len(), s.rows.len()),
             p.dim(),
         ));
-        let mut out = vec![Line::styled(s.summary.clone(), p.head()), Line::from(spans)];
+        let mut out = vec![
+            Line::styled(s.summary.full().to_string(), p.head()),
+            Line::from(spans),
+        ];
         if !s.errors.is_empty() {
             out.push(Line::styled(
                 format!("unread: {}", s.errors.join("; ")),
@@ -228,7 +231,7 @@ mod tests {
         };
         Schedules {
             at: 1_794_002_400,
-            summary: "2 scheduled, 1 red, 1 no purpose".into(),
+            summary: hub_core::display::Shown::sub("2 scheduled, 1 red, 1 no purpose"),
             rows: vec![
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),
