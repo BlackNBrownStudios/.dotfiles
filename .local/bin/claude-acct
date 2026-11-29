@@ -2269,7 +2269,7 @@ split_target() {
     printf '%s\037%s\037%s\037%s\n' "$srv" "$ses" "$win" "$pane"
 }
 
-# resume_prompt <move|park|why> <from name> <to name> <status> [pr ref] -> what the resumed session is told
+# resume_prompt <move|a park ledger's why> <from name> <to name> <status> [pr ref] -> what the resumed session is told
 resume_prompt() {
     local p old="the $2 Claude account" why="$2 is out of usage"
     if [[ "$1" == move ]]; then
@@ -2282,8 +2282,9 @@ resume_prompt() {
         [[ "$1" == budget ]] && cause="at a budget checkpoint, its queue item past its budget: its claude exited at the end of a turn, and it now runs one more budget before the next"
         [[ "$1" == human ]] && cause="by the human (the hub's Park)"
         [[ "$1" == pr ]] && cause="waiting on ${5:-its PR}: its claude exited while that PR's checks or merge were pending"
-        p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree. Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."
-        [[ "$1" == pr ]] && p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree. Re-read ${5:-that PR}'s checks and merge state before you carry on."
+        p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree."
+        if [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
+        else p+=" Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."; fi
         [[ "$4" == shell ]] && p+=" Parking stopped your background waits: check what they watched directly instead of restarting them."
     fi
     printf '%s' "$p"
@@ -2346,6 +2347,22 @@ drop_legacy_ledgers() {
     return 0
 }
 
+# park_arg_ok <verb> <flag> <value> -- the value of --why, --for (a lowercase word) or --pr (<owner>/<repo>#<N>)
+park_arg_ok() {
+    local re='^[a-z0-9][a-z0-9._-]*$' need="a lowercase word"
+    [[ "$2" != --pr ]] || { re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'; need="<owner>/<repo>#<N>"; }
+    [[ "$3" =~ $re ]] || { echo "claude-acct: $1: $2 needs $need" >&2; return 1; }
+}
+
+# pr_park_ok <verb> <why> <pr> -- a pr park names the PR it waits on, and only a pr park does; that PR
+# must be open now, read from the PR store like every other PR reader (never a live gh call). rc 2 for a
+# bad call, 1 for a PR that is not open.
+pr_park_ok() {
+    if [[ "$2" == pr && -z "$3" ]]; then echo "claude-acct: $1: --why pr needs --pr <owner>/<repo>#<N>" >&2; return 2; fi
+    if [[ -n "$3" && "$2" != pr ]]; then echo "claude-acct: $1: --pr goes with --why pr" >&2; return 2; fi
+    [[ -z "$3" ]] || verb="$1" pr_open "$3"
+}
+
 # pr_open <owner/repo#N> -- succeeds when the PR store (`schedules-sync prs`, the one reader of it) holds
 # that PR open. Else says why on stderr and fails: closed or merged, not in the store, or the store
 # cannot answer (stale). A repo the store lists under a Forgejo host is found through `prs all`.
@@ -2357,8 +2374,8 @@ pr_open() {
     if ((rc != 0)) || [[ -z "$rows" ]]; then
         echo "claude-acct: $verb: cannot tell whether $1 is open: the PR store has no answer for $repo (schedules-sync prs)" >&2; return 1
     fi
-    jq -e --argjson n "$n" --arg r "${repo,,}" 'any(.[]; .number == $n and ((.repo // "" | ascii_downcase) | endswith($r)))' <<< "$rows" > /dev/null ||
-        { echo "claude-acct: $verb: $1 is not open (closed, merged, or not in the PR store): there is nothing to wait on" >&2; return 1; }
+    jq -e --argjson n "$n" --arg r "${repo,,}" 'any(.[]; .number == $n and ((.repo // "" | ascii_downcase) | (. == $r or endswith("/" + $r))))' <<< "$rows" > /dev/null ||
+        { echo "claude-acct: $verb: $1 is not open in the PR store (closed, merged, absent, or its repo stale): there is nothing to wait on" >&2; return 1; }
 }
 
 # park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--dry-run]
@@ -2372,16 +2389,11 @@ park_flow() {
             --to) [[ "$verb" == move ]] || { echo "claude-acct: $verb: --to is for move" >&2; return 2; }
                   [[ -n "${2:-}" ]] || { echo "claude-acct: $verb: --to needs an account name" >&2; return 2; }
                   to_name="$2"; shift 2 ;;
-            --why|--for)
+            --why|--for|--pr)
                 [[ "$verb" == park ]] || { echo "claude-acct: $verb: $1 is for park" >&2; return 2; }
-                [[ "${2:-}" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "claude-acct: $verb: $1 needs a lowercase word" >&2; return 2; }
-                if [[ "$1" == --why ]]; then reason="$2"; else for_item="$2"; fi
+                park_arg_ok "$verb" "$1" "${2:-}" || return 2
+                case "$1" in --why) reason="$2" ;; --for) for_item="$2" ;; *) pr="$2" ;; esac
                 shift 2 ;;
-            --pr)
-                [[ "$verb" == park ]] || { echo "claude-acct: $verb: --pr is for park" >&2; return 2; }
-                [[ "${2:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$ ]] ||
-                    { echo "claude-acct: $verb: --pr needs <owner>/<repo>#<N>" >&2; return 2; }
-                pr="$2"; shift 2 ;;
             --dry-run) dry=1; shift ;;
             --stop-shells) stop=1; shift ;;
             -*) echo "claude-acct: $verb: unknown flag '$1'" >&2; return 2 ;;
@@ -2390,11 +2402,7 @@ park_flow() {
         esac
     done
     [[ -n "$what" ]] || { echo "claude-acct: $verb: name the tmux session, window or pane to $verb" >&2; return 2; }
-    # A pr park names the PR it waits on, and only a pr park does; the PR must be open now, read from
-    # the PR store like every other PR reader (never a live gh call).
-    if [[ "$reason" == pr && -z "$pr" ]]; then echo "claude-acct: $verb: --why pr needs --pr <owner>/<repo>#<N>" >&2; return 2; fi
-    if [[ -n "$pr" && "$reason" != pr ]]; then echo "claude-acct: $verb: --pr goes with --why pr" >&2; return 2; fi
-    if [[ -n "$pr" ]]; then pr_open "$pr" || return 1; fi
+    pr_park_ok "$verb" "$reason" "$pr" || return
     srv=$(split_target "$what") ||
         { echo "claude-acct: $verb: '$what' is not [server/]session[:window] or a pane id" >&2; return 2; }
     IFS=$'\037' read -r srv session window pane_t <<< "$srv"
