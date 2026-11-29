@@ -54,6 +54,9 @@
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no
+#       PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof.
+#       Exit 0 when it closed the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started.
@@ -456,9 +459,12 @@ slug_files() {
 
 # latest_done <slug> -> the most recently finished item with this slug; the file's mtime breaks a
 # tie inside one second, since `finished` is whole seconds for jq's date parser.
-latest_done() {
+latest_done() { slug_files "$1" "$AQ_DIR"/done/* | newest_done; }
+
+# newest_done -> of the done item files on stdin, one a line, the one finished last (row_last_done too).
+newest_done() {
   local f
-  slug_files "$1" "$AQ_DIR"/done/* | while IFS= read -r f; do
+  while IFS= read -r f; do
     printf '%s\t%s\t%s\n' "$(fm_get "$f" finished)" "$(stat -c %.9Y "$f")" "$f"
   done | sort | tail -1 | cut -f3-
 }
@@ -501,32 +507,56 @@ start_gate() {
 }
 
 # finished_ok <slug> [<task>] [<from>] -> why an add is refused: the slug's latest done item closed ok,
-# or, from a board row, an item under any slug closed ok on that row. A second item would do landed
-# work again. A failed or cancelled one is a retry and passes. A recurring item (a nightly pass, a
-# shared red that came back) is new work and says so with --repeat. A slug cut from the task's words
-# (pass the task) is refused only when the words are that item's too: two tasks can share a
-# 40-character slug and be different work. The row is read too because a hand start slugs
+# or, from a board row, the newest done item under any slug on that row (row_last_done) closed ok. A
+# second item would do landed work again. A failed or cancelled one is a retry and passes, on the slug or
+# the row: an older ok item under a newer returned one is not the row's state (ar-6005 looped 15 times on
+# one). A row reopened after that ok item finished (row_reopened: fleet-bench triage reopens a red
+# that came back) is new work and passes; a log that cannot be read refuses, as before. A recurring
+# item (a nightly pass, a shared red that came back) is new work and says so with --repeat. A slug cut
+# from the task's words (pass the task) is refused only when the words are that item's too: two tasks
+# can share a 40-character slug and be different work. The row is read too because a hand start slugs
 # `<project>-<key>` where promote slugs the row `<key>` (2026-11-07: trader tr-58 queued again after
 # #635 merged). Refused adds exit AQ_EX_FINISHED. On 2026-11-06 a plan's re-queue ran an ok phase
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 # gate: aq-finished-ok
 finished_ok() {
-  local f from="${3-}" key
-  key="${from#board:}"
+  local f from="${3-}" row
+  row="${from#board:}"
+  [ "$row" != "$from" ] || row=''
   f="$(latest_done "$1")"
-  if [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && { [ -z "${2-}" ] || [ "$(fm_body "$f" | awk 'NR==1')" = "$(head -1 <<<"$2")" ]; }; then
+  if [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && { [ -z "${2-}" ] || [ "$(fm_body "$f" | awk 'NR==1')" = "$(head -1 <<<"$2")" ]; } &&
+    ! { [ -n "$row" ] && row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)"; }; then
     printf '%s already finished ok (%s%s): pass --repeat to queue it again as new work\n' \
       "$1" "$(fm_get "$f" finished)" "$(fm_get "$f" pr | sed 's/^./, PR &/')"
     return 0
   fi
-  [ "$key" != "$from" ] || return 0
-  grep -lxF -e "from: board:$key" -e "row: $key" "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r f; do
-    [ "$(fm_get "$f" status)" = ok ] || continue
-    printf '%s already finished ok on its own item %s (%s%s): pass --repeat to queue it again as new work\n' \
-      "$key" "$(fm_get "$f" slug)" "$(fm_get "$f" finished)" "$(fm_get "$f" pr | sed 's/^./, PR &/')"
-    break
-  done
+  [ -n "$row" ] || return 0
+  f="$(row_last_done "$row")"
+  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 0
+  ! row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || return 0
+  printf '%s already finished ok on its own item %s (%s%s): pass --repeat to queue it again as new work\n' \
+    "$row" "$(fm_get "$f" slug)" "$(fm_get "$f" finished)" "$(fm_get "$f" pr | sed 's/^./, PR &/')"
+}
+
+# row_last_done <board>:<key> -> the newest done item naming the row (`row:`, or `from: board:`, as
+# item_row reads it), as latest_done orders a slug's.
+row_last_done() { grep -lixF -e "from: board:$1" -e "row: $1" "$AQ_DIR"/done/*/*.md 2>/dev/null | newest_done; }
+
+# row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
+# after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
+# cannot be read, or <finished> is empty. A `done` event is no proof of a close: the log carries a worker's events whose board
+# write never reached this board (ar-6517: hc-84 and hc-93 closed on razer-laptop, rows still started).
+# A row flipped open by hand in nvim writes no event, so it reads 1.
+row_reopened() {
+  local since days out ts
+  [ -n "$2" ] && since=$(date -d "$2" +%s 2>/dev/null) || return 2
+  days=$(( ($(date +%s) - since) / 86400 + 2 ))
+  out=$(notes ${3:+--profile "$3"} log --project "${1%%:*}" --id "${1#*:}" --action reopened --days "$days" --json 2>/dev/null) || return 2
+  while IFS= read -r ts; do
+    [ "$(date -d "$ts" +%s 2>/dev/null || echo 0)" -lt "$since" ] || return 0
+  done < <(jq -r '.ts' <<<"$out" 2>/dev/null)
+  return 1
 }
 
 # plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
@@ -3482,6 +3512,24 @@ chain_of() {
   for i in "${!chain[@]}"; do printf '%s\t%s\n' "${chain[i]}" "${files[i]}"; done
 }
 
+# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan
+# pass runs it on a started row no active item names, before the timer un-starts it. An item that closed ok
+# with no PR closes its row from the host that ran the move, so a fleet worker whose ~/.notes does not sync
+# lost it (ar-6517: razer-laptop's notes sat in a merge conflict from 2026-11-25, about 30 rows stayed
+# started, and each was un-started at 72h, started by the fill, refused as finished, and orphaned again).
+cmd_reclose() {
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
+  [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
+  f="$(row_last_done "$row")"
+  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
+  [ "$rc" != 0 ] || return 1
+  [ "$rc" = 1 ] || return 2
+  out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [[ "$out" == *": board row ${row#*:} closed" ]]
+}
+
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
 # returned, its board row is un-started (the row holds the brief, so nothing goes with the item),
 # and every queued item after: it goes back too, transitively, each with cancel_cause: naming the
@@ -5352,7 +5400,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | bump | retask | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

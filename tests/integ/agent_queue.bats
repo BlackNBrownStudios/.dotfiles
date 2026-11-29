@@ -310,6 +310,71 @@ load 'agent_queue/common'
   assert_success
 }
 
+@test "add from a board row: the row's newest item decides, and a reopen after an ok one is new work (ar-6517)" {
+  story_notes
+  "$AQ" add --project game --from board:game:g-1 --slug g-1 "x" >/dev/null
+  "$AQ" move g-1 done --status ok >/dev/null
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  assert_output --partial "g-1 already finished ok ("
+  # a reopen before that item finished is its own work, and a log it cannot read refuses, as before
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" >> "$NOTES_FIXTURE/reopened.jsonl"
+  touch "$NOTES_FIXTURE/log.rc"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  # triage reopened the row after the ok close: new work, on the slug and on the row
+  rm "$NOTES_FIXTURE/log.rc"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_success
+  # a row whose newest item was returned (cancelled) passes, whatever an older item on it did
+  rm "$NOTES_FIXTURE/reopened.jsonl"   # the stub answers every row with it
+  "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
+  "$AQ" move g-2 done --status ok >/dev/null
+  run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
+  assert_failure 4
+  assert_output --partial "game:g-2 already finished ok on its own item g-2 ("
+  "$AQ" add --project game --from board:game:g-2 --slug other-g-2 --repeat "y" >/dev/null
+  "$AQ" move other-g-2 done --status cancelled >/dev/null
+  run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
+  assert_success
+}
+
+@test "reclose closes a row whose newest item closed ok with no PR, the item as proof; a PR, a reopen or a later failed item does not (ar-6517)" {
+  story_notes
+  "$AQ" add --project game --from board:game:g-1 --slug g-1 "x" >/dev/null
+  touch "$NOTES_FIXTURE/done.rc"   # the move's own close is lost, as on a worker whose notes did not sync
+  "$AQ" move g-1 done --status ok >/dev/null 2>&1
+  rm "$NOTES_FIXTURE/done.rc"
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  run "$AQ" reclose game:g-1
+  assert_failure 1
+  touch "$NOTES_FIXTURE/log.rc"
+  run "$AQ" reclose game:g-1
+  assert_failure 2
+  rm "$NOTES_FIXTURE/log.rc" "$NOTES_FIXTURE/reopened.jsonl"
+  ! grep -q ' done ' "$NOTES_FIXTURE/calls.log" || fail "a reopened or unread row was closed"
+  run "$AQ" reclose game:g-1
+  assert_success
+  assert_output "g-1: board row g-1 closed"
+  grep -qF -- '--agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  # negative controls: an item with a PR waits for its merge, and a later failed item is a retry
+  "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
+  "$AQ" move g-2 done --status ok >/dev/null
+  "$AQ" set g-2 pr=o/game#5 >/dev/null
+  run "$AQ" reclose game:g-2
+  assert_failure 1
+  "$AQ" add --project game --from board:game:g-3 --slug g-3 "z" >/dev/null
+  "$AQ" move g-3 done --status ok >/dev/null
+  "$AQ" add --project game --from board:game:g-3 --slug g-3 --repeat "z" >/dev/null
+  "$AQ" move g-3 done --status failed >/dev/null
+  run "$AQ" reclose game:g-3
+  assert_failure 1
+}
+
 @test "a slug cut from the task's words is refused only for the same words: a 40-character twin is other work" {
   t="fix(queue): one long subject line that runs past forty characters"
   "$AQ" add --project game "$t" >/dev/null
