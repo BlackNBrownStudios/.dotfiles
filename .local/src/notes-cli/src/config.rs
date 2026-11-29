@@ -185,8 +185,8 @@ pub fn intake_gated() -> Vec<String> {
 const DAILY_CAP: u32 = 10;
 
 /// `intake_daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; the human's own words and urgent reds are never counted against it. The config's
-/// own number when it has one (0 = no cap), else [`DAILY_CAP`].
+/// (`gate.rs`), gated or not; only the human's own words pass it. The config's own number when it
+/// has one (0 = none at all), else [`DAILY_CAP`].
 pub fn intake_daily_cap() -> u32 {
     load_raw()
         .ok()
