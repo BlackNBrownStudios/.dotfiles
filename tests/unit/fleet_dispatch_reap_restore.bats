@@ -540,6 +540,39 @@ LOG
   ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
+@test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a log it cannot read, leaves it to the timer (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-7 '- [/] fix y <!-- id:gm-7 -->'
+  agent-queue add --project game --from board:game:gm-7 --slug gm-7 "fix y" >/dev/null
+  echo "no open task matches" > "$NOTES_FIXTURE/ptask.done.fail"   # the move's own close is lost
+  agent-queue move gm-7 done --status ok >/dev/null 2>&1
+  rm "$NOTES_FIXTURE/ptask.done.fail"
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "fixture: the move closed the row"
+  # first sighting: a row a session started a moment ago keeps it while its item is filed
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 1
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  touch "$NOTES_FIXTURE/log.fail"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "a reopened or unread row was closed"
+  # a reopen before the item finished is that item's own work: the close it lost is made now
+  rm "$NOTES_FIXTURE/log.fail"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed game: gm-7 (its item closed ok, the row close was lost)'
+  grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
+  grep -qF -- '--agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
+}
+
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
