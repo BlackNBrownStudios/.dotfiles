@@ -2703,7 +2703,8 @@ chain_local() {
 # count is what reconcile_plans could not file, not the plans it already put on the board (ar-6523)
 chain_plans() {
   local orphans rows c n=0
-  if orphans=$(plans_orphaned) && rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); then
+  # no orphan needs no board: 0 stands even when the board cannot be read
+  if orphans=$(plans_orphaned) && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
     while IFS= read -r c; do
       [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
     done <<<"$orphans"
