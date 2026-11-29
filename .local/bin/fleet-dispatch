@@ -1447,7 +1447,7 @@ def share_doors: map((.share_door // "") as $d
 # total the queue items started in the last DISPATCH_PROJECT_SHARE_H hours (any state, hand starts and
 # cancelled ones too, as each spent a session), and for each project of the DISPATCH_PROJECT_SHARE table
 # its cap, its n of them, doors (n by share_door, share_doors), and full when n is cap percent or more of
-# total; .full is any project full. A project off the table, or at 0, has no cap. start_items adds this
+# total; .full is any project full; doors is the read's, which share_count leaves. A project off the table, or at 0, has no cap. start_items adds this
 # pass's own starts (share_count).
 # Call it in the pass's own shell, not a $( ): a subshell's read is lost. An empty table or an
 # unreadable queue is never full, so the cap never stops a pass.
@@ -8233,7 +8233,7 @@ start_item() {
     return 5
   fi
   harness=$ROUTE_HARNESS
-  local START_SHARE_DOOR; START_SHARE_DOOR=$(share_door_of "$it")
+  local START_SHARE_DOOR; share_state; START_SHARE_DOOR=$(share_door_of "$it")
   local plan_past; plan_past=$(plan_load_past)
   [ -z "$plan_past" ] || plan_past=", past $plan_past on the plan load floor (DISPATCH_PLAN_LOAD_FLOOR=$DISPATCH_PLAN_LOAD_FLOOR)"
   if [ "$harness" = claude ]; then
