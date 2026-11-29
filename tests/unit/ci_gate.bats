@@ -503,13 +503,28 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
 }
 
-# run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh (its answers: STUB_GH, a
-# script), a stub git whose fetch exits STUB_FETCH_RC, and tests/pick.sh and shard.sh stubs; every call
-# is logged to calls.log.
+# run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh whose `run list` filters
+# STUB_RUNS (a JSON array, newest first) by -e and -s and applies the step's own --jq, as gh does, and
+# fails when STUB_LIST_RC is set (every other gh call fails); a stub git whose fetch exits
+# STUB_FETCH_RC; and tests/pick.sh and shard.sh stubs. GITHUB_SHA is head0000. Every call is logged to
+# calls.log.
 run_weights() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
-  printf '%s\n' '#!/bin/bash' 'echo "gh $*" >>"$W/calls.log"' "${STUB_GH:-exit 0}" >"$d/bin/gh"
+  cat >"$d/bin/gh" <<'EOF'
+#!/bin/bash
+echo "gh $*" >>"$W/calls.log"
+[ "$1 $2" = "run list" ] || exit 1
+[ -z "${STUB_LIST_RC:-}" ] || exit "$STUB_LIST_RC"
+e= s= q=
+while [ $# -gt 0 ]; do
+  case $1 in -e) e=$2; shift ;; -s) s=$2; shift ;; --jq) q=$2; shift ;; esac
+  shift
+done
+jq --arg e "$e" --arg s "$s" \
+  '[.[] | select(($e == "" or .event == $e) and ($s == "" or $s == "completed" or .conclusion == $s))]' \
+  <<<"${STUB_RUNS:-[]}" | jq -r "$q"
+EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
@@ -517,23 +532,30 @@ run_weights() {
   weights_step "$1" "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
   : >"$d/calls.log"
-  (cd "$d" && PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$3 GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d \
-    GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
+  (cd "$d" && PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$3 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
+    RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
 }
 
 @test "a push to main picks against the newest green main run's commit; the schedule runs every file" {
-  STUB_GH='echo abc1234' run run_weights "$WF" plan push
+  # Newest first: a green run of this same commit, a pull request's, a red push, then the base.
+  export STUB_RUNS='[{"event":"push","conclusion":"success","headSha":"head0000"},
+    {"event":"pull_request","conclusion":"success","headSha":"pr11111"},
+    {"event":"push","conclusion":"failure","headSha":"red2222"},
+    {"event":"schedule","conclusion":"success","headSha":"abc1234"}]'
+  run run_weights "$WF" plan push
   assert_success
   run grep -E '^(pick|git) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'git fetch -q --no-tags --depth=1 --filter=blob:none origin abc1234' 'pick unit abc1234' 'pick integ abc1234')"
-  grep -q '^gh run list .* -b main -s success ' "$BATS_TEST_TMPDIR/w/calls.log" || fail "the base is not a green main run: $(cat "$BATS_TEST_TMPDIR/w/calls.log")"
-  # No green run, or a base the fetch cannot reach: the full tier, with a warning.
-  run run_weights "$WF" plan push
+  # No green run, a gh that fails, or a base the fetch cannot reach: the full tier, with a warning.
+  STUB_RUNS='[]' run run_weights "$WF" plan push
   assert_success
   assert_output --partial '::warning::no base for the pick; the full tier runs'
   run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  STUB_GH='echo abc1234' STUB_FETCH_RC=1 run run_weights "$WF" plan push
+  STUB_LIST_RC=1 run run_weights "$WF" plan push
+  assert_success
+  assert_output --partial '::warning::no base for the pick; the full tier runs'
+  STUB_FETCH_RC=1 run run_weights "$WF" plan push
   assert_output --partial '(the fetch of abc1234 failed)'
   run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
@@ -541,29 +563,38 @@ run_weights() {
   run run_weights "$WF" plan pull_request
   run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
-  STUB_GH='echo abc1234' run run_weights "$WF" plan schedule
+  run run_weights "$WF" plan schedule
   run grep -E '^(pick|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  # Negative control: a step that gives a push no base runs the full tier on every merge.
+  # Negative controls: a step that gives a push no base runs the full tier on every merge, and one
+  # that takes this commit's own green run as the base diffs nothing.
   sed 's/elif \[ "\$GITHUB_EVENT_NAME" = push \]; then/elif false; then/' "$WF" >"$BATS_TEST_TMPDIR/nobase.yml"
-  STUB_GH='echo abc1234' run run_weights "$BATS_TEST_TMPDIR/nobase.yml" plan push
+  run run_weights "$BATS_TEST_TMPDIR/nobase.yml" plan push
   run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  sed 's/ and \.headSha != \\"\$GITHUB_SHA\\"//' "$WF" >"$BATS_TEST_TMPDIR/self.yml"
+  run run_weights "$BATS_TEST_TMPDIR/self.yml" plan push
+  run grep '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick unit head0000'
 }
 
-@test "the shard weights come from the newest green full main run, never a push's partial JUnit" {
-  # The newer of the schedule and the manual run is read; the download fails, so no table.
-  export STUB_GH='case "$*" in
-    *"-e schedule"*) echo "2026-11-28T04:17:00Z 11" ;;
-    *"-e workflow_dispatch"*) echo "2026-11-29T10:00:00Z 22" ;;
-    *"-e push"*) echo "2026-11-29T23:00:00Z 33" ;;
-    "run download"*) exit 1 ;;
-  esac'
+@test "the shard weights come from the newest full main run, red or green, never a push's partial JUnit" {
+  # Newest first: a push, a cancelled manual run, a red manual run, a green schedule run. The red
+  # manual run is the newest full one; the download fails, so no table.
+  export STUB_RUNS='[{"event":"push","conclusion":"success","databaseId":33,"createdAt":"2026-11-29T23:00:00Z"},
+    {"event":"workflow_dispatch","conclusion":"cancelled","databaseId":23,"createdAt":"2026-11-29T12:00:00Z"},
+    {"event":"workflow_dispatch","conclusion":"failure","databaseId":22,"createdAt":"2026-11-29T10:00:00Z"},
+    {"event":"schedule","conclusion":"success","databaseId":11,"createdAt":"2026-11-28T04:17:00Z"}]'
   run run_weights "$WF" junit push
   assert_success
-  assert_output --partial '::warning::no JUnit from a green main run (run 22)'
+  assert_output --partial '::warning::no JUnit from a full main run (run 22)'
   run grep -c -- '-e push' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output 0
+  # A gh that cannot list the runs says so, and the shards weigh by @test count.
+  STUB_LIST_RC=1 run run_weights "$WF" junit push
+  assert_success
+  assert_output --partial '::warning::could not list the schedule runs on main'
+  assert_output --partial '::warning::no JUnit from a full main run; every shard'
   # Negative control: a step that reads push runs again takes the push's partial table.
   sed 's/for e in schedule workflow_dispatch; do/for e in push; do/' "$WF" >"$BATS_TEST_TMPDIR/push.yml"
   run run_weights "$BATS_TEST_TMPDIR/push.yml" junit push

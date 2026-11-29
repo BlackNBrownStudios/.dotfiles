@@ -60,6 +60,7 @@ on:
 
 # The event is in the group so a push to main cannot replace a pending schedule run: a group holds
 # one pending run, and a newer one cancels it, which would drop main's one full suite of the day.
+# The cost: the schedule run can share the pool with a push run, once a day.
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -79,7 +80,7 @@ defaults:
 jobs:
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
-  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest green full main run's
+  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest full main run's
   # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
@@ -121,7 +122,7 @@ jobs:
   # The table and the pick are computed once, here, because two shards splitting by two tables
   # or two picks can each leave a file out. The table comes from a full run (the schedule or a manual
   # run), since a push's JUnit holds only its pick and every file it left out would weigh the tier
-  # median. No table (no green full run on main within the artifacts' 14 days, an API error)
+  # median. No table (no full run on main within the artifacts' 14 days, an API error)
   # means every shard weighs its files by @test count, said on the Summary
   # page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
@@ -164,24 +165,30 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
-      - name: Weights from the newest green full main run
+      # A red full run counts too: every shard uploads its JUnit unless cancelled, and its times
+      # are as good as a green run's, so one red night does not leave the table to age out.
+      - name: Weights from the newest full main run
         id: junit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
-          d=$RUNNER_TEMP/junit table=
-          id=$(for e in schedule workflow_dispatch; do
-              gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e "$e" -s success -L 1 \
-                --json databaseId,createdAt --jq '.[] | "\(.createdAt) \(.databaseId)"'
-            done | sort -r | awk 'NR == 1 {print $2}') || id=
+          d=$RUNNER_TEMP/junit table= runs=
+          for e in schedule workflow_dispatch; do
+            r=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e "$e" -s completed -L 10 \
+              --json databaseId,createdAt,conclusion \
+              --jq 'first(.[] | select(.conclusion == "success" or .conclusion == "failure")) | "\(.createdAt) \(.databaseId)"') ||
+              { echo "::warning::could not list the $e runs on main"; continue; }
+            runs+=$r$'\n'
+          done
+          id=$(sort -r <<<"$runs" | awk 'NF {print $2; exit}')
           if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -D "$d" &&
             table=$(tests/shard.sh --junit unit "$d"/junit-unit-* && tests/shard.sh --junit integ "$d"/junit-integ-*); then
             echo "Shard weights: $(grep -vc '^#' <<<"$table") files from main run $id" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             table=
-            echo "::warning::no JUnit from a green main run${id:+ (run $id)}; every shard weighs its files by @test count"
+            echo "::warning::no JUnit from a full main run${id:+ (run $id)}; every shard weighs its files by @test count"
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
@@ -189,8 +196,10 @@ jobs:
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
       # run's Summary page. The base is a pull request's first parent, or for a push to main the
       # commit of the newest green main run, so a push whose pending run a newer push replaced is
-      # still tested by the next one. No base (the schedule, a manual run, no green main run among
-      # the newest 20, a fetch that fails) runs the full tier.
+      # still tested by the next one. A green run of this same commit (a rerun) is passed over, since
+      # an empty diff would run the full tier. No base (the schedule, a manual run, no green main run
+      # among the newest 20, a fetch that fails) runs the full tier. A file the picker misses stays
+      # untested on main until the daily schedule runs every file: that run is the net.
       - name: Pick the files and size the matrix
         id: plan
         env:
@@ -201,7 +210,7 @@ jobs:
             base=HEAD^1
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
             sha=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -s success -L 20 --json headSha,event \
-              --jq 'first(.[] | select(.event != "pull_request") | .headSha) // empty') || sha=
+              --jq "first(.[] | select(.event != \"pull_request\" and .headSha != \"$GITHUB_SHA\") | .headSha) // empty") || sha=
             if [ -n "$sha" ] && git fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; then
               base=$sha
               echo "Base: ${sha:0:12}, the newest green main run's commit" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -520,7 +529,9 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # The pick comes first, so a run that picked no crate loads neither the image nor the cache.
-      # Its line ("picked N of M crates" or "full: <why>") goes on the Summary page.
+      # Its line ("picked N of M crates" or "full: <why>") goes on the Summary page. A push to main
+      # still runs every crate: this job is on the light pool, not the job-pod pool the fast shards
+      # wait on, and its restored build output keeps a full run short.
       - name: Pick the crates
         id: pick
         env:
