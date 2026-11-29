@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::artifact_store;
 use crate::builds::{timed_as, Builds, Paths, Run};
+use crate::display::Shown;
 use crate::junit::{self, Loaded, PickRun};
 use crate::links::{Kind, Link};
 use crate::run_detail::{took_text, ts, Job, Record, RunDetail};
@@ -63,7 +64,7 @@ pub struct Commit {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct ChangePr {
     pub number: u64,
-    pub title: String,
+    pub title: Shown,
     pub url: String,
 }
 
@@ -71,7 +72,7 @@ pub struct ChangePr {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     /// Why there is nothing to list (`no clone of ...`, `first run ...`); empty when there is.
-    pub note: String,
+    pub note: Shown,
     /// `#42871 (a1b2c3d, green)`: the run the range starts at.
     pub since: String,
     pub commits: Vec<Commit>,
@@ -94,9 +95,9 @@ pub struct FailedTest {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct TestsPart {
     /// Why there is no result (`no declared tests: ...`); empty when there is one.
-    pub note: String,
+    pub note: Shown,
     /// `2915 tests in 98 suites: 3 failed, ...`, or `All green: ...` when `folded`.
-    pub says: String,
+    pub says: Shown,
     /// Nothing failed: the section is this one line.
     pub folded: bool,
     pub totals: Option<junit::Totals>,
@@ -134,7 +135,7 @@ pub struct Stages {
     /// `archive`, `live` or `none`.
     pub source: String,
     /// Why the graph is one column or empty; empty when the stages are the file's.
-    pub note: String,
+    pub note: Shown,
     pub columns: Vec<Stage>,
 }
 
@@ -176,9 +177,9 @@ pub struct Artifact {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Artifacts {
     /// Why there is nothing to list (`no declared builds: ...`); empty when there is a list.
-    pub note: String,
+    pub note: Shown,
     /// `6 artifacts, 640M live`; empty with no artifact.
-    pub says: String,
+    pub says: Shown,
     /// Live ones first, then expired, each by name.
     pub items: Vec<Artifact>,
     /// A source that could not be read (`GitHub: ...`, `store: ...`).
@@ -409,7 +410,7 @@ fn stage_job(j: &Job) -> StageJob {
 pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages {
     let flat = |note: String| Stages {
         source: source.into(),
-        note,
+        note: Shown::note(&note),
         columns: if jobs.is_empty() {
             vec![]
         } else {
@@ -476,7 +477,7 @@ pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages
     }
     Stages {
         source: source.into(),
-        note: String::new(),
+        note: Shown::default(),
         columns,
     }
 }
@@ -599,7 +600,7 @@ fn prev_run<'a>(b: &'a Builds, run: &Run) -> Option<&'a Run> {
 
 fn changes(o: &Env, run: &Run) -> Changes {
     let none = |note: String| Changes {
-        note,
+        note: Shown::note(&note),
         ..Default::default()
     };
     let Some(prev) = prev_run(o.builds, run) else {
@@ -687,13 +688,13 @@ fn changes(o: &Env, run: &Run) -> Changes {
             let p = store.iter().filter(mine).find(|p| p.number == n);
             ChangePr {
                 number: n,
-                title: p.map(|p| p.title.clone()).unwrap_or_default(),
+                title: Shown::name(p.map_or("", |p| p.title.as_str())),
                 url: p.map(|p| p.url.clone()).unwrap_or_default(),
             }
         })
         .collect();
     Changes {
-        note: String::new(),
+        note: Shown::default(),
         since,
         commits,
         more,
@@ -740,7 +741,7 @@ fn first_line(s: &str) -> String {
 
 fn tests(o: &Env, run: &Run) -> TestsPart {
     let note = |n: String| TestsPart {
-        note: n,
+        note: Shown::note(&n),
         ..Default::default()
     };
     let Some(reg) = o.registry else {
@@ -765,10 +766,12 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
     };
     if loaded.suites.is_empty() {
         return TestsPart {
-            note: loaded
-                .note
-                .clone()
-                .unwrap_or_else(|| "the run's reports hold no tests".into()),
+            note: Shown::note(
+                loaded
+                    .note
+                    .as_deref()
+                    .unwrap_or("the run's reports hold no tests"),
+            ),
             errors: loaded.errors.clone(),
             ..Default::default()
         };
@@ -777,7 +780,7 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
     let totals = junit::totals(&l.suites);
     if totals.failed == 0 && totals.quarantined == 0 {
         return TestsPart {
-            says: format!("All green: {}", totals.says()),
+            says: Shown::note(&format!("All green: {}", totals.says())),
             folded: true,
             totals: Some(totals),
             errors: l.errors.clone(),
@@ -856,7 +859,7 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
     let more = failed.len().saturating_sub(FAILED_MAX);
     failed.truncate(FAILED_MAX);
     TestsPart {
-        says: totals.says(),
+        says: Shown::note(&totals.says()),
         totals: Some(totals),
         failed,
         more,
@@ -939,7 +942,7 @@ fn store_artifacts(
 /// for `LIVE_TTL_SECS`. A source that fails is named and not kept, so the next open asks again.
 fn artifacts(o: &Env, run: &Run) -> Artifacts {
     let note = |n: String| Artifacts {
-        note: n,
+        note: Shown::note(&n),
         ..Default::default()
     };
     let Some(reg) = o.registry else {
@@ -1028,8 +1031,8 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
         String::new()
     };
     Artifacts {
-        note,
-        says,
+        note: Shown::note(&note),
+        says: Shown::note(&says),
         items,
         errors,
     }
@@ -1195,10 +1198,10 @@ pub fn page(
         },
     };
     if rec.is_none() {
-        st.note = match live_error {
+        st.note = Shown::note(&match live_error {
             Some(e) => format!("jobs not read: {e}"),
             None => d.coverage_text.clone(),
-        };
+        });
     }
     Page {
         changes: changes(o, run),
@@ -1347,13 +1350,13 @@ jobs:
         let s = stages(&jobs, Err("no clone of o/r on this machine"), "live");
         assert_eq!(s.columns.len(), 1);
         assert_eq!(s.columns[0].label, "Jobs");
-        assert!(s.note.contains("no clone") && s.note.ends_with("stages unknown"));
+        assert!(s.note.full().contains("no clone") && s.note.full().ends_with("stages unknown"));
         let none = stages(
             &[job("zzz", Some("success"), 0)],
             Ok(&parse_workflow(FILE)),
             "archive",
         );
-        assert!(none.note.contains("no job of this run matches"));
+        assert!(none.note.full().contains("no job of this run matches"));
     }
 
     #[test]
@@ -1585,7 +1588,7 @@ jobs:
             c.prs,
             vec![ChangePr {
                 number: 12,
-                title: "fix the gate".into(),
+                title: Shown::title("fix the gate"),
                 url: "https://github.com/o/r/pull/12".into()
             }]
         );
@@ -1605,6 +1608,7 @@ jobs:
         };
         assert!(changes(&env(&alone, &p, &d, &git, None), &me)
             .note
+            .full()
             .starts_with("no earlier run of Tests on main"));
         let rerun = Builds {
             rows: vec![me.clone(), run_of(8, B, "green", NOW - 600)],
@@ -1612,6 +1616,7 @@ jobs:
         };
         assert!(changes(&env(&rerun, &p, &d, &git, None), &me)
             .note
+            .full()
             .contains("same commit as #8"));
         let moved = Builds {
             rows: vec![me.clone(), run_of(8, A, "green", NOW - 600)],
@@ -1624,6 +1629,7 @@ jobs:
         let reg = Registry::parse(r#"{"paths": {}}"#).unwrap();
         assert!(changes(&env(&moved, &p, &d, &git, Some(&reg)), &me)
             .note
+            .full()
             .contains("no clone of o/r"));
         let reg = Registry::parse(&format!(
             r#"{{"paths": {{"{}": "t"}}, "trackers": {{"t": {{"github": "o/r"}}}}}}"#,
@@ -1632,7 +1638,8 @@ jobs:
         .unwrap();
         let note = changes(&env(&moved, &p, &d, &git, Some(&reg)), &me).note;
         assert!(
-            note.contains("failed in the clone") && note.contains("fatal: bad revision"),
+            note.full().contains("failed in the clone")
+                && note.full().contains("fatal: bad revision"),
             "{note}"
         );
         // Another owner's repo of the same name finds no clone, and the clone's git never runs.
@@ -1651,7 +1658,7 @@ jobs:
         };
         let calls = git.calls.borrow().len();
         let note = changes(&env(&elsewhere, &p, &d, &git, Some(&reg)), &foreign[0]).note;
-        assert!(note.contains("no clone of x/r"), "{note}");
+        assert!(note.full().contains("no clone of x/r"), "{note}");
         assert_eq!(git.calls.borrow().len(), calls);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1808,15 +1815,21 @@ jobs:
         let tests = run_of(1, "abc1234", "green", NOW);
         assert!(artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &tests)
             .note
+            .full()
             .starts_with("no declared builds:"));
         assert!(artifacts(&env(&b, &p, &d, &gh, None), &tests)
             .note
+            .full()
             .contains("no project map"));
         assert_eq!(gh.count(), 0);
         let done = artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &build_run(2, "green"));
-        assert!(done.note.contains("retention"), "{}", done.note);
+        assert!(done.note.full().contains("retention"), "{}", done.note);
         let open = artifacts(&env(&b, &p, &d, &gh, Some(&reg)), &build_run(3, "running"));
-        assert!(open.note.contains("as the jobs end"), "{}", open.note);
+        assert!(
+            open.note.full().contains("as the jobs end"),
+            "{}",
+            open.note
+        );
         // a failed read is not kept: the next open asks again, and the page names the source.
         let down = Fake::new(Err("gh: HTTP 502"));
         let run = build_run(4, "green");

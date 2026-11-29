@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
+
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
 const el = () => new Proxy({}, {
@@ -870,11 +873,11 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
     needs: ["lazer over its $50 cap ($228), paid by lazer, not in our total"],
     groups: [
       { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
-        { name: "lazer", kind: "litellm", cap: "$50", spent: "$228", month: "$228", note: "over, paid by lazer, not in our total", status: "over" },
-        { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: "$1,126 list work (6x)", status: "ok" },
+        { name: "lazer", kind: "litellm", cap: "$50", spent: "$228", month: "$228", note: sh("over, paid by lazer, not in our total"), status: "over" },
+        { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
       ] },
       { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
-        { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: "AWS's own forecast", status: "ok" },
+        { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
     by_lane: ["Agents: queue $175", "CI: ci $141"],

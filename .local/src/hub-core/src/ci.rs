@@ -13,6 +13,7 @@
 //! job starts a pod, and GitHub lists that pod's runner with no labels, so a pool's labels come
 //! from the exporter's `ci_runner_pool` row (`Pool`) and it holds them like a runner (ar-5477).
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
@@ -296,7 +297,7 @@ pub struct Down {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Long {
     /// `ms-a2 Multi game#2210`.
-    pub what: String,
+    pub what: crate::display::Shown,
     pub ran: i64,
 }
 
@@ -515,11 +516,13 @@ pub fn glance(infra: &Infra) -> Glance {
         .iter()
         .filter(|r| r.state == "busy" && r.ran.is_some_and(|t| t > LONG_RUN_SECS))
         .map(|r| Long {
-            what: [r.host.as_str(), r.job.as_str(), &r.reference()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join(" "),
+            what: Shown::note(
+                &[r.host.as_str(), r.job.as_str(), &r.reference()]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
             ran: r.ran.unwrap_or(0),
         })
         .collect();
