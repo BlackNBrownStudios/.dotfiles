@@ -1713,7 +1713,20 @@ pub fn open_lines(
     };
     let top = out.len();
     let (body, at) = match pv.inner {
-        OVERVIEW => overview(c, pg, prod, dept_note(pv, cov, &key).as_deref(), pv, p, w),
+        OVERVIEW => {
+            let (mut body, at) =
+                overview(c, pg, prod, dept_note(pv, cov, &key).as_deref(), pv, p, w);
+            // The note comes last, folded to one line: Activity opens it.
+            body.push(Line::raw(""));
+            body.push(clip_line(
+                Line::styled(
+                    format!("  {}", projects::note_line(c, w.saturating_sub(2))),
+                    p.dim(),
+                ),
+                w,
+            ));
+            (body, at)
+        }
         DELIVERABLES => deliverables(
             Some(Ok(&pg.build)),
             &pv.bv,
@@ -2308,6 +2321,20 @@ pub(crate) mod tests {
         ] {
             assert!(act.contains(s), "{s} in {act}");
         }
+        // The Overview (the Prefix+p preview) folds the note to its one labelled line, last.
+        let over = at(OVERVIEW);
+        assert!(
+            over.trim_end()
+                .ends_with("\n  Agent note (model-written, 2026-11-05)  landed the cards"),
+            "{over}"
+        );
+        assert!(!over.contains("Needs you  nothing"), "{over}");
+        assert!(!over.contains("AGENT NOTE"), "{over}");
+        // No note: the line still says so.
+        let mut bare = pr.cards[0].clone();
+        bare.status = projects::Status::default();
+        let none = draw(&bare, Some(&pg), &ProjView::default()).join("\n");
+        assert!(none.trim_end().ends_with("\n  Agent note none"), "{none}");
     }
 
     #[test]
