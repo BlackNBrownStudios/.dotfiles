@@ -49,7 +49,7 @@ struct Shown<'a> {
     on_track: usize,
     behind: usize,
     coverage: &'a hub_core::deliverables::Coverage,
-    says: &'a str,
+    says: &'a hub_core::display::Shown,
     coverage_says: &'a str,
     legend: &'a str,
     table: Summary,
@@ -96,7 +96,7 @@ mod tests {
             project: project.into(),
             profile: "personal".into(),
             id: format!("{project}-1"),
-            title: "an epic".into(),
+            title: hub_core::display::Shown::title("an epic"),
             track: track.into(),
             ..Default::default()
         }
@@ -105,7 +105,7 @@ mod tests {
     fn all() -> Deliverables {
         Deliverables {
             rows: vec![d("a", "behind"), d("b", "verify")],
-            says: "Deliverables (2 open)".into(),
+            says: hub_core::display::Shown::note("Deliverables (2 open)"),
             coverage_says: "Coverage: 1 linked / 2 open rows (50%)".into(),
             ..Default::default()
         }
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(got["rows"].as_array().unwrap().len(), 1);
         assert_eq!(got["rows"][0]["project"], "b");
         assert_eq!(got["table"]["total"], 2);
-        assert_eq!(got["says"], "Deliverables (2 open)");
+        assert_eq!(got["says"]["text"], "Deliverables (2 open)");
         assert_eq!(
             got["coverage_says"],
             "Coverage: 1 linked / 2 open rows (50%)"

@@ -181,7 +181,7 @@ mod tests {
                             "6f296b73-b7a5",
                         ),
                         project: "dotfiles".into(),
-                        title: String::new(),
+                        title: hub_core::display::Shown::default(),
                         updated: String::new(),
                         calls: 2,
                     }],
