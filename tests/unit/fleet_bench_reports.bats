@@ -3624,12 +3624,12 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-# loose_fixture -- chain_fixture plus a ledger plan whose phases all landed, with epic ar-9, a board feed of two open rows
+# loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
-  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' > "$SANDBOX/done.md"
+  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n- [ ] P4 later\n' > "$SANDBOX/done.md"
   jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
@@ -3656,6 +3656,17 @@ loose_fixture() {
   assert_success
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
+}
+
+@test "chain: plan_rows_loose counts no row of the epic of a plan whose phases all landed (ar-6541)" {
+  loose_fixture
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  # NEGATIVE CONTROL above: the open phase makes ar-91 loose; ticked, the epic's row is its own work
+  sed -i 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
 }
 
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {
