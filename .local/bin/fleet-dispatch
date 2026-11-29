@@ -8895,7 +8895,7 @@ replay_mark() { on_host "${3:-}" tmux -L "$1" show-options -qv -t "=$2:" @headle
 # reap_replays -- close each headless run's replay once its item has left the run: cmd_start records
 # the session as DIR/replay/<slug>@<session> (server, session, host), one per run of the slug, since a
 # move to queued/ drops the item's own session:. An item running, waiting or in review on that session
-# keeps it (reap_once reads a review one as ended, so own_parked_pr gives its PR an owner); any other
+# keeps it (reap_once reads a review one on a PR as ended, so own_parked_pr gives the PR an owner); any other
 # state or another session closes it, and only once its @headless names the item, so the run itself is
 # never cut short. A session already gone drops the record.
 reap_replays() {
@@ -9011,10 +9011,12 @@ reap_once() {
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
-    # review, the run parked it on its PR, and only a gone session gets own_parked_pr's fixer or lander:
+    # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
-    # control-menu-reload-sync on nim since 11-25, #3557). A waiting one keeps its session for its ask.
-    elif [[ "$state" =~ ^(running|review)$ ]] && [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ]; then gone=1
+    # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
+    # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
+    elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
+      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
     elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif codex_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "Codex run is not live" || continue; gone=1
