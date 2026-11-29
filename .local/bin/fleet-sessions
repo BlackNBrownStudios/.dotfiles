@@ -1482,6 +1482,17 @@ item_asks() {
   return 0
 }
 
+# held_asks <live items, jsonl> <item_of's relation> <own item slugs, comma list> -> the pending asks those items hold
+# through an ask:<id>[=<option>] tag, one id per line; only for an item running here (own, here).
+held_asks() {
+  case "$2" in own | here) ;; *) return 0 ;; esac
+  local ids
+  ids="$(jq -r --arg own ",$3," 'select(.slug as $s | $own | contains("," + $s + ","))
+    | (.tags // "") | splits("\\s+") | select(startswith("ask:")) | .[4:] | sub("=.*"; "")' <<<"$1" 2>/dev/null)"
+  [ -n "$ids" ] || return 0
+  grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
+}
+
 # pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
 # every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
 # still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
@@ -2966,6 +2977,15 @@ collect() {
               | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qall" 2>/dev/null)
         irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qall" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
     esac
+    # A pending ask an item running here holds through its ask: tag is this session's to wait on, whoever posted it:
+    # the qheld filter above hands it away from the poster, so without this the holder read STALLED (ar-5878: agent-39, ask OtPvmy, 9h).
+    local held
+    held="$(held_asks "$qjson" "$irel" "$islugs")"
+    if [ -n "$held" ]; then
+      ownids="$(printf '%s\n%s\n' "$ownids" "$held" | grep . | sort -u)"; ownask="$(wc -l <<<"$ownids")"; ownask=$((ownask + 0))
+      askids="$({ tr ',' '\n' <<<"$askids"; printf '%s\n' "$held"; } | grep . | sort -u | paste -sd, -)"
+      asks="$(tr ',' '\n' <<<"$askids" | wc -l)"; asks=$((asks + 0))
+    fi
     # A done item's merged PRs are the session's landed ones when its transcript names no merged PR, none
     # open and every state known. A landing train merges a member's commits through its own train/* PR and
     # closes the member, so the transcript names only the closed member while agent-land records the train
