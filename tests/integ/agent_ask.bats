@@ -202,7 +202,7 @@ relay_fixture() { # <kind> <text> <shown>
   # Their words are not in the transcript.
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
-  assert_output --partial "Next: end your message with one '<id> <option>' line per ask"
+  refute_output --partial "line per ask"
   # The quote is there, but about another ask: the id is in neither what they saw nor said.
   relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
@@ -215,6 +215,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'Park them' "Ask $id: park?"
   run env CLAUDE_CODE_SESSION_ID=sid-r AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
   assert_failure 1; assert_output --partial 'no human at it'
+  refute_output --partial "line per ask"
   # --quote with no --by human, or from a board, is a usage error; a bare --by human stays refused.
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --quote 'park them' "$id" park
   assert_failure 2
@@ -234,10 +235,12 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'Park them' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" 'merge past red'
   assert_failure 1; assert_output --partial "names none (or more than one) of ask $id's options"
+  refute_output --partial "line per ask"
   # Words that name another option pick that one, not this.
   relay_fixture answer 'wait for CI' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'wait for CI' "$id" park
   assert_failure 1; assert_output --partial "does not pick 'park'"
+  assert_output --partial "line per ask and take their yes"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
   # A fragment of a longer message that names the option does not pick it when the whole message names another.
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"

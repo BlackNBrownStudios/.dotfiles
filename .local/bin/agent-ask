@@ -1111,7 +1111,7 @@ relay_proof() {
     why="$(quote_picks "$f" "$opts" "$picked" "$quote")"; rc=$?
     case "$rc" in
       0) ;; 2) reading=1 ;;
-      *) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
+      *) echo "the quote '$quote' does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1 ;;
     esac
   fi
   hits="$(human_words "$quote" "$made")" || return 1
@@ -1121,7 +1121,7 @@ relay_proof() {
       why="$(quote_picks "$f" "$opts" "$picked" "$t")"; rc=$?
       [ "$rc" = 0 ] && reading=""
       [ "$rc" = 1 ] || continue
-      echo "the human's whole message does not pick '$picked': $why" >&2; return 1
+      echo "the human's whole message does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1
     done < <(jq -r '.text | gsub("\\s+"; " ")' <<<"$hits")
   fi
   jq -e -s --arg id "$id" '
@@ -1169,7 +1169,7 @@ cmd_answer_cli() {
       # The proof first, the fields only once the answer is recorded: a refused answer leaves
       # no "relayed" note on a pending ask.
       local f id="${1:-}"; shift 2>/dev/null || true
-      relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above). Next: end your message with one '<id> <option>' line per ask and ask for a yes; their yes records them. Do not explain this check to the human." >&2; return 1; }
+      relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above)" >&2; return 1; }
       f="$(find_ask "$id")"
       cmd_answer --by human "$id" "$@" || return $?
       fm_set "$f" relayed_by "$CLAUDE_CODE_SESSION_ID" answer_note "relayed in session $CLAUDE_CODE_SESSION_ID: $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
