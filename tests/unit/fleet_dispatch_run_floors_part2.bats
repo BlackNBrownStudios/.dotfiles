@@ -322,7 +322,7 @@ load 'fleet_dispatch/fleet_dispatch_run_floors'
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would only wait
-  agent-queue add --project game --slug ca-cx --agent codex --priority high --tags canary "check(canary): a 2026w47" >/dev/null
+  agent-queue add --project game --slug ca-cx --agent codex --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   agent-queue set ca-cx model=sol canary=a >/dev/null
   # Negative control: codex has no room, so the canary waits like any item.
   srcs codex:reserve:5
