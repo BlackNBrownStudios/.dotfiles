@@ -510,7 +510,7 @@ load 'fleet_dispatch/run'
   line=$(grep 'pass steps: ' <<<"$output")
   for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap failed rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
-      exits pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
+      exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
   done
   sum=$(grep -oE '[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
