@@ -705,6 +705,10 @@ pub struct Feed {
     pub rows: Vec<Row>,
     /// Closed rows, newest first (the feed's `done`).
     pub done: Vec<Row>,
+    /// Every closed row by the epic its `of/<id>` tag names (lower-cased id), counted over the
+    /// sheets' Done and the rolled version notes: `done` is a window, so an epic's done count
+    /// reads this. `None` from a notes that predates it: the count then reads the window.
+    pub closed_of: Option<std::collections::HashMap<String, usize>>,
     /// Each profile with open Focus rows, in feed order.
     pub focus: Vec<FocusOpen>,
     /// What a board read could not join on (`sheet_view::feed`: the stats, the queue), so a
@@ -809,7 +813,8 @@ impl Feed {
 
     /// Give every row its [`row_title`] (plan files under `home`), each row
     /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by their `of/<id>` tags.
+    /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
+    /// window cuts).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
             (r.title, r.summary) = row_title(home, &r.text);
@@ -853,7 +858,14 @@ impl Feed {
                 _ => None,
             };
             r.children = match (r.is_epic(), r.id.as_deref()) {
-                (true, Some(id)) => Some(kids.get(&id.to_lowercase()).copied().unwrap_or_default()),
+                (true, Some(id)) => {
+                    let id = id.to_lowercase();
+                    let mut c = kids.get(&id).copied().unwrap_or_default();
+                    if let Some(closed) = &self.closed_of {
+                        c.done = closed.get(&id).copied().unwrap_or_default();
+                    }
+                    Some(c)
+                }
                 _ => None,
             };
         }
@@ -1889,6 +1901,42 @@ mod tests {
             f.rows[4].link("epic").map(|l| l.href()),
             Some("#projects/all?q=id:=ucp-7".to_string()),
             "a closed epic's link is the same row link"
+        );
+    }
+
+    // The done sheet is a window, so a long-running epic's closed rows mostly sit outside it:
+    // the count reads the feed's `closed_of`, and falls back to the window for an older notes.
+    #[test]
+    fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
+        let json = |closed_of: &str| {
+            format!(
+                r#"{{"today":"2026-11-12","rows":[
+                {{"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode"}},
+                {{"project":"ucp","lane":"agent","id":"ucp-2","section":"next","text":"feat(net): one","tags":["of/ucp-1"]}}],
+                "done":[
+                {{"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","tags":["of/ucp-1"]}}]{closed_of}}}"#
+            )
+        };
+        let read = |closed_of: &str| {
+            let fake = Fake {
+                out: Ok(Box::leak(json(closed_of).into_boxed_str())),
+                calls: RefCell::default(),
+            };
+            feed(&fake).unwrap().rows[0].children
+        };
+        assert_eq!(
+            read(r#","closed_of":{"ucp-1":372}"#),
+            Some(Children { open: 1, done: 372 })
+        );
+        assert_eq!(
+            read(""),
+            Some(Children { open: 1, done: 1 }),
+            "a notes with no closed_of leaves the window's count"
+        );
+        assert_eq!(
+            read(r#","closed_of":{}"#),
+            Some(Children { open: 1, done: 0 }),
+            "closed_of is the truth when present: an epic it does not name has none closed"
         );
     }
 
