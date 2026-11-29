@@ -24,6 +24,7 @@ struct PtaskCtx<'a> {
     log: &'a Log,
     name: &'a str,
     lane: Lane,
+    exact: bool,
     pick: &'a dyn Fn(&[String]) -> Result<Pick>,
     writer: &'a project_tasks::Writer,
 }
@@ -303,11 +304,12 @@ fn cmd_ptask(
         log,
         name: &name,
         lane,
+        exact,
         pick: &pick,
         writer: &writer,
     };
     match sub {
-        PtaskCmd::File { .. } => cmd_ptask_file(prof, log, &name, lane, exact, sub),
+        PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
         _ => cmd_ptask_verb(&ctx, sub),
     }
@@ -322,6 +324,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         lane,
         pick,
         writer,
+        ..
     } = *ctx;
     match sub {
         PtaskCmd::List { version, all } => {
@@ -369,14 +372,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 }
 
 /// `notes ptask <name> file`: move a row to its filing (project, lane, version or a duplicate).
-fn cmd_ptask_file(
-    prof: &Prof,
-    log: &Log,
-    name: &str,
-    lane: Lane,
-    exact: bool,
-    sub: PtaskCmd,
-) -> Result<i32> {
+fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     let PtaskCmd::File {
         rows,
         dup,
@@ -413,12 +409,12 @@ fn cmd_ptask_file(
         },
     };
     let q = query.join(" ");
-    let pick = if exact {
+    let pick = if ctx.exact {
         Pick::Exact(q.trim_end().to_string())
     } else {
         Pick::new(&q, false)?
     };
-    project_tasks::file(prof, log, name, &pick, &how, lane)
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how, ctx.lane)
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
