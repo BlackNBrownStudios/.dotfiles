@@ -629,7 +629,8 @@ plans_orphaned() {
     plan=$(jq -r .plan <<<"$line"); sid=$(jq -r .session <<<"$line")
     mine=""
     if ! plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'; then
-      # no open phase: a plan file gone since its approval has no checklist to take loose rows
+      # no open phase: a plan file gone since its approval has no checklist to take loose rows, and the grep
+      # below would write its "No such file" into every probe's evidence
       [ -f "$plan" ] || continue
       # read the loose rows once, on the first plan that needs them
       if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
