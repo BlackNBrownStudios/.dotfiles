@@ -10110,21 +10110,18 @@ cmd_run() {
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }
-  pass_mark exits
+  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
-  [ -z "$TOTAL_LIVE" ] || fresh_starts
-  pass_mark pace
+  [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, so the pace target cannot be read"; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
   unpark_preempted
   pass_room; pass_mark room
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
-  ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY
-  pass_mark asks
+  ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
   local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
@@ -10134,8 +10131,7 @@ cmd_run() {
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
-  fi
-  pass_mark preempt
+  fi; pass_mark preempt
   sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
   canary_top_up; pass_mark top-ups
@@ -10150,8 +10146,7 @@ cmd_run() {
     if [ "${STARTED:-0}" -gt "$fbefore" ]; then
       unset NEXT_QUEUED; room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
     fi
-  done
-  pass_mark floors
+  done; pass_mark floors
   if [ "$room" -le 0 ]; then
     local full="$live of $TARGET run units${HOST_FREE[*]:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
@@ -10197,8 +10192,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps only=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0
-    pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
@@ -10230,8 +10224,7 @@ cmd_run() {
 
   # Unread findings would hold whatever fill promotes, so they stop the pass before the judge.
   load_findings || { settle_board NOOP "fleet-bench findings unreadable, starting nothing"; [ "$DRY" = 1 ] || return 0; }
-  fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }
-  pass_mark fill
+  fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
