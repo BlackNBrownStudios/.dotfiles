@@ -3658,6 +3658,21 @@ loose_fixture() {
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
 }
 
+@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+  loose_fixture
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 0
+  # NEGATIVE CONTROL: an open phase nothing carries is unqueued work
+  printf -- '- [ ] P3 three\n' >> "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+}
+
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
