@@ -494,6 +494,66 @@ EOF
     'ar-45 unjudged: not in any ledger' 'ar-43 keep: open children ar-45: stays until they close')"
 }
 
+@test "apply --retag: a kept row with no reason gets its bucket's #why, a row with a real one keeps it" {
+  apply_fixture
+  cat >"$HOME/board3.json" <<'EOF'
+{"today":"2026-11-25","rows":[
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-50","text":"fix(x): bare fault","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-51","text":"fix(x): upkeep sot","prio_why":"upkeep","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-52","text":"fix(x): asked","prio_why":"requested","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-53","text":"feat(x): a chain phase","prio_why":"feature","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-54","text":"fix(x): already tagged","prio_why":"runtime-fault","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"doing","id":"ar-55","text":"fix(x): live item","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-56","text":"fix(x): tagged asked","prio_why":"upkeep","tags":["requested"],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-57","text":"feat(x): high chain phase","priority":"high","prio_why":"feature","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-58","text":"check(x): a watch","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-59","text":"fix(x): high fault","priority":"high","prio_why":"feature","tags":[],"details":[]}
+]}
+EOF
+  {
+    head -1 "$HOME/led.tsv"
+    led ar-50 fault dispatch agent-runtime work keep - "x.py:1" "still there" "fix(x): bare fault"
+    led ar-51 sot dispatch agent-runtime work keep - - "one reader" "fix(x): upkeep sot"
+    led ar-52 requested dispatch agent-runtime work keep - - "asked" "fix(x): asked"
+    led ar-53 chain dispatch agent-runtime work keep - - "phase" "feat(x): a chain phase"
+    led ar-54 fault dispatch agent-runtime work keep - "y.py:2" "still there" "fix(x): already tagged"
+    led ar-55 fault dispatch agent-runtime work keep - "z.py:3" "doing" "fix(x): live item"
+    led ar-56 fault dispatch agent-runtime work keep - "y.py:2" "asked by tag" "fix(x): tagged asked"
+    led ar-57 chain dispatch agent-runtime work keep - - "phase" "feat(x): high chain phase"
+    led ar-58 red dispatch agent-runtime check keep - - "watch" "check(x): a watch"
+    led ar-59 fault dispatch agent-runtime work keep - "y.py:2" "still there" "fix(x): high fault"
+  } >"$HOME/led3.tsv"
+  # Without --retag a kept row is left as it is.
+  run "$RV" "${APPLY[@]}" --board "$HOME/board3.json" --write --log "$HOME/log.tsv" "$HOME/led3.tsv"
+  assert_success
+  run grep ' tag ' "$HOME/calls"
+  assert_failure
+  run "$RV" "${APPLY[@]}" --board "$HOME/board3.json" --retag --write --log "$HOME/log.tsv" "$HOME/led3.tsv"
+  assert_success
+  run grep ' tag ' "$HOME/calls"
+  assert_output "$(printf '%s\n' 'ptask agent-runtime --agent tag --why runtime-fault ar-50' \
+    'ptask agent-runtime --agent tag --why sot ar-51' 'ptask agent-runtime --agent tag --why epic-turn ar-53' \
+    'ptask agent-runtime --agent tag --why runtime-fault ar-59')"
+  run awk -F'\t' 'NR > 1 { print $1, $2, $3 }' "$HOME/log.tsv"
+  assert_output "$(printf '%s\n' 'ar-50 retag ok' 'ar-51 retag ok' 'ar-52 keep -' 'ar-53 retag ok' 'ar-54 keep -' 'ar-55 keep -' \
+    'ar-56 keep -' 'ar-57 keep -' 'ar-58 keep -' 'ar-59 retag ok')"
+}
+
+@test "apply: a row an open row waits on with #after/ is not closed undelivered unless the waiter closes too" {
+  apply_fixture
+  # ar-47 (unjudged, stays) waits on ar-33 (improvement) and ar-48 on ar-30 (fixed); ar-43 (dropped) waits on ar-31 (dup);
+  # ar-35, which moves to trader, waits on ar-38 (dropped): a move keeps the gate, so ar-38 stays.
+  sed -i 's|"id":"ar-43","text":"chore(x): a check","tags":\[\]|"id":"ar-43","text":"chore(x): a check","tags":["after/ar-31"]|' "$HOME/board2.json"
+  sed -i 's|"id":"ar-35","text":"fix(trader): a trader fault","tags":\[\]|"id":"ar-35","text":"fix(trader): a trader fault","tags":["after/ar-38"]|' "$HOME/board2.json"
+  sed -i 's|^ {"project":"agent-runtime","lane":"agent","state":"done","id":"ar-44"| {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-47","text":"feat(views): P2 #after/ar-33","tags":["after/ar-33"],"details":[]},\n {"project":"trader","lane":"agent","state":"open","id":"tr-48","text":"fix(trader): after #after/AR-30","tags":["after/AR-30"],"details":[]},\n&|' "$HOME/board2.json"
+  run "$RV" "${APPLY[@]}" --log "$HOME/log.tsv" "$HOME/led.tsv"
+  assert_success
+  run awk -F'\t' '$1 ~ /^ar-(30|31|33|38|43)$/ { print $1, $2, $3": "$4 }' "$HOME/log.tsv"
+  assert_output "$(printf '%s\n' 'ar-30 done planned: abc123' 'ar-31 dup planned: dup of ar-32' \
+    'ar-33 keep -: open #after/ waiters ar-47: stays until they close' 'ar-38 keep -: open #after/ waiters ar-35: stays until they close' \
+    'ar-43 drop planned: check with no change')"
+}
+
 @test "apply: two bookkeeping rows for one plan are no proof of each other, and a child moves after its parent" {
   apply_fixture
   # ar-40 now names orphan-plan too; ar-46 is a trader child of ar-35, which moves to trader.
@@ -546,4 +606,120 @@ EOF
   run "$RV" cut-report --board "$HOME/after.json" --log "$HOME/log3.tsv" "$HOME/led.tsv"
   assert_failure 1
   assert_output --partial "the logs name rows no LEDGER holds: ar-99"
+  # --scope limits the counts and both tables to one pass's ids.
+  printf 'id\nar-30\nar-32\nar-35\n' >"$HOME/scope.tsv"
+  run "$RV" cut-report --board "$HOME/after.json" --scope "$HOME/scope.tsv" --log "$HOME/log.tsv" "$HOME/led.tsv"
+  assert_success
+  assert_output --partial "Before: 3 open rows. After: 1 open rows. Cut: 2."
+  assert_output --partial "| ar-30 |"
+  assert_output --partial "| ar-32 |"
+  refute_output --partial "| ar-36 |"
+  refute_output --partial "| ar-41 |"
+  run "$RV" cut-report --board "$HOME/after.json" --scope "$HOME/nope.tsv" --log "$HOME/log.tsv" "$HOME/led.tsv"
+  assert_failure 1
+  assert_output --partial "no such scope file"
+  printf 'ar-30\n' >"$HOME/noid.tsv"
+  run "$RV" cut-report --board "$HOME/after.json" --scope "$HOME/noid.tsv" --log "$HOME/log.tsv" "$HOME/led.tsv"
+  assert_failure 1
+  assert_output --partial "no id column"
+  printf 'id\n' >"$HOME/empty.tsv"
+  run "$RV" cut-report --board "$HOME/after.json" --scope "$HOME/empty.tsv" --log "$HOME/log.tsv" "$HOME/led.tsv"
+  assert_failure 1
+  assert_output --partial "no ids"
+}
+
+# focus: a saved board and a ledger; the stub notes logs each call.
+focus_fixture() {
+  mkdir -p "$HOME/bin"
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >>"$HOME/calls"' \
+    'case "$*" in *"tag --why runtime-fault ar-61"*) echo "refused: locked" >&2; exit 1 ;; esac' >"$HOME/bin/notes"
+  chmod +x "$HOME/bin/notes"
+  cat >"$HOME/board3.json" <<'EOF2'
+{"today":"2026-11-25","rows":[
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-50","priority":"normal","text":"fix(dispatch): a live red #normal","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-51","priority":"low","text":"check(watch): only names a red","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-52","priority":"high","text":"fix(dispatch): lost item on a requeue","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-53","priority":"normal","text":"fix(dispatch): wrong page text","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-54","priority":"high","text":"fix(sessions): wind-down loses a note","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-55","priority":"normal","text":"refactor(ci): one reader for the budget","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-56","priority":"normal","text":"fix(dispatch): the human asked","tags":[],"details":[],"requested":true},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-57","priority":"normal","text":"feat(dispatch): a chained phase","tags":["after/ar-52"],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"doing","id":"ar-58","priority":"high","text":"fix(dispatch): live item","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-59","text":"chore(x): new since the ledger","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-60","priority":"normal","text":"fix(views): a tile shows a stale count","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-61","priority":"low","text":"fix(telemetry): a watch pages twice","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-62","priority":"low","prio_why":"requested","requested":true,"text":"fix(notes): the human asked, a red","tags":[],"details":[]},
+ {"project":"agent-runtime","lane":"agent","state":"open","id":"ar-63","priority":"normal","text":"fix(trader): a trader fault","tags":[],"details":[]}
+]}
+EOF2
+  # id state epic plan after children source bucket system project target ref kind verdict into evidence why text tie
+  fled() { printf '%s\topen\t%s\t-\t-\t0\t-\t%s\t%s\tagent-runtime\tnone\t-\t%s\tkeep\t-\t-\t-\t%s\t-\n' "$@"; }
+  {
+    printf 'id\tstate\tepic\tplan\tafter\tchildren\tsource\tbucket\tsystem\tproject\ttarget\tref\tkind\tverdict\tinto\tevidence\twhy\ttext\ttie\n'
+    fled ar-50 ar-1 red dispatch work "fix(dispatch): a live red #normal"
+    fled ar-51 ar-1 red telemetry check "check(watch): only names a red"
+    fled ar-52 ar-2 fault dispatch work "fix(dispatch): lost item on a requeue"
+    fled ar-53 ar-2 fault dispatch work "fix(dispatch): wrong page text"
+    fled ar-54 ar-3 fault sessions work "fix(sessions): wind-down loses a note"
+    fled ar-55 ar-4 sot ci work "refactor(ci): one reader for the budget"
+    fled ar-56 ar-2 requested dispatch work "fix(dispatch): the human asked"
+    fled ar-57 ar-2 chain dispatch work "feat(dispatch): a chained phase"
+    fled ar-58 ar-2 fault dispatch work "fix(dispatch): live item"
+    fled ar-60 ar-5 fault views work "fix(views): a tile shows a stale count"
+    fled ar-61 ar-1 red telemetry work "fix(telemetry): a watch pages twice"
+    fled ar-62 ar-1 red notes work "fix(notes): the human asked, a red"
+    fled ar-63 ar-5 fault ci work "fix(trader): a trader fault" | sed 's/\tagent-runtime\tnone/\ttrader\tnone/'
+  } >"$HOME/fled.tsv"
+  FOCUS=(focus --board "$HOME/board3.json" --notes "$HOME/bin/notes" --out "$HOME/focus" --log "$HOME/focus.log")
+}
+
+@test "focus: each kept row goes to its group in rank order; chain, doing and unjudged rows are counted, not listed" {
+  focus_fixture
+  run "$RV" "${FOCUS[@]}" "$HOME/fled.tsv"
+  assert_success
+  assert_output --partial "focus groups -> $HOME/focus (dry run: nothing retagged)"
+  assert_output --partial "sot: source-of-truth copy removal: 1 rows (red 0, requested 0, blocks landing or dispatch 0, fault 0, sot 1)"
+  assert_output --partial "dispatch: dispatch and landing: 4 rows (red 1, requested 1, blocks landing or dispatch 1, fault 1, sot 0)"
+  assert_output --partial "telemetry: telemetry and alerts: 2 rows (red 2, requested 0, blocks landing or dispatch 0, fault 0, sot 0)"
+  assert_output --partial "rest: views, skills and the rest: 1 rows"
+  assert_output --partial "not worked here: chain 1, doing 1, other board 1, unjudged 1"
+  assert_output --partial "notes: notes: 1 rows (red 1,"
+  run cut -f1-4 "$HOME/focus/focus-dispatch.tsv"
+  assert_output "$(printf 'rank\tid\tbucket\tpriority\nred\tar-50\tred\tnormal\nrequested\tar-56\trequested\tnormal\nblocks landing or dispatch\tar-52\tfault\thigh\nfault\tar-53\tfault\tnormal')"
+  # A session fault is high but blocks neither landing nor dispatch.
+  run cut -f1,2 "$HOME/focus/focus-sessions.tsv"
+  assert_output "$(printf 'rank\tid\nfault\tar-54')"
+  # Dry run: the log plans the two tags, and notes is never called.
+  run awk -F'\t' '$5 == "tag" { print $1, $6 }' "$HOME/focus.log"
+  assert_output "$(printf 'ar-50 planned\nar-61 planned')"
+  [ ! -e "$HOME/calls" ]
+}
+
+@test "focus --write: retags only a live work red below high, and exits 1 on a refused tag" {
+  focus_fixture
+  run "$RV" "${FOCUS[@]}" --write "$HOME/fled.tsv"
+  assert_failure 1
+  run cat "$HOME/calls"
+  assert_output "$(printf '%s\n' 'ptask agent-runtime --agent tag --why runtime-fault ar-50' 'ptask agent-runtime --agent tag --why runtime-fault ar-61')"
+  run awk -F'\t' '$5 == "tag" { print $1, $6 }' "$HOME/focus.log"
+  assert_output "$(printf 'ar-50 ok\nar-61 failed 1: refused: locked')"
+  # A retagged red reads high in its list and the log; a refused one keeps its old priority.
+  run awk -F'\t' '$2 == "ar-50" { print $4 }' "$HOME/focus/focus-dispatch.tsv"
+  assert_output high
+  run awk -F'\t' '$2 == "ar-61" { print $4 }' "$HOME/focus/focus-telemetry.tsv"
+  assert_output low
+  run awk -F'\t' '$1 == "ar-62" { print "[" $5 "]" }' "$HOME/focus.log"
+  assert_output "[-]"
+  # The check row (ar-51) and the human's own row (ar-62) rank as reds but keep their tag.
+  run cut -f1,2 "$HOME/focus/focus-telemetry.tsv"
+  assert_output "$(printf 'rank\tid\nred\tar-51\nred\tar-61')"
+}
+
+@test "focus: a system with no group in the rubric fails" {
+  focus_fixture
+  cp "$REPO_ROOT/.config/row-value/rubric.md" "$HOME/rubric.md"
+  sed -i '/^- `rest`:/d' "$HOME/rubric.md"
+  run "$RV" "${FOCUS[@]}" --rubric "$HOME/rubric.md" "$HOME/fled.tsv"
+  assert_failure 1
+  assert_output --partial "ar-60: system views is in no Focus group"
 }

@@ -1,18 +1,18 @@
 //! One machine's page in place of Infra's Machines tab, drawn from the page `hub_core` reads for
 //! both surfaces (`hub_core::machine_page`): its parts, every temperature sensor and fan, the
-//! runner slots there with what each takes of it, the CI jobs running there, its pods, containers, busiest processes
+//! fixed runners and job pods there with what the pods request, the CI jobs running there, its pods, containers, busiest processes
 //! and services, its last days of CPU, temperature and downtime, the CI jobs that ran there and
 //! the alerts that name it. agent-web draws the same page at `#infra/machines/<host>`.
 
-use hub_core::host_history::{HostHistory, Hour, PowerHistory, DAYS};
+use hub_core::host_history::{HostHistory, Hour, DAYS};
 use hub_core::host_now::{bytes, HostNow, Proc, Session, HOT_C};
 use hub_core::machine_page::{MachinePage, RecentJob};
 use hub_core::table::Row as _;
 use ratatui::text::{Line, Span};
 
-use crate::controls::{dash, page_field};
+use crate::controls::page_field;
 use crate::fit::{self, cell, clip_line, Table};
-use crate::fmt::{clock, Palette};
+use crate::fmt::{clock, dash, heading, Palette};
 use hub_core::display::fmt::dur_secs;
 
 /// The page's own keys, as its heading says them.
@@ -20,8 +20,6 @@ pub const PAGE_KEYS: &str = "[Esc all machines  o Grafana]";
 
 /// Recent CI jobs drawn before `+N more`.
 const RECENT_ROWS: usize = 15;
-/// Power changes shown before "+N older".
-const POWER_ROWS: usize = 10;
 /// The temperature chart's empty block, degrees C: an idle CPU sits above it, so the chart
 /// spends its eight blocks on the range a machine works in.
 const TEMP_FLOOR: f64 = 30.0;
@@ -81,7 +79,11 @@ pub fn page(
     out.push(blank());
     match &page.live {
         Some(live) => out.extend(sensors(live, p, w)),
-        None => out.push(heading("SENSORS", hub_core::reading::NOT_READ, p)),
+        None => out.push(heading(
+            "SENSORS",
+            format!("  {}", hub_core::reading::NOT_READ),
+            p,
+        )),
     }
     out.push(blank());
     out.extend(slots(page, p, w));
@@ -99,14 +101,10 @@ pub fn page(
             out.extend(history(h, p, now, w));
             out.push(blank());
             out.extend(downtime(h, p, now, w));
-            if let Some(pw) = &h.power {
-                out.push(blank());
-                out.extend(power(pw, p, now));
-            }
         }
         None => out.push(heading(
             &format!("{DAYS} DAYS"),
-            hub_core::reading::NOT_READ,
+            format!("  {}", hub_core::reading::NOT_READ),
             p,
         )),
     }
@@ -117,64 +115,50 @@ pub fn page(
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 
-pub(crate) fn heading(title: &str, rest: impl Into<String>, p: Palette) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(title.to_string(), p.head()),
-        Span::styled(format!("  {}", rest.into()), p.dim()),
-    ])
-}
-
-/// Each runner with what it takes, what it does and what it uses, then the rest of the machine by class;
-/// TAKES is the first column to go when the width runs short.
+/// Each fixed runner and what it does, the job pods by kind with what they request, then the
+/// rest of the machine by class; a class row has no NOW.
 fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
     if page.slots.is_empty() {
-        return vec![heading("SLOTS", "no runner and no core reading", p)];
+        return vec![heading("SLOTS", "  no runner and no core reading", p)];
     }
-    let runners: Vec<_> = page.slots.iter().filter(|s| s.runner).collect();
-    let busy = runners.iter().filter(|s| s.now == "busy").count();
-    let mut head = format!("{busy} of {} busy", runners.len());
-    if let Some(age) = runners.iter().filter_map(|s| s.disk_age).reduce(f64::max) {
-        head += &format!(", disk read {} ago", dur_secs(age));
-    }
-    let no = hub_core::reading::NO_DATA;
-    let read = |t: String| {
-        if t == no {
-            cell(t, p.dim())
-        } else {
-            t.into()
-        }
+    let head = if page.slots_head.is_empty() {
+        String::new()
+    } else {
+        format!("  {}", page.slots_head)
     };
     let mut out = vec![heading("SLOTS", head, p)];
     out.extend(
         Table {
-            header: vec!["SLOT", "TAKES", "NOW", "JOB", "CORES", "MEM", "DISK"],
+            header: vec!["SLOT", "NOW", "JOB", "CORES", "MEM"],
             rows: page
                 .slots
                 .iter()
                 .map(|s| {
-                    let name = if s.runner {
-                        s.slot.clone().into()
-                    } else {
+                    let name = if s.now.is_empty() {
                         cell(s.slot.clone(), p.dim())
+                    } else {
+                        s.slot.clone().into()
                     };
                     vec![
                         name,
-                        s.takes.join(" ").into(),
                         if s.now == "off" {
                             cell(s.now.clone(), p.warn())
                         } else {
                             s.now.clone().into()
                         },
-                        if s.runner { dash(&s.job) } else { "".into() },
-                        read(s.cores_text()),
-                        read(s.mem_text()),
-                        read(s.disk_text()),
+                        if s.now.is_empty() {
+                            "".into()
+                        } else {
+                            dash(&s.job).into()
+                        },
+                        s.cores_text().into(),
+                        s.mem_text().into(),
                     ]
                 })
                 .collect(),
-            keep: vec![0, 2, 4, 5, 6, 3, 1],
-            right: vec![4, 5, 6],
-            flex: Some(3),
+            keep: vec![0, 1, 3, 4, 2],
+            right: vec![3, 4],
+            flex: Some(2),
             flexmin: 10,
             ..Default::default()
         }
@@ -183,49 +167,14 @@ fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The governor's hours per UTC day and its newest changes of power state, as on the web.
-fn power(pw: &PowerHistory, p: Palette, now: i64) -> Vec<Line<'static>> {
-    let days: Vec<String> = pw
-        .days
-        .iter()
-        .map(|d| format!("{} {:.1}h", d.day.get(5..).unwrap_or(&d.day), d.hours))
-        .collect();
-    let mut out = vec![
-        heading("POWER", "hours run per UTC day, newest change first", p),
-        Line::raw(format!(
-            "  {}",
-            if days.is_empty() {
-                "no samples".to_string()
-            } else {
-                days.join("  ")
-            }
-        )),
-    ];
-    for c in pw.changes.iter().rev().take(POWER_ROWS) {
-        let why = if c.reason == "none" { "" } else { &c.reason };
-        out.push(Line::raw(format!(
-            "  {:<12} {:<10} {why}",
-            clock(c.at as i64, now),
-            c.state
-        )));
-    }
-    if pw.changes.len() > POWER_ROWS {
-        out.push(Line::styled(
-            format!("  +{} older on the web page", pw.changes.len() - POWER_ROWS),
-            p.dim(),
-        ));
-    }
-    out
-}
-
 /// Its busy CI slots and local gates.
 fn running(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
     if page.running.is_empty() {
-        return vec![heading("RUNNING", "no CI job runs here", p)];
+        return vec![heading("RUNNING", "  no CI job runs here", p)];
     }
     let mut out = vec![heading(
         "RUNNING",
-        format!("{} jobs", page.running.len()),
+        format!("  {} jobs", page.running.len()),
         p,
     )];
     out.extend(
@@ -237,16 +186,16 @@ fn running(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .map(|s| {
                     let ran = s.ran.map_or("-".into(), |r| dur_secs(r as f64));
                     vec![
-                        dash(&s.job),
-                        dash(&s.pool),
-                        dash(&s.slot),
+                        dash(&s.job).into(),
+                        dash(&s.pool).into(),
+                        dash(&s.slot).into(),
                         if s.late {
                             cell(ran, p.warn())
                         } else {
                             ran.into()
                         },
                         s.usual.map_or("-".into(), |u| dur_secs(u as f64).into()),
-                        dash(&s.reference()),
+                        dash(s.reference()).into(),
                     ]
                 })
                 .collect(),
@@ -267,7 +216,7 @@ fn history(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
     let mut out = vec![heading(
         &format!("{days} DAYS"),
         format!(
-            "cpu by hour from {}, {} readings",
+            "  cpu by hour from {}, {} readings",
             clock(h.from as i64, now),
             h.readings
         ),
@@ -362,19 +311,19 @@ fn more(n: usize, p: Palette) -> Option<Line<'static>> {
 /// Every device's temperatures and fans, a hot one in amber.
 fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = unread(live, "sensors") {
-        return vec![heading("SENSORS", why, p)];
+        return vec![heading("SENSORS", format!("  {why}"), p)];
     }
     if live.devices.is_empty() {
         return vec![heading(
             "SENSORS",
-            "none: its node exporter publishes no hwmon reading",
+            "  none: its node exporter publishes no hwmon reading",
             p,
         )];
     }
     let mut out = vec![heading(
         "SENSORS",
         format!(
-            "{}, amber at {HOT_C:.0}C",
+            "  {}, amber at {HOT_C:.0}C",
             hub_core::display::fmt::counted(live.devices.len(), "device")
         ),
         p,
@@ -388,14 +337,14 @@ fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .map(|d| {
                     let hot = d.hottest.map_or("-".into(), |c| format!("{c:.0}C"));
                     vec![
-                        dash(&d.device),
+                        dash(&d.device).into(),
                         if d.in_state("hot") {
                             cell(hot, p.warn())
                         } else {
                             hot.into()
                         },
-                        dash(&d.readings()),
-                        dash(&d.chip),
+                        dash(d.readings()).into(),
+                        dash(&d.chip).into(),
                     ]
                 })
                 .collect(),
@@ -413,17 +362,17 @@ fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
 /// Its Kubernetes pods, busiest first.
 fn pods(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = unread(live, "pods") {
-        return vec![heading("PODS", why, p)];
+        return vec![heading("PODS", format!("  {why}"), p)];
     }
     if live.pods.is_empty() {
-        return vec![heading("PODS", "none: no Kubernetes pod runs here", p)];
+        return vec![heading("PODS", "  none: no Kubernetes pod runs here", p)];
     }
     let cpu: f64 = live.pods.iter().filter_map(|x| x.cpu).sum();
     let mem: f64 = live.pods.iter().filter_map(|x| x.mem).sum();
     let mut out = vec![heading(
         "PODS",
         format!(
-            "{} running, {} cores, {} together",
+            "  {} running, {} cores, {} together",
             live.pods.len(),
             cores(Some(cpu)),
             bytes(mem)
@@ -439,8 +388,8 @@ fn pods(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .take(LIVE_ROWS)
                 .map(|x| {
                     vec![
-                        dash(&x.pod),
-                        dash(&x.namespace),
+                        dash(&x.pod).into(),
+                        dash(&x.namespace).into(),
                         cores(x.cpu).into(),
                         x.mem.map_or("-".into(), |m| bytes(m).into()),
                     ]
@@ -467,9 +416,9 @@ fn procs(rows: &[Proc], image: bool, p: Palette, w: usize) -> Vec<Line<'static>>
             .take(LIVE_ROWS)
             .map(|x| {
                 vec![
-                    dash(&x.name),
+                    dash(&x.name).into(),
                     if image {
-                        dash(&x.image)
+                        dash(&x.image).into()
                     } else {
                         x.count.map_or("-".into(), |n| format!("{n:.0}").into())
                     },
@@ -498,11 +447,11 @@ fn sessions(rows: &[Session], p: Palette, w: usize) -> Vec<Line<'static>> {
             .take(LIVE_ROWS)
             .map(|x| {
                 vec![
-                    dash(&x.project),
-                    dash(&x.item),
+                    dash(&x.project).into(),
+                    dash(&x.item).into(),
                     cores(x.cpu).into(),
                     x.mem.map_or("-".into(), |m| bytes(m).into()),
-                    dash(&x.tests),
+                    dash(&x.tests).into(),
                 ]
             })
             .collect(),
@@ -523,24 +472,24 @@ fn inventory(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = unread(live, "inventory") {
         return vec![heading(
             "CONTAINERS, PROCESSES, AGENT SESSIONS, SERVICES",
-            why,
+            format!("  {why}"),
             p,
         )];
     }
     if !live.inventory {
         return vec![heading(
             "CONTAINERS, PROCESSES, AGENT SESSIONS, SERVICES",
-            "not collected: no node_inventory.prom (home-config role node-inventory-metrics)",
+            "  not collected: no node_inventory.prom (home-config role node-inventory-metrics)",
             p,
         )];
     }
     let mut out = vec![];
     if live.containers.is_empty() {
-        out.push(heading("CONTAINERS", "no Docker container runs here", p));
+        out.push(heading("CONTAINERS", "  no Docker container runs here", p));
     } else {
         out.push(heading(
             "CONTAINERS",
-            format!("{} running in Docker", live.containers.len()),
+            format!("  {} running in Docker", live.containers.len()),
             p,
         ));
         out.extend(procs(&live.containers, true, p, w));
@@ -552,7 +501,7 @@ fn inventory(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(heading(
         "PROCESSES",
         format!(
-            "the busiest {} names{of}, by cpu and memory",
+            "  the busiest {} names{of}, by cpu and memory",
             live.processes.len()
         ),
         p,
@@ -562,14 +511,14 @@ fn inventory(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     if live.sessions.is_empty() {
         out.push(heading(
             "AGENT SESSIONS",
-            "none runs in its own scope here",
+            "  none runs in its own scope here",
             p,
         ));
     } else {
         out.push(heading(
             "AGENT SESSIONS",
             format!(
-                "{} in their own scopes, the busiest first",
+                "  {} in their own scopes, the busiest first",
                 live.sessions.len()
             ),
             p,
@@ -579,7 +528,7 @@ fn inventory(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(Line::raw(""));
     out.push(heading(
         "SERVICES",
-        format!("{} systemd services running", live.services.len()),
+        format!("  {} systemd services running", live.services.len()),
         p,
     ));
     let lines = fit::wrap(&live.services, " ", w.saturating_sub(2));
@@ -591,13 +540,17 @@ fn inventory(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
 fn downtime(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &h.down_unread {
         let text = format!("{}: {why}", hub_core::reading::NOT_READ);
-        return vec![heading("DOWNTIME", text, p)];
+        return vec![heading("DOWNTIME", format!("  {text}"), p)];
     }
     if h.down.is_empty() {
         let text = "no record in the window (one is written once a downtime ends)";
-        return vec![heading("DOWNTIME", text, p)];
+        return vec![heading("DOWNTIME", format!("  {text}"), p)];
     }
-    let mut out = vec![heading("DOWNTIME", format!("{} records", h.down.len()), p)];
+    let mut out = vec![heading(
+        "DOWNTIME",
+        format!("  {} records", h.down.len()),
+        p,
+    )];
     out.extend(
         Table {
             header: vec!["FROM", "TO", "TOOK", "CAUSE", "WHY"],
@@ -630,9 +583,13 @@ fn downtime(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static
 /// The CI jobs that ran there, newest first, a failure in red.
 fn recent(rows: &[RecentJob], p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     if rows.is_empty() {
-        return vec![heading("RECENT CI JOBS", "none in the jobs archive", p)];
+        return vec![heading("RECENT CI JOBS", "  none in the jobs archive", p)];
     }
-    let mut out = vec![heading("RECENT CI JOBS", format!("last {}", rows.len()), p)];
+    let mut out = vec![heading(
+        "RECENT CI JOBS",
+        format!("  last {}", rows.len()),
+        p,
+    )];
     out.extend(
         Table {
             header: vec!["STARTED", "REPO", "JOB", "RUNNER", "CONCLUSION", "TOOK"],
@@ -648,9 +605,9 @@ fn recent(rows: &[RecentJob], p: Palette, now: i64, w: usize) -> Vec<Line<'stati
                     };
                     vec![
                         j.started.map_or("-".into(), |t| clock(t, now).into()),
-                        dash(&j.repo),
-                        dash(&j.job),
-                        dash(&j.runner),
+                        dash(&j.repo).into(),
+                        dash(&j.job).into(),
+                        dash(&j.runner).into(),
                         c,
                         j.took.map_or("-".into(), |t| dur_secs(t as f64).into()),
                     ]
@@ -676,11 +633,11 @@ fn recent(rows: &[RecentJob], p: Palette, now: i64, w: usize) -> Vec<Line<'stati
 /// The firing alerts that name it.
 fn alerts(page: &MachinePage, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     if page.alerts.is_empty() {
-        return vec![heading("ALERTS", "none names it", p)];
+        return vec![heading("ALERTS", "  none names it", p)];
     }
     let mut out = vec![heading(
         "ALERTS",
-        format!("{} firing", page.alerts.len()),
+        format!("  {} firing", page.alerts.len()),
         p,
     )];
     out.extend(
@@ -692,10 +649,10 @@ fn alerts(page: &MachinePage, p: Palette, now: i64, w: usize) -> Vec<Line<'stati
                 .map(|a| {
                     vec![
                         a.what.clone().into(),
-                        dash(&a.sev),
-                        dash(&a.state),
+                        dash(&a.sev).into(),
+                        dash(&a.state).into(),
                         a.since.map_or("-".into(), |t| clock(t, now).into()),
-                        dash(&a.owner),
+                        dash(&a.owner).into(),
                     ]
                 })
                 .collect(),
@@ -714,7 +671,7 @@ mod tests {
     use super::*;
     use crate::infrapage::InfraPage;
     use hub_core::ci::Slot;
-    use hub_core::host_history::{Change, Day, Down, Hour};
+    use hub_core::host_history::{Down, Hour};
     use hub_core::host_now::{Device, Pod};
     use hub_core::links::Link;
     use hub_core::machine_page::SlotUse;
@@ -722,18 +679,7 @@ mod tests {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     use hub_core::session_page::Part;
 
-    fn text(lines: &[Line]) -> String {
-        lines
-            .iter()
-            .map(|l| {
-                l.spans
-                    .iter()
-                    .map(|s| s.content.as_ref())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
+    use crate::fit::plain_text as text;
 
     fn fixture() -> MachinePage {
         MachinePage {
@@ -746,24 +692,24 @@ mod tests {
                 )),
             ],
             cores: Some(24.0),
+            slots_head: "1 of 2 runners busy, 2 pods".into(),
             slots: vec![
                 SlotUse {
                     slot: "ms-a2-unity-1".into(),
-                    takes: vec!["unity".into(), "light".into(), "heavy".into()],
                     now: "busy".into(),
                     job: "playground / test PlayMode".into(),
+                    ..SlotUse::default()
+                },
+                SlotUse {
+                    slot: "arc-org-light".into(),
+                    now: "busy".into(),
+                    job: "2 pods".into(),
                     cores: Some(2.8),
-                    cores_max: Some(3.0),
                     mem: Some(11.2 * GIB),
-                    mem_max: Some(14.0 * GIB),
-                    disk: Some(58.0 * GIB),
-                    disk_age: Some(600.0),
-                    runner: true,
                 },
                 SlotUse {
                     slot: "ms-a2-unity-2".into(),
                     now: "idle".into(),
-                    runner: true,
                     ..SlotUse::default()
                 },
                 SlotUse {
@@ -801,21 +747,6 @@ mod tests {
                     cause: "power".into(),
                     why: "13 hosts rebooted".into(),
                 }],
-                power: Some(PowerHistory {
-                    changes: vec![Change {
-                        at: 7200,
-                        state: "running".into(),
-                        reason: "queue".into(),
-                    }],
-                    days: vec![Day {
-                        day: "2026-11-10".into(),
-                        hours: 3.5,
-                    }],
-                    host: "workstation".into(),
-                    from: 0,
-                    to: 7 * 86_400,
-                    step: 120,
-                }),
                 ..HostHistory::default()
             }),
             live: Some(HostNow {
@@ -880,20 +811,15 @@ mod tests {
             "cpu 62%",
             "var-host=workstation",
             "SLOTS",
-            "1 of 2 busy, disk read 10m ago",
-            "unity light",
-            "2.8/3",
-            "11.2/14G",
-            "58G",
-            "TAKES",
+            "1 of 2 runners busy, 2 pods",
+            "2 pods",
+            "2.8",
+            "11.2G",
             "RUNNING",
             "EditMode",
             "7 DAYS",
             "DOWNTIME",
             "13 hosts rebooted",
-            "POWER",
-            "11-10 3.5h",
-            "queue",
             "SENSORS",
             "Tctl 96C  Tccd1 91C",
             "PODS",
@@ -976,9 +902,9 @@ mod tests {
         assert!(t.contains("SENSORS  not read"), "{t}");
     }
 
-    /// At 80 columns TAKES goes first; a slot with no reading says no data, never 0.
+    /// At 80 columns every column fits; a fixed runner requests nothing and says nothing, never 0.
     #[test]
-    fn slots_drop_takes_at_80_columns_and_say_no_data_for_a_slot_unread() {
+    fn slots_fit_80_columns_and_a_fixed_runner_says_no_cores() {
         let page = fixture();
         let lines = super::page(
             &page.host,
@@ -988,16 +914,14 @@ mod tests {
             80,
         );
         let t = text(&lines);
-        assert!(!t.contains("TAKES"), "{t}");
         let row = t
             .lines()
             .find(|l| l.contains("ms-a2-unity-2"))
             .expect("its row");
-        assert!(row.contains("no data"), "{row}");
         assert!(!row.contains(" 0"), "{row}");
         assert!(t.lines().all(|l| fit::len(l) <= 80), "{t}");
         let head = t.lines().find(|l| l.contains("SLOT ")).expect("its header");
-        for col in ["NOW", "CORES", "MEM", "DISK"] {
+        for col in ["NOW", "JOB", "CORES", "MEM"] {
             assert!(head.contains(col), "{col}: {head}");
         }
     }

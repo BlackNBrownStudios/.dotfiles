@@ -198,11 +198,9 @@ impl crate::table::Row for Job {
             "name" => text(&self.name),
             "started" => num(self.started),
             "took" => num(self.secs),
-            "result" if self.result.is_empty() => Val::None,
-            "result" => text(&self.result),
+            "result" => Val::word(&self.result),
             "detail" => text(&self.detail),
-            "host" if self.host.is_empty() => Val::None,
-            "host" => text(&self.host),
+            "host" => Val::word(&self.host),
             _ => Val::None,
         }
     }
@@ -275,7 +273,7 @@ impl Paths {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
-        let state = env("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state"));
+        let state = agent_core::paths::state_home();
         let agentctl = env("AGENTCTL_STATE_DIR")
             .or_else(|| env("AGENTCTL_STATE"))
             .unwrap_or_else(|| state.join("agentctl"));

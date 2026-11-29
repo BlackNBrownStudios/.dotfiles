@@ -15,6 +15,7 @@
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
 use super::*;
+use crate::display::Shown;
 use crate::outbox::Step;
 
 /// How far back the runs go.
@@ -116,21 +117,64 @@ pub struct Watch {
     pub name: String,
     /// TRIP, OK, ERROR, or `new` before its first run.
     pub state: String,
+    /// The hue of `state`, judged here for both surfaces: tripped or failing red, ok green, new grey.
+    pub level: crate::vocab::Level,
     pub severity: String,
     /// Its `project:`, a canonical project name; empty for a fleet-wide watch.
     pub project: String,
+    /// Its `system:`, the area it watches (an epic's system); empty for a watch that names none.
+    pub system: String,
     pub since: Option<i64>,
     pub lastrun: Option<i64>,
     pub lasttrip: Option<i64>,
     /// What it looks at: the text of its `where:`.
     pub place: String,
     /// What it checks: its `what:`.
-    pub what: String,
+    pub what: crate::display::Shown,
     /// What to do when it trips: its `action:`.
     pub action: String,
     /// Its last probe output (`<state>/<name>.out`, kept only while it is red), the first
     /// `EVIDENCE_LINES` lines.
     pub evidence: String,
+}
+
+/// The longest a watch's reason runs on one hover or table cell, in characters.
+pub const REASON_CHARS: usize = 140;
+
+impl Watch {
+    /// The hue of a state word: `TRIP` and `ERROR` red, `OK` green, anything else (`new`) grey.
+    pub fn level_of(state: &str) -> crate::vocab::Level {
+        use crate::vocab::Level;
+        match state {
+            "TRIP" | "ERROR" => Level::Bad,
+            "OK" => Level::Ok,
+            _ => Level::Neutral,
+        }
+    }
+
+    /// Why it is red, in one line: the first line of its last probe output after the runner's own
+    /// status header (`TRIP exit 1 (want 0)`), cut to `REASON_CHARS`. Empty when the probe said
+    /// nothing past the header, so a surface can say "no reason recorded".
+    pub fn reason(&self) -> String {
+        let mut lines = self.evidence.lines();
+        let first = lines.next().unwrap_or_default();
+        let header = ["TRIP exit ", "ERROR exit ", "OK exit "]
+            .iter()
+            .any(|h| first.starts_with(h));
+        let mut rest = lines.map(str::trim);
+        let line = if header {
+            rest.find(|l| !l.is_empty())
+        } else {
+            Some(first.trim())
+                .filter(|l| !l.is_empty())
+                .or_else(|| rest.find(|l| !l.is_empty()))
+        };
+        let line = line.unwrap_or_default();
+        match line.char_indices().nth(REASON_CHARS) {
+            Some((i, _)) => format!("{}...", line[..i].trim_end()),
+            None => line.to_string(),
+        }
+    }
 }
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
@@ -577,15 +621,19 @@ pub fn ingest(text: &str, cut: bool, at: i64) -> Extras {
 
 /// Sentinel's watch and state directories: what `var` says for each, else its place under `home`.
 pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf) {
-    let dir = |k: &str, d: &str| {
+    let dir = |k: &str, d: PathBuf| {
         Some(var(k))
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(home).join(d))
+            .unwrap_or(d)
     };
+    let home = Path::new(home);
     (
-        dir("SENTINEL_WATCHES", ".agent/watches"),
-        dir("SENTINEL_STATE", ".local/state/watch-companion"),
+        dir("SENTINEL_WATCHES", home.join(".agent/watches")),
+        dir(
+            "SENTINEL_STATE",
+            agent_core::paths::state_under(home).join("watch-companion"),
+        ),
     )
 }
 
@@ -642,15 +690,18 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
                 .unwrap_or_default();
             let st = read(&name, "state");
             let out = read(&name, "out");
+            let state = if st.is_empty() { "new".into() } else { st };
             Some(Watch {
-                state: if st.is_empty() { "new".into() } else { st },
+                level: Watch::level_of(&state),
+                state,
                 severity,
                 project: field(&yaml, "project"),
+                system: field(&yaml, "system"),
                 since: read(&name, "since").parse().ok(),
                 lastrun: read(&name, "lastrun").parse().ok(),
                 lasttrip: read(&name, "lasttrip").parse().ok(),
                 place: field(&yaml, "where"),
-                what: field(&yaml, "what"),
+                what: Shown::note(&field(&yaml, "what")),
                 action: field(&yaml, "action"),
                 evidence: out
                     .lines()
@@ -1117,7 +1168,7 @@ mod tests {
                 // The fields a row opens to: folded blocks on one line, the probe's output.
                 let b = &watches[0];
                 assert_eq!(
-                    (b.what.as_str(), b.place.as_str(), b.action.as_str()),
+                    (b.what.full(), b.place.as_str(), b.action.as_str()),
                     ("The pool has a slot free.", "one host", "Free a slot.")
                 );
                 assert_eq!(b.evidence, "line one\nline two");

@@ -5,7 +5,7 @@
 # Fixture: three registry sessions in one project. A opened PR #10 (merged, kept) and
 # closed a board row with --proof. B opened #11, which #12 reverted a day later. C hit an
 # API error, was interrupted, had a tool call rejected, and wrote a lesson. D is a headless
-# runner (entrypoint sdk-cli) that wrote a lesson. `ss-stub` stands in for schedules-sync, serving
+# runner (entrypoint sdk-cli) that wrote a lesson. The shared schedules-sync stub (ss_script) serves
 # the PR store from canned `gh pr list`-shaped JSON (`$GH_FIXTURE/prs.<owner>-<repo>`) turned into
 # store rows by the real pr_row; nothing here reaches the network.
 
@@ -42,8 +42,7 @@ rows = [ss.pr_row(forge, repo, {"number": p["number"], "state": "open" if p["sta
                    None, p["state"] == "MERGED") for p in json.load(sys.stdin)]
 print(json.dumps(sorted(rows, key=lambda r: -r["number"])))
 STUB
-  cat > "$SANDBOX/bin/ss-stub" <<STUB
-#!/usr/bin/env bash
+  ss_script <<STUB
 [ "\$1" = prs ] || exit 2
 echo "\$*" >> "$SANDBOX/ss.calls"
 f="$GH_FIXTURE/prs.\${2//\//-}"
@@ -52,8 +51,7 @@ f="$GH_FIXTURE/prs.\${2//\//-}"
 [ -f "\$f" ] || { echo '[]'; exit 0; }
 gh2store "$REPO_ROOT/.local/bin/schedules-sync" "\$2" < "\$f"
 STUB
-  chmod +x "$SANDBOX/bin/gh2store" "$SANDBOX/bin/ss-stub"
-  export SCHEDULES_SYNC=ss-stub
+  chmod +x "$SANDBOX/bin/gh2store"
   # No fleet worker unless a test names one: the real roster is the workstation's.
   export SO_WORKERS=true
   # 2026-10-20T00:00:00Z; every fixture session stopped 2026-10-19.
@@ -185,6 +183,63 @@ EOF2
   assert_equal "$(field e '[.prs[].number] | join(",")')" "20,21"
   assert_equal "$(field e .prs_merged)" 2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
+}
+
+@test "pr-link records: a PR the session only viewed or commented on is not claimed, one gh printed or one never named still is" {
+  cat > "$TR/v.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"Bash","input":{"command":"gh pr view 30 -R o/r --json state,title | head -c 500"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"v1","content":"{\"state\":\"OPEN\"}"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v2","name":"Bash","input":{"command":"gh pr comment https://github.com/o/r/pull/31 --body 'quarantined'"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"v2","content":"https://github.com/o/r/pull/31#issuecomment-1"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v3","name":"Bash","input":{"command":"gh pr create --title 'feat: v' --body x && gh pr view 32 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"v3","content":"https://github.com/o/r/pull/32"}]}}
+{"type":"pr-link","sessionId":"sess-v","prNumber":30,"prUrl":"https://github.com/o/r/pull/30","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-v","prNumber":31,"prUrl":"https://github.com/o/r/pull/31","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-v","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-v","prNumber":33,"prUrl":"https://github.com/o/r/pull/33","prRepository":"o/r"}
+EOF2
+  jq -cn --arg t "$TR/v.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-v", project: "proj", transcript: $t, title: "title v", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  cat > "$GH_FIXTURE/prs.o-r" <<'EOF2'
+[{"number":10,"state":"MERGED","title":"feat: a","mergedAt":"2026-10-19T01:00:00Z"},
+ {"number":30,"state":"OPEN","title":"feat: theirs 30"},
+ {"number":31,"state":"OPEN","title":"feat: theirs 31"},
+ {"number":32,"state":"MERGED","title":"feat: v","mergedAt":"2026-10-19T03:00:00Z"},
+ {"number":33,"state":"MERGED","title":"feat: subagent","mergedAt":"2026-10-19T04:00:00Z"}]
+EOF2
+  "$SUBJECT" run
+  # 30 and 31 were only looked at; 32 was printed by gh pr create; 33 is a subagent's, never named
+  assert_equal "$(field v '[.prs[].number] | join(",")')" "32,33"
+}
+
+@test "pr-link records: only a command that runs and names the PR first drops it (heredoc, quoted text, a flag value, another repo's PR, checks keep the claim)" {
+  cat > "$TR/w.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Bash","input":{"command":"gh pr comment 40 -R o/r --body 'quarantined 2 tests'"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w2","name":"Bash","input":{"command":"cat >> t.bats <<'X'\ngh pr view 41 -R o/r\nX\nrg 'gh pr view 42' x; gh pr checks 43 --interval 10; gh pr view 44 -R other/repo"}}]}}
+{"type":"pr-link","sessionId":"sess-w","prNumber":2,"prUrl":"https://github.com/o/r/pull/2","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":10,"prUrl":"https://github.com/o/r/pull/10","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":40,"prUrl":"https://github.com/o/r/pull/40","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":42,"prUrl":"https://github.com/o/r/pull/42","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":43,"prUrl":"https://github.com/o/r/pull/43","prRepository":"o/r"}
+{"type":"pr-link","sessionId":"sess-w","prNumber":44,"prUrl":"https://github.com/o/r/pull/44","prRepository":"o/r"}
+EOF2
+  jq -cn --arg t "$TR/w.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-w", project: "proj", transcript: $t, title: "title w", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  cat > "$GH_FIXTURE/prs.o-r" <<'EOF2'
+[{"number":2,"state":"MERGED","title":"feat: two","mergedAt":"2026-10-19T01:00:00Z"},
+ {"number":10,"state":"MERGED","title":"feat: a","mergedAt":"2026-10-19T01:30:00Z"},
+ {"number":40,"state":"OPEN","title":"feat: theirs"},
+ {"number":41,"state":"MERGED","title":"feat: 41","mergedAt":"2026-10-19T02:00:00Z"},
+ {"number":42,"state":"MERGED","title":"feat: 42","mergedAt":"2026-10-19T03:00:00Z"},
+ {"number":43,"state":"MERGED","title":"feat: 43","mergedAt":"2026-10-19T04:00:00Z"},
+ {"number":44,"state":"MERGED","title":"feat: 44","mergedAt":"2026-10-19T05:00:00Z"}]
+EOF2
+  "$SUBJECT" run
+  # 40 is the only one a command ran against: 41 and 42 are text, 2 and 10 are a flag value and a body word, 44 is another repo's
+  assert_equal "$(field w '[.prs[].number] | join(",")')" "2,10,41,42,43,44"
 }
 
 @test "a claim in a repo the PR store does not list (a fixture's pr-link, a search's output) is dropped and named, the run still WORKED" {
@@ -452,6 +507,25 @@ fj_alias_setup() {
   assert_output '{"prs":[{"repo":"git.public.test/o/r","number":1}]}'
 }
 
+@test "so_rework_repos: a Forgejo clone on any alias host is keyed by the store's host, so its PRs find their clone and project (ar-883)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  export SO_FORGEJO_HOSTS="git.example.test git.public.test"
+  local d
+  for d in gh fj other; do git init -q "$BATS_TEST_TMPDIR/$d"; done
+  git -C "$BATS_TEST_TMPDIR/gh" remote add origin git@github.com:o/r.git
+  git -C "$BATS_TEST_TMPDIR/fj" remote add origin ssh://git@git.public.test:2222/o/audio.git
+  git -C "$BATS_TEST_TMPDIR/other" remote add origin https://git.other.test/o/x.git
+  jq -n --arg t "$BATS_TEST_TMPDIR" '{forges: {forgejo: "git.example.test"}, paths: {"\($t)/gh": "a", "\($t)/fj": "audio", "\($t)/other": "x"}}' > "$BATS_TEST_TMPDIR/m.json"
+  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
+  assert_success
+  assert_output "$(printf 'git.example.test/o/audio\t%s/fj\no/r\t%s/gh' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR")"
+  # Negative control: with no alias list the Forgejo clone is left out, as any other host is.
+  unset SO_CANON_ALIASES SO_CANON_STORE; export SO_FORGEJO_HOSTS=""
+  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
+  assert_output "$(printf 'o/r\t%s/gh' "$BATS_TEST_TMPDIR")"
+}
+
 @test "a dropped claim in a repo the project map lists is a hard error: the run writes the rest, holds that session, ends STALLED naming the repo" {
   fj_alias_setup
   touch "$GH_FIXTURE/prs.git.example.test-o-audio.unlisted"
@@ -470,6 +544,15 @@ fj_alias_setup() {
   run "$SUBJECT" run
   assert_success
   assert_output --partial "claims dropped, not in the PR store: git.example.test/o/audio"
+}
+
+@test "so_ledger_repo: HOST/OWNER/REPO is the ledger's forgejo:OWNER/REPO; any other shape is rc 1 and prints nothing" {
+  # shellcheck source=/dev/null
+  . "$SO_LIB_DIR/session-outcomes.sh"
+  assert_equal "$(so_ledger_repo forge.test/o/r)" forgejo:o/r
+  run so_ledger_repo o/r
+  assert_failure 1
+  assert_output ""
 }
 
 @test "so_forgejo_hosts: SO_FORGEJO_HOSTS when set, even empty; else the runner conf's" {
@@ -502,7 +585,7 @@ activity_of() {
 {"type":"assistant","message":{"id":"m3","usage":{"output_tokens":7},"content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"gh pr checks 5 --watch"}},{"type":"tool_use","id":"e","name":"Write","input":{"file_path":"/home/u/.agent/lessons/p.md"}}]}}
 EOF
   run activity_of "$TR/act.jsonl"
-  assert_output '{"tool_calls":5,"test_runs":1,"ci_polls":1,"api_messages":3,"tokens":123,"tokens_after_last_edit":7,"compactions":{"auto":0,"manual":0}}'
+  assert_output '{"tool_calls":5,"edit_calls":2,"test_runs":1,"ci_polls":1,"api_messages":3,"tokens":123,"tokens_after_last_edit":7,"compactions":{"auto":0,"manual":0}}'
 }
 
 @test "plan_gate: counts every ExitPlanMode and only the gate's own denials" {
@@ -609,6 +692,21 @@ EOF
 EOF
   run activity_of "$TR/act.jsonl"
   assert_output --partial '"tokens_after_last_edit":7'
+}
+
+@test "activity: edit_calls counts edit tool calls only, not lines or Bash that name an edit tool" {
+  cat > "$TR/act.jsonl" <<'EOF'
+{"type":"system","subtype":"api-request-shape","tools":[{"name":"Edit"},{"name":"Write"},{"name":"MultiEdit"},{"name":"NotebookEdit"}]}
+{"type":"user","message":{"content":"use the Edit and Write tools"}}
+{"type":"assistant","message":{"id":"m1","usage":{"output_tokens":9},"content":[{"type":"text","text":"Edit Write"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"echo Edit Write"}}]}}
+EOF
+  run activity_of "$TR/act.jsonl"
+  assert_output --partial '"edit_calls":0'
+  cat >> "$TR/act.jsonl" <<'EOF'
+{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":1},"content":[{"type":"tool_use","id":"b","name":"Edit","input":{"file_path":"/r/a.sh"}},{"type":"tool_use","id":"c","name":"MultiEdit","input":{"file_path":"/r/b.sh"}}]}}
+EOF
+  run activity_of "$TR/act.jsonl"
+  assert_output --partial '"edit_calls":2'
 }
 
 @test "uses: agents by subagent_type, Skill calls and typed /commands; quoted or tool-result tags do not count" {
@@ -1216,10 +1314,18 @@ EOF
   assert_equal "$(cat "$SO_OUT"/proj/*.jsonl | jq -rs 'map(select(.session_id == "ses_root")) | last | .edits | tostring')" null
 }
 
-@test "an opencode session in a directory the registry does not know files under _unscoped; a known one keeps its project" {
+# real_resolver -- the shipped project-name.sh over a registry that knows only /w/proj, and an
+# unregistered git clone at $SANDBOX/w/<name>: the reader files by the resolver alone.
+real_resolver() {
+  export SO_PROJECT_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh" PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n '{paths: {"/w/proj": "proj"}}' > "$PROJECT_MAP_FILE"
+  git init -q "$SANDBOX/w/$1"
+}
+
+@test "an opencode session in a repo the registry does not know files under _unscoped; a known one keeps its project" {
   oc_db
-  echo 'project_known() { [ "$1" = proj ]; }' >> "$SO_PROJECT_LIB"
-  sqlite3 "$SO_OPENCODE_DB" "INSERT INTO session_v2 VALUES ('ses_stray', NULL, '/w/bnb-agents', 'smoke', NULL, 0, 0.1, 1, 1, 0, 0, 0, $(( (STOP - 120) * 1000 )), $(( (STOP - 60) * 1000 )));"
+  real_resolver bnb-agents
+  sqlite3 "$SO_OPENCODE_DB" "INSERT INTO session_v2 VALUES ('ses_stray', NULL, '$SANDBOX/w/bnb-agents', 'smoke', NULL, 0, 0.1, 1, 1, 0, 0, 0, $(( (STOP - 120) * 1000 )), $(( (STOP - 60) * 1000 )));"
   run "$SUBJECT" run
   assert_success
   [ ! -e "$SO_OUT/bnb-agents" ]
@@ -1334,6 +1440,16 @@ STUB
   assert_equal "$(field c '[.prs[] | "\(.number) \(.state)"] | join(",")')" '12 MERGED'
 }
 
+@test "a trainee item with no landed_by credits its PR to the trainee session before the reviewer's, the run that left the diff, not the reviewer that landed it (ar-4750)" {
+  # NEGATIVE CONTROL: before ar-4750 a two-session item with no landed_by credited neither session, so an approved trainee diff read as nothing landed.
+  queue_stub
+  jq -cn '{slug: "trn", sessions: "sess-a sess-c", pr: "o/r#11", trainee: "ocfree:beam"}' > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field a '[.prs[].number] | join(" ")')" '10 11'
+  assert_equal "$(field c '[.prs[].number] | join(" ")')" ''
+}
+
 @test "an item's host-less ref in a repo the map keeps on Forgejo is read from the PR store under host/owner/repo (ar-2779)" {
   # NEGATIVE CONTROL: keyed o/audio as the item writes it, the claim was dropped as not in the PR store.
   fj_setup
@@ -1396,6 +1512,23 @@ STUB
   run "$SUBJECT" run
   assert_success
   assert_equal "$(field a '.class|tojson')" '{"size":null,"kind":"fix"}'
+}
+
+@test "class: a session observed after the day its item closed still gets the item; the queue is read back a week before the oldest due session (ar-4750)" {
+  # NEGATIVE CONTROL: `list --state all` alone reads only today's done items, so before ar-4750 a
+  # session observed the day after its item closed had no item and no class (a landed trainee item
+  # read unclassed). This queue serves its items only to a list given --since.
+  export SO_QUEUE=queue-since SO_ROADMAP=false
+  printf '#!/usr/bin/env bash\ncase "$1" in\n  list) echo "$*" >> %q/list.args; [[ " $* " == *" --since "* ]] || exit 0; cat %q/items.jsonl ;;\n  set) ;;\n  *) exit 9 ;;\nesac\n' \
+    "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/queue-since"
+  chmod +x "$SANDBOX/bin/queue-since"
+  jq -cn '{slug: "closed-before", type: "fix", sessions: "sess-a"}' > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field a '.items | join(" ")')" 'closed-before'
+  assert_equal "$(field a '.class|tojson')" '{"size":null,"kind":"fix"}'
+  run grep -c -- "^list --json --state all --since $(date -u -d "@$((STOP - 7 * 86400))" +%F)\$" "$SANDBOX/list.args"
+  assert_output 1
 }
 
 @test "the harness is what the launcher recorded: claude on a spilled item's account try, a legacy row by the item and the map" {
@@ -1598,11 +1731,11 @@ cx_rollouts() {
 
 @test "a codex session in a repo the registry does not know files under _unscoped, never a stray key the doctor fails" {
   cx_rollouts
-  echo 'project_known() { [ "$1" = proj ]; }' >> "$SO_PROJECT_LIB"
+  real_resolver qmk_firmware
   local t0
   t0=$(date -u -d "@$((STOP - 60))" +%Y-%m-%dT%H:%M:%S.000Z)
-  jq -cn --arg t0 "$t0" '
-    {timestamp: $t0, type: "session_meta", payload: {id: "cx-stray", cwd: "/w/qmk_firmware", originator: "codex_exec", source: "exec"}},
+  jq -cn --arg t0 "$t0" --arg cwd "$SANDBOX/w/qmk_firmware" '
+    {timestamp: $t0, type: "session_meta", payload: {id: "cx-stray", cwd: $cwd, originator: "codex_exec", source: "exec"}},
     {timestamp: $t0, type: "event_msg", payload: {type: "user_message", message: "trackball speed"}}
   ' > "$SO_CODEX_SESSIONS/2026/10/19/rollout-2026-10-19T00-02-00-cx-stray.jsonl"
   queue_stub
@@ -2126,6 +2259,29 @@ link_fixture() {
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
 }
 
+@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
+  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
+  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
+  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
+  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
+  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
+  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
+  assert_output n=unset
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
+  . "$SO_LIB_DIR/session-outcomes.sh"
+  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
+  run fill git.example.test
+  assert_success
+  assert_line password=worker-tok
+  run fill other.example.test # a host not listed never gets it
+  assert_failure
+  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
+  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
+  assert_equal "$(git config user.name)" kept
+}
+
 @test "pruned transcript writes prs null and prs_merged null, not [] and 0; queue landed PR still counts" {
   jq -cn --arg t "$TR/missing.jsonl" --argjson u "$STOP" \
     '{session_id: "sess-p1", project: "proj", transcript: $t, title: "pruned 1", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
@@ -2189,6 +2345,12 @@ STUB
     'http://langfuse.test/api/public/scores/so:sess-p1:reverted_7d')"
   report | grep -q '3 deleted'
   [ -n "$(mark)" ]
+  # 202 is Langfuse's real answer ("Score deletion queued successfully"), a deletion like 204 (ar-4283)
+  : > "$BATS_TEST_TMPDIR/lf.deleted"
+  LF_DEL_CODE=202 run "$SUBJECT" langfuse --all
+  assert_success
+  assert_output --partial '3 deleted'
+  refute_output --partial 'FAILED'
   # 404 is treated as already absent
   : > "$BATS_TEST_TMPDIR/lf.deleted"
   LF_DEL_CODE=404 run "$SUBJECT" langfuse --all

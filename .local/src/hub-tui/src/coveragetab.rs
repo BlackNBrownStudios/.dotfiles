@@ -16,8 +16,8 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::Palette;
-use crate::laddertab::{count, dash, head, section, tone};
+use crate::fmt::{dash, Palette};
+use crate::laddertab::{count, head, section, tone};
 use crate::projtab::{sec_head, wrapped, ProjView};
 use crate::tasktab::TaskView;
 
@@ -178,7 +178,7 @@ pub fn dept(c: Option<&Coverage>, key: &str, id: &str, p: Palette, w: usize) -> 
     };
     let mut out = vec![clip_line(
         Line::from(vec![
-            Span::styled(d.title.to_uppercase(), p.head()),
+            Span::styled(d.title.text().to_uppercase(), p.head()),
             Span::raw("  "),
             Span::styled(d.cell.word(), cell_style(d.cell, p)),
             Span::styled(due, p.dim()),
@@ -209,7 +209,7 @@ fn needs(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
     let mut worst: Vec<_> = d.needs.iter().collect();
     worst.sort_by_key(|n| n.level);
     for n in worst {
-        out.extend(wrapped("  ", &n.says, tone(n.level, p), p, w));
+        out.extend(wrapped("  ", n.says.text(), tone(n.level, p), p, w));
     }
     out.push(Line::raw(""));
 }
@@ -293,7 +293,7 @@ fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
             vec![
                 c.item.into(),
                 cell(c.state, style),
-                dash(&c.says).into(),
+                dash(c.says.text()).into(),
                 dash(&c.evidence).into(),
             ]
         })
@@ -323,7 +323,7 @@ fn numbers(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
         let rows = d
             .numbers
             .iter()
-            .map(|n| vec![n.metric.clone().into(), n.says.clone().into()])
+            .map(|n| vec![n.metric.clone().into(), n.says.text().into()])
             .collect();
         out.extend(
             Table {
@@ -391,6 +391,7 @@ fn pipes(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 pub(crate) mod tests {
     use super::*;
     use hub_core::departments::{Check, Need, Number, Pipe, GAP, NOT_YET};
+    use hub_core::display::Shown;
     use hub_core::outbound::Item;
     use hub_core::stages::Department;
     use hub_core::vocab::Level;
@@ -416,7 +417,7 @@ pub(crate) mod tests {
         let d = departments().into_iter().find(|d| d.id == id).unwrap();
         Dept {
             id: d.id,
-            title: d.title,
+            title: Shown::title(&d.title),
             question: d.question,
             cell,
             ..Default::default()
@@ -431,25 +432,25 @@ pub(crate) mod tests {
         legal.needs = vec![
             Need {
                 level: Level::Warn,
-                says: "runner legal-scan last stalled".into(),
+                says: Shown::note("runner legal-scan last stalled"),
             },
             Need {
                 level: Level::Bad,
-                says: "Privacy policy: answers 404".into(),
+                says: Shown::note("Privacy policy: answers 404"),
             },
         ];
         legal.checks = vec![
             Check {
                 item: "Privacy policy",
                 state: GAP,
-                says: "answers 404".into(),
+                says: Shown::note("answers 404"),
                 evidence: "https://example.com/privacy".into(),
                 level: Level::Bad,
             },
             Check {
                 item: "Content rating",
                 state: NOT_YET,
-                says: "no check yet".into(),
+                says: Shown::note("no check yet"),
                 evidence: String::new(),
                 ..Default::default()
             },
@@ -475,7 +476,7 @@ pub(crate) mod tests {
         analytics.numbers = vec![Number {
             metric: "dau".into(),
             value: 12.0,
-            says: "12".into(),
+            says: Shown::note("12"),
         }];
         let mut marketing = row_of("marketing", DCell::Amber);
         marketing.outbound = vec![

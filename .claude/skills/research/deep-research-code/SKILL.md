@@ -6,7 +6,7 @@ metadata:
   category: research
   tags: [research, codebase, infrastructure, multi-agent]
   system: [any]
-  reviewed: "2026-06-01"
+  reviewed: "2026-11-29"
 ---
 
 # deep-research-code
@@ -48,7 +48,7 @@ A claim is **load-bearing** if the recommendation changes when it's wrong. For e
 - "This bug is fixed" -> read the *current* code path AND, where possible, exercise it (run the function, hit the endpoint, query the DB). The CHANGELOG saying "fixed" is not evidence.
 - "The deploy/job/test passes" -> pull the *actual run* (`gh run view`, pod exit code via `kubectl get pod -o jsonpath='{.status.containerStatuses[*]}'`, a live test invocation). A green-looking summary is not evidence.
 - "vX is in prod" -> `kubectl get deploy -o jsonpath=image` + `curl` the live endpoint. The tag existing is not evidence it deployed.
-- "It fails because of <theory>" -> **reproduce it live** (a one-off test pod, the exact failing command). Today's apk-egress theory was wrong; running it live redirected to the real `sslmode` cause.
+- "It fails because of <theory>" -> **reproduce it live** (a one-off test pod, the exact failing command). An apk-egress theory once blamed a failing deploy, and was wrong; running it live redirected to the real `sslmode` cause.
 - External tool/API behavior in doubt -> **cross-section the web** (vendor docs, the tool's source, a direct API call) to confirm e.g. a CLI bug vs. your misuse.
 
 Default each unverified load-bearing claim to **`unverified`** in the report. A claim is `contradicted` when live evidence disagrees with what an agent/doc said - call those out loudly; they're the highest-value findings (an agent declared a smoke test "working as designed" while its run history showed 5/5 failures - the contradiction was the real answer).

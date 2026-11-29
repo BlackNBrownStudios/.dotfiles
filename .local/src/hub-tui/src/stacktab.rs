@@ -7,11 +7,10 @@ use hub_core::layout::{self, Inner, Tab};
 use hub_core::stack::{Agent, Flow, Hook, Rule, Skill, Stack};
 use hub_core::table::{Row, Val};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
-use crate::fit::{cell, wrap, Cell, Table};
+use crate::fit::{cell, labelled, Cell, Table};
 use crate::fmt::Palette;
 
 /// How one table fits a width: its header (`COLUMNS` in capitals, in order, so the sort mark
@@ -262,16 +261,8 @@ impl StackView {
     pub fn detail(&self, s: &Stack, p: Palette, w: usize) -> Vec<Line<'static>> {
         let width = w.saturating_sub(LABEL + 3).max(20);
         let mut out: Vec<Line<'static>> = vec![];
-        let mut part = |label: &str, text: &str| {
-            let words: Vec<&str> = text.split_whitespace().collect();
-            for (i, l) in wrap(&words, " ", width).into_iter().enumerate() {
-                let name = if i == 0 { label } else { "" };
-                out.push(Line::from(vec![
-                    Span::styled(format!("  {name:<LABEL$} "), p.dim()),
-                    Span::raw(l),
-                ]));
-            }
-        };
+        let mut part =
+            |label: &str, text: &str| out.extend(labelled(label, text, LABEL, width, p.dim()));
         match self.on() {
             "flows" => {
                 if let Some(f) = self.flows.view.apply(&s.flows).get(self.flows.sel) {
@@ -326,7 +317,7 @@ impl StackView {
                         let title = if r.title.is_empty() {
                             r.session_id.get(..8).unwrap_or(&r.session_id)
                         } else {
-                            &r.title
+                            r.title.text()
                         };
                         part(
                             "Ran in",
@@ -420,11 +411,7 @@ fn text(s: &str) -> Cell {
 }
 
 fn flow_row(r: &Flow, p: Palette) -> Vec<Cell> {
-    let state = match r.state.as_str() {
-        hub_core::stack::OK => Style::default(),
-        hub_core::stack::BROKEN => p.bad(),
-        _ => p.warn(),
-    };
+    let state = p.hue(r.level);
     let short = |v: Val| match v {
         Val::Text(t) => t,
         _ => "-".into(),
@@ -499,11 +486,7 @@ fn hook_row(r: &Hook, p: Palette) -> Vec<Cell> {
 }
 
 fn rule_row(r: &Rule, p: Palette) -> Vec<Cell> {
-    let state = match r.state.as_str() {
-        hub_core::stack::OK => Style::default(),
-        hub_core::stack::DEAD => p.bad(),
-        _ => p.warn(),
-    };
+    let state = p.hue(r.level);
     vec![
         r.rule.clone().into(),
         cell(r.kind.clone(), p.dim()),
@@ -565,7 +548,7 @@ mod tests {
         let run = |sid: &str, title: &str| hub_core::stack::SkillRun {
             session_id: sid.into(),
             project: "dotfiles".into(),
-            title: title.into(),
+            title: hub_core::display::Shown::title(title),
             updated: "2026-11-18".into(),
             calls: 3,
             link: hub_core::links::Link::to(hub_core::links::Kind::Session, sid),

@@ -2,11 +2,10 @@
 # fleet-dispatch, which rows and queue items are candidates, how the judge rules on them, and how picks rank.
 # One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of two files, split so CI shards can spread them (the other is fleet_dispatch_part2.bats): as one file it was
+# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch/main.bash.
 
-load 'fleet_dispatch/common'
-bats_require_minimum_version 1.5.0
-
-# --- candidates --------------------------------------------------------------------------
+load 'fleet_dispatch/main'
 
 @test "candidates: draft and notes-only projects, started rows and judged rows are left out" {
   project game beta "$SANDBOX/repos/game"
@@ -279,21 +278,6 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | length' <<<"$output")" 0
 }
 
-# --- row gates (queue-held-to-board, ar-3121): a row waits on the board, not in the queue ----------
-
-# gate_rbw -- rbw lists what rbw.list holds (nothing until a test writes it); each call is logged.
-gate_rbw() {
-  stub rbw-fake 'echo "rbw $*" >> "$NOTES_FIXTURE/rbw.calls"; case "$1" in unlocked) ;; list) cat "$NOTES_FIXTURE/rbw.list" 2>/dev/null || true ;; *) exit 9 ;; esac'
-  export AGENT_QUEUE_RBW=rbw-fake
-}
-# gate_ask <id> <status> [answered_by] -- an ask with no options, as agent-ask files it.
-gate_ask() {
-  mkdir -p "$HOME/.agent/asks/game"
-  printf 'id: %s\nstatus: %s\nanswer: go\nanswered_by: %s\nquestion: q?\n' "$1" "$2" "${3:-}" > "$HOME/.agent/asks/game/$1.md"
-}
-# item_tags <slug> -> the queue item's tags: line
-item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
-
 @test "row gates: a #rbw/ row waits on the board while rbw lacks it, the human's Start too; once listed it is promoted unjudged, the gate on its item and off its row" {
   project game beta "$SANDBOX/repos/game"
   gate_rbw
@@ -346,7 +330,7 @@ item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   # The real agent-hold over setup's always-clear stub: the copied agent-queue calls the one beside it.
   cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
-  agent-hold set critical --kind resource --by human "lockdown" >/dev/null
+  agent-hold set critical --kind resource --by coordinator "lockdown" >/dev/null
   agent-hold grant critical ga-1 ga-50 >/dev/null
   row game agent ga-1 "- [ ] fix(game): granted by its id $T #hold/critical <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] fix(game): granted by its epic $T #hold/critical #of/ga-50 <!-- id:ga-2 -->"
@@ -419,6 +403,27 @@ item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
   [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ]
 }
 
+@test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] feat(game): then its doors $T #low #after/ga-1 <!-- id:ga-2 -->"
+  row game agent ga-8 "- [/] feat(game): the walls <!-- id:ga-8 -->"
+  row game agent ga-9 "- [ ] feat(game): then its roof $T #low #after/ga-8 <!-- id:ga-9 -->"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # The first pass records what waits; nothing has cleared, so nothing is pulled.
+  GATES_LOADED=''; load_gates; pull_closed_after
+  assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
+  [ -z "$(agent-queue list --state queued --json)" ]
+  # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
+  notes ptask game --agent done ga-1
+  GATES_LOADED=''; load_gates; pull_closed_after
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" "ga-2"
+  assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
+  # The next pass does not pull ga-1 again.
+  GATES_LOADED=''; load_gates; run pull_closed_after
+  refute_output --partial "pull-after ga-1"
+}
+
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
@@ -485,30 +490,6 @@ item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
   run all_open
   assert_output --partial 'agent-queue gate --all failed (exit 1), so no board row starts this pass'
   refute_output --partial '"key"'
-}
-
-# skipv <key> <rule> [reason] [clear] -- a skip verdict on a game agent row, under the current policy
-skipv() {
-  verdict game agent "$1" skip
-  jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" \
-    'if .key == $k then .rule = $r | .reason = $why | .clear = $c else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-}
-
-# exits_fixture -- one game agent row per exit, a dispatch, and the open row a waits skip names
-exits_fixture() {
-  printf '%s\n' '- (design) a product call' '- (needs-person) a device run' '- (waits) waits on another' >> "$DISPATCH_POLICY"
-  project game beta "$SANDBOX/repos/game"
-  local k
-  for k in gx-1 gx-2 gx-4 gx-5 gx-6 gx-7 gx-9; do row game agent "$k" "- [ ] row $k $T <!-- id:$k -->"; done
-  row game agent gx-3 "- [ ] row gx-3 #low $T <!-- id:gx-3 -->"
-  : > "$NOTES_FIXTURE/board.rows"
-  for k in gx-1 gx-2 gx-3 gx-4 gx-5 gx-6 gx-7 gx-9; do board_row game agent "$k" '[]' '[]'; done
-  skipv gx-1 unclear r false; skipv gx-2 design; skipv gx-3 needs-person
-  skipv gx-4 waits 'waits on gx-9 landing'; skipv gx-5 waits 'after feat/x lands'
-  skipv gx-6 waits 'after kblack0610/dotfiles#3021 merges'
-  verdict game agent gx-7 dispatch
-  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
 }
 
 @test "skip_exits: each skip takes its rule's exit (plan, the human sheet, improvements.md, an #after/ or #pr/ gate); a dispatch moves nothing" {
@@ -578,7 +559,38 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_failure
 }
 
-@test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule goes to the human" {
+@test "skip_exits and picks: a triage red row's unclear skip takes no plan exit and still picks; a plain row's takes the plan exit (ar-5240)" {
+  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gr-1 "- [ ] check(watch): game-nightly tripped since 2026-11-24, expected: green $T <!-- id:gr-1 -->"
+  row game agent gr-2 "- [ ] fix the nightly somehow $T <!-- id:gr-2 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-2 '[]' '[]'
+  # ar-2957 (2026-11-24): the judge read the nightly red as open-ended, and its third verdict named no area.
+  skipv gr-1 unclear 'open-ended nightly red' false; skipv gr-2 unclear 'vague' false
+  jq -c 'if .key == "gr-1" then .area = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run skip_exits --dry-run
+  assert_success
+  assert_line 'plan	game	gr-2	unclear'
+  refute_output --partial 'gr-1'
+  # negative control: the plain row's unclear skip holds it; the red row starts, as its own area
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r '"\(.key)=\(.area)"' <<<"$output" | paste -sd,)" 'gr-1='
+  # suggest lists what picks starts: the red row as dispatch, the plain row as a judge skip
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | sort | paste -sd,)" 'gr-1=dispatch,gr-2=skip'
+  # an unclear red row that also needs the human is not a dispatch: picks skips it and suggest says skip
+  jq -c 'if .key == "gr-1" then .agent_only = false else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run picks "$(all_open)" 5
+  assert_success
+  assert_output ''
+  run cmd_suggest --json
+  assert_equal "$(jq -r 'select(.key == "gr-1") | .verdict' <<<"$output")" skip
+}
+
+@test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {
   exits_fixture
   # the reason names no open row (zz-404 is not on the board), or the row is not clear: plan
   skipv gx-4 waits 'waits on zz-404'; skipv gx-6 waits 'waits on gx-9' false
@@ -588,27 +600,80 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   jq -c --arg d "$(detail_sig '"goal: split it"')" 'if .key == "gx-1" then .dsig = $d else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_output --partial 'sheet	game	gx-1	unclear'
+  assert_output --partial 'hold	game	gx-1	unclear'
   assert_output --partial 'plan	game	gx-4	waits'
   assert_output --partial 'plan	game	gx-6	waits'
   refute_output --partial 'gx-5'
   refute_output --partial 'after/'
 }
 
-# offkind_fixture -- agent rows of kinds kinds.json turns off (decide #high, design #low), an epic, a decide
-# parent an open row names in #of/, and a plain fix; none judged
-offkind_fixture() {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gd-1 "- [ ] decide(game): pick the map $T #high <!-- id:gd-1 -->"
-  row game agent gd-2 "- [ ] design(game): a new menu look $T #low <!-- id:gd-2 -->"
-  row game agent gd-3 "- [ ] epic(game): the whole season #high <!-- id:gd-3 -->"
-  row game agent gd-4 "- [ ] decide(game): a parent call #high <!-- id:gd-4 -->"
-  row game agent gd-5 "- [ ] fix(game): a child of gd-4 $T #of/gd-4 <!-- id:gd-5 -->"
-  : > "$NOTES_FIXTURE/board.rows"
-  board_row game agent gd-1 '[]' '[]'; board_row game agent gd-2 '[]' '[]'; board_row game agent gd-3 '[]' '[]'
-  board_row game agent gd-4 '[]' '[]'; board_row game agent gd-5 '["of/gd-4"]' '[]'
-  jq -c '.type = (.raw | capture("^- \\[ \\] (?<t>[a-z]+)\\(").t)' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b"
-  mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+@test "skip_exits: no person is needed for a spent plan exit or a human rule marked agent_only true, so it is held on the agent board; a person's rule keeps its level on the sheet; a check(epics) row takes no exit (ar-5968)" {
+  exits_fixture
+  row game agent gp-1 "- [ ] row gp-1 #high #why/red-main $T <!-- id:gp-1 -->"
+  row game agent gp-2 "- [ ] row gp-2 #high #requested $T <!-- id:gp-2 -->"
+  row game agent gp-3 "- [ ] row gp-3 #high $T <!-- id:gp-3 -->"
+  row game agent gp-4 "- [ ] check(epics): verify gm-1 #high $T <!-- id:gp-4 -->"
+  row game agent gp-5 "- [ ] row gp-5 #high $T <!-- id:gp-5 -->"
+  row game agent gp-6 "- [ ] row gp-6 #high $T <!-- id:gp-6 -->"
+  for k in gp-1 gp-2 gp-3 gp-4 gp-6; do board_row game agent "$k" '[]' '["goal: split it"]'; done
+  board_row game agent gp-5 '[]' '[]'
+  jq -c 'if .id == "gp-2" then .requested = true elif .id == "gp-4" then .type = "check" | .area = "epics" else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # gp-1, gp-2 and gp-4 were planned and the judge read the plan (dsig) and still skips them; gp-3 by a rule that names
+  # a person; gp-5 is a design skip the judge marked agent_only (not yet planned), gp-6 the same, planned
+  skipv gp-1 unclear; skipv gp-2 unclear; skipv gp-3 design; skipv gp-4 unclear
+  SKIPV_AO=true skipv gp-5 design; SKIPV_AO=true skipv gp-6 design
+  jq -c --arg d "$(detail_sig '"goal: split it"')" 'if (.key | IN("gp-1", "gp-2", "gp-3", "gp-4", "gp-6")) then .dsig = $d else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  run skip_exits --dry-run
+  assert_output --partial 'hold	game	gp-1	unclear'
+  assert_output --partial 'hold	game	gp-6	design'
+  assert_output --partial 'plan	game	gp-5	design'
+  skip_exits
+  # a person's rule files its sheet row at the level it had
+  grep -qxF "notes --profile bnb ptask game add row gp-3 #high #tier/1 (agent row gp-3) --origin fleet-dispatch" "$NOTES_FIXTURE/calls.log" ||
+    fail "gp-3 not kept: $(grep 'gp-3' "$NOTES_FIXTURE/calls.log")"
+  # NEGATIVE CONTROL: no held row files a sheet row, drops its agent row or reaches improvements.md
+  run grep -E 'ptask game add row gp-[1256]|drop gp-[1256]|improve game.*gp-[1256]' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # gp-5 is tagged for its plan first, the epic check is untouched
+  grep -qE 'tag --add plan gp-5' "$NOTES_FIXTURE/calls.log" || fail "gp-5 not planned"
+  run grep -c 'gp-4' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # the hold is on record, costs no exit, and a second pass takes nothing again
+  assert_equal "$(jq -r 'select(.key | startswith("gp-")) | select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" \
+    'gp-1=hold,gp-2=hold,gp-3=sheet,gp-5=plan,gp-6=hold'
+  assert_equal "$EXITS_HELD" 3
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$EXITS_HELD" 0
+  run grep -E 'gp-[1236]' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+# 2026-11-26 (ar-6265): fleet-bench filed the board-chain check row on the agent board, the judge skipped it
+# needs-person, and skip_exits moved it to the sheet; triage dropped that copy and filed it again, an add and a
+# drop on every pass. Triage's route owns a keyed row's lane, so no exit here touches one.
+@test "skip_exits: a row fleet-bench triage filed by key takes no exit, whatever its skip; a plain row with the same skip still does (ar-6265)" {
+  exits_fixture
+  row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
+  row game agent gk-2 "- [ ] check(alert): game Disk firing since 2026-11-25 #size/l $T <!-- id:gk-2 -->"
+  row game agent gk-3 "- [ ] fix(runner): briefing is STALLED: no detail #high $T <!-- id:gk-3 -->"
+  board_row game agent gk-1 '[]' '[]'; board_row game agent gk-2 '[]' '[]'; board_row game agent gk-3 '[]' '[]'
+  jq -c 'if .id == "gk-2" then .size = "l" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  skipv gk-1 needs-person 'Watch pages the human and pace is their call.'; skipv gk-3 design
+  : > "$NOTES_FIXTURE/calls.log"
+  run skip_exits --dry-run
+  assert_success
+  refute_output --partial 'gk-'
+  # NEGATIVE CONTROL: the plain needs-person row in the same pass still takes its exit
+  assert_line 'improve	game	gx-3	needs-person'
+  skip_exits
+  run grep -E 'gk-[123]|check\((watch|alert)\)|fix\(runner\)' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  assert_equal "$(jq -r 'select((.key | startswith("gk-")) and .exit) | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
+  grep -q 'id:gk-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "gk-1 left the agent board: $(grep gk-1 "$NOTES_FIXTURE/rows.game.agent")"
 }
 
 @test "skip_exits: an agent row of a kind kinds.json turns off leaves the lane, #high to the human sheet and #low to improvements.md; an epic, a parent and a fix stay" {
@@ -639,6 +704,60 @@ exits: improve 1 sheet 1'
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
   refute_output --partial 'gd-1'
+}
+
+@test "skip_exits: a row no worker takes for a DISPATCH_T3_SKIP word leaves the lane, before a judge's skip and a size exit; a row a worker takes, a plain tier-3 row, a row whose gate waits and a draft project's stay (ar-4527)" {
+  project game beta "$SANDBOX/repos/game"
+  project pre draft "$SANDBOX/repos/pre"
+  row game agent gh-1 "- [ ] fix(game): move the dns record #tier/3 <!-- id:gh-1 -->"
+  row game agent gh-2 "- [ ] chore(game): rotate the sudo rules #tier/3 #low <!-- id:gh-2 -->"
+  row game agent gh-3 "- [ ] fix(game): the dns row a worker takes $T <!-- id:gh-3 -->"
+  row game agent gh-4 "- [ ] ci(game): the runner pool #tier/3 <!-- id:gh-4 -->"
+  row game agent gh-5 "- [ ] feat(game): the whole dns move #size/l #tier/3 <!-- id:gh-5 -->"
+  row game agent gh-6 "- [ ] fix(game): dns once the pool is in #tier/3 #after/gh-4 <!-- id:gh-6 -->"
+  row pre agent gh-7 "- [ ] fix(pre): the dns record #tier/3 <!-- id:gh-7 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gh-1 gh-2 gh-3 gh-4 gh-5; do board_row game agent "$k" '[]' '[]'; done
+  board_row game agent gh-6 '["after/gh-4"]' '[]'; board_row pre agent gh-7 '[]' '[]'
+  jq -c 'if .id == "gh-5" then .size = "l" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # a judge's skip no worker could act on (it may predate the word) does not take the row to a plan
+  printf '%s\n' '- (unclear) an unclear row' >> "$DISPATCH_POLICY"
+  skipv gh-1 unclear r false
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  run skip_exits --dry-run
+  assert_success
+  assert_output 'sheet	game	gh-1	human-merge
+improve	game	gh-2	human-merge
+sheet	game	gh-5	human-merge
+exits: improve 1 sheet 2'
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$EXITS_TAKEN" 3
+  grep -qxF 'notes --profile bnb ptask game add fix(game): move the dns record #tier/3 (agent row gh-1) --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb improve game --why dispatch never starts it: its text names sudo, on the human-merge list (DISPATCH_T3_SKIP) -- chore(game): rotate the sudo rules #tier/3 #low' "$NOTES_FIXTURE/calls.log"
+  grep -q 'id:gh-1 dropped: on the game sheet: dispatch never starts it: its text names dns' "$NOTES_FIXTURE/rows.game.agent"
+  assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.rule)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" \
+    'gh-1=human-merge=sheet,gh-2=human-merge=improve,gh-5=human-merge=sheet'
+  run grep -E '(ptask game (add|--agent)|improve game).*gh-[3467]|tag --add plan' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # each exit is on record, so a second pass over the same board files no copy
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$EXITS_TAKEN" 0
+  # negative control: with no worker table every row reads as one no worker takes, so no row takes this exit
+  rm "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  echo '{}' > "$DISPATCH_WORKERS"
+  run skip_exits --dry-run
+  assert_line --partial 'no human-merge exit this pass'
+  refute_output --partial 'human-merge	'
+  assert_line 'plan	game	gh-5	too-big'
+  # a gate that has cleared, still on the row, holds nothing: the row takes the exit
+  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  load_gates
+  GATE_ST[after/gh-4]=clear
+  run skip_exits --dry-run
+  assert_line 'sheet	game	gh-6	human-merge'
+  refute_output --partial 'gh-7'
 }
 
 @test "skip_exits: every skip rule in the shipped policy has exactly one exit" {
@@ -729,45 +848,7 @@ ptask game --agent tag --add plan --add go ga-7'
   assert_output 1
 }
 
-# sized_fixture -- agent rows sized by their #size/ tag, none judged but gs-5: gs-1 L, gs-2 XL and #requested, gs-3 an L
-# epic, gs-4 L behind an #after/ gate, gs-5 L judged needs-person, gs-6 L with a goal: nobody planned through dispatch,
-# gs-7 M, gs-8 an L parent of gs-9 (open) and gs-14 (doing), gs-11 L behind a #pr/ gate, gs-12 L whose one verdict
-# is a failed one, gs-10 L in a draft project
-sized_fixture() {
-  project game beta "$SANDBOX/repos/game"
-  project pre draft "$SANDBOX/repos/pre"
-  local k
-  row game agent gs-1 "- [ ] feat(game): the whole store #size/l $T <!-- id:gs-1 -->"
-  row game agent gs-2 "- [ ] feat(game): the whole shop #size/xl #requested $T <!-- id:gs-2 -->"
-  row game agent gs-3 "- [ ] epic(game): the season #size/l <!-- id:gs-3 -->"
-  row game agent gs-4 "- [ ] feat(game): after the store #size/l $T #after/gs-7 <!-- id:gs-4 -->"
-  row game agent gs-5 "- [ ] feat(game): a playtest build #size/l $T <!-- id:gs-5 -->"
-  row game agent gs-6 "- [ ] feat(game): the briefed store #size/l $T <!-- id:gs-6 -->"
-  row game agent gs-7 "- [ ] fix(game): a small one #size/m $T <!-- id:gs-7 -->"
-  row game agent gs-8 "- [ ] feat(game): the parent #size/l $T <!-- id:gs-8 -->"
-  row game agent gs-9 "- [ ] fix(game): its child #size/s $T #of/gs-8 <!-- id:gs-9 -->"
-  row game agent gs-11 "- [ ] feat(game): after a pr #size/l $T #pr/o/r/5 <!-- id:gs-11 -->"
-  row game agent gs-12 "- [ ] feat(game): a failed session #size/l $T <!-- id:gs-12 -->"
-  row game agent gs-14 "- [/] fix(game): its other child #size/s $T #of/gs-8 <!-- id:gs-14 -->"
-  row pre agent gs-10 "- [ ] feat(pre): a concept #size/l $T <!-- id:gs-10 -->"
-  : > "$NOTES_FIXTURE/board.rows"
-  for k in gs-1 gs-2 gs-3 gs-5 gs-6 gs-7 gs-8 gs-12; do board_row game agent "$k" '[]' '[]'; done
-  board_row game agent gs-4 '["after/gs-7"]' '[]'; board_row game agent gs-9 '["of/gs-8"]' '[]'
-  board_row game agent gs-11 '["pr/o/r/5"]' '[]'; board_row game agent gs-14 '["of/gs-8"]' '[]'
-  board_row pre agent gs-10 '[]' '[]'
-  jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | .type = (.raw | capture("^- \\[.\\] (?<t>[a-z]+)\\(").t)
-    | if .id == "gs-2" then .requested = true else . end
-    | if .id == "gs-14" then .state = "doing" else . end
-    | if .id == "gs-6" then .details = ["goal: a person wrote this"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b"
-  mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  verdict game agent gs-5 skip
-  jq -c 'if .key == "gs-5" then .rule = "needs-person" | .size = "L" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" \
-    && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  # one failed record: latest_verdicts drops it, so only the raw file says the session failed
-  jq -cn '{project: "game", lane: "agent", key: "gs-12", verdict: "failed", at: "2026-11-23T00:00:00-0800"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-}
-
-@test "skip_exits: a row sized L or XL takes the plan exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's and a human skip keep theirs, and a planned one still L goes to the human" {
+@test "skip_exits: a row sized L or XL takes the plan exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's and a human skip keep theirs, and a planned one still L is held on the agent board" {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   sized_fixture
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
@@ -789,16 +870,41 @@ tag --add plan gs-6'
   jq -c 'if .id == "gs-6" then .details = [] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
   assert_output --regexp '^exits: *$'
-  # inbox-plan planned gs-1 and left it L: the recorded plan exit now sends it to the human, once
+  # inbox-plan planned gs-1 and left it L: no person is needed to split it, so the recorded plan exit holds it, once
   : > "$NOTES_FIXTURE/board.rows"
   board_row game agent gs-1 '[]' '["goal: split it"]'
   jq -c '.size = "l" | .type = "feat"' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
-  assert_output 'sheet	game	gs-1	too-big
-exits: sheet 1'
+  assert_output 'hold	game	gs-1	too-big
+exits: hold 1'
+  : > "$NOTES_FIXTURE/calls.log"
   skip_exits
+  run grep -E 'ptask game add|drop gs-1' "$NOTES_FIXTURE/calls.log"
+  assert_failure
   run skip_exits --dry-run
   assert_output --regexp '^exits: *$'
+}
+
+@test "skip_exits: a row inbox-plan planned that is sized L later is held, whatever verdict or rehome came after its plan (ar-5230)" {
+  sized_fixture
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  # gs-1 was sent to plan in another project (a rehome keeps the id), and a judge's dispatch verdict here
+  # since carries no exit; gs-6 has a goal a person wrote and no plan exit on record
+  jq -cn '{project: "old", lane: "agent", key: "gs-1", verdict: "skip", rule: "unclear", exit: "plan"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  verdict game agent gs-1 dispatch M
+  jq -c 'if .id == "gs-1" then .details = ["goal: the plan inbox-plan wrote"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run skip_exits --dry-run
+  assert_success
+  assert_line 'hold	game	gs-1	too-big'
+  assert_line 'plan	game	gs-6	too-big'
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  run grep -c 'tag --add plan gs-1' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # negative control: with no plan exit on record for gs-1, its goal reads as a person's, so it plans
+  jq -c 'select(.exit != "plan" and .exit != "hold")' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run skip_exits --dry-run
+  assert_line 'plan	game	gs-1	too-big'
 }
 
 @test "skip_exits: plan tags stop at DISPATCH_PLAN_BACKLOG open #plan rows, and the other exits go on" {
@@ -913,14 +1019,6 @@ exits: sheet 1'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'assigned'
 }
 
-# private_or_skip <what> -> $PRIVATE, the private checkout (read-only: the account home suite_home
-# kept), or the test skips naming <what> it left unchecked.
-private_or_skip() {
-  load '../helpers/private'
-  PRIVATE="${DOTFILES_PRIVATE:-${ACCOUNT_HOME:-}/.dotfiles-private}"
-  has_private || skip "no private checkout at $PRIVATE: $1 unchecked"
-}
-
 @test "the shipped registry: requested, then the human's assignments, then every project's agent board, never tier 3" {
   export DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   project unity-core-playground beta "$SANDBOX/repos/game"
@@ -949,8 +1047,6 @@ private_or_skip() {
   assert_equal "$(jq -sr 'sort_by(.key) | map("\(.key)=\(.worker)") | join(",")' <<<"$output")" 'ar fix=board,hc row=board'
   assert_equal "$stderr" 'fleet-dispatch: no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
 }
-
-# --- picks -------------------------------------------------------------------------------
 
 @test "picks: only S or M, clear, agent-only dispatch verdicts, several per project, sooner feed rank then prod first" {
   c() { jq -cn --arg p "$1" --arg s "$2" --arg k "$3" --argjson fr "$4" \
@@ -1492,7 +1588,7 @@ game low: fleet, #low, beta, 4d old"
   assert_output --partial 'agent-queue move rel done --status ok.'
   assert_output --partial 'agent-queue requeue rel --ask <id>, and stop: the answer starts this item again'
   refute_output --partial 'wind-down'
-  refute_output --partial 'leaving this window open'
+  refute_output --partial 'only that step is blocked'
   # a release board row never dispatches on its own: the human starts it, or /release queues it
   load_kinds
   assert_equal "$(kind_off release game beta)" 'kind release is off'
@@ -1500,6 +1596,9 @@ game low: fleet, #low, beta, 4d old"
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'
   assert_output --partial 'Merge with agent-land <N>'
+  # no board row: reap fails a row-less item whose session is gone on its ask, so the window stays open
+  assert_output --partial 'leaving this window open'
+  refute_output --partial 'run /wind-down auto: the teardown'
   refute_output --partial 'note="<proof>"'
 }
 
@@ -1538,8 +1637,6 @@ game low: fleet, #low, beta, 4d old"
   run picks '{"project":"game","stage":"beta","lane":"human","key":"k","prio":1}' 0
   assert_output ''
 }
-
-# --- judge -------------------------------------------------------------------------------
 
 @test "judge keeps well-formed verdicts from the reply object and drops the rest" {
   cat > "$NOTES_FIXTURE/judge.out" <<'EOF'
@@ -1749,6 +1846,54 @@ EOF
   assert_output --partial 'queued game: gm-1'
 }
 
+# 2026-11-23 (ar-5954): a returned row gained #at/2026-12-02/0900 after the pass read its gates, and the fill
+# started it anyway: promote ignored every gate tag GATE_ST did not know, so the item had no at: hold.
+@test "promote: a gate the row gained after the pass read its gates is read now, and the row waits on it (ar-5954)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] fix(game): returned row $T <!-- id:ga-1 -->"
+  GATES_LOADED=''; load_gates   # the pass's one read: the row has no gate yet
+  : > "$NOTES_FIXTURE/rows.game.agent"
+  row game agent ga-1 "- [ ] fix(game): returned row $T #at/2099-01-01/0000 <!-- id:ga-1 -->"
+  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-1"}')" "" task
+  assert_failure
+  assert_output --partial 'skip game: ga-1 waits on at 2099-01-01T00:00'
+  [ -z "$(qitem queued ga-1)" ] || fail "the gated row was queued"
+  assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")" "- [ ] fix(game): returned row $T #at/2099-01-01/0000 <!-- id:ga-1 -->"
+}
+
+@test "fill: a store that cannot be brought up to origin promotes no row and says so; a dry run still reads the board (ar-5954)" {
+  game_ready
+  stub store-sync-age 'exit 1'
+  DRY=0 JUDGE_RC='' fill_day 2
+  assert_equal "$FILLED" 0
+  assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
+  grep -q 'fill held: this store could not be brought up to origin' "$LOG" || fail "the hold is not in the dispatch log"
+  assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
+  BOARD_FRESH='' DRY=1 JUDGE_RC='' run fill_day 2
+  assert_success
+  assert_output --partial 'would queue: game'
+}
+
+@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+  game_ready
+  stub store-sync-age 'exit 1'
+  DRY=0 JUDGE_RC='' fill_day 1 ask
+  assert_equal "$FILL_HELD" ''
+  [ -z "${BOARD_FRESH:-}" ] || fail "the ask floor checked the store"
+}
+
+@test "fill: a store brought up to origin syncs the agent store and the notes one, then promotes (ar-5954)" {
+  game_ready
+  stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub store-sync-age 'echo "age $*" >> "$NOTES_FIXTURE/calls.log"'
+  DRY=0 JUDGE_RC='' fill_day 1
+  assert_equal "$FILLED" 1
+  # A full sync of each: `--now` exits with no fetch when nothing is dirty, so it would prove nothing.
+  grep -qxE 'sync ?' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not synced"
+  grep -qx 'sync --store notes' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not synced"
+  grep -qx 'age --notes --max-min 2' "$NOTES_FIXTURE/calls.log" || fail "the sync was not checked"
+}
+
 @test "promote: a row an open sprint holds gets the sprint tag from any path, a queued sprint's row and a plain row do not" {
   project game beta "$SANDBOX/repos/game"
   row game human sp-1 '- [ ] in the sprint #urgent <!-- id:sp-1 -->'
@@ -1947,24 +2092,6 @@ EOF
   [ -z "$(plan_rows "$SANDBOX/one.md")" ] || fail "an all-landed plan got a rows: line"
 }
 
-# epic_fixture [leaf...] -- epic gm-20 on the human sheet and the named leaves under it (#of/gm-20) on
-# the agent board, each `<id>:<type>:<size>`, in the shape notes board --json gives them.
-epic_fixture() {
-  local l id type size
-  project game beta "$SANDBOX/repos/game"
-  export PLAN_DIRS="$SANDBOX/plans"; mkdir -p "$PLAN_DIRS"
-  row game human gm-20 '- [ ] epic(ui): players see their rank #size/l <!-- id:gm-20 -->'
-  : > "$NOTES_FIXTURE/board.rows"
-  jq -cn '{profile: "bnb", project: "game", lane: "human", id: "gm-20", state: "open", type: "epic", size: "l", parent: null, tags: []}' >> "$NOTES_FIXTURE/board.rows"
-  for l in "$@"; do
-    IFS=: read -r id type size <<<"$l"
-    row game agent "$id" "- [ ] $type(ui): story $id #size/$size #of/gm-20 <!-- id:$id -->"
-    jq -cn --arg i "$id" --arg t "$type" --arg s "$size" \
-      '{profile: "bnb", project: "game", lane: "agent", id: $i, state: "open", type: $t, size: $s, parent: "gm-20", requested: false, tags: ["of/gm-20"]}' >> "$NOTES_FIXTURE/board.rows"
-  done
-}
-epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human", key: "gm-20"}')" "" "epic(ui): players see their rank" "$@"; }
-
 # lifecycle.md "Taking an epic on" (take_epic). NEGATIVE CONTROL: before ar-2977 the human's Start
 # queued the epic row as one item, gm-20, whose one session held the whole epic.
 @test "promote: an epic on the board path is never one item; the human's Start tags its s and m stories #requested" {
@@ -2032,7 +2159,7 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
   epic_take repeat > "$SANDBOX/out" || fail "a second take failed: $(cat "$SANDBOX/out")"
   assert_equal "$(ls "$AGENT_QUEUE_DIR"/queued/ | wc -l)" "$n"
   # a chain whose phases were filed on their gated board rows (agent-queue exit 5) is taken, never a failure
-  stub agent-queue 'case "$1" in list) exit 0 ;; add) exit 5 ;; *) exit 1 ;; esac'
+  stub agent-queue 'case "$1" in list | gate) exit 0 ;; add) exit 5 ;; *) exit 1 ;; esac'
   epic_take repeat > "$SANDBOX/out" || fail "a held chain read as a failure: $(cat "$SANDBOX/out")"
   grep -qF 'took game epic gm-20: the chain of ep.md' "$SANDBOX/out" || fail "no took line for a held chain: $(cat "$SANDBOX/out")"
 }
@@ -2086,6 +2213,25 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
   refute_output --partial 'gm-2 ('
 }
 
+@test "starved ends its evidence on the dead gate it trips on, after a dry trainee pool's line and the held-by-load line (ar-5747)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 "- [ ] feat(game): waits on a mistyped ask gate $T #after/ask-Zz9 <!-- id:gm-3 -->"
+  mkdir -p "$(dirname "$TRAINEE_DRY")"
+  printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
+  # Held by load, the pass prints its held line too; triage files a red under the evidence's last
+  # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'trainee pool dry since '
+  assert_equal "${lines[-1]}" '  gm-3 (game, #after/ask-Zz9: after ask-Zz9: no board row has that id)'
+  # Negative control: with the gate gone, the dry pool alone trips nothing.
+  notes ptask game --agent tag --remove after/ask-Zz9 gm-3
+  run cmd_starved
+  assert_success
+  refute_output --partial 'can never clear'
+}
+
 @test "run starts nothing when account usage cannot be read" {
   game_ready
   stub claude-acct 'exit 2'
@@ -2116,7 +2262,9 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
 @test "a starved pool that names no repos holds every item" {
   game_ready
   findings "$(finding starved pool:unity)"
-  refuses 'finding firing: gm-1 (starved pool:unity), every queue item waits'
+  refuses 'finding firing: fix crash on load (starved pool:unity), every board row it holds waits'
+  [ -z "$(agent-queue list --json 2>/dev/null)" ] || fail "a row the finding holds was queued"
+  assert_equal "$(outcome)" BLOCKED
 }
 
 @test "headroom counts what could start now against each limit" {
@@ -2134,7 +2282,7 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
 
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
-  export DISPATCH_START_LOAD=1 DISPATCH_START_LOAD_MIN=5
+  export DISPATCH_START_LOAD=1
   mkdir -p "$FLEET_DISPATCH_DIR"
   { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-1 min' '+%Y-%m-%d %H:%M')"
     printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date -d '-2 min' '+%Y-%m-%d %H:%M')"
@@ -2144,9 +2292,21 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
   assert_equal "$(jq -r '[.starting, .load_pending, .load_room] | @tsv' <<<"$output")" "$(printf '2\t2.0\t%s' "$(awk -v c="$(nproc)" 'BEGIN { printf "%g", c * 0.7 - 0.1 - 2 }')")"
 }
 
+@test "a settle window that is not whole minutes stops dispatch with 78 before it counts a start (ar-3653)" {
+  two_items
+  grep -v '^WAKE_SETTLE_MIN=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
+  echo 'WAKE_SETTLE_MIN=5.5' >> "$BATS_TEST_TMPDIR/pace.conf"
+  CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$status" 78
+  assert_output --partial 'WAKE_SETTLE_MIN is not a whole number'
+  grep -v '^WAKE_SETTLE_MIN=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
+  CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$status" 78
+}
+
 @test "a loop of hand starts is held once the starts not yet in the load fill the room, and an older start no longer counts" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)" DISPATCH_START_LOAD_MIN=5
+  export DISPATCH_START_LOAD="$(nproc)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'2\t0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
@@ -2284,10 +2444,6 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
   assert_failure 78
   assert_output --partial "does not set DISPATCH_PER_PASS"
 }
-
-# conf_keys <file>: the DISPATCH_* keys a conf sets, sorted; code_keys: fleet-dispatch's DISPATCH_CONF_KEYS
-conf_keys() { sed -n 's/^\(DISPATCH_[A-Z0-9_]*\)=.*/\1/p' "$1" | sort; }
-code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/bin/fleet-dispatch" | grep -oE 'DISPATCH_[A-Z0-9_]+' | grep -vx DISPATCH_CONF_KEYS | sort; }
 
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
   [ "$(code_keys | wc -l)" -gt 40 ]
@@ -2459,1635 +2615,4 @@ code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/bin/flee
   fill
   assert_equal "$(pr_lane_keys)" 'add the timer panel'
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 1
-}
-
-@test "item_tier: an untiered item on a harness project is tier 3, whoever queued it; a tier tag, the text, or another project says otherwise" {
-  t() { jq -cn --arg p "$1" --arg tags "$2" --arg title "$3" '{slug: "s", mode: "oneshot", project: $p, tags: $tags, title: $title, task: $title}'; }
-  assert_equal "$(item_tier "$(t agent-runtime '' 'chore(hooks): prune them')")" 3
-  assert_equal "$(item_tier "$(t notes-cockpit '' 'fix: x')")" 3
-  assert_equal "$(item_tier "$(t agent-runtime 'cleanup tier2' 'fix: x')")" 2
-  assert_equal "$(item_tier "$(t agent-runtime '' 'fix: x #tier/1')")" 1
-  assert_equal "$(item_tier "$(t game '' 'fix: x')")" 1
-  assert_equal "$(item_tier "$(t game 'night' 'fix: x')")" 1
-  # A hand-added harness item is told the gate at start, and agent-land reads the same answer.
-  run item_brief "$(t agent-runtime '' 'chore(hooks): prune them')"
-  assert_output --partial 'This is tier 3 (harness or tooling)'
-  run item_brief "$(t game '' 'fix: x')"
-  refute_output --partial 'This is tier 3'
-  agent-queue add --project agent-runtime --slug hand "chore(hooks): prune them" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" item-tier hand
-  assert_success
-  assert_output 3
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" item-tier nosuch
-  assert_failure
-}
-
-@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
-  pr_lane_ready
-  row agent-runtime agent 'requested row' '- [ ] fix the requested row #requested #tier/3'
-  row agent-runtime agent 'decide(app): fold it' '- [ ] decide(app): fold it #tier/3'
-  row agent-runtime agent 'typed decide' '- [ ] decide(board): fold it #tier/3'
-  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3'
-  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3'
-  row agent-runtime agent 'tier two' '- [ ] fix the tier two row #tier/2'
-  row agent-runtime agent 'unclear' '- [ ] fix something somewhere #tier/3'
-  row agent-runtime agent 'started' '- [/] fix the started row #tier/3'
-  row agent-runtime agent 'untagged' '- [ ] fix the untagged row'
-  for k in 'requested row' 'decide(app): fold it' 'typed decide' 'pad run' 'waybar row' 'tier two' 'started' 'untagged'; do pr_lane_verdict "$k"; done
-  pr_lane_verdict unclear unclear false
-
-  run t3_rows ''
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
-  DISPATCH_PER_PASS=5 fill
-  assert_success
-  assert_equal "$(pr_lane_keys)" 'requested row,untagged'
-}
-
-@test "tier3 gate: a #requested row takes a slot ahead of an older #high row" {
-  pr_lane_ready
-  row agent-runtime agent 'retire the hook' '- [ ] retire the dead hook #high'
-  row agent-runtime agent 'route the reds' '- [ ] route the reds to owners #requested #low'
-  pr_lane_verdict 'retire the hook' timers; pr_lane_verdict 'route the reds' reds
-  fill --dry-run --json
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'route the reds,retire the hook'
-}
-
-@test "tier3 gate: no area holds a row (two share timers), up to the pass limit: observer rows first, then #high, newest first" {
-  pr_lane_ready
-  row agent-runtime agent 'add a panel' '- [ ] add a panel for y #high'
-  row agent-runtime agent 'shorter briefs' '- [ ] shorter briefs for tier3 items #kpi/board_open #high'
-  row agent-runtime agent 'add a column' '- [ ] add a column to z #high'
-  row agent-runtime agent 'retire the timer' '- [ ] retire the dead timer #low'
-  row agent-runtime agent 'retire the hook' '- [ ] retire the dead hook #low'
-  row agent-runtime agent 'add w' '- [ ] add w #low'
-  pr_lane_verdict 'add a panel'; pr_lane_verdict 'shorter briefs'; pr_lane_verdict 'add a column'
-  pr_lane_verdict 'retire the timer' timers; pr_lane_verdict 'retire the hook' timers; pr_lane_verdict 'add w'
-
-  fill --dry-run --json
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook,retire the timer'
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
-  [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
-  DISPATCH_PER_PASS=3 fill
-  assert_success
-  assert_equal "$(pr_lane_keys)" 'add a column,add a panel,shorter briefs'
-  [ "$(state_of 'retire the hook')" = '- [ ]' ] || fail "a fourth row was started"
-}
-
-@test "tier3 gate: a typed finding and a #kpi/ row rank as observer rows, the word kpi in a body does not" {
-  pr_lane_ready
-  row agent-runtime agent 'add a kpi chip' '- [ ] add a kpi: chip to the hub #high'
-  row agent-runtime agent 'check kpi' '- [ ] check(kpi): board_open past threshold #low'
-  row agent-runtime agent 'tagged' '- [ ] shorter briefs #kpi/ask_answered_pct #low'
-  pr_lane_verdict 'add a kpi chip'; pr_lane_verdict 'check kpi'; pr_lane_verdict 'tagged'
-
-  fill --dry-run --json
-  # Both observer rows rank ahead of the #high row that only names kpi in its body.
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | tail -1)" 'add a kpi chip'
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | head -2 | sort | paste -sd,)" 'check kpi,tagged'
-}
-
-@test "tier3 gate: a row agent-queue will not take is un-started again" {
-  pr_lane_ready
-  row agent-runtime agent 'fix it' '- [ ] fix it #tier/3'
-  pr_lane_verdict 'fix it'
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  stub agent-queue '[ "$1" = add ] && { echo "no room" >&2; exit 1; }; exec "$(dirname "$0")/agent-queue.real" "$@"'
-  fill
-  assert_output --partial 'could not queue agent-runtime row, un-started: gm-1'
-  [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"
-}
-
-@test "tier3 gate: a cancelled tier3 item (default profile, no profile: line) hands its row back" {
-  pr_lane_ready
-  row agent-runtime agent 'fix it' '- [ ] fix it #tier/3'
-  pr_lane_verdict 'fix it'
-  fill
-  [ "$(state_of 'fix it')" = '- [/]' ] || fail "row not started"
-  # Every tier-3 item names its profile now; drop the line to prove the default-profile hand-back still holds.
-  sed -i "/^profile: /d" "$(qitem queued gm-1)"
-  agent-queue cancel gm-1
-  run cmd_reap
-  assert_output --partial 'un-started agent-runtime: gm-1 (queue item gm-1 ended cancelled)'
-  [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"
-}
-
-@test "tier3 gate: the judge reads a new row as tier 3, and its dispatch goes to the gate; its skip does not" {
-  pr_lane_ready
-  row agent-runtime agent 'fix it' '- [ ] fix it'
-  row agent-runtime agent 'vague' '- [ ] fix something'
-  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
-  cat > "$NOTES_FIXTURE/judge.out" <<'J'
-{"verdicts":[{"project": "agent-runtime", "lane": "agent", "key": "fix it", "tier": 3, "size": "S", "area": "hooks", "clear": true, "agent_only": true, "verdict": "dispatch", "rule": "fits", "reason": "tier 3"},
-{"project": "agent-runtime", "lane": "agent", "key": "vague", "tier": 3, "size": "S", "area": "hooks", "clear": false, "agent_only": true, "verdict": "skip", "rule": "unclear", "reason": "not clear"}]}
-J
-  DISPATCH_PER_PASS=5 fill
-  assert_success
-  # an untagged agent-runtime row goes to the judge as its tier-3 copy, so tier 3 is the highest it may dispatch at
-  grep -qF '"key":"fix it"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
-  grep -F '"key":"fix it"' "$NOTES_FIXTURE/prompt" | grep -qF '"tier":3' || fail "$(cat "$NOTES_FIXTURE/prompt")"
-  assert_equal "$(pr_lane_keys)" 'fix it'
-}
-
-@test "policy_sig: a workers.json edit keeps every verdict fresh; a policy edit that keeps the rule is not judged again" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'judged' "- [ ] judged $T"
-  verdict game agent 'judged' skip
-  echo '{"fleet": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
-  run cmd_candidates
-  assert_output ''
-  echo 'policy v3' >> "$DISPATCH_POLICY"
-  # 2026-11-07: re-judging every unchanged row after an edit spent the judge's day budget by 06:20.
-  run cmd_candidates
-  assert_output ''
-  # The edit voids nothing: the old verdict still counts as the row's verdict.
-  run cmd_suggest --json
-  assert_equal "$(jq -r .verdict <<<"$output")" skip
-}
-
-@test "policy rename: a verdict whose rule id left the policy reads unjudged and is judged again, one whose id stays keeps its verdict (ar-4831)" {
-  # #3255 removed the alpha rule but kept the id (stage), so 576 rows kept their "Size M at alpha" skip. A changed rule gets a new id.
-  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
-  project game alpha "$SANDBOX/repos/game"
-  row game agent 'kept' "- [ ] kept $T"
-  row game agent 'stale' "- [ ] stale $T"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k kept --arg l "$(line_of game agent kept)" \
-    '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "r", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k stale --arg l "$(line_of game agent stale)" \
-    '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage", reason: "Size M at alpha", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'stale'
-  run cmd_suggest --json
-  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
-}
-
-@test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
-  stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"game\",\"lane\":\"agent\",\"key\":\"olddisp\",\"verdict\":\"skip\",\"rule\":\"nope\"}]}"'
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'olddisp' "- [ ] olddisp $T"
-  verdict game agent 'olddisp' dispatch
-  echo 'policy v2' >> "$DISPATCH_POLICY"
-  run judge "$(jq -nc --arg l "$(line_of game agent olddisp)" '{project:"game",stage:"beta",lane:"agent",key:"olddisp",text:"- [ ] olddisp",prio:1,line:$l}')"
-  assert_equal "$(jq -r 'select(.key == "olddisp") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'dispatch,error'
-  assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
-}
-
-@test "judge shares a capped batch across projects: each project's best row, then each one's next" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"lane\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","lane":"human","key":"p1","text":"- [ ] p1","prio":1}
-{"project":"p","stage":"prod","lane":"human","key":"p2","text":"- [ ] p2","prio":1}
-{"project":"p","stage":"prod","lane":"human","key":"p3","text":"- [ ] p3","prio":1}
-{"project":"a","stage":"alpha","lane":"human","key":"a1","text":"- [ ] a1","prio":2}'
-  assert_success
-  # Rank alone would send p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
-}
-
-@test "judge: a cleanup row goes first within a round, never ahead of it; a project with no cleanup row still gets its slot" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"lane\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","lane":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
-{"project":"p","stage":"prod","lane":"human","key":"p2","text":"- [ ] p2","prio":1,"cleanup":0}
-{"project":"p","stage":"prod","lane":"human","key":"p3","text":"- [ ] p3","prio":1,"cleanup":0}
-{"project":"a","stage":"alpha","lane":"human","key":"a1","text":"- [ ] a1","prio":0}'
-  assert_success
-  # Cleanup ahead of the rounds sent p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
-}
-
-@test "gate names every closed gate, room's own reason included; a dispatch hold is the only answer when it holds" {
-  acct
-  echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run gate
-  assert_output --regexp '^no account has room under its weekly pace and after its live sessions, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
-  stub claude-acct 'exit 2'
-  run gate
-  assert_output --partial 'account usage unreadable (claude-acct room --json gave no answer); load 99.00'
-  stub agent-hold 'exit 1'
-  run gate
-  assert_output 'held (agent-hold dispatch)'
-  stub agent-hold 'echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
-  run gate
-  assert_output 'held (agent-hold dispatch) by binks: load 72.9; no new sessions'
-}
-
-@test "red: a red item merges its own PR: no --pr-only, and its brief names fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r"
-  cmd_start --item r >/dev/null || fail "start r"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot fix r'
-  refute_output --partial '--pr-only'
-  assert_output --partial 'read ~/.claude/skills/fix-red/SKILL.md first'
-  assert_output --partial 'Merge with agent-land <N>'
-  refute_output --partial 'this is its escalation'
-  # reflective-penguin P2: triage's escalation of a red whose fixes did not hold is the root-cause pass
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r2 --tags 'red cause:cd34 escalate retry:r' "fix r again" >/dev/null
-  cmd_start --item r2 >/dev/null || fail "start r2"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
-}
-
-@test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'deep one' '- [ ] deep one <!-- id:gm-8 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --model opus --raw '- [ ] deep one <!-- id:gm-8 -->'
-  assert_success
-  run agent-queue show gm-8
-  assert_line 'model: opus'
-  # NEGATIVE CONTROL: a plain promote leaves the model to the lane
-  row game agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --raw '- [ ] plain one <!-- id:gm-9 -->'
-  assert_success
-  run agent-queue show gm-9
-  refute_line --partial 'model:'
-}
-
-@test "canary: a canary item starts on its task as written: no /one-shot and no PR or landing lines" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  cmd_start --item c >/dev/null || fail "start c"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --regexp 'bypassPermissions Canary\\ eval\\ c:\\ run\\ fleet-bench\\ canary\\ start\\ c$'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'Run agent-land in the foreground'
-  refute_output --partial 'PR body'
-}
-
-@test "red: a plain item's brief does not name fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug p --tags 'ui' "fix p"
-  cmd_start --item p >/dev/null || fail "start p"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial 'fix-red'
-}
-
-@test "next_items keeps the queue's order (agent-queue owns it) and keeps a gateway one" {
-  runnable() {
-    printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"c","tags":"cleanup"}' '{"slug":"g","agent":"lazer"}' '{"slug":"a"}'
-  }
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'r1 c g a '
-}
-
-@test "next_items from the real queue: a low red, then the high items by queued time; a cleanup tag does not reorder" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug plain "plain"
-  agent-queue add --project game --slug tidy --tags cleanup "tidy"
-  agent-queue add --project game --slug broke --priority low --tags 'red cause:ab12' "broke"
-  stub fleet-presence 'echo away 0 x'
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'broke plain tidy '
-}
-
-@test "next_items from the real queue: a sprint item goes after red and urgent, before the project rank and a plain high item" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug plain "plain"
-  agent-queue add --project game --slug sp --tags sprint "sprint row"
-  agent-queue add --project game --slug urg --priority urgent "urgent"
-  agent-queue add --project game --slug broke --priority low --tags 'red cause:ab12' "broke"
-  stub fleet-presence 'echo away 0 x'
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'broke urg sp plain '
-}
-
-@test "sprint rank: a row an open sprint holds is picked ahead of an urgent row of another project, and its item carries the sprint tag" {
-  export DISPATCH_PROFILES=bnb
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  # app sorts before game on a tie, so the sprint row belongs to game: only the sprint rank can put it first.
-  row app human ap-1 "- [ ] fix(app): menu text #urgent $T <!-- id:ap-1 -->"
-  row game human gm-9 "- [ ] fix(game): crash on load #high $T <!-- id:gm-9 -->"
-  verdict app human ap-1 dispatch S 1 menu
-  verdict game human gm-9 dispatch S 1 crash
-  # Negative control: with no sprint in the feed the other project's row is next.
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *ap-1* ]] || fail "no sprint: ap-1 should be next: $(DRY=1 JUDGE_RC='' fill_day 1)"
-  # A sprint of game with the row open and one done, and a queued sprint of app that has not started.
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}, {id: "gm-8", state: "done"}]},
-           {project: "app", queued: true, tasks: [{id: "ap-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -n "$(qitem queued gm-9)" ] || fail "the sprint row was not queued first: $(ls "$AGENT_QUEUE_DIR/queued")"
-  [ -z "$(qitem queued ap-1)" ] || fail "a queued sprint's row ranked as the open sprint's"
-  grep -q '^tags:.*sprint' "$(qitem queued gm-9)" || fail "the item has no sprint tag: $(cat "$(qitem queued gm-9)")"
-}
-
-@test "sprint rank: an open-version row the window left out ranks as sprint once it unblocks, with no relock, after the committed row" {
-  export DISPATCH_PROFILES=bnb
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  row app human ap-1 "- [ ] fix(app): menu text #urgent $T <!-- id:ap-1 -->"
-  # gm-7 waited #after/ a row that has since closed, so the lock left it out. It is #urgent and on the sheet
-  # and its area sorts first (picks breaks a tie by area), so only the committed-first key puts gm-9 ahead.
-  row game agent gm-7 "- [ ] fix(game): unblocked row #urgent $T <!-- id:gm-7 -->"
-  row game agent gm-9 "- [ ] fix(game): committed row #high $T <!-- id:gm-9 -->"
-  verdict game agent gm-7 dispatch S 1 boot
-  verdict app human ap-1 dispatch S 1 menu
-  verdict game agent gm-9 dispatch S 1 crash
-  # NEGATIVE CONTROL: a sprint read from its snapshot alone ranks the unblocked row behind the other project's.
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  assert_equal "$(picks_order)" 'gm-9 ap-1 gm-7'
-  # The feed lists it under the open sprint's `uncommitted`: the next pass ranks it as sprint, no relock run.
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}], uncommitted: ["gm-7", "gm-9"]},
-           {project: "app", queued: true, tasks: [], uncommitted: ["ap-1"]}]' > "$NOTES_FIXTURE/board.sprints"
-  assert_equal "$(picks_order)" 'gm-9 gm-7 ap-1'
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 4)" == *'open sprint, uncommitted'* ]] || fail "the why does not name it: $(DRY=1 JUDGE_RC='' fill_day 4)"
-  DRY=0 JUDGE_RC='' fill_day 2
-  grep -q '^tags:.*sprint' "$(qitem queued gm-7)" || fail "the uncommitted row's item has no sprint tag: $(cat "$(qitem queued gm-7)")"
-}
-
-# age_sightings <minutes> -- every row sprint-stalled has seen unowned was first seen that long ago.
-age_sightings() {
-  local f="$FLEET_DISPATCH_DIR/sprint-stalled.tsv"
-  awk -F'\t' -v OFS='\t' -v d="$(( $1 * 60 ))" '{ $3 -= d; print }' "$f" > "$f.new" && mv "$f.new" "$f"
-}
-
-@test "sprint-stalled: an open sprint row with no item, session or open gate for an hour trips, named with its verdict; gated, parent, started, human-lane and out-of-sprint rows do not; queued it clears (ar-4333)" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): committed and unowned $T <!-- id:gm-1 -->"
-  row game agent gm-2 "- [ ] fix(game): waits on gm-1 $T #after/gm-1 <!-- id:gm-2 -->"
-  row game agent gm-3 "- [ ] fix(game): left out at the lock, unowned $T <!-- id:gm-3 -->"
-  row game agent gm-4 "- [ ] feat(game): a parent $T <!-- id:gm-4 -->"
-  row game agent gm-5 "- [ ] fix(game): the parent's child #of/gm-4 $T #after/gm-1 <!-- id:gm-5 -->"
-  row game agent gm-6 "- [/] fix(game): a session holds it $T <!-- id:gm-6 -->"
-  row game agent gm-7 "- [ ] fix(game): not in the sprint $T <!-- id:gm-7 -->"
-  row game human gm-8 "- [ ] fix(game): the human's own $T <!-- id:gm-8 -->"
-  verdict game agent gm-1 skip
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-1", state: "open"}, {id: "gm-2", state: "open"}, {id: "gm-4", state: "open"},
-           {id: "gm-6", state: "doing"}, {id: "gm-8", state: "open"}], uncommitted: ["gm-3", "gm-5"]}]' > "$NOTES_FIXTURE/board.sprints"
-  # The first sighting starts the clock: under the hour nothing trips.
-  run cmd_sprint_stalled
-  assert_success
-  assert_output --partial '(2 unowned for less)'
-  assert_equal "$(cut -f2 "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" | paste -sd,)" 'gm-1,gm-3'
-  age_sightings 61
-  run cmd_sprint_stalled
-  assert_failure
-  assert_output --partial '  gm-1 (game, 61 min); last verdict skip: r'
-  assert_output --partial '  gm-3 (game, uncommitted, 61 min); never judged'
-  assert_line --index -1 '2 open sprint row(s) stalled: gm-1, gm-3 (fleet-dispatch suggest says why each waits)'
-  for k in gm-2 gm-4 gm-5 gm-6 gm-7 gm-8; do refute_output --partial "  $k ("; done
-  # Queued, the row is owned: it drops out, and the other still trips.
-  board_item gm-1 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_sprint_stalled
-  assert_failure
-  refute_output --partial '  gm-1 ('
-  assert_line --index -1 '1 open sprint row(s) stalled: gm-3 (fleet-dispatch suggest says why each waits)'
-  # A row that leaves the sprint and comes back counts from its new sighting.
-  jq -nc '[{project: "game", queued: false, tasks: [], uncommitted: []}]' > "$NOTES_FIXTURE/board.sprints"
-  run cmd_sprint_stalled
-  assert_success
-  jq -nc '[{project: "game", queued: false, tasks: [], uncommitted: ["gm-3"]}]' > "$NOTES_FIXTURE/board.sprints"
-  run cmd_sprint_stalled
-  assert_success
-  # A dispatch hold is on purpose: nothing trips, and the clock restarts.
-  age_sightings 61
-  stub agent-hold 'exit 1'
-  run cmd_sprint_stalled
-  assert_success
-  assert_output --partial 'dispatch is held (agent-hold)'
-  [ ! -e "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" ] || fail "the sightings outlived the hold"
-}
-
-@test "sprint-stalled: a queue or gate read that fails is unreadable (rc 2), never a trip" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): unowned $T <!-- id:gm-1 -->"
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  stub agent-queue 'exit 1'
-  run cmd_sprint_stalled
-  assert_failure 2
-  assert_output --partial 'unreadable: agent-queue gate --all failed'
-  unset GATES_LOADED
-  stub_list='case "$1" in list) exit 1 ;; *) exec "'"$SANDBOX"'/bin/aq-real" "$@" ;; esac'
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/aq-real"
-  stub agent-queue "$stub_list"
-  run cmd_sprint_stalled
-  assert_failure 2
-  assert_output --partial 'unreadable: agent-queue list --json failed'
-  # An empty worker table or a board feed with no sprints reads as no rows to cmd_candidates: rc 2, and
-  # an hour of sightings that would trip survives it.
-  stub agent-queue 'exec "'"$SANDBOX"'/bin/aq-real" "$@"'
-  printf 'game\tgm-1\t%s\n' "$(( $(date +%s) - 61 * 60 ))" > "$FLEET_DISPATCH_DIR/sprint-stalled.tsv"
-  cp "$DISPATCH_WORKERS" "$SANDBOX/workers.keep"
-  echo '{}' > "$DISPATCH_WORKERS"
-  run cmd_sprint_stalled
-  assert_failure 2
-  assert_output --partial 'unreadable: no workers in'
-  cp "$SANDBOX/workers.keep" "$DISPATCH_WORKERS"
-  cp "$SANDBOX/bin/notes" "$SANDBOX/notes.keep"
-  stub notes 'case "$1" in board) echo "{\"rows\": []}" ;; *) exit 1 ;; esac'
-  run cmd_sprint_stalled
-  assert_failure 2
-  assert_output --partial 'unreadable: notes board --json failed or has no sprints'
-  grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "an unreadable pass wiped the sightings"
-  # Control: with both reads restored the same sightings trip.
-  cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
-  run cmd_sprint_stalled
-  assert_failure 1
-  assert_output --partial '  gm-1 (game, 61 min)'
-}
-
-# pool_prom -- a curl that answers prom_q as Prometheus would: the idle comparison keeps the unity pool
-# while $NOTES_FIXTURE/busy of its 14 slots is under half, and github_pool_workflow puts repo `game`'s
-# workflows on it. Each query goes to $NOTES_FIXTURE/curl.log.
-pool_prom() {
-  stub curl 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
-case "$*" in
-  *github_pool_workflow*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\",\"repo\":\"game\"},\"value\":[0,\"3\"]}]}}" ;;
-  *) if [ "$(cat "$NOTES_FIXTURE/busy")" -lt 7 ]; then r="{\"metric\":{\"pool\":\"unity\"},\"value\":[0,\"0.2\"]}"; else r=""; fi
-     echo "{\"status\":\"success\",\"data\":{\"result\":[$r]}}" ;;
-esac'
-}
-
-# picks_order -> the row ids a dry fill of 4 would queue, in order.
-picks_order() { DRY=1 JUDGE_RC='' fill_day 4 | grep -oE ': (ap|gm)-[0-9]+ \[' | tr -d ':[ ' | paste -sd' '; }
-
-@test "idle pool rank: fill reads the pool from prometheus and picks a row on an idle pool ahead of another project's on a tie, naming and logging it; a busy pool or no knob gives no boost" {
-  export DISPATCH_PROFILES=bnb DISPATCH_CLASSES="$SANDBOX/classes.json"
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  # These fixture rows carry no feed rank, so they tie, and app sorts before game: only the term puts game's first.
-  row app human ap-1 "- [ ] fix(app): menu text #high $T <!-- id:ap-1 -->"
-  row game human gm-9 "- [ ] fix(game): crash on load #high $T <!-- id:gm-9 -->"
-  verdict app human ap-1 dispatch S 1 menu
-  verdict game human gm-9 dispatch S 1 crash
-  pool_prom
-  echo '{"idle_pool": {"pools": ["unity"], "busy_below": 0.5}}' > "$DISPATCH_CLASSES"
-  # Negative controls: a busy pool (12 of 14), then an idle one with no knob, leave app's row first.
-  echo 12 > "$NOTES_FIXTURE/busy"
-  [ "$(picks_order)" = "ap-1 gm-9" ] || fail "busy pool: $(picks_order)"
-  grep -q 'cc:pool_busy{pool=~"unity"} / cc:pool_slots{pool=~"unity"} < 0.5' "$NOTES_FIXTURE/curl.log" || fail "idle query: $(cat "$NOTES_FIXTURE/curl.log")"
-  echo 3 > "$NOTES_FIXTURE/busy"
-  [ "$(DISPATCH_CLASSES=/dev/null picks_order)" = "ap-1 gm-9" ] || fail "no knob: $(DISPATCH_CLASSES=/dev/null picks_order)"
-  [ "$(picks_order)" = "gm-9 ap-1" ] || fail "idle pool: $(picks_order)"
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *"gm-9 [idle pool unity,"* ]] || fail "why: $(DRY=1 JUDGE_RC='' fill_day 1)"
-  # A real pick logs the term.
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -n "$(qitem queued gm-9)" ] || fail "gm-9 was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
-  grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_DIR/log.md" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_DIR/log.md")"
-}
-
-@test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {
-  # frank is head * 1e6 + created day (notes-cli Rank::key): head 19 #urgent, 21 #high, 23 #low, no due date.
-  r() { jq -cn --arg k "$1" --arg p "$2" --argjson fr "$3" --arg pi "$4" \
-        '{project: $p, stage: "beta", lane: "human", key: $k, frank: $fr} + (if $pi != "" then {pool_idle: $pi} else {} end)'; }
-  rows=$(r ap-1 app 21020000 ''; r gm-9 game 21020010 unity; r gm-7 game 23019000 unity; r ap-2 app 19020020 ''; r ap-3 app 21020005 '')
-  order() { jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")'; }
-  assert_equal "$(order <<<"$rows")" "ap-2 gm-9 ap-1 ap-3 gm-7"
-  # Negative control: no row on an idle pool, so the feed's own order.
-  assert_equal "$(jq -c 'del(.pool_idle)' <<<"$rows" | order)" "ap-2 ap-1 ap-3 gm-9 gm-7"
-}
-
-@test "runnable: a board item is runnable while the human is here, red or plain, and counts from when it was queued" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug p --from board:game:p "plain"
-  agent-queue add --project game --slug r --from board:game:r --tags 'red cause:ab12' "red one"
-  stub fleet-presence 'echo here 0 x'
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | sort | tr '\n' ' ')" 'p r '
-  assert_equal "$(jq -r 'select(.t == (.queued | fromdateiso8601)) | .slug' <<<"$output" | sort | tr '\n' ' ')" 'p r '
-}
-
-@test "a queue item runs /one-shot in bypass mode, a tier3 item behind the red-fix gate, a plan item in plan mode" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug a "do a"
-  agent-queue add --project game --slug n --tags tier3 "do n"
-  agent-queue add --project game --slug p --mode plan "plan p"
-  for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
-  mask_sid "$NOTES_FIXTURE/cmds.log"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
-  assert_output --partial '/one-shot do a'
-  assert_output --partial '/one-shot do n'
-  refute_output --partial -- '--pr-only'
-  assert_output --partial 'This is tier 3 (harness or tooling)'
-  assert_output --partial "AGENT_QUEUE_ITEM=p ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
-  refute_output --partial '/one-shot plan p'
-  # An item with no board row still names itself in its PR body, and names no Task line.
-  assert_output --partial 'The PR body carries the line "Item: a".'
-}
-
-@test "starved: an urgent or high item runnable over the limit with no run start in that time fails and names it; holds, low, new, a recent run start and a dispatch hold do not, a hand start does not clear it" {
-  local old new ago2h
-  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ); new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  ago2h=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
-  queued_item fresh urgent "$new"
-  queued_item low-old low "$old"
-  # A dated tag a day out: an at:HH:MM tag is past its time for part of every day.
-  queued_item tagged-old high "$old" "at:$(date -d '+1 day' +%Y-%m-%dT%H:%M)"
-  queued_item after-old urgent "$old" '' never-done
-  run cmd_starved
-  assert_success
-  assert_output ''
-  queued_item stuck high "$old"
-  . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
-  [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
-  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck (high'
-  assert_output --partial 'last pass: [t] outcome=NOOP load 30'
-  refute_output --partial 'fresh'
-  refute_output --partial 'low-old'
-  refute_output --partial 'tagged-old'
-  refute_output --partial 'after-old'
-  # A queue the passes are moving is not starved: a run start in the window clears it; a
-  # redispatch or a hand start does not, since neither proves the run pass works.
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-1 on lab (redispatch) for game: queue item x, resume 1\n' "$(date '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_failure
-  printf -- '- %s started game-agent-1 on lab (run) for game: queue item other\n' "$ago2h" >> "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "last run start: $ago2h"
-  printf -- '- %s started game-agent-2 on lab (hand) for game: queue item other2\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_failure
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_success
-  rm "$FLEET_DISPATCH_DIR/log.md"
-  # The load gates are fleet-thermal's alarm, so they hold rather than starve; any other gate trips.
-  run cmd_starved
-  assert_failure
-  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by load (load 30.00 on'
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by load (fleet-assess says HOLD)'
-  # Load plus any other closed gate is not held by load: it still starves.
-  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  acct main:pace
-  run cmd_starved
-  assert_failure
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  acct main:ok
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  acct main:pace
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck (high'
-  acct main:ok
-  stub agent-hold 'exit 1'
-  run cmd_starved
-  assert_success
-  assert_output --partial 'dispatch is held'
-}
-
-# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
-# starts kept `starved` silent: a run start in the window cleared everything.
-@test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  # Negative control: a high item the same fresh run start covers is not starved.
-  queued_item moving high "$old"
-  run cmd_starved
-  assert_success
-  assert_output ''
-  queued_item stuck urgent "$old"
-  acct main:pace
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck (urgent'
-  # A fresh urgent item is not yet starved.
-  rm "$AGENT_QUEUE_DIR"/queued/*-stuck.md
-  queued_item new-urgent urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_starved
-  assert_success
-}
-
-# 2026-11-22: an urgent item sat 100 min behind "starved pool:unity" while the probe's last pass named
-# another item's run-floor start, so the gate holding it showed nowhere the watch reads (ar-3172).
-@test "starved names the firing finding that holds each waiting item, none an urgent item goes past, and unreadable findings" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item stuck high "$old"
-  queued_item rush urgent "$old"
-  acct main:pace
-  # Negative control: no finding fires, so no item carries a gate.
-  findings
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old)"
-  refute_output --partial 'held by finding'
-  findings "$(finding starved pool:unity)"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old, held by finding starved pool:unity)"
-  # An urgent item goes past a starved pool (pool_pass), so the pool is not what holds it.
-  assert_output --partial "rush (urgent, queued $old)"
-  # A finding scoped to another repo holds nothing here.
-  findings "$(finding starved pool:unity '["other-repo"]')"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old)"
-  # Unreadable findings hold every item in a pass, and the probe says so.
-  stub fleet-bench 'exit 1'
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old, findings unreadable, which hold it)"
-}
-
-# 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
-@test "starved: neither a dispatch hold nor load clears an urgent item from the human; an agent's urgent and a fresh one still read as held" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  stub agent-hold 'echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
-  # Negative controls: an agent's urgent item and a fresh human one wait on the hold by design.
-  queued_item agents urgent "$old"
-  sed -i 's/^from: human/from: shepherd/' "$AGENT_QUEUE_DIR/queued/20261103-100000-agents.md"
-  queued_item fresh urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_starved
-  assert_success
-  assert_output --partial 'dispatch is held'
-  queued_item mine urgent "$old"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "dispatch is held (agent-hold dispatch) by binks: load 72.9; no new sessions; the human's urgent items wait on it"
-  assert_output --partial 'mine (urgent from the human'
-  refute_output --partial 'agents'
-  refute_output --partial 'fresh'
-  # Load alone holds the agent's urgent item; the human's still trips.
-  stub agent-hold 'exit 0'
-  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  rm "$AGENT_QUEUE_DIR"/queued/*-mine.md
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by load'
-  # An item with no from: line is the human's (agent-queue's default), and the load verdict is named.
-  queued_item mine urgent "$old"
-  sed -i '/^from: /d' "$AGENT_QUEUE_DIR/queued/20261103-100000-mine.md"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "held by load (load 30.00 on"
-  assert_output --partial "the human's urgent items wait on it"
-  assert_output --partial 'mine (urgent from the human'
-}
-
-@test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item stuck high "$old"
-  acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
-  fleet_state 3
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
-  # Negative control: one under the target the account gate binds, and the item starves.
-  fleet_state 2
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck (high'
-  # A stale fleet state document reads no live count, so it holds nothing here.
-  fleet_state 3 30
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
-  queued_item stuck-red high "$old" 'red cause:ab'
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck-red (high, red'
-  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
-  # A standing hold still trips at a full fleet, led by its Stopped line.
-  fleet_state 3
-  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
-  run cmd_starved
-  assert_failure
-  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
-  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
-  # An urgent item may preempt a runner session at a full fleet, so it still starves.
-  queued_item hot urgent "$old"
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'hot (urgent'
-}
-
-@test "starved: a hold standing the limit trips it, led by the Stopped line, and a run start does not clear it; a younger hold or none does not" {
-  queued_item fresh low "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  acct main:pace
-  hold_for 30 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
-  run cmd_starved
-  assert_success
-  assert_output ''
-  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_failure
-  assert_line --index 0 'Dispatch stopped 2h05m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
-  # A hold by load alone is fleet-thermal's alarm, as before.
-  acct main:ok
-  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by load'
-  # Negative control: no hold, and the same run start clears it.
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  acct main:pace
-  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
-  run cmd_starved
-  assert_success
-}
-
-@test "stopped: a finding names its items without their pools, a long reason is cut at a clause, --json carries the line and the whole reason" {
-  hold_for 90 'finding firing: dbs-7-boss (starved pool:other), house-sleep-dinner (starved pool:other), 5 more, every queue item waits'
-  run cmd_stopped
-  assert_failure
-  assert_output 'Dispatch stopped 1h30m: finding firing: dbs-7-boss, house-sleep-dinner, 5 more. Clears when its finding stops firing.'
-  hold_for 3000 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit, runs out Fri 10:35 at this rate, queue item x waits'
-  run cmd_stopped
-  assert_failure
-  [ "${#output}" -le 160 ] || fail "${#output} characters: $output"
-  assert_output --partial 'Dispatch stopped 2d2h: no account has room; bnb is the closest, 98% of its week used'
-  run cmd_stopped --json
-  jq -e '.runner == "fleet-dispatch" and (.line | startswith("Dispatch stopped 2d2h")) and (.since | type == "number")' <<<"$output"
-  # NEGATIVE CONTROL for the cut: the line is cut to 160, why is the whole reason, past the cut (ar-4985)
-  run jq -r '.why, .clears' <<<"$output"
-  assert_line 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit'
-  assert_line 'Clears when an account is back under its pace'
-}
-
-@test "stopped: the human's agent-hold reads as held with its own reason and how to release it" {
-  hold_for 120 'held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits'
-  run cmd_stopped
-  assert_failure
-  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with agent-hold release dispatch.'
-}
-
-@test "stopped: every pass note ahead of the gate is dropped, and a judge budget stop alone clears at its reset" {
-  hold_for 90 'could not judge the new rows (stopped at its budget); tagged 1 for a plan; no account has room; bnb is the closest, 4 points over its weekly pace, queue item x waits'
-  run cmd_stopped
-  assert_failure
-  assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest, 4 points over its weekly pace. Clears when an account is back under its pace.'
-  hold_for 90 'could not judge the new rows (the retry for 3 left-out row(s) stopped at its budget); no account has room; bnb is the closest'
-  run cmd_stopped
-  assert_failure
-  assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest. Clears when an account is back under its pace.'
-  hold_for 90 'budget: could not judge the new rows (stopped at its budget); tagged 1 for a plan; no new row to judge'
-  run cmd_stopped
-  assert_failure
-  assert_output "Dispatch stopped 1h30m: budget: could not judge the new rows; no new row to judge. Clears when dispatch-judge's daily budget resets."
-}
-
-# 2026-11-06 (P3 live): with every account full and another source open, gate names no account, so each pass
-# fleet-assess held too read "held by load" and queue-starved cleared five times under one hold.
-@test "starved: an account hold under a load hold still starves while another source has room" {
-  queued_item stuck high "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
-  route_ready
-  srcs codex:ok:5
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  hold_for 125 'no account has room; alt is the closest, 4 points over its weekly pace'
-  run gate
-  assert_output 'fleet-assess says HOLD'
-  run cmd_starved
-  assert_failure
-  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
-  # Negative control: an account with room, and the same load hold is fleet-thermal's alarm.
-  acct alt:ok:/home/u/.claude-personal
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by load (fleet-assess says HOLD)'
-}
-
-@test "stats: held_s is how long the hold has stood, 0 with none" {
-  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_stats
-  assert_equal "$(jq -c .held_s <<<"$output")" 0
-  hold_for 90 'fleet-assess says HOLD, queue item one waits'
-  run cmd_stats
-  jq -e '.held_s >= 5400 and .held_s < 5500' <<<"$output"
-}
-
-# 2026-11-05: 220 rows sat unjudged since 11-02 while every pass stopped at held queue items.
-@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge or a full fleet does not" {
-  game_ready
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
-    stub fleet-presence "echo '$p'"
-    run cmd_starved
-    assert_failure
-    assert_output --partial '1 board rows unjudged, none judged since never'
-  done
-  # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
-  acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
-  fleet_state 3
-  run cmd_starved
-  assert_success
-  refute_output --partial 'unjudged'
-  # Negative control: one under the target, and the same rows starve.
-  fleet_state 2
-  run cmd_starved
-  assert_failure
-  assert_output --partial '1 board rows unjudged'
-  # A judge inside the window: the board is turning.
-  verdict game human 'fix crash on load' dispatch
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_starved
-  assert_success
-  # An old judge and an unjudged row: starved again.
-  local judged; judged=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
-  touch -d "$judged" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_starved
-  assert_failure
-  assert_output --partial "1 board rows unjudged, none judged since ${judged% *}"
-}
-
-@test "starved: a board item counts from when it was queued, the human here or away" {
-  local old
-  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  board_item gm-1 "$old"
-  local p; for p in 'here 0 tmux' 'away 5 tmux' 'away - none'; do
-    stub fleet-presence "echo '$p'"
-    run cmd_starved
-    assert_failure
-    assert_output --partial 'gm-1 (high'
-  done
-}
-
-@test "starved: runnable under the low water with a row a pass would pick and no run start in twice the limit trips it; a recent start, low water 0 or nothing to pick does not" {
-  game_ready
-  stub fleet-presence 'echo "here 0 tmux"'
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'runnable 0 under the low water 3 with no run start since'
-  assert_output --partial '1 board row(s) a pass would pick'
-  DISPATCH_LOW_WATER=0 run cmd_starved
-  assert_success
-  # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
-  assert_success
-  rm "$FLEET_DISPATCH_DIR/log.md"
-  # Nothing a pass would pick: the row was judged a skip.
-  verdict game human 'fix crash on load' skip
-  run cmd_starved
-  assert_success
-}
-
-@test "stats: the low water and whether runnable is under it" {
-  local new
-  new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item one high "$new"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
-  DISPATCH_LOW_WATER=1 run cmd_stats
-  assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
-}
-
-@test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
-  {
-    # 11-10: a hand session asked, was answered, asked again, was answered: reap followed it each time.
-    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 50)"
-    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 40)"
-    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 30)"
-    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 20)"
-    # Something put it back in running between reap's two moves to waiting.
-    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 45)"
-    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 35)"
-    printf -- '- %s reaped game-agent-5: queue item undone waiting -> running\n' "$(t 25)"
-    # A redispatch start sets running, and the session parking itself in review is its own move.
-    printf -- '- %s reaped game-agent-6: queue item restarted running -> waiting\n' "$(t 48)"
-    printf -- '- %s started game-agent-7 on lab (redispatch) for game: queue item restarted, resume 1\n' "$(t 44)"
-    printf -- '- %s reaped game-agent-7: queue item restarted running -> waiting\n' "$(t 38)"
-    printf -- '- %s reaped game-agent-7: queue item restarted waiting -> running\n' "$(t 33)"
-    printf -- '- %s reaped game-agent-8: queue item parked waiting -> running\n' "$(t 42)"
-    printf -- '- %s reaped game-agent-8: queue item parked review -> waiting\n' "$(t 32)"
-    printf -- '- %s reaped game-agent-8: queue item parked waiting -> review\n' "$(t 22)"
-  } > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[13,1,["undone"]]'
-}
-
-@test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
-  local old new t
-  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ); new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item stuck urgent "$old"
-  queued_item low-new low "$new"
-  queued_item after-old urgent "$old" '' never-done   # held by its after:, so not runnable
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
-  {
-    printf -- '- %s started game-agent-1 on lab (run) for game: queue item old\n' "$(t 120)"
-    printf -- '- %s reaped game-agent-1: queue item old running -> waiting\n' "$(t 110)"
-    printf -- '- %s started game-agent-2 on lab (run) for game: queue item a\n' "$(t 40)"
-    printf -- '- %s started game-agent-3 on lab (hand) for game: queue item b\n' "$(t 30)"
-    printf -- '- %s started game-agent-4 on lab (redispatch) for game: queue item c, resume 1\n' "$(t 20)"
-    for m in 45 30 15; do printf -- '- %s reaped game-agent-3: queue item b running -> waiting\n' "$(t $m)"; done
-    printf -- '- %s reaped game-agent-2: queue item a waiting -> running\n' "$(t 10)"
-    printf -- '- %s reaped game-agent-9: session gone, queue item z done with PR 7\n' "$(t 5)"
-  } > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c '[.runnable, .runnable_urgent]' <<<"$output")" '[2,1]'
-  # ar-2310: the starved verdict is the queue-starved watch's; recomputing it here cost 18s.
-  jq -e 'has("starved") | not' <<<"$output"
-  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[5,1,["b"]]'
-  # The oldest runnable item is the 2h one, give or take the test's own runtime.
-  jq -e '.oldest_runnable_s >= 7190 and .oldest_runnable_s <= 7300 and .oldest_urgent_s == .oldest_runnable_s' <<<"$output"
-  jq -e '.last_run_start_epoch != null' <<<"$output"
-  # The whole queue rides along, as agent-queue counts it: 3 queued, and no hold count: gated work is a board row.
-  assert_equal "$(jq -c '[.queued, .running, .waiting, has("held"), has("held_after")]' <<<"$output")" '[3,0,0,false,false]'
-  jq -e '.done_6h == 0 and .added_6h == 3' <<<"$output"
-  # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
-  assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
-}
-
-@test "stats: a queue bigger than one argument may be still reads (the real one was 361 KB)" {
-  local new i body
-  new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  body=$(head -c 2000 /dev/zero | tr '\0' x)
-  for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -r .runnable <<<"$output")" 80
-}
-
-@test "stats: runnable_urgent counts only urgent items a start would take: a gateway agent's is, high ones and chained ones are not" {
-  local old
-  old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item urgent-ok urgent "$old"
-  queued_item urgent-chained urgent "$old" '' never-done
-  queued_item high-a high "$old"
-  queued_item high-b high "$old"
-  queued_item urgent-gateway urgent "$old"
-  sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  export DISPATCH_STARVED_MIN=100000
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[2,2]'
-  jq -e '.oldest_urgent_s >= 10790 and .oldest_urgent_s <= 10900 and .oldest_high_s >= 10790 and .oldest_high_s <= 10900' <<<"$output"
-  # No urgent item a start would take: none counted and no age, not the high ones' age.
-  rm "$AGENT_QUEUE_DIR"/queued/*-urgent-ok.md "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  run cmd_stats
-  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high, .oldest_urgent_s]' <<<"$output")" '[0,2,null]'
-  jq -e '.oldest_high_s >= 10790' <<<"$output"
-}
-
-@test "promote: the promoted row leaves the candidates snapshot at once, every other row stays" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'urgent one' '- [ ] urgent one #urgent <!-- id:gm-7 -->'
-  mkdir -p "${CANDIDATES%/*}"
-  printf '%s\n' '{"project":"game","lane":"human","key":"gm-7"}' '{"project":"game","lane":"agent","key":"gm-7"}' \
-    '{"project":"game","lane":"human","key":"gm-8"}' > "$CANDIDATES"
-  touch -d '2026-11-09 08:07' "$CANDIDATES"
-  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human", key: "gm-7"}')" "" task
-  assert_success
-  assert_equal "$(jq -r '.lane + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
-  assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
-}
-
-@test "stats: Board is the agent board and its backlog from notes board totals; an unreadable or older board leaves them out, never 0" {
-  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c '{board_agent, board_backlog}' <<<"$output")" '{"board_agent":2,"board_backlog":3}'
-  # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
-  assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
-  notes() { echo '{"rows":[{"lane":"agent","state":"open"}]}'; }
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-  notes() { return 1; }
-  run cmd_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-}
-
-@test "stats fails, saying so, when the queue is unreadable" {
-  stub agent-queue 'exit 1'
-  run cmd_stats
-  assert_failure
-  assert_output '{"error":"agent-queue unreadable"}'
-}
-
-@test "a queue start drops CLAUDE_AUTO_DROP_TOOLS from the launch env, unless the task names one, ultracode or /loop, or it is empty" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug plain "fix the menu"
-  agent-queue add --project game --slug uc "ultracode the importer"
-  agent-queue add --project game --slug lp "/loop 5m check the deploy"
-  agent-queue add --project game --slug wf "run a Workflow over the PRs"
-  for s in plain uc lp wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
-  agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' cmd_start --item off >/dev/null || fail "start off"
-  mask_sid "$NOTES_FIXTURE/cmds.log"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  # The default is claude-telemetry.sh's, the one list every automated start reads.
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
-  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
-  # A value that is not a list of tool names never reaches the command line.
-  agent-queue add --project game --slug bad "fix the header" >/dev/null
-  CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
-  assert_output --partial 'CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names'
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a bad list reached the command line"
-  # With the file that holds the list gone, a start says so and drops none.
-  rm "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  agent-queue add --project game --slug gone "fix the sidebar" >/dev/null
-  run cmd_start --item gone
-  assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
-}
-
-@test "with no DISPATCH_SANDBOX_PROFILE a start has no --settings and keeps the ambient GitHub token (control)" {
-  sandbox_ready
-  agent-queue add --project game --slug open "fix the menu"
-  cmd_start --item open >/dev/null || fail "start"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial '--settings'
-  refute_output --partial 'GH_TOKEN'
-}
-
-@test "a sandboxed start passes the profile with every hard gate forced on, the git common dir writable, and no GitHub token" {
-  sandbox_ready
-  DISPATCH_SANDBOX_PROFILE=lane
-  agent-queue add --project game --slug closed "fix the menu"
-  cmd_start --item closed >/dev/null || fail "start"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'AGENT_QUEUE_ITEM=closed '
-  assert_output --partial 'env -u GH_TOKEN -u GITHUB_TOKEN claude --model opus'
-  common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
-  run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
-  assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"
-  run jq -r '.permissions.deny[]' <<<"$(launch_settings)"
-  assert_line 'Bash(rm -rf /)'
-  assert_line 'Read(~/.ssh/**)'
-  assert_line 'Edit(//etc/fake-cred)'
-  [ -n "$(qitem running closed)" ] || fail "the item did not start"
-}
-
-@test "DISPATCH_SANDBOX_GH_TOKEN_FILE gives the pane the token by file: its value is never on the launch line" {
-  sandbox_ready
-  printf 'scoped-token\n' > "$SANDBOX/lane.token"
-  DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
-  agent-queue add --project game --slug tok "fix the menu"
-  cmd_start --item tok >/dev/null || fail "start"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN claude --model opus"
-  refute_output --partial 'scoped-token'
-  # The pane's shell can read it that way.
-  run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
-  assert_output scoped-token
-  # An unreadable token file refuses the start.
-  DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
-  agent-queue add --project game --slug tok2 "fix the footer"
-  run cmd_start --item tok2
-  assert_failure
-  assert_output --partial 'is not a readable, non-empty file'
-}
-
-@test "a missing or malformed profile refuses the start: wt never runs and the item stays queued (negative control)" {
-  sandbox_ready
-  agent-queue add --project game --slug nope "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=absent
-  run cmd_start --item nope
-  assert_failure
-  assert_output --partial 'Refusing to run unsandboxed'
-  assert_output --partial 'nothing started'
-  printf '{"sandbox": {"filesystem": {"allowWrite": "~/.agent"}}}\n' > "$AGENTCTL_SANDBOX_DIR/bad.json"
-  DISPATCH_SANDBOX_PROFILE=bad
-  run cmd_start --item nope
-  assert_failure
-  assert_output --partial 'not a valid profile'
-  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started without the sandbox it asked for"
-  [ -n "$(qitem queued nope)" ] || fail "the item left the queue"
-}
-
-@test "a start on a harness that cannot enforce the profile is refused, not run open" {
-  harness_ready
-  sandbox_ready
-  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  DISPATCH_SANDBOX_PROFILE=lane
-  agent-queue add --project game --slug cx "fix the menu"
-  run cmd_start --item cx --harness codex --model sol
-  assert_failure 2
-  assert_output --partial "cannot enforce lane sandbox 'lane'"
-  assert_not_called 'wt new'
-}
-
-@test "item_brief: a verify item starts on its own task and closes on proof, never a PR, whatever its title parses as" {
-  project game beta "$SANDBOX/repos/game"
-  it='{"slug": "verify-gm-5-3", "mode": "oneshot", "project": "agent-runtime", "title": "check(ui): verify gm-5 ranked matches", "task": "Verify epic gm-5 on game.", "type": "check", "tags": "verify", "row": "game:gm-9", "lane": "agent"}'
-  run item_brief "$it"
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  assert_output --partial 'a verify row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'red-fix gate'
-  refute_output --partial 'already opened'
-  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
-  run item_brief "$it" opencode
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  refute_output --partial 'SKILL.md'
-  # negative control: without the tag the same check item is a /one-shot that lands a PR
-  run item_brief "${it/\"tags\": \"verify\", /}"
-  assert_line --index 0 --partial '/one-shot'
-}
-
-@test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
-  run pr_line '{"slug": "a", "pr": null}'
-  assert_output ''
-  run pr_line '{"slug": "a"}'
-  assert_output ''
-  run pr_line '{"slug": "a", "pr": "o/game#12"}'
-  assert_output --partial 'already opened o/game#12'
-}
-
-@test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
-  run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
-  assert_success
-  assert_output --partial 'fix(game): x'
-  assert_output --partial 'The PR body carries the line "Item: cloud-fix"'
-  assert_output --partial 'Never merge it'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'agent-land <N>'
-}
-
-@test "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it" {
-  cloud_run_ready
-  printf '%s\n' '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}, {"number": 8, "createdAt": "2099-01-01T00:00:00Z", "body": "Item: cloud-fix-extra"}, {"number": 9, "createdAt": "2099-01-01T00:00:00Z", "body": "text\r\nItem: cloud-fix\r\nmore"}]' > "$NOTES_FIXTURE/prs.json"
-  run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
-  assert_success
-  assert_called 'claude --cloud do the task'
-  assert_called 'gh pr list --repo acme/game --state all --search "Item: cloud-fix" in:body'
-  f=$(qitem review cloud-fix)
-  [ -n "$f" ] || fail "the item is not in review"
-  assert_equal "$(qfield "$f" pr)" 'acme/game#9'
-  grep -q 'https://claude.ai/code/session_01AbC' "$f" || fail "the session URL is not on the item"
-}
-
-@test "claude-cloud-run exits 1 at once when the create fails, and polls nothing" {
-  cloud_run_ready
-  stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"; exit 3'
-  CLOUD_TIMEOUT_MIN=60 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
-  assert_failure
-  assert_not_called 'gh pr list'
-  grep -q 'create failed (exit 3)' "$(qitem running cloud-fix)" || fail "the item is not flagged"
-}
-
-@test "claude-cloud-run names a gh failure instead of reading it as no PR yet, and never takes an older PR" {
-  cloud_run_ready
-  gh_script 'echo "gh auth: not logged in" >&2; exit 1'
-  CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
-  assert_failure
-  assert_output --partial 'gh pr list failed: gh auth: not logged in'
-  gh_script 'cat "$NOTES_FIXTURE/prs.json"'
-  echo '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}]' > "$NOTES_FIXTURE/prs.json"
-  CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
-  assert_failure
-  [ -n "$(qitem running cloud-fix)" ] || fail "an older PR moved the item"
-}
-
-@test "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running" {
-  cloud_run_ready
-  echo '[{"number": 8, "body": "Item: other"}]' > "$NOTES_FIXTURE/prs.json"
-  CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
-  assert_failure
-  f=$(qitem running cloud-fix)
-  [ -n "$f" ] || fail "the item left running"
-  grep -q 'opened no PR in 0 min' "$f" || fail "the item is not flagged"
-}
-
-@test "route keeps an excluded kind of work off a headless harness, pinned or not, and fails closed on an unreadable list" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json   # the sourced script read both before route_ready set them
-  local it v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  refused() { ! route "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"rotate the SOPS key"}' \
-    "codex: runs headless, and this is secrets work (excluded in $MATRIX); claude: no account has room"
-  # A Unity stack item the human requested needs the editor; the tag counts as #requested.
-  refused '{"slug":"x","project":"arena","mode":"oneshot","title":"the ball sticks to the wall","tags":"requested"}' \
-    "codex: runs headless, and this is unity-editor work (excluded in $MATRIX); claude: no account has room"
-  # Pinned is no way around it.
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' \
-    "codex: runs headless, and this is prod work (excluded in $MATRIX)"
-  # An item with no title is read by its task's first line, the headline every log uses.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"\n  kubectl apply the ingress\nmore"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  # Live host ops: the 2026-11-10 Codex item that drained and deregistered 4 runners (its task's first line), deregister, systemctl.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"fix(ci): razer-laptop runners run 3-5x slow. Find the host cause or drain it."}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deregister the razer runners from the org"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"sudo systemctl --user restart the runner units on asus"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  # Negative controls: near misses (product, not prod; a drain with no host or runner; systemctl status; unregister with no runner; the word null, which the
-  # kind-less mode entries would match if they read as a "null" pattern), the same tag off the Unity stack, and plain work route to codex.
-  for it in '{"slug":"x","project":"game","mode":"oneshot","title":"fix the product page"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"fix(mem0): drain lines end in a backslash"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"show systemctl status of the runner in the panel"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"unregister the service worker on logout"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"a null kind prints as null in the menu"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"open the editor pane","tags":"requested"}' \
-    '{"slug":"x","project":"arena","mode":"oneshot","title":"fix the menu sides"}'; do
-    route "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
-    assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  done
-  # Claude takes excluded work as before.
-  ACCT_RC=0
-  route '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
-  assert_equal "$ROUTE_HARNESS" claude
-  # An unreadable list keeps every headless harness off, never open.
-  ACCT_RC=1 MATRIX="$SANDBOX/no-matrix.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/no-matrix.json is unreadable or has a bad match; claude: no account has room"
-  # So does a `match` that is not a valid ERE: grep's error is not a miss.
-  jq '.excluded[0].match = "(deploy"' "$HOME/.config/fleet-bench/matrix.json" > "$SANDBOX/bad-match.json"
-  MATRIX="$SANDBOX/bad-match.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
-}
-
-@test "route keeps a fleet worker's item and a sandboxed one on claude" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  local it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  PLACE_HOST=razer-laptop HOST_KIT[razer-laptop]=claude   # the worker has claude, and lists no codex
-  ! route "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: no account has room'
-  # Negative control: a worker whose kit has no claude does not take the claude pick either.
-  HOST_KIT[razer-laptop]=''
-  ! route "$it" "$v" || fail "a kit-less worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: placed on razer-laptop, which does not run it (fleet-dispatch hosts)'
-  PLACE_HOST='' DISPATCH_SANDBOX_PROFILE=lane
-  ! route "$it" "$v" || fail "a sandboxed item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: cannot hold sandbox lane; claude: no account has room'
-}
-
-@test "a metered harness is overflow: only a promoted class or its trial pick, only with no account room, only tier 1" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  local it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"paid","rank":0.5,"room":{"ok":true,"why":"it has room"}}]}'
-  # A plain fallback fit: paid has room and ranks first, but no score put it there.
-  v='{"candidates":[{"harness":"claude","model":"opus","fit":0},{"harness":"paid","model":"glm","fit":1}]}'
-  ! route "$it" "$v" || fail "an unscored paid fallback took the item"
-  assert_equal "$ROUTE_WHY" 'claude: no account has room; paid: pay-per-use, so it takes only a class it was promoted for or its trial pick'
-  # Promoted for the class, with no account room: the overflow takes it.
-  v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "a promoted paid with room did not take the item ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'paid glm'
-  # The trial pick counts the same.
-  v='{"trial":"paid:glm","candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":1}]}'
-  route "$it" "$v" || fail "the paid trial pick did not take the item ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS" paid
-  # Negative control: an account with room takes it, though paid ranks first at the same fit.
-  ACCT_RC=0
-  v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "nothing set: claude with room did not take it ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS" claude
-  # Past tier 1 it waits rather than spend.
-  ACCT_RC=1 it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu","tags":"tier2"}'
-  ! route "$it" "$v" || fail "a tier-2 item went to paid"
-  assert_equal "$ROUTE_WHY" 'paid: pay-per-use takes tier-1 work only, and this is tier 2; claude: no account has room'
-  # A pinned item (a canary) is the human's pairing: none of this applies.
-  it='{"slug":"x","project":"game","mode":"oneshot","title":"canary","agent":"paid","model":"glm","tags":"tier2"}'
-  route "$it" '' || fail "a pinned paid item was refused ($ROUTE_WHY)"
-  assert_equal "$ROUTE_HARNESS" paid
-}
-
-@test "routing never lifts another gate: load holds it" {
-  route_ready
-  srcs codex:ok:5
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  refuses 'over the'
-  assert_not_called 'agent-codex'
-}
-
-@test "the gate opens on another source's room, and with none says so" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  refuses 'no account has room; alt is the closest, 4 points over its weekly pace, and no other source has room'
-  srcs codex:ok:5
-  run gate
-  refute_output --partial 'no account has room'
-  # A source no harness spends opens nothing.
-  srcs lazer:ok:5
-  run gate
-  assert_output --partial 'and no other source has room'
-}
-
-@test "hosts lists the roster with what a pass reads from each worker" {
-  project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  assert_success
-  assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 1 '
-  assert_called 'ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 22 kb@192.0.2.26'
-}
-
-@test "hosts names the queued items no worker could take, heavy and plan ones too, and why" {
-  # 2026-11-19: Razer sat idle while the board's work was in repos it had not cloned. A heavy
-  # item and a plan item are placeable since ar-2891, so a repo no worker clones is their gap too.
-  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/site"
-  project game beta "$SANDBOX/repos/game"
-  project site beta "$SANDBOX/repos/site"
-  worker '2.0 16 1 50'
-  queued_item in-game low "$(date -u +%FT%TZ)"
-  for s in site-a site-b site-heavy site-plan; do
-    queued_item "$s" low "$(date -u +%FT%TZ)"
-    sed -i 's/^project: game$/project: site/' "$(qitem queued "$s")"
-  done
-  sed -i 's/^mode: oneshot$/&\nweight: heavy/' "$(qitem queued site-heavy)"
-  sed -i 's/^mode: oneshot$/&\nplan: p.md/' "$(qitem queued site-plan)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  assert_output --partial "unplaceable: site, 4 queued items: no worker clones $SANDBOX/repos/site"
-  # Negative control: the item in a repo the worker clones is placeable, so no line names game.
-  refute_output --partial 'unplaceable: game'
-  # A harness no worker runs is the other reason; --json stays one row per worker.
-  sed -i 's/^agent: claude$/agent: codex/' "$(qitem queued in-game)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'unplaceable: game, 1 queued item: no worker runs codex ready'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  refute_output --partial unplaceable
-  # A codex item that resumes its thread here (its rollout is in this machine's ~/.codex) stays
-  # here by design, so it is no gap (host_agent).
-  jq -n '{harnesses: {codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}}}}' > "$SANDBOX/harnesses.json"
-  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"
-  codex_ran in-game th-1
-  [ -f "$(qitem queued in-game)" ]
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  refute_output --partial 'unplaceable: game'
-  assert_output --partial 'unplaceable: site'
-}
-
-@test "a worker whose probe finds no checkout of a repo it lists takes no item of it, and hosts says so" {
-  # 2026-11-24 (ar-5245): razer-laptop listed unity-core-playground but never cloned it, so every pass placed
-  # an item there and its wt died with "not a directory", leaving the item queued for the next pass.
-  mkdir -p "$SANDBOX/repos/game"
-  project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
-  queued_item in-game low "$(date -u +%FT%TZ)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  refute_output --partial unplaceable
-  refute_output --partial 'no checkout'
-  echo "$SANDBOX/repos/game" > "$NOTES_FIXTURE/ssh.missing"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_success
-  assert_output --partial "unplaceable: game, 1 queued item: razer-laptop lists $SANDBOX/repos/game but has no checkout there"
-  assert_output --partial "; no checkout of $SANDBOX/repos/game"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  assert_equal "$(jq -r '.missing[0]' <<<"$output")" "$SANDBOX/repos/game"
-}
-
-@test "hosts counts a worker's Claude items past the reap grace with no transcript as stuck at start" {
-  # 2026-11-18: 27 sessions sat on razer-laptop's first-run screen for hours and nothing paged.
-  project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
-  remote_item working; sed -i 's/^session: .*/&\nsessions: aaa-1 aaa-2\naccount: .claude-bnb/' "$(qitem running working)"
-  remote_item picker;  sed -i 's/^session: .*/&\nsessions: bbb-1\naccount: main/' "$(qitem running picker)"
-  remote_item booting; sed -i "s/^started: .*/started: $(date -u +%FT%TZ)/; s/^session: .*/&\nsessions: ccc-1/" "$(qitem running booting)"
-  remote_item plain;   sed -i 's/^session: .*/&\nsessions: ddd-1/' "$(qitem running plain)"
-  # The worker's home: the stub ssh runs each command here. claude-acct link makes an account's
-  # projects a link to main's, so find must follow it. The item with no account has had its turn.
-  mkdir -p "$HOME/.claude/projects/-w" "$HOME/.claude-bnb"
-  ln -s "$HOME/.claude/projects" "$HOME/.claude-bnb/projects"
-  : > "$HOME/.claude/projects/-w/aaa-2.jsonl"
-  : > "$HOME/.claude/projects/-w/ddd-1.jsonl"
-  cd "$HOME"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  assert_success
-  assert_equal "$(jq -r .stuck <<<"$output")" 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial '1 stuck at start'
-  # Once it writes its transcript it is not stuck; a worker that does not answer is unknown, not 0.
-  : > "$HOME/.claude/projects/-w/bbb-1.jsonl"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  assert_equal "$(jq -r .stuck <<<"$output")" 0
-  echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
-  assert_equal "$(jq -r .stuck <<<"$output")" null
-}
-
-@test "a worker gone from the roster cannot answer for its item, so reap settles it by its PR" {
-  project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
-  remote_item fix-crash
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  sed -i 's/^\( *\)razer-laptop:$/\1other-laptop:/' "$FLEET_INVENTORY"; unset FLEET_HOSTS_JSON
-  run cmd_reap
-  [ -z "$(qitem running fix-crash)" ] || fail "held an item whose host left the roster"
-}
-
-@test "focus: candidates keep every project's rows, and suggest names no focus hold" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  row game agent 'game row' "- [ ] game row $T"
-  row app agent 'app row' "- [ ] app row $T"
-  row app agent 'app asked' "- [ ] app asked #requested $T"
-  # Negative control: with no focus, every row is a candidate too.
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'app asked,app row,game row'
-  focus_on game
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'app asked,app row,game row'
-  SUGGEST=1 run cmd_candidates
-  assert_equal "$(jq -r 'select(.key == "app row") | .off // ""' <<<"$output")" ''
-}
-
-@test "focus: a focus project ranks nothing: the more urgent row elsewhere goes first, and why names no project" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  focus_on game
-  row app agent 'app asked' "- [ ] app asked #requested #urgent $T"
-  row game agent 'game row' "- [ ] game row #low $T"
-  ranked app agent 'app asked' "$(fk 3 0 0)"
-  ranked game agent 'game row' "$(fk 3 2 1)"
-  run cmd_candidates
-  assert_success
-  run jq -sr "$RANK_JQ"'rank[] | "\(.key): \(.why)"' <<<"$output"
-  assert_line --index 0 --partial 'app asked: '
-  assert_line --index 1 --partial 'game row: '
-  refute_output --partial 'project'
-}
-
-@test "focus: promote tags a #requested row's item requested, which puts it in the requested class" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  row app human 'asked one' '- [ ] asked one #requested <!-- id:gm-7 -->'
-  row app human 'plain one' '- [ ] plain one <!-- id:gm-8 -->'
-  row app human 'asked two' '- [ ] asked two #requested <!-- id:gm-9 -->'
-  focus_on game
-  for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "human", key: $k}')" "" task
-    assert_success
-  done
-  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "human", key: "gm-9"}')" requested task
-  assert_success
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" requested
-  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
-  assert_equal "$(qfield "$(qitem queued gm-9)" tags)" requested
-  run agent-queue list --json --state queued
-  assert_equal "$(jq -r 'select(.slug == "gm-8") | .hold // "none"' <<<"$output")" none
-}
-
-@test "focus: a focus with no work does not trip starved" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  agent-queue add --project app --slug a1 --priority low "app work" >/dev/null
-  focus_on game
-  run cmd_starved
-  assert_success
-  refute_output --partial 'focus:'
-}
-
-@test "focus: headroom names the focus and counts the runnable items it has; stats publishes the project count" {
-  two_items
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -c '[.focus, .focus_runnable, .runnable]' <<<"$output")" '[[],0,2]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  refute_output --partial 'focus:'
-  focus_on game
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -c '[.focus, .focus_runnable, .runnable]' <<<"$output")" '[["game"],1,2]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'focus:     game, whose release windows run as sprints; 1 runnable item(s) of it'
-  run cmd_stats
-  assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
-}
-
-# --- pass order: a class under its min_live (ar-4890) ------------------------------------------
-
-# ar-4890, 2026-11-23 13:25: unity at 1 of its min_live 6 while the pass spent its start cap on four
-# reds and a cleanup row first, agent-queue listing every red at the top. game is a class with a
-# minimum; app's reds and cleanup row are in other classes.
-short_game_classes() {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
-  jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
-    {name: "bug", share: 15, tags: ["red"]},
-    {name: "cleanup", share: 10, tags: ["cleanup"]},
-    {name: "unity", share: 20, projects: ["game"], min_live: $m},
-    {name: "rest", share: 10, default: true}]}' > "$AGENT_QUEUE_CLASSES"
-}
-
-@test "pass order: the reds the red floor has slots for, then the short items, then reds past the floor and cleanup" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"w1","tags":"red watch"}' '{"slug":"r2","tags":"red"}' \
-    '{"slug":"c1","tags":"cleanup tier3"}' '{"slug":"u1","tags":"","short":true}' '{"slug":"u2","short":true}')
-  red_floor_slots() { echo 2; }
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 u1 u2 r2 c1 '
-  # No red floor slot (DISPATCH_RED_FLOOR=0, or the floor full): the short items lead every red.
-  red_floor_slots() { echo 0; }
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'u1 u2 r1 w1 r2 c1 '
-  # Negative control: with no short item and no slot the order is agent-queue's.
-  assert_equal "$(pass_order "$(jq -c 'del(.short)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 w1 r2 c1 u1 u2 '
-  assert_equal "$(pass_order '')" ''
-}
-
-@test "pass order: the human's urgent item keeps its place ahead of the short items; an urgent red past the floor does not" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red","priority":"urgent"}' '{"slug":"r2","tags":"red","priority":"urgent"}' \
-    '{"slug":"h1","priority":"urgent"}' '{"slug":"u1","short":true}' '{"slug":"c1","tags":"cleanup"}')
-  red_floor_slots() { echo 1; }
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 h1 u1 r2 c1 '
-  # Negative control: h1 at high is no runs_now item, so the short item goes ahead of it.
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "h1" then .priority = "high" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 u1 r2 h1 c1 '
-  # Input jq cannot read is named and passed on in queue order, never dropped.
-  run pass_order 'not json'
-  assert_output --partial 'pass_order: jq could not read'
-  assert_output --partial 'not json'
-}
-
-@test "pass order: a run pass fills a short class's gap ahead of a red past the red floor and a cleanup row" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  export DISPATCH_RED_FLOOR=1 DISPATCH_PER_PASS=2
-  agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
-  agent-queue add --project app --slug r2 --tags 'red cause:b' "fix r2" >/dev/null
-  agent-queue add --project app --slug c1 --priority high --tags 'cleanup tier3' "chore: c1" >/dev/null
-  agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
-  # Negative control first: no minimum, so the pass's two starts go in agent-queue's order, reds first.
-  short_game_classes 0
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_success
-  assert_equal "$(grep -o 'would start queue item [a-z0-9]*' <<<"$output" | tr '\n' ' ')" 'would start queue item r1 would start queue item r2 '
-  short_game_classes 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item r1'
-  assert_output --partial 'started queue item g1'
-  refute_output --partial 'started queue item r2'
-  refute_output --partial 'started queue item c1'
-}
-
-@test "pass order: a short class's item starts past the weekly pace alone; a plain item waits" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  agent-queue add --project app --slug p --priority high "plain p" >/dev/null
-  agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
-  # Negative control first: the class at its minimum, so the weekly pace holds every item.
-  short_game_classes 0
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'over its weekly pace'
-  assert_not_called 'wt new'
-  short_game_classes 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'the items of a class under its classes.json min_live start past the weekly pace'
-  assert_output --partial 'started queue item g1 on the class floor, past the weekly pace'
-  refute_output --partial 'started queue item p'
-  assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
-}
-
-@test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window, committed burn and load still hold" {
-  project game beta "$SANDBOX/repos/game"
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
-  short_game_classes 1
-  agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
-  for r in pace,five_hour pace,committed reserve,pace; do
-    acct "alt:$r:/home/u/.claude-personal"
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-    assert_output --partial 'no account has room; alt is the closest'
-    assert_not_called 'wt new'
-  done
-  acct alt:pace:/home/u/.claude-personal
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'is over the'
-  assert_not_called 'wt new'
 }

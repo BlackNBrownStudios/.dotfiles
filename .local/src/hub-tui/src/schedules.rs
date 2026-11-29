@@ -7,11 +7,9 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, wrap, Cell, Table};
+use crate::fit::{cell, labelled, Cell, Table};
 use crate::fmt::{clock, Palette};
 use hub_core::display::fmt::dur_secs;
-use hub_core::reading::JobState;
-use hub_core::vocab::Level;
 
 /// `Schedule::COLUMNS` in capitals, in its order, the sort mark placed by that index. `result`
 /// and `repo` sort and filter without a column: the state and the name say them.
@@ -51,8 +49,7 @@ impl SchedulesView {
     /// Move the selection to the row with this id after a refresh, or keep the index in range.
     pub fn reselect(&mut self, s: &Schedules, id: Option<RowId>) {
         let rows = self.shown(s);
-        let at = id.and_then(|id| rows.iter().position(|r| row_id(r) == id));
-        self.table.keep(at, rows.len());
+        self.table.reselect(&rows, id, |r, id| row_id(r) == *id);
     }
 
     /// The reader's summary, then the view and how many rows it keeps.
@@ -62,7 +59,10 @@ impl SchedulesView {
             format!("    {} of {}", self.shown(s).len(), s.rows.len()),
             p.dim(),
         ));
-        let mut out = vec![Line::styled(s.summary.clone(), p.head()), Line::from(spans)];
+        let mut out = vec![
+            Line::styled(s.summary.full().to_string(), p.head()),
+            Line::from(spans),
+        ];
         if !s.errors.is_empty() {
             out.push(Line::styled(
                 format!("unread: {}", s.errors.join("; ")),
@@ -127,15 +127,7 @@ fn short(name: &str, w: usize) -> String {
 }
 
 fn row(r: &Schedule, p: Palette, now: i64, name: usize) -> Vec<Cell> {
-    let state = cell(
-        r.state.word(),
-        match r.state_level {
-            _ if r.state == JobState::Off => p.dim(),
-            Level::Bad => p.bad(),
-            Level::Warn => p.warn(),
-            Level::Ok | Level::Neutral => Style::default(),
-        },
-    );
+    let state = cell(r.state.word(), p.hue(r.state_level));
     // The day alone for an older time; the pane has the clock.
     let day = |t: Option<i64>| -> Cell {
         t.map_or("-".into(), |t| {
@@ -143,11 +135,7 @@ fn row(r: &Schedule, p: Palette, now: i64, name: usize) -> Vec<Cell> {
         })
         .into()
     };
-    let streak = if r.streak < 0 {
-        cell(r.streak_text(), p.bad())
-    } else {
-        r.streak_text().into()
-    };
+    let streak = cell(r.streak_text(), p.hue(r.streak_level));
     vec![
         r.kind.clone().into(),
         // Amber says it has no purpose; the pane and the `no-purpose` chip say it in words.
@@ -185,16 +173,8 @@ pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
         ));
     }
     let width = w.saturating_sub(LABEL + 3).max(20);
-    let mut part = |label: &str, text: &str| {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        for (i, l) in wrap(&words, " ", width).into_iter().enumerate() {
-            let name = if i == 0 { label } else { "" };
-            out.push(Line::from(vec![
-                Span::styled(format!("  {name:<LABEL$} "), p.dim()),
-                Span::raw(l),
-            ]));
-        }
-    };
+    let mut part =
+        |label: &str, text: &str| out.extend(labelled(label, text, LABEL, width, p.dim()));
     part("Why it exists", &r.purpose);
     part("Inside", &r.inside);
     part("Before", &r.before);
@@ -226,6 +206,7 @@ pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::reading::JobState;
     use hub_core::schedules::Run;
 
     fn sample() -> Schedules {
@@ -250,7 +231,7 @@ mod tests {
         };
         Schedules {
             at: 1_794_002_400,
-            summary: "2 scheduled, 1 red, 1 no purpose".into(),
+            summary: hub_core::display::Shown::sub("2 scheduled, 1 red, 1 no purpose"),
             rows: vec![
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),

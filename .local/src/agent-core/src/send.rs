@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
+use crate::paths::state_home;
 use crate::tmux;
-use crate::vocab::state_home;
 
 /// How long a send waits for another sender to finish with the same pane. A send takes at most
 /// about 6s (the settle and two Enter checks, `POLLS` each) and a dialog answer about 8s (its key,

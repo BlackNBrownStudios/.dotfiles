@@ -55,13 +55,16 @@ const chKey = (r) => `${r.project}|${r.id}`;
 
 const REL_COLS = { project: ["app"], stage: ["stage"], live: ["deployed"], status: ["status"], checks: ["checks"], channels: ["channels"], released: ["released"], last_deploy: ["last deploy"] };
 
+// A hub level as statePill takes it (ok, warn, bad), "" for the rest: a word with no hue is a grey pill.
+const relPill = (level) => (["ok", "warn", "bad"].includes(level) ? level : "");
+
 // One app; the name goes to its Projects card, the rest of the row to its page.
 function releaseRow(a, i) {
   const project = tblLinks(relst.data?.table, i).project;
   return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
-    `<td class="${levelClass(a.stage_level) || "muted"}" title="${esc(a.stage_text)}">${esc(a.stage || "-")}</td>` +
-    `<td class="${relDim(a.live_text, "wrap")}">${esc(a.live_text)}</td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
-    `<td class="${a.checks.says === "no check" ? "muted" : levelClass(a.checks.level)}">${esc(a.checks.says)}</td>` +
+    `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(a.stage_text)}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
+    `<td class="${relDim(a.live_text, "wrap")}">${esc(a.live_text)}</td><td>${statePill(a.status_text, relPill(a.level))}</td>` +
+    `<td${a.checks.says === "no check" ? ` class="muted"` : ""}>${a.checks.says === "no check" ? esc(a.checks.says) : statePill(a.checks.says, relPill(a.checks.level))}</td>` +
     `<td class="wrap${a.unread ? " warn" : ""}">${esc(a.channels_text)}</td><td class="${relDim(a.released_text)}">${esc(a.released_text)}</td>` +
     `<td class="${relDim(a.last_deploy_text, levelClass(a.deploy_level))}">${esc(a.last_deploy_text)}</td></tr>`;
 }
@@ -204,8 +207,8 @@ function releasesBody(d) {
   return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
 }
 
-// A snapshot older than the collector's cadence is stale.
-const relStale = (d) => d.at && Date.now() / 1e3 - d.at > d.stale_after;
+// A snapshot older than the collector's cadence is stale (hub-core `Releases::state`).
+const relStale = (d) => d.reading?.state === "stale";
 // When the snapshot was taken, after the apps' state tiles; amber once it is stale.
 const releasesTiles = (d) =>
   tile("REFRESHED", d.at ? clock(d.at * 1e3) : "-", relStale(d) ? "var(--b-stalled)" : "var(--c-other)", d.at ? `${ago(d.at)} ago` : "no snapshot read");
@@ -216,7 +219,79 @@ function releasesHead(d) {
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
   if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + relBuildFold(d);
+}
+
+// Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
+// (QUEUE.md "Job items"). The runner owns its grammar (`agentctl-game-build`: `cut <version> [<sha>]`,
+// `resend <tag> [<players>...]`), so the patterns and players below are its words, and its workflows own
+// every check (a cut reads the green Tests (all) run of its commit). The item keeps every queue hold:
+// `night`, `at:HH:MM`, and `hold:unity`, so a build never starts while urgent game work holds the pool.
+const REL_BUILD_PROJECT = "unity-core-playground";
+const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
+const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false };
+
+// The words the runner starts with, or why the form is not ready. Players ticked none means every player.
+function relBuildRun(b) {
+  if (b.action === "cut") {
+    if (!REL_BUILD_VERSION.test(b.version)) return { err: "A version is X.Y.Z, or 0.0.0-test." };
+    if (b.sha && !REL_BUILD_SHA.test(b.sha)) return { err: "A sha is a commit of main, 7 to 40 hex digits." };
+    return { run: ["game-build", "cut", b.version, b.sha].filter(Boolean).join(" ") };
+  }
+  if (!REL_BUILD_TAG.test(b.tag)) return { err: "A tag is vX.Y.Z or vX.Y.Z-<game>1." };
+  return { run: ["game-build", "resend", b.tag, ...b.players].join(" ") };
+}
+// The queue holds the item waits on: a build never starts under urgent game work (hold:unity).
+function relBuildTags(b) {
+  const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at:${b.at}`] : [];
+  return [...when, "hold:unity"].join(" ");
+}
+// The tags the page has seen on its apps' histories, newest first, for the resend field's list.
+const relBuildTagList = (d) => [...new Set((d.rows || []).flatMap((a) => (a.history || []).slice(0, 6).map((h) => h.tag)))];
+
+function relBuildForm(d) {
+  const b = relBuild, cut = b.action === "cut";
+  const sel = (f, list, cur) => `<select data-bf="${f}">${list.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  const field = cut
+    ? `<input data-bf="version" placeholder="version 0.5.6" size="12" value="${esc(b.version)}"><input data-bf="sha" placeholder="sha (default: newest green main)" size="26" value="${esc(b.sha)}">`
+    : `<input data-bf="tag" list="rel-build-tags" placeholder="tag v0.5.5" size="22" value="${esc(b.tag)}"><datalist id="rel-build-tags">${relBuildTagList(d).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
+      REL_BUILD_PLAYERS.map((p) => `<label class="muted"><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join(" ");
+  const at = b.when === "at" ? `<input data-bf="at" type="time" value="${esc(b.at)}">` : "";
+  const hint = cut
+    ? "A cut tags the newest green Tests (all) commit of main (or the sha), then builds every player and uploads."
+    : "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.";
+  return `<div class="card qadd relbuild" id="rel-build"><div class="opts">${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}${field}` +
+    `${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}${at}` +
+    `<button class="btn primary" data-bqueue${b.busy ? " disabled" : ""}>${b.busy ? "Queueing..." : "Queue"}</button></div>` +
+    `${errPanel(b.msg, { id: "rel-build-msg" })}${b.done ? `<div class="cline muted">${esc(b.done)}</div>` : ""}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
+    `Queued builds are the Queue tab's job items (search mode:job).</div></div>`;
+}
+// The fold stays shut until opened (a phone sees one line); a repaint with focus in the form puts it back.
+function relBuildFold(d) {
+  const f = document.activeElement;
+  if (f?.closest?.("#rel-build")) {
+    const key = f.dataset.bf ? `[data-bf="${f.dataset.bf}"]` : f.dataset.bplayer ? `[data-bplayer="${f.dataset.bplayer}"]` : "";
+    const a = f.selectionStart, z = f.selectionEnd;
+    queueMicrotask(() => { const n = key && document.querySelector(`#rel-build ${key}`); if (!n) return; n.focus(); if (a != null) n.setSelectionRange?.(a, z); });
+  }
+  return cfold("rel-build-fold", "Queue build", relBuildForm(d), REL_OPEN);
+}
+async function relBuildQueue() {
+  const b = relBuild, r = relBuildRun(b);
+  if (!r.run) { b.msg = r.err; relst.render(); return; }
+  if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { b.msg = "Pick the time."; relst.render(); return; }
+  b.busy = true; b.msg = b.done = ""; relst.render();
+  try {
+    const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
+    b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+    // The item is queued: a second click would queue the same build again, so the fields start over.
+    Object.assign(b, { version: "", sha: "", tag: "", players: [] });
+  } catch (e) {
+    b.msg = e.message;
+  }
+  b.busy = false;
+  relst.render();
 }
 // The Release runs inner tab: the CI runs the release graph tied to a release (Scope::Release,
 // scope=release), drawn by ci.js's run table under this tab's own view keys (bq, bs, bsort, bdir).
@@ -378,7 +453,7 @@ function versionPage() {
     `<div class="cline muted">${VER_BAR.map(([k]) => `${b[k]} ${k}`).join(", ")}</div></div>`;
   const pr = (c) => (c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a>` : esc(c.text)) + (c.state ? ` <span class="muted">${esc(c.state)}</span>` : "");
   const who = (r) => (r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`);
-  const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(r.title)}</td>` +
+  const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(shownFull(r.title))}</td>` +
     `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.priority)}</td><td>${who(r)}</td><td class="wrap">${r.prs.map(pr).join(", ") || `<span class="muted">-</span>`}</td></tr>`).join("");
   const table = secHead("", "Rows", p.rows.length) + `<div class="panel scroll">` + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") +
     (rows ? `<table class="tbl"><tr><th data-role="lead">row</th><th>title</th><th data-role="glance">state</th><th>priority</th><th>assignee</th><th>prs</th></tr>${rows}</table>` : "") + `</div>`;
@@ -420,7 +495,7 @@ function latencyBars(pts, now) {
 function appCheck(c, now) {
   const up = c.uptime.map(([w, v]) => `<span class="appup"><span class="muted">${esc(w)}</span> ${esc(v)}</span>`).join("");
   return `<div class="panel appchk"><div class="bhead"><span><b>${esc(c.name)}</b> <span class="muted">${esc(c.group)}</span></span>` +
-    `<span class="chip sm" style="--c:${LEVEL_COLOR[c.level] || APP_DAY_COLOR.none}">${esc(c.state.toUpperCase())}</span></div>` +
+    `<span class="chip sm" style="--c:${LEVEL_COLOR[c.level] || APP_DAY_COLOR.none}">${esc(pillWord(c.state))}</span></div>` +
     `<div class="cline appups">${up}<span class="appup"><span class="muted">latency</span> ${esc(c.latency_text)}</span></div>` +
     dayBars(c.days) + `<div class="cline muted">Response time, hourly average, 24 hours</div>` + latencyBars(c.latency, now) + `</div>`;
 }
@@ -449,8 +524,14 @@ function appStatus() {
 }
 $("releases").addEventListener("toggle", (e) => { if (e.target.dataset?.k) REL_OPEN[e.target.dataset.k] = e.target.open; }, true);
 
+// The form's fields are kept as typed, so a repaint (a new snapshot) never empties it.
+$("releases").addEventListener("input", (e) => {
+  const f = e.target.dataset?.bf;
+  if (f && e.target.closest("#rel-build") && e.target.tagName === "INPUT") { relBuild[f] = e.target.value.trim(); relBuild.done = ""; }
+});
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
+  if (t.dataset?.bqueue !== undefined) { relBuildQueue(); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
@@ -467,6 +548,9 @@ $("releases").addEventListener("click", (e) => {
 });
 
 $("releases").addEventListener("change", (e) => {
+  const bf = e.target.closest("#rel-build") && e.target.dataset;
+  if (bf?.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#rel-build [data-bplayer="${p}"]`)?.checked); return; }
+  if (bf?.bf && e.target.tagName === "SELECT") { relBuild[bf.bf] = e.target.value; relBuild.msg = relBuild.done = ""; relst.render(); return; }
   const pick = e.target.closest("select.rel-tag");
   if (pick) loadChangelog(pick.dataset.project, pick.value);
   const flow = e.target.closest("select.rel-flow");

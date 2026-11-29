@@ -6,6 +6,7 @@
 //! and compute nothing (dashboards rules 6 and 8). A standing epic (`<system> to standard`) is
 //! upkeep, not a deliverable, so it is left out; `page::is_standing` is the one test for it.
 
+use crate::display::Shown;
 use serde::Serialize;
 
 use crate::epics::{self, Chain, Epic};
@@ -28,7 +29,7 @@ pub struct Deliverable {
     pub project: String,
     pub profile: String,
     pub id: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub system: String,
     /// Rows done and all rows under the epic.
     pub done: u32,
@@ -62,14 +63,6 @@ impl Deliverable {
     }
 }
 
-fn word(s: &str) -> Val {
-    if s.is_empty() {
-        Val::None
-    } else {
-        Val::Text(s.to_string())
-    }
-}
-
 /// The table's own order is worst first (`track_rank`), then the soonest ETA, so no column is
 /// sorted until asked.
 impl Row for Deliverable {
@@ -81,12 +74,12 @@ impl Row for Deliverable {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "project" => word(&self.project),
-            "epic" => word(&self.title),
-            "sys" => word(&self.system),
+            "project" => Val::word(&self.project),
+            "epic" => Val::word(self.title.full()),
+            "sys" => Val::word(&self.system),
             "done" => self.percent.map_or(Val::None, |p| Val::Num(f64::from(p))),
             "eta" => self.eta.map_or(Val::None, |e| Val::Num(e as f64)),
-            "track" => word(&self.track),
+            "track" => Val::word(&self.track),
             _ => Val::None,
         }
     }
@@ -98,7 +91,11 @@ impl Row for Deliverable {
     fn text(&self) -> String {
         format!(
             "{}\n{}\n{}\n{}\n{}",
-            self.project, self.id, self.title, self.system, self.track
+            self.project,
+            self.id,
+            self.title.full(),
+            self.system,
+            self.track
         )
         .to_lowercase()
     }
@@ -130,7 +127,7 @@ pub struct Deliverables {
     pub coverage: Coverage,
     /// The section's head, `Deliverables (25 open, 7 ready to verify, 1 on track)`, and its
     /// coverage line: every surface prints them word for word.
-    pub says: String,
+    pub says: crate::display::Shown,
     pub coverage_says: String,
     pub legend: &'static str,
 }
@@ -167,7 +164,7 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
         project: c.project.clone(),
         profile: c.profile.clone(),
         id: e.id.clone(),
-        title: e.title.clone(),
+        title: Shown::title(&e.title),
         system: e.system.clone(),
         done: e.done,
         total: e.done + e.open,
@@ -242,7 +239,7 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
         on_track,
         behind,
         coverage: cov,
-        says,
+        says: Shown::note(&says),
         coverage_says,
         legend: LEGEND,
     }

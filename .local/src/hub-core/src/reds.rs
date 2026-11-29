@@ -4,13 +4,15 @@
 //! red, ...), so this module only types them, splits them into open and settled, orders the open
 //! ones worst first and words the summary line.
 
+use crate::display::Shown;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::links::{Kind, Link};
 use crate::queue::{pr_links, ItemLink};
-use crate::session_actions::Runner;
+use crate::session_actions::{self, Runner};
+use crate::vocab::Level;
 
 /// The window: fleet-bench's own default (`REDS_DAYS`), passed so the summary's "in 7d" is true.
 pub const DAYS: u32 = 7;
@@ -80,6 +82,9 @@ pub struct Red {
     /// Where the PR opens, when `pr` says enough to build it; filled here, never read.
     #[serde(default, skip_deserializing)]
     pub pr_url: Option<String>,
+    /// The hue of `outcome`, judged here for both surfaces; filled by `split`, never read.
+    #[serde(default, skip_deserializing)]
+    pub level: Level,
     /// The board row the fix works as, its id alone (`ar-5133`): the ticket. None when the item
     /// names no row.
     #[serde(default, deserialize_with = "text")]
@@ -87,11 +92,6 @@ pub struct Red {
     /// What the fix names, each to its one page ([`Red::links`]); filled here, never read.
     #[serde(default, skip_deserializing)]
     pub links: Vec<ItemLink>,
-}
-
-fn epoch(t: Option<&str>) -> Option<i64> {
-    t.and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.timestamp())
 }
 
 /// A queue field that is a string, a number or null, as text.
@@ -131,6 +131,17 @@ pub fn pr_url(pr: &str) -> Option<String> {
 }
 
 impl Red {
+    /// The outcome's hue: broken (came back, still red, no fix) is red, a fix waiting on a merge
+    /// is amber, one in hand (queued, fixing) is grey, a settled one green.
+    pub fn outcome_level(&self) -> Level {
+        match self.outcome.as_str() {
+            "came back" | "still red" | "no fix" => Level::Bad,
+            "needs merge" => Level::Warn,
+            "queued" | "fixing" => Level::Neutral,
+            _ => Level::Ok,
+        }
+    }
+
     /// True while the red needs something: anything but fixed, cleared or cancelled.
     pub fn open(&self) -> bool {
         !SETTLED.contains(&self.outcome.as_str())
@@ -138,12 +149,12 @@ impl Red {
 
     /// When the fix was queued, as epoch seconds.
     pub fn queued_at(&self) -> Option<i64> {
-        epoch(self.queued.as_deref())
+        self.queued.as_deref().and_then(crate::fleet::ts)
     }
 
     /// When the fix item finished, as epoch seconds; none while it is open.
     pub fn finished_at(&self) -> Option<i64> {
-        epoch(self.finished.as_deref())
+        self.finished.as_deref().and_then(crate::fleet::ts)
     }
 
     /// How long ago it was queued, as `display::fmt::age` words; `-` when the time does not parse.
@@ -194,14 +205,11 @@ impl Red {
 pub struct Reds {
     pub open: Vec<Red>,
     pub settled: Vec<Red>,
-    pub summary: String,
+    pub summary: crate::display::Shown,
 }
 
 fn argv() -> Vec<String> {
-    ["fleet-bench", "reds", "--json", "--days", &DAYS.to_string()]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    session_actions::argv(&["fleet-bench", "reds", "--json", "--days", &DAYS.to_string()])
 }
 
 /// `fleet-bench reds --json --days DAYS`, split. A failed run or a line that is not a row is an
@@ -292,6 +300,7 @@ pub fn split(rows: Vec<Red>) -> Reds {
         .map(|mut r| {
             r.pr_url = r.pr.as_deref().and_then(pr_url);
             r.links = r.links();
+            r.level = r.outcome_level();
             r
         })
         .partition(Red::open);
@@ -307,7 +316,7 @@ pub fn split(rows: Vec<Red>) -> Reds {
     Reds {
         open,
         settled,
-        summary,
+        summary: Shown::sub(&summary),
     }
 }
 
@@ -392,7 +401,7 @@ mod tests {
         "\n",
         r#"{"slug":"ar-9","red":"watch f","state":"done","queued":"2026-11-06T02:00:00Z","outcome":"cleared"}"#,
         "\n",
-        r#"{"slug":"ar-10","red":"watch board-chain","state":"done","queued":"2026-11-05T12:00:00Z","merged":"fed","outcome":"alert route"}"#,
+        r#"{"slug":"ar-10","red":"watch chain-doctor_fail","state":"done","queued":"2026-11-05T12:00:00Z","merged":"fed","outcome":"alert route"}"#,
         "\n",
     );
 
@@ -413,7 +422,7 @@ mod tests {
             "newest first"
         );
         assert_eq!(
-            r.summary,
+            r.summary.full(),
             "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route in 7d, fix p50 34m"
         );
     }

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::display::Shown;
 use project_map::Registry;
 use serde::Serialize;
 use serde_json::Value;
@@ -120,7 +121,7 @@ impl Paths {
             catalog: var("DEPARTMENTS_CATALOG")
                 .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),
             agents: home.join(".config/agentctl/agents"),
-            state: var("AGENTCTL_STATE_DIR").unwrap_or_else(|| home.join(".local/state/agentctl")),
+            state: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl"),
             skills: home.join(".claude/skills"),
             bin: home.join(".local/bin"),
             ci: crate::schedules::state_path(&home.to_string_lossy()),
@@ -181,7 +182,7 @@ pub struct Check {
     pub item: &'static str,
     /// `ok`, `gap` or `not yet`.
     pub state: &'static str,
-    pub says: String,
+    pub says: Shown,
     pub evidence: String,
     /// A gap's tone: bad once the stage requires Legal, warn before; ok otherwise.
     pub level: Level,
@@ -192,21 +193,21 @@ pub struct Check {
 pub struct Number {
     pub metric: String,
     pub value: f64,
-    pub says: String,
+    pub says: Shown,
 }
 
 /// One line of what needs the human, worst first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Need {
     pub level: Level,
-    pub says: String,
+    pub says: Shown,
 }
 
 /// One department of one product.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Dept {
     pub id: String,
-    pub title: String,
+    pub title: Shown,
     pub question: String,
     pub cell: Cell,
     /// The stage that makes it due for this product's type (`beta`), when any does.
@@ -257,6 +258,11 @@ impl Product {
             .collect()
     }
 
+    /// The sum of `open_needs`: the number on the Departments tab.
+    pub fn open_total(&self) -> usize {
+        self.depts.iter().map(Dept::open_needs).sum()
+    }
+
     pub fn key(&self) -> String {
         format!("{}/{}", self.profile, self.name)
     }
@@ -286,7 +292,7 @@ impl Product {
                     crate::page::NeedGroup {
                         kind: format!("dept:{}", d.id),
                         says: format!("{}: {}", d.title, needs.len()),
-                        items: needs.iter().map(|n| n.says.clone()).collect(),
+                        items: needs.iter().map(|n| n.says.full().to_string()).collect(),
                     },
                 ))
             })
@@ -337,17 +343,10 @@ impl Row for Product {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let word = |s: &str| {
-            if s.is_empty() {
-                Val::None
-            } else {
-                Val::Text(s.to_string())
-            }
-        };
         match col {
-            "project" => word(&self.name),
-            "type" => word(&self.kind),
-            "stage" => word(&self.stage),
+            "project" => Val::word(&self.name),
+            "type" => Val::word(&self.kind),
+            "stage" => Val::word(&self.stage),
             d => self
                 .dept(d)
                 .map_or(Val::None, |d| Val::Text(d.cell.word().into())),
@@ -725,14 +724,14 @@ fn dept(
     for p in pipes.iter().filter(|p| !p.shared && p.found == MISSING) {
         needs.push(Need {
             level,
-            says: format!("{} {} is missing", p.kind, p.source),
+            says: Shown::note(&format!("{} {} is missing", p.kind, p.source)),
         });
     }
     for c in checks.iter_mut().filter(|c| c.state == GAP) {
         c.level = level;
         needs.push(Need {
             level,
-            says: format!("{}: {}", c.item, c.says),
+            says: Shown::note(&format!("{}: {}", c.item, c.says.full())),
         });
     }
     let (items, outbound_says) = match ledger {
@@ -747,11 +746,11 @@ fn dept(
     if required && !fed && needs.is_empty() {
         needs.push(Need {
             level,
-            says: format!(
+            says: Shown::note(&format!(
                 "nothing of its own feeds {}, and {} requires it",
                 d.title,
                 LADDER[due.unwrap_or_default()]
-            ),
+            )),
         });
     }
     // The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber.
@@ -769,7 +768,7 @@ fn dept(
     };
     Dept {
         id: d.id.clone(),
-        title: d.title.clone(),
+        title: Shown::title(&d.title),
         question: d.question.clone(),
         cell,
         due_at: due.map(|i| LADDER[i].to_string()),
@@ -794,14 +793,17 @@ fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
         match (i.state, i.waited_days(now)) {
             ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
                 level: Level::Warn,
-                says: format!("{what} has waited {w} days on your review (ask {})", i.ask),
+                says: Shown::note(&format!(
+                    "{what} has waited {w} days on your review (ask {})",
+                    i.ask
+                )),
             }),
             ("approved", _) if i.verdict == "hand" => out.push(Need {
                 level: Level::Warn,
-                says: format!(
+                says: Shown::note(&format!(
                     "{what} is approved: post it by hand, then: mkt log {} <url>",
                     i.id
-                ),
+                )),
             }),
             _ => {}
         }
@@ -817,7 +819,7 @@ fn numbers_of(series: &[Series], project: &str, dept: &str) -> Vec<Number> {
             let metric = s.label("metric").to_string();
             let value = s.value?;
             Some(Number {
-                says: number_says(value),
+                says: Shown::note(&number_says(value)),
                 metric,
                 value,
             })
@@ -1059,7 +1061,7 @@ impl Pending {
                 Check {
                     item,
                     state: if ok { MET } else { GAP },
-                    says,
+                    says: Shown::note(&says),
                     evidence: url,
                     ..Default::default()
                 }
@@ -1072,7 +1074,7 @@ fn settled(item: &'static str, state: &'static str, says: &str, evidence: &str) 
     Pending::Done(Check {
         item,
         state,
-        says: says.to_string(),
+        says: Shown::note(says),
         evidence: evidence.to_string(),
         ..Default::default()
     })
@@ -1176,11 +1178,11 @@ mod tests {
     fn need_groups_put_each_departments_needs_on_overview_red_first() {
         let need = |level, says: &str| Need {
             level,
-            says: says.into(),
+            says: Shown::note(says),
         };
         let dept = |id: &str, title: &str, needs| Dept {
             id: id.into(),
-            title: title.into(),
+            title: Shown::title(title),
             needs,
             ..Default::default()
         };
@@ -1236,7 +1238,7 @@ mod tests {
     fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_to_the_works() {
         let need = |level| Need {
             level,
-            says: "x".into(),
+            says: Shown::note("x"),
         };
         let p = Product {
             depts: vec![
@@ -1518,7 +1520,7 @@ mod tests {
         write(&(fresh + &stale));
         let m = marketing();
         assert_eq!(m.cell, Cell::Amber);
-        let says: Vec<&str> = m.needs.iter().map(|n| n.says.as_str()).collect();
+        let says: Vec<&str> = m.needs.iter().map(|n| n.says.full()).collect();
         assert!(
             says.contains(
                 &"post \"clip\" on reddit has waited 10 days on your review (ask Ef34Gh)"
@@ -1585,7 +1587,7 @@ mod tests {
         );
         assert_eq!(beta.needs[0].level, Level::Bad);
         assert!(
-            beta.needs[0].says.contains("no privacyUrl"),
+            beta.needs[0].says.full().contains("no privacyUrl"),
             "{:?}",
             beta.needs
         );
