@@ -174,7 +174,9 @@
 #                                (the edit-time guard's question). Anchor/anchor pairs are not
 #                                counted: every anchor is one generated template.
 #                                AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
-#                                markers holds none of the spliced text). A lexical floor: only
+#                                markers holds none of the spliced text), and so are the regex keys
+#                                (match, unless, where) in a file's YAML frontmatter, which
+#                                hand_methods.py compiles; a row's use and why still count. A lexical floor: only
 #                                near-verbatim lines are found, paraphrase is not.
 set -uo pipefail
 
@@ -1266,6 +1268,7 @@ from collections import Counter, defaultdict
 
 # Provisional, confidence low: revisit after two weeks of nightly counts (plan arch-instructions-one-home).
 MIN_CHARS, MIN_TOKENS, N, THRESHOLD = 90, 5, 4, 0.3
+PATTERN_KEY = re.compile(r"(?:- )?(?:match|unless|where):\s")
 HOME, GLOBAL = os.environ["DUPS_HOME"], os.environ.get("DUPS_GLOBAL", "")
 try:
     KINDS = [(k["kind"], int(k["rank"]), list(k["globs"])) for k in json.load(open(os.environ["DUPS_HOMES"]))["kinds"]]
@@ -1290,8 +1293,13 @@ for path in sys.stdin.read().split("\n"):
     try: raw = open(path, encoding="utf-8", errors="replace").read().split("\n")
     except OSError: continue
     nread += 1
+    front = bool(raw) and raw[0].strip() == "---"
     for i, text in enumerate(raw, 1):
         text = text.strip()
+        if front and i > 1 and text == "---": front = False; continue
+        # The match, unless and where of a replaces: row are regexes hand_methods.py compiles: two rows
+        # guarding one command share syntax, not an instruction. Its use and why still count.
+        if front and PATTERN_KEY.match(text): continue
         if text.startswith("<!-- AUTO:START"): skip = True; continue
         if text.startswith("<!-- AUTO:END"): skip = False; continue
         if skip or len(text) < MIN_CHARS: continue

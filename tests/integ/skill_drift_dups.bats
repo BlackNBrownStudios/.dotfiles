@@ -98,6 +98,32 @@ $HOME/ov.md"
   assert_output '1'
 }
 
+@test "a frontmatter regex key is no instruction: two skills guarding one command are not a pair, their use lines are" {
+  RE="- match: '(?:^|[;&|(){}\\s/])gh\\s+(?:run\\s+cancel(?![\\w-])|api\\s[^;&|\\n]*actions/runs/[^/\\s]+/(?:force-)?cancel(?![\\w-]))'"
+  mkdir -p "$HOME/.claude/skills/y"
+  rm "$HOME/.claude/skills/x/SKILL.md"
+  for s in x y; do
+    printf -- '---\nname: %s\nmetadata:\n  replaces:\n    %s\n      unless: %s\n---\n# %s\n' "$s" "$RE" "'${RE#- match: }'" "$s" > "$HOME/.claude/skills/$s/SKILL.md"
+  done
+  run "$DRIFT" --dups --json
+  assert_success
+  run jq -r '.pairs' <<< "$output"
+  assert_output '0'
+  # control: the same regex in the body is still scanned
+  printf '%s\n' "$RE" >> "$HOME/.claude/skills/y/SKILL.md"
+  printf '%s\n' "$RE" >> "$HOME/.claude/skills/x/SKILL.md"
+  run "$DRIFT" --dups --json
+  run jq -r '.pairs' <<< "$output"
+  assert_output '1'
+  # control: a use line restated in two frontmatters still counts
+  for s in x y; do
+    printf -- '---\nname: %s\nmetadata:\n  replaces:\n    %s\n      use: %s\n---\n' "$s" "$RE" "$RULE" > "$HOME/.claude/skills/$s/SKILL.md"
+  done
+  run "$DRIFT" --dups --json
+  run jq -r '.items[0].a.text' <<< "$output"
+  assert_output "use: $RULE"
+}
+
 @test "the winner follows the rank of each home" {
   mkdir -p "$HOME/.config/agentctl/roles" "$HOME/.local/src/docs"
   printf '%s\n' "$OTHER" > "$HOME/.config/agentctl/RUN.md"
