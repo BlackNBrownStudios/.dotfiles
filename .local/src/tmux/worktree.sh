@@ -127,6 +127,8 @@ WT_LOG="${WT_LOG:-$HOME/.agent/wt/done.log}"
 # Where `new` takes its per-repo lock. Prefix+F runs in the background now, so nothing
 # serializes two presses any more; without the lock both pick the same slot.
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
+# Where a new pane's command waits for the pane to read it (wt_pane_cmd).
+WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
@@ -1111,6 +1113,32 @@ wt_focus() {
   fi
 }
 
+# wt_pane_cmd <cmd> -- set WT_PANE_RUN to the short command a new pane runs for <cmd>, `wt _run
+# <file>`, and WT_PANE_FILE to that file, which holds <cmd> and only this user can read; both empty
+# for an empty <cmd>. tmux refuses a command over about 16 KB ("command too long"), and a dispatch
+# start's command carries the item's whole brief: one of 15 KB, longer once quoted, failed every
+# kick from 02:07 on 2026-11-29 and held the queue behind it (ar-6527). Not a $(...): the caller's
+# cleanup needs the file.
+wt_pane_cmd() {
+  WT_PANE_RUN='' WT_PANE_FILE=''
+  [ -n "$1" ] || return 0
+  mkdir -p "$WT_CMD_DIR" || return 1
+  # A pane that never ran (its session killed before it started) leaves its file behind.
+  find "$WT_CMD_DIR" -maxdepth 1 -type f -name 'cmd.*' -mmin +1440 -delete 2>/dev/null
+  WT_PANE_FILE=$(umask 077 && mktemp "$WT_CMD_DIR/cmd.XXXXXX") || return 1
+  printf '%s' "$1" >"$WT_PANE_FILE" || { rm -f -- "$WT_PANE_FILE"; return 1; }
+  WT_PANE_RUN=$(printf '%q ' "$SELF" _run "$WT_PANE_FILE")
+}
+
+# cmd_run <file> -- `_run`, a pane's first command (wt_pane_cmd): read the command, delete its
+# file, and become the command, as the pane's shell would have run it given it inline.
+cmd_run() {
+  local cmd
+  cmd=$(cat -- "$1") || exit 1
+  rm -f -- "$1"
+  exec "${SHELL:-/bin/sh}" -c "$cmd"
+}
+
 # wt_ensure_session <name> <dir> -- panel_ensure_session, plus the one thing it cannot do.
 wt_ensure_session() {
   local name="$1" dir="$2"
@@ -1119,7 +1147,8 @@ wt_ensure_session() {
     return
   }
   tmux has-session -t "=$name" 2>/dev/null && return 0
-  tmux new-session -ds "$name" -c "$dir" "$WT_NEW_CMD"
+  wt_pane_cmd "$WT_NEW_CMD" || return 1
+  tmux new-session -ds "$name" -c "$dir" "$WT_PANE_RUN" || { rm -f -- "$WT_PANE_FILE"; return 1; }
 }
 
 cmd_new() {
@@ -1211,9 +1240,11 @@ cmd_new() {
     [ "$kind" = recycle ] || start="$main"
     # WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
     # `new-session -e` would leave it in the session's, where every later window inherits it.
+    # The argument is its `_run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
+    wt_pane_cmd "$WT_NEW_CMD" || panel_die "could not stage the pane command for $name"
     tmux new-session -ds "$name" -c "$start" \
-      "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_NEW_CMD" "$pin")" ||
-      panel_die "could not create session $name"
+      "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_PANE_RUN" "$pin")" ||
+      { rm -f -- "$WT_PANE_FILE"; panel_die "could not create session $name"; }
     printf '%s\n' "$name"
     if [ "$detach" = 1 ]; then
       :
@@ -2199,6 +2230,10 @@ new)
 _prepare)
   shift
   cmd_prepare "$@"
+  ;;
+_run)
+  shift
+  cmd_run "$@"
   ;;
 done)
   shift

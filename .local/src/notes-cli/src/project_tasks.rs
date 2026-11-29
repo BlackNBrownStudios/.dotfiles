@@ -4321,8 +4321,11 @@ pub(crate) fn write_sheet(sheet: &Path, content: &str) -> Result<()> {
     md::write_atomic(sheet, swept.as_deref().unwrap_or(content))
 }
 
-/// The done rows on a sheet, as line ranges: each top-level checked task with the indented
-/// lines under it. A checked subtask under an open row is part of that row and stays.
+/// The done rows on a sheet, as line ranges: each top-level checked task with its block, the
+/// row's brief as the sweep keeps it ([`md::brief_end`], a paragraph break included). A checked
+/// subtask under an open row is part of that row and stays. Why: this stopped at a blank, so the
+/// archive moved a brief's first paragraph and left the rest, which the row above then read as
+/// its own (ar-4554 took 70 lines of other items' steps, 2026-11-29, ar-6527).
 pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
     let lines: Vec<&str> = content.lines().collect();
     let mut out = Vec::new();
@@ -4333,13 +4336,7 @@ pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
             i += 1;
             continue;
         }
-        let mut end = i + 1;
-        while end < lines.len()
-            && !lines[end].trim().is_empty()
-            && lines[end].starts_with([' ', '\t'])
-        {
-            end += 1;
-        }
+        let end = md::brief_end(&lines, i);
         out.push(i..end);
         i = end;
     }
@@ -5886,6 +5883,38 @@ Version: v0.0.1
                 vec!["- [x] second shipped row"],
             ]
         );
+    }
+
+    // ar-6527: a validate row's brief opens with a paragraph, a blank, then its steps. The
+    // archive took the row up to the blank, and the steps stayed on the sheet under the row
+    // above it (ar-4554), so its next item's brief carried every one.
+    #[test]
+    fn a_done_rows_brief_moves_whole_past_a_paragraph_break() {
+        let sheet = "## Tasks\n- [/] open row <!-- id:x-1 -->\n  its own brief\n\
+- [x] check(validate): x-9 <!-- id:x-2 done:2026-11-28 -->\n  This is a review.\n\n\
+\x20 1. Work at the PR's head.\n  2. Land it.\n\n- [x] next done <!-- id:x-3 -->\n";
+        let lines: Vec<&str> = sheet.lines().collect();
+        let rows: Vec<Vec<&str>> = done_rows(sheet)
+            .into_iter()
+            .map(|r| lines[r].to_vec())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                vec![
+                    "- [x] check(validate): x-9 <!-- id:x-2 done:2026-11-28 -->",
+                    "  This is a review.",
+                    "",
+                    "  1. Work at the PR's head.",
+                    "  2. Land it.",
+                ],
+                vec!["- [x] next done <!-- id:x-3 -->"],
+            ]
+        );
+        let at: Vec<std::ops::Range<usize>> = done_rows(sheet);
+        let kept = cut_rows(sheet, &at);
+        assert!(!kept.contains("Work at the PR's head"), "{kept}");
+        assert!(kept.contains("id:x-1 -->\n  its own brief\n"), "{kept}");
     }
 
     #[test]
