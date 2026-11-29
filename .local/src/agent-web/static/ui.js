@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const { esc, secHead, fold, errPanel, clamp2, clamp1, rec2, tblRec } = kbUi;
 // The empty-state words, hub_core::reading's NOT_READ and NO_DATA; its guard test keeps them equal.
 const NOT_READ = "not read", NO_DATA = "no data";
+// A display::Shown's uncut words; an absent one is empty. Every tab draws a Shown through this one.
+const shownFull = (x) => (x ? x.full || x.text : "");
 
 // The answer to one request. A fetch that got none (agent-web restarting or down, the network
 // gone) says that, never the browser's bare "NetworkError"; an abort stays an abort.
@@ -37,6 +39,9 @@ const rowTarget = (r) => ({ profile: r.profile, project: r.project, lane: r.lane
 // fleet those overlap and would hold the mark off forever. A first read takes it off; setTab
 // (drawnReset) takes it off and forgets what was heard, and the stream's open checks again.
 const drawnWait = new Set(), drawnHeard = new Set();
+// Tabs whose layout is not done though their reads are (cards.js packCards: a grid drawn while
+// hidden, packed once it shows); the shown tab's mark waits for it.
+const drawnHold = new Set();
 let drawnGone = false; // signed out: the page is reloading to sign in, and never draws
 function drawnCheck() {
   if (typeof requestAnimationFrame !== "function") return; // a test's vm context without frames
@@ -45,7 +50,7 @@ function drawnCheck() {
   // drawnAt is the page's own clock (performance.now) at that frame, so agent-web-shot --time reads
   // when the tab drew, not when its poll next looked.
   requestAnimationFrame(() => {
-    if (drawnWait.size || !conn.open || drawnGone) return;
+    if (drawnWait.size || drawnHold.has(st.tab) || !conn.open || drawnGone) return;
     const m = $("main");
     if (m.dataset.drawn !== st.tab) m.dataset.drawnAt = Math.round(performance.now());
     m.dataset.drawn = st.tab;
@@ -193,6 +198,8 @@ const cchip = (cls, html, tip) => `<span class="cchip ${cls}"${tip ? ` title="${
 const statePill = (word, level) => word
   ? cchip(`state${level ? ` ${level}` : ""}`, esc(word[0].toUpperCase() + word.slice(1)))
   : "-";
+// A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
+const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.
 const cardHead = (title, chips, tip) =>
   `<div class="chead"><span class="ctitle"${tip ? ` title="${esc(tip)}"` : ""}>${esc(title)}</span>${chips.join("")}</div>`;

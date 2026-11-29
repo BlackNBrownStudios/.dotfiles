@@ -91,11 +91,13 @@
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
-# origin-repo.sh, and the one Forgejo client (so_forge_remote, so_forgejo_*).
+# origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/session-outcomes.sh
 . "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
+# shellcheck source=../../lib/agent-units.sh
+. "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
@@ -125,6 +127,8 @@ WT_LOG="${WT_LOG:-$HOME/.agent/wt/done.log}"
 # Where `new` takes its per-repo lock. Prefix+F runs in the background now, so nothing
 # serializes two presses any more; without the lock both pick the same slot.
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
+# Where a new pane's command waits for the pane to read it (wt_pane_cmd).
+WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
@@ -132,26 +136,9 @@ WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live sessi
 
 # ── Repo plumbing ────────────────────────────────────────────────────────────
 
-# wt_main_repo <dir> -- the MAIN checkout of the repo containing <dir>.
-#
-# Via --git-common-dir, so it gives the same answer from inside a linked worktree as from
-# the main one. That matters: `wt new` run inside `dotfiles-agent-1` must cut
-# `dotfiles-agent-2`, not `dotfiles-agent-1-agent-1`. A submodule's common dir is
-# <super>/.git/modules/<name>, whose core.worktree names its checkout; a bare repo has none.
-# The probe is needed: --git-dir with no core.worktree takes the cwd as the toplevel. A
-# deinitialised submodule keeps core.worktree, so the checkout must still exist.
-wt_main_repo() {
-  local common top
-  common=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  case "$common" in
-  */.git) printf '%s\n' "${common%/.git}" ;;
-  *)
-    git --git-dir="$common" config --get core.worktree >/dev/null 2>&1 || return 1
-    top=$(git --git-dir="$common" rev-parse --show-toplevel 2>/dev/null) && [ -d "$top" ] || return 1
-    printf '%s\n' "$top"
-    ;;
-  esac
-}
+# wt_main_repo <dir> -- the MAIN checkout of the repo containing <dir>: main_checkout (origin-repo.sh),
+# the one rule, under the name every wt caller and test uses.
+wt_main_repo() { main_checkout "${1:-.}"; }
 
 # wt_repo_name <main-repo> -- the name a worktree of this repo carries.
 #
@@ -215,15 +202,9 @@ wt_base_ref() {
   fi
 }
 
-# wt_is_linked <path> -- true only for a LINKED worktree. In the main checkout --git-dir and
-# --git-common-dir are the same path; in a linked one --git-dir is <common>/worktrees/<name>.
-# This is the guard that stops `reap` ever pointing at a main checkout.
-wt_is_linked() {
-  local gd common
-  gd=$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
-  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [ "$gd" != "$common" ]
-}
+# wt_is_linked <path> -- true only for a LINKED worktree (is_linked_checkout, origin-repo.sh). The
+# guard that stops `reap` ever pointing at a main checkout.
+wt_is_linked() { is_linked_checkout "$1"; }
 
 # wt_is_husk <path> -- true when <path> has no .git and holds nothing but what a tool rewrote
 # after the worktree was removed: whole cache dirs (WT_HUSK_CACHES), and a few named files
@@ -274,14 +255,26 @@ wt_branch_name() {
 # its remotes. That is a stale pointer, not work -- `submodule update` fixes it and loses
 # nothing. Counting it pinned 17 of 29 unity-core-playground slots, every one dirty only
 # because the trunk bumped External/unity-core underneath it, so `new` ratcheted to agent-31.
+#
+# A status that FAILS is not a clean tree: rc 1, printing git's first error line. Counting its
+# empty output as 0 let a razer-laptop slot whose submodule .git a canary run had overwritten
+# with a bare sha read clean and landed, so dispatch picked it to recycle on every pass and
+# `git switch` refused on the files the run left (ar-6220).
 wt_dirty_count() {
-  local n=0 kind xy sub p
+  local n=0 kind xy sub p st
+  # One run, stderr kept: a second run to read the error could pass and leave no reason.
+  # Only entry lines count, so a warning on a status that passed is not work.
+  if ! st=$(git -C "$1" status --porcelain=v2 2>&1); then
+    printf '%s\n' "${st%%$'\n'*}"
+    return 1
+  fi
   while read -r kind xy sub _ _ _ _ _ p; do
+    case "$kind" in 1 | 2 | u | '?') ;; *) continue ;; esac
     if [ "$kind $xy $sub" = '1 .M SC..' ] && wt_submodule_pushed "$1/$p"; then
       continue
     fi
     n=$((n + 1))
-  done < <(git -C "$1" status --porcelain=v2 2>/dev/null)
+  done <<<"$st"
   printf '%s\n' "$n"
 }
 
@@ -446,6 +439,9 @@ wt_heal_submodule_urls() {
     git -C "$1" submodule sync --quiet -- "$sub" >&2 || panel_warn "could not restore the URL of $sub"
   done < <(wt_submodule_list "$1")
 }
+
+# wt_gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
+wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
 # have no checkout in <path>. A module with no index was cloned but never checked out: the
@@ -661,7 +657,10 @@ wt_work_reason() {
     return 2
   }
 
-  dirty=$(wt_dirty_count "$path")
+  dirty=$(wt_dirty_count "$path") || {
+    printf 'git status fails: %s\n' "$dirty"
+    return 1
+  }
   [ "$dirty" -eq 0 ] || {
     printf 'dirty (%s uncommitted)\n' "$dirty"
     return 1
@@ -868,9 +867,13 @@ wt_row() {
   local name dirty state glyph note
 
   name="$(basename "$path")"
-  dirty=$(wt_dirty_count "$path")
-
-  if [ "$dirty" -gt 0 ]; then
+  # A gone directory has no status to fail; it reads as not landed, as before.
+  dirty=0
+  if [ -d "$path" ] && ! dirty=$(wt_dirty_count "$path"); then
+    state=dirty
+    glyph="$G_ATTN"
+    note="git status fails: $dirty"
+  elif [ "$dirty" -gt 0 ]; then
     state=dirty
     glyph="$G_ATTN"
     note="$dirty uncommitted"
@@ -1046,7 +1049,14 @@ wt_recycle() {
       [ -z "$(git rev-list -n 1 "$sha1" --not --all 2>/dev/null)" ] && exit 0
     [ -e "$WT_MAIN/$displaypath/.git" ] || exit 0
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
-  if ! GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
+  # Over the credentials a headless host holds, in a subshell so nothing else here inherits them: a
+  # fleet worker has no GitHub ssh key and no Forgejo entry in its store, and a submodule's clone
+  # reads none of its superproject's config, so on razer-laptop every recycle of a tree with an
+  # empty submodule failed (ar-3218). GitHub goes over HTTPS with gh's token (github_over_https)
+  # where gh holds one (hp-victus has none, and its ssh stays as it was), a listed Forgejo host gets
+  # the worker's bot token (so_forgejo_git_env).
+  if ! (! wt_gh_has_token || github_over_https; so_forgejo_git_env
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2); then
     empty=$(wt_empty_submodules "$path")
     [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   fi
@@ -1113,6 +1123,32 @@ wt_focus() {
   fi
 }
 
+# wt_pane_cmd <cmd> -- set WT_PANE_RUN to the short command a new pane runs for <cmd>, `wt _run
+# <file>`, and WT_PANE_FILE to that file, which holds <cmd> and only this user can read; both empty
+# for an empty <cmd>. tmux refuses a command over about 16 KB ("command too long"), and a dispatch
+# start's command carries the item's whole brief: one of 15 KB, longer once quoted, failed every
+# kick from 02:07 on 2026-11-29 and held the queue behind it (ar-6527). Not a $(...): the caller's
+# cleanup needs the file.
+wt_pane_cmd() {
+  WT_PANE_RUN='' WT_PANE_FILE=''
+  [ -n "$1" ] || return 0
+  mkdir -p "$WT_CMD_DIR" || return 1
+  # A pane that never ran (its session killed before it started) leaves its file behind.
+  find "$WT_CMD_DIR" -maxdepth 1 -type f -name 'cmd.*' -mmin +1440 -delete 2>/dev/null
+  WT_PANE_FILE=$(umask 077 && mktemp "$WT_CMD_DIR/cmd.XXXXXX") || return 1
+  printf '%s' "$1" >"$WT_PANE_FILE" || { rm -f -- "$WT_PANE_FILE"; return 1; }
+  WT_PANE_RUN=$(printf '%q ' "$SELF" _run "$WT_PANE_FILE")
+}
+
+# cmd_run <file> -- `_run`, a pane's first command (wt_pane_cmd): read the command, delete its
+# file, and become the command, as the pane's shell would have run it given it inline.
+cmd_run() {
+  local cmd
+  cmd=$(cat -- "$1") || exit 1
+  rm -f -- "$1"
+  exec "${SHELL:-/bin/sh}" -c "$cmd"
+}
+
 # wt_ensure_session <name> <dir> -- panel_ensure_session, plus the one thing it cannot do.
 wt_ensure_session() {
   local name="$1" dir="$2"
@@ -1121,7 +1157,8 @@ wt_ensure_session() {
     return
   }
   tmux has-session -t "=$name" 2>/dev/null && return 0
-  tmux new-session -ds "$name" -c "$dir" "$WT_NEW_CMD"
+  wt_pane_cmd "$WT_NEW_CMD" || return 1
+  tmux new-session -ds "$name" -c "$dir" "$WT_PANE_RUN" || { rm -f -- "$WT_PANE_FILE"; return 1; }
 }
 
 cmd_new() {
@@ -1213,9 +1250,11 @@ cmd_new() {
     [ "$kind" = recycle ] || start="$main"
     # WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
     # `new-session -e` would leave it in the session's, where every later window inherits it.
+    # The argument is its `_run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
+    wt_pane_cmd "$WT_NEW_CMD" || panel_die "could not stage the pane command for $name"
     tmux new-session -ds "$name" -c "$start" \
-      "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_NEW_CMD" "$pin")" ||
-      panel_die "could not create session $name"
+      "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_PANE_RUN" "$pin")" ||
+      { rm -f -- "$WT_PANE_FILE"; panel_die "could not create session $name"; }
     printf '%s\n' "$name"
     if [ "$detach" = 1 ]; then
       :
@@ -1393,13 +1432,16 @@ cmd_reap() {
   # The policy passed above, so wt_hold's lock comes off here, and a refusal puts it back: the
   # tree is staying. A tree that never had one fails the unlock harmlessly. Another tool's lock
   # stays on even if it appeared after the policy check, so git refuses the removal below.
-  local out
+  local out dirty
   wt_foreign_lock "$path" >/dev/null || git -C "$main" worktree unlock "$path" 2>/dev/null || :
   if ! out=$(git -C "$main" worktree remove "$path" 2>&1); then
     case "$out" in
     *'containing submodules'*)
-      [ "$(wt_dirty_count "$path")" -eq 0 ] &&
+      if ! dirty=$(wt_dirty_count "$path"); then
+        out="git status fails: $dirty"
+      elif [ "$dirty" -eq 0 ]; then
         out=$(git -C "$main" worktree remove --force "$path" 2>&1) && out=''
+      fi
       ;;
     esac
     if [ -n "$out" ]; then
@@ -1739,7 +1781,7 @@ wt_other_claude() {
   [ -z "${TMUX_PANE:-}" ] || me="$(wt_current_server)/$TMUX_PANE"
   rows=$(agent-panel list --json 2>/dev/null) || return 2
   jq -r --arg s "$srv" --arg t "$1" --arg me "$me" \
-    'select(.server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1])"' <<<"$rows"
+    'select((.harness // "claude") == "claude" and .server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1])"' <<<"$rows"
 }
 
 # wt_done_arm <path> <name> -- arm the wind-down teardown for the Claude session `done` was
@@ -2019,7 +2061,7 @@ wt_live_panes() {
 wt_closed_pane_scopes() {
   local proc="${WT_PROC_ROOT:-/proc}" scopes live own unit pane spid cg
   command -v "$WT_SYSTEMCTL" >/dev/null 2>&1 || return 0
-  scopes=$("$WT_SYSTEMCTL" --user show --property=Id,Description,ControlGroup "tmux-spawn-*.scope" "agent-*.scope" 2>/dev/null |
+  scopes=$("$WT_SYSTEMCTL" --user show --property=Id,Description,ControlGroup "${AGENT_PANE_SCOPES[@]}" 2>/dev/null |
     awk -F= '$1 == "Id" { id = $2 } $1 == "ControlGroup" { cg = $2 }
       $1 == "Description" { n = split($2, w, " "); if (w[1] == "tmux" && w[3] == "pane") { pane = w[4]; spid = w[n] } }
       /^$/ { if (pane != "") print id, pane, spid, cg; id = cg = pane = spid = "" }
@@ -2198,6 +2240,10 @@ new)
 _prepare)
   shift
   cmd_prepare "$@"
+  ;;
+_run)
+  shift
+  cmd_run "$@"
   ;;
 done)
   shift

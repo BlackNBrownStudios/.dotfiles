@@ -17,6 +17,16 @@ load 'fleet_dispatch/common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d.md)" status)" ok
 }
 
+@test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
+  mkdir -p "$FLEET_DISPATCH_DIR/preempted"
+  touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"
+  touch -d '-10 min' "$FLEET_DISPATCH_DIR/preempted/fresh"
+  DISPATCH_PREEMPT_REST=60 run cmd_reap
+  assert_success
+  assert [ ! -e "$FLEET_DISPATCH_DIR/preempted/old" ]
+  assert [ -e "$FLEET_DISPATCH_DIR/preempted/fresh" ]
+}
+
 @test "unpark: a preempt ledger is resumed when its units are free and no urgent item waits; a budget park is not" {
   five_of_six_units
   park_stub
@@ -82,7 +92,7 @@ load 'fleet_dispatch/common'
   [ -n "$(qitem queued now-one)" ] || fail "the urgent item started past the load hold"
 }
 
-@test "reap files an approved plan whose session is gone as one board row, queues nothing, and files it once" {
+@test "reap files an approved plan whose session is gone as its phase rows, queues nothing, and files it once" {
   # dispatch's pass is not a pull: only the board fills the queue (agent-queue pull_ok)
   unset AGENT_QUEUE_PULL
   stub agent-ask 'echo other-session'
@@ -93,8 +103,26 @@ load 'fleet_dispatch/common'
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
   assert_output --partial 'could not file the phases of'
   [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan nothing was filed for is marked filed"
-  # with a board, agent-queue files the row (agent_queue.bats) and exits 5: filed once, then never again
-  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; exit 5 ;; esac; exit 0'
+  # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
+  stub agent-queue 'case "$1" in add) echo "agent-queue: x.md waits on its epic: new proposal in inbox-triage; nothing filed" >&2; exit 5 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose add filed nothing is marked filed"
+  grep -q 'left orphan.md for next pass: .*nothing filed' "$FLEET_DISPATCH_DIR/log.md"
+  # a checklist agent-queue refuses, on a project with no board: nothing to file it on, so it is said and not marked
+  stub agent-queue 'case "$1" in add) echo "agent-queue: --plan x.md: could not read its Phases checklist: no ## Phases" >&2; exit 1 ;; esac; exit 0'
+  run reconcile_plans
+  assert_output --partial 'could not file the phases of'
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a refused plan with no fix row is marked filed"
+  # with a board, the refusal files one fix(plan) row and marks the plan filed, so the next pass does not retry it (ar-5605)
+  jq -n '{trackers: {game: {lab: "game"}}, paths: {}}' > "$DISPATCH_PROJECT_MAP"
+  run reconcile_plans
+  assert_success
+  grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  rm "$FLEET_DISPATCH_DIR/plans-filed"
+  # with a board, agent-queue files each phase as its row (agent_queue.bats) and exits 5: filed once, then never again
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
   grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
@@ -103,19 +131,214 @@ load 'fleet_dispatch/common'
   grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
 }
 
-@test "reap files no plan a done item held under another plans directory: it matches by file name" {
+# plan_reconcile_fixture [rows json] -> an orphaned plan (phase 1 done, 2 and 3 open), a board feed of those rows,
+# and an agent-queue whose add records its call and exits 5 with a held line, as a filed plan does.
+plan_reconcile_fixture() {
   unset AGENT_QUEUE_PULL
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session
-  # the ledger names $SANDBOX/orphan.md, the done item ~/.claude/plans/orphan.md (agent-queue's copy).
-  # NEGATIVE CONTROL: matched by whole path, the plan was filed again.
+  jq -c '.[]' <<<"${1:-[]}" > "$NOTES_FIXTURE/board.rows"
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
+}
+adds() { [ -e "$NOTES_FIXTURE/aq-adds" ] && wc -l < "$NOTES_FIXTURE/aq-adds" || echo 0; }
+
+@test "reap files a plan a done item ran one phase of: that item carries none of its open phases (ar-4900)" {
+  plan_reconcile_fixture
+  # a done item named the plan (the skip that held 84 of 115 orphans on 2026-11-26)
   stub agent-queue 'case "$1 $*" in
 *"--state done"*) echo "{\"plan\":\"$HOME/.claude/plans/orphan.md\"}" ;;
-add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; exit 5 ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;;
 esac; exit 0'
   run reconcile_plans
   assert_success
-  [ ! -e "$NOTES_FIXTURE/aq-adds" ] || fail "a plan a done item held was filed again: $(cat "$NOTES_FIXTURE/aq-adds")"
+  assert_equal "$(adds)" 1
+}
+
+@test "reap files no plan an open row carries; an epic row that names it carries nothing (ar-4900)" {
+  plan_reconcile_fixture '[{"type": "feat", "raw": "- [ ] feat(x): orphan P2: two #after/gm-0", "details": []}]'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  # named only in a detail line, as agent-queue's phase rows name their plan
+  plan_reconcile_fixture '[{"type": "chore", "raw": "- [ ] chore(x): two", "details": ["Phase 2 of the plan /p/orphan.md: two"]}]'
+  run reconcile_plans
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROLS: an epic row points at the plan, a longer slug is another plan, and the slug as a
+  # plain word or a directory names no plan file
+  plan_reconcile_fixture '[{"type": "epic", "raw": "- [ ] epic(x): outcome #plan/orphan", "details": []},
+    {"type": "feat", "raw": "- [ ] feat(x): orphan-two P1", "details": ["Phase 1 of the plan /p/orphan-two.md: one"]},
+    {"type": "fix", "raw": "- [ ] fix(x): orphan handling", "details": ["see /x/orphan/y and orphan.mdx"]}]'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+}
+
+# loose_plan [phases] [epic line] -- the fixture plan, every phase ticked (or the given checklist), with an `epic:` line;
+# loose_row <id> <parent> <text> [state] [details json] -- an agent-lane board row, as `notes board --json` gives it
+# (a readable, empty ingest record comes with the first row)
+loose_plan() {
+  plan_reconcile_fixture
+  printf '# Plan\n\nepic: %s\n\n## Phases\n\n%b\n' "${2:-ar-9}" "${1:-- [x] P1 one\n- [x] P2 two}" > "$SANDBOX/orphan.md"
+  : > "$NOTES_FIXTURE/log.jsonl"
+}
+loose_row() {
+  jq -cn --arg i "$1" --arg p "$2" --arg t "$3" --arg s "${4:-open}" --argjson d "${5:-[]}" \
+    '{project: "game", lane: "agent", id: $i, state: $s, type: "fix", parent: $p, text: $t, tags: [], details: $d}' >> "$NOTES_FIXTURE/board.rows"
+}
+
+@test "reap files one takes phase for an open row of the epic of a plan whose phases all landed, once (read-1-file-ctrl-o-jiggly-quasar P3)" {
+  loose_plan
+  loose_row ar-91 ar-9 'fix(x): the loose one #normal'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): the loose one (takes ar-91)' "$SANDBOX/orphan.md"
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+  grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
+  grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_DIR/log.md"
+  # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+}
+
+@test "reap files nothing for a row a phase or rows: takes, a closed row, another epic's row, or a phase row of the plan (P3 negative controls)" {
+  loose_plan '- [x] P1 one\n- [x] P2 close out ar-91 (takes ar-91)'
+  loose_row ar-91 ar-9 'fix(x): taken by a phase'
+  loose_row ar-92 ar-9 'fix(x): closed' done
+  loose_row ar-93 ar-8 'fix(x): another epic'
+  loose_row ar-94 ar-9 'fix(x): the chain row of a phase' open '["Phase 2 of the plan /p/orphan.md: two"]'
+  loose_row ar-95 ar-9 'check(epics): verify ar-9 the epic'
+  loose_row ar-96 ar-9 'fix(x): taken by rows:'
+  sed -i 's/^epic: ar-9$/epic: ar-9\nrows: ar-96/' "$SANDBOX/orphan.md"
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
+  # the control: with ar-91 no longer taken the same plan has one loose row
+  sed -i 's/ (takes ar-91)//' "$SANDBOX/orphan.md"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_output 'ar-91'
+}
+
+@test "a row the plan's item filed, named by #from/<item> in the ingest record, is as loose as an #of/ row (P3)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$HOME/.claude/plans/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-90 '' 'feat(x): the row the item works'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  loose_row ar-93 '' 'fix(x): nobody filed this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this #size/s"}' > "$NOTES_FIXTURE/log.jsonl"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
+  assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
+}
+
+@test "an unreadable board or ingest record: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
+  loose_plan
+  loose_row ar-91 ar-9 'fix(x): the loose one'
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  touch "$NOTES_FIXTURE/log.fail"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_failure
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  # the record reads again, the board does not
+  rm "$NOTES_FIXTURE/log.fail"
+  stub notes 'case "$1" in board) exit 1 ;; esac; exit 0'
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_failure
+  run reconcile_plans
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+}
+
+@test "a loose-row failure leaves a plan with an open phase filed as before; its filing is not held by it (P3)" {
+  plan_reconcile_fixture
+  touch "$NOTES_FIXTURE/log.fail"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+}
+
+@test "reap files a plan again only when a phase it did not file is open; an old bare record holds it (ar-4900)" {
+  plan_reconcile_fixture
+  run reconcile_plans
+  run reconcile_plans
+  # its rows went (done or dropped) with the same phases open: not filed again
+  assert_equal "$(adds)" 1
+  # phase 2 landed and the human dropped phase 3's row: 3 was filed once, so it stays dropped
+  sed -i 's/^- \[ \] two/- [x] two/' "$SANDBOX/orphan.md"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  # a phase added since the filing is open and carried by nothing: filed again, once
+  printf -- '- [ ] four\n' >> "$SANDBOX/orphan.md"
+  run reconcile_plans
+  run reconcile_plans
+  assert_equal "$(adds)" 2
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"3,4" "$FLEET_DISPATCH_DIR/plans-filed"
+  # a record written before ar-4900 names the plan alone: it covers whatever is open
+  printf '%s\n' "$HOME/.claude-x/plans/orphan.md" > "$FLEET_DISPATCH_DIR/plans-filed"
+  printf -- '- [ ] five\n' >> "$SANDBOX/orphan.md"
+  run reconcile_plans
+  assert_equal "$(adds)" 2
+}
+
+@test "reap records a plan whose open phases all landed unticked, so it is not retried each pass (ar-6523)" {
+  plan_reconcile_fixture
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: every phase of x.md already landed; tick its boxes (nothing was added)" >&2; exit 4 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  refute_output --partial 'could not file the phases of'
+  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+}
+
+@test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'true'
+  approved_plan orphan gone-session
+  jq -nc --arg p "$HOME/.claude-x/plans/orphan.md" --argjson e "$(( $(date +%s) + 1 ))" \
+    '{epoch: $e, plan: $p, project: "game", session: "new-session", cwd: "/x"}' >> "$PLAN_LEDGER"
+  mkdir -p "$HOME/.claude-x/plans"; ln -s "$SANDBOX/orphan.md" "$HOME/.claude-x/plans/orphan.md"
+  run plans_orphaned
+  assert_success
+  assert_equal "$(grep -c . <<<"$output")" 1
+  assert_equal "$(jq -r .plan <<<"$output")" "$HOME/.claude-x/plans/orphan.md"
+  # the older approval's session still runs: it holds the plan, whichever approval is newer
+  stub agent-ask 'echo gone-session'
+  run plans_orphaned
+  assert_success
+  assert_equal "$output" ''
+}
+
+@test "reap files nothing when the board cannot be read (ar-4900)" {
+  plan_reconcile_fixture
+  stub notes 'exit 1'
+  run reconcile_plans
+  assert_success
+  stub notes 'exit 0'
+  run reconcile_plans
+  stub notes 'echo "{\"today\": \"\"}"'
+  run reconcile_plans
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROL: an empty board that reads carries nothing, so the plan is filed
+  stub notes 'echo "{\"rows\": []}"'
+  run reconcile_plans
+  assert_equal "$(adds)" 1
 }
 
 @test "reap queues nothing for a live session, a recent transcript, a finished plan or a plan an item names" {
@@ -209,6 +432,18 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]}]'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-4'
+  # a hand return keeps the slug spent (negative control); an item the queue cap bumped unrun is
+  # queued again, once (ar-5968)
+  agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 5}]}]'
+  reconcile_epics
+  agent-queue return verify-gm-5-5 --why 'made room for high x: the queue is at its cap of 30' >/dev/null
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  reconcile_epics
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
 # real_epic_board -- the built notes, and a game project whose epic gm-1 has one landed leaf (gm-2):
@@ -497,6 +732,54 @@ real_epic_board() {
   refute_output --partial 'flagged queue item fix-crash'
 }
 
+# ar-4551: agent-land records open_pr: before its checks and pr: only on a merge, so a landing that ends unmerged
+# leaves a sessionless item with open_pr: alone. NEGATIVE CONTROL: reading only pr:, it is flagged and stays running.
+@test "reap: an item with no session and only open_pr: settles by that PR (ar-4551)" {
+  pr_item OPEN
+  sed -i '/^session: /d; s/^pr: /open_pr: /' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.pr // "", .open_pr // ""] | join("|")')" "|o/game#12"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem review fix-crash)" ] || fail "an open_pr: alone did not park it in review"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .pr)" "o/game#12"
+  printf 'CLOSED \n' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
+}
+
+@test "reap: an open_pr: never replaces the pr: an item already records (ar-4551)" {
+  pr_item OPEN
+  sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  agent-queue set fix-crash open_pr=o/game#99 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr, .open_pr] | join("|")')" "review|o/game#12|o/game#99"
+}
+
+@test "reap: an item whose pr: names two PRs reads each one, parks while either is open and records both merges in step (ar-1431)" {
+  pr_item OPEN
+  sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  agent-queue set fix-crash 'pr=o/game#12 o/game-private#7' >/dev/null
+  # One merged and one closed unmerged: the work did not land, so it fails.
+  started_item split ''
+  agent-queue set split 'pr=o/game#12 o/game-private#8' >/dev/null
+  printf 'CLOSED -\n' > "$NOTES_FIXTURE/pr.8"
+  # Each ref answers on its own repo: a -R holding the whole list (a space or a #) is a repo gh cannot read.
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.12"; printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.7"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case "$5" in *" "* | *"#"*) exit 1 ;; esac; cat "$NOTES_FIXTURE/pr.$3"'
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem review fix-crash)" ] || fail "an open second PR did not park it in review"
+  refute_output --partial 'could not read PR'
+  grep -qF -- '-R o/game-private --json' "$NOTES_FIXTURE/calls.log" || fail "the second PR was not read on its own repo"
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-split.md)" status)" failed
+  printf 'MERGED %s\n' 0123abcd > "$NOTES_FIXTURE/pr.7"
+  run cmd_reap
+  assert_success
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" merged)" "ok|$OID 0123abcd"
+}
+
 @test "reap: an item with no session and a report is done; a flag keeps the note it had" {
   started_item withreport '' && started_item noted ''
   agent-queue set withreport report=/tmp/r.md >/dev/null
@@ -742,31 +1025,46 @@ real_epic_board() {
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b.md)" status)" failed
 }
 
-@test "reap: a waiting item without a PR stays waiting with a note after its session ends" {
+@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask, or in review, stays parked (ar-5661)" {
   project game beta "$SANDBOX/repos/game"
+  started_item idle lab:game-agent-2 run '' auto:epics waiting
   started_item blocked lab:game-agent-1 run '' human waiting
-  started_item no-note lab:game-agent-2 run '' human waiting
-  agent-queue set blocked 'note=waiting for the human to answer ask abc' lane_run=trial-1 >/dev/null
+  started_item parked lab:game-agent-3 run '' human review
+  id=$(agent-ask post --project game --task blocked --options 'a=keep it|b=drop it' 'which API?')
+  agent-queue set blocked "note=waiting for the human to answer ask $id" lane_run=trial-1 >/dev/null
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
 
   run cmd_reap
   assert_success
   refute_output --partial 'failed queue item'
+  assert_output --partial 'requeued queue item idle (game-agent-2 ended: waiting with no ask, PR or report)'
+  [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
+  assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
+  grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_DIR/log.md"
+  # NEGATIVE CONTROLS: a pending ask with no row keeps the item waiting and its note; a review item with no PR stays in review.
   assert_equal "$(agent-queue show blocked --json | jq -r .state)" waiting
-  assert_equal "$(qfield "$(qitem waiting blocked)" note)" 'waiting for the human to answer ask abc'
-  assert_equal "$(agent-queue show no-note --json | jq -r .state)" waiting
-  assert_equal "$(qfield "$(qitem waiting no-note)" note)" 'session game-agent-2 ended; waiting without a PR'
+  assert_equal "$(qfield "$(qitem waiting blocked)" note)" "waiting for the human to answer ask $id"
+  assert_equal "$(agent-queue show parked --json | jq -r .state)" review
+  assert_equal "$(qfield "$(qitem review parked)" note)" 'session game-agent-3 ended; review without a PR'
   assert_not_called 'model-lane'
   mtime=$(stat -c %y "$(qitem waiting blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
 
+  # Its requeued run ends waiting again: it stays parked, with one row, and is not requeued a second time.
+  agent-queue move idle running >/dev/null
+  agent-queue move idle waiting >/dev/null
+  # The requeue dropped its session: (cmd_move), and its next run records it again.
+  agent-queue set idle session=lab:game-agent-2 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
+  assert_equal "$(grep -c 'twice ended waiting with no ask, PR or report' "$NOTES_FIXTURE/calls.log")" 1
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
   assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
-  assert_equal "$(agent-queue show blocked --json | jq -r .state)" waiting
-  assert_equal "$(agent-queue show no-note --json | jq -r .state)" waiting
-  assert_not_called 'model-lane'
+  assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
 # 2026-11-13 (ar-2267): consoles-p3 was closed status:failed while queued on an unanswered ask (OBAJTo);
@@ -798,6 +1096,30 @@ real_epic_board() {
 stage dispatch --action reaped --from game --item fix-crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
 stage dispatch --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
 OUT
+}
+
+@test "reap: a merged PR's row stays open while another open item names it, and closes once none does (ar-4657)" {
+  pr_item MERGED
+  # An ask's resume item shares the asking item's row (ask-resume asking_row).
+  started_item asker '' '' '' 'board:game:fix crash' queued
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
+  run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # A --repeat rerun on the row keeps the slug, and is still another item: told apart by its file.
+  local done_it; done_it=$(agent-queue show fix-crash --json)
+  rm "$AGENT_QUEUE_DIR"/queued/*-asker.md
+  started_item fix-crash '' '' '' 'board:game:fix crash' queued
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  refute_output --partial 'closed game'
+  # Negative control: with no other item on the row, the same close takes it.
+  rm "$AGENT_QUEUE_DIR"/queued/*-fix-crash.md
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
 }
 
 @test "reap: a merged PR whose commit is not on origin/main closes the item but never the row" {
@@ -876,7 +1198,7 @@ OUT
   # every read, the checks too, carries the token on stdin, and rbw is asked once
   run grep -vc 'header = "Authorization: token sekret-token"' "$NOTES_FIXTURE/fj.auth"
   assert_output 0
-  grep -q '/commits/1111111111111111111111111111111111111111/status' "$NOTES_FIXTURE/fj.auth" || fail "checks not read"
+  grep -q '/commits/1111111111111111111111111111111111111111/statuses' "$NOTES_FIXTURE/fj.auth" || fail "checks not read"
   run grep -c 'rbw get forgejo_repo_admin' "$RBW_FIXTURE/calls.log"
   assert_output 1
 }
@@ -886,12 +1208,12 @@ OUT
   run cmd_reap
   assert_output --partial 'review queue item fix-crash (PR o/game#12 open'
   # a warning is a pass, as Forgejo's combined state reads it: a lander, never fix-ci
-  jq -c '.statuses[0].status = "warning"' "$NOTES_FIXTURE/fj.status" > "$NOTES_FIXTURE/s" && mv "$NOTES_FIXTURE/s" "$NOTES_FIXTURE/fj.status"
+  jq -c '.[0].status = "warning"' "$NOTES_FIXTURE/fj.status" > "$NOTES_FIXTURE/s" && mv "$NOTES_FIXTURE/s" "$NOTES_FIXTURE/fj.status"
   run cmd_reap
   refute_output --partial 'fix-ci'
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 111111111111, try 1 of 2)'
   agent-queue move fix-crash running >/dev/null; agent-queue set fix-crash session=lab:game-agent-1 >/dev/null; agent-queue move fix-crash review >/dev/null
-  jq -cn '{state: "failure", statuses: [{status: "failure"}, {status: "success"}]}' > "$NOTES_FIXTURE/fj.status"
+  jq -cn '[{id: 2, status: "failure", context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
   agent-queue move fix-crash running >/dev/null; agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
@@ -968,6 +1290,37 @@ OUT
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "queued|"
 }
 
+# 2026-11-25: #3516, #3538 and #3576 read red with every job cancelled at ~617s on starved runners. fix-ci
+# may not rerun a timeout and found nothing to fix, so each spent two tries and sat escalated.
+@test "reap: a PR red on runner timeouts only gets its failed jobs rerun once per head, no fix try; still cut after it, fix-ci" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" INFRA MERGEABLE 101,102
+  run cmd_reap
+  assert_success
+  assert_output --partial "rerun queue item fix-crash (PR o/game#12 red at ${h1:0:12} on runner timeouts, run 101 102)"
+  assert_called "gh run rerun 101 --failed -R o/game"
+  assert_called "gh run rerun 102 --failed -R o/game"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .rerun_tries, .fix_tries // "", .pr_owner // ""] | join("|")')" "review|1 $h1||"
+  # the rerun runs: still parked
+  fix_ended "$h1" PENDING
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # NEGATIVE CONTROL: cut again at the same head, the code may hang, so it is fix-ci's red and no second rerun
+  fix_ended "$h1" INFRA MERGEABLE 103
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  refute_output --partial 'rerun queue item'
+  assert_equal "$(grep -c 'gh run rerun 103' "$NOTES_FIXTURE/calls.log")" 0
+  # an item already escalated at a head, as the 2026-11-25 three were, still gets that head's one rerun
+  agent-queue set fix-crash "fix_human=$h2 fix" "fix_tries=2 $h2" >/dev/null
+  fix_ended "$h2" INFRA MERGEABLE 104
+  run cmd_reap
+  assert_output --partial "rerun queue item fix-crash (PR o/game#12 red at ${h2:0:12} on runner timeouts, run 104)"
+  assert_called "gh run rerun 104 --failed -R o/game"
+}
+
 @test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
@@ -982,6 +1335,36 @@ OUT
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
   fix_ended "$h1" FAIL; run cmd_reap
   refute_output --partial 'fix-crash'
+}
+
+# ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
+@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item goes back to its row behind that ask (ar-4892)" {
+  local h1=1111111111111111111111111111111111111111 it id x
+  pr_item OPEN
+  agent-queue claim fix-crash --sid run-2 >/dev/null
+  run cmd_reap
+  assert_output --partial 'review queue item fix-crash (PR o/game#12 open'
+  # NEGATIVE CONTROL: an untagged ask from a session that never ran it, or its run's ask filed for another task, holds nothing
+  x=$(CLAUDE_CODE_SESSION_ID=else-9 agent-ask post --project game --options 'a=yes|b=no' 'something else?')
+  o=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project game --task other-x --options 'a=yes|b=no' 'about other-x?')
+  it=$(agent-queue show fix-crash --json)
+  run item_ask fix-crash "$it"
+  assert_success
+  assert_output ''
+  # One open question per session (#990): the other-x ask closes before the run asks its own.
+  agent-ask cancel "$o" superseded >/dev/null
+  # Its run's own untagged ask holds it, on whatever project the run filed it (yaEAMh was home-config, its item agent-runtime).
+  id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
+  run item_ask fix-crash "$it"
+  assert_output "$id=land+close"
+  # An ask the item names (ask:) still comes before an untagged one.
+  run item_ask fix-crash "$(jq --arg x "$x" '.ask = $x' <<<"$it")"
+  assert_output "$x=a+b"
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  assert_output --partial "returned queue item fix-crash to its board row behind ask $id"
+  refute_output --partial 'land queue item fix-crash'
 }
 
 # ar-2589: #2182's fix-ci tries were spent on a superseded red at 4bbda5c; that head read green and sat in review, ownerless.
@@ -1019,6 +1402,23 @@ OUT
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 green after 2 land tries'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix land"
+}
+
+# One case table for the rule, read by hub-core's queue::fix_human_escalated test too, so the hub cannot diverge from dispatch.
+@test "fix_human_escalated: every row of tests/fixtures/fix-human-stamp.tsv" {
+  local n=0 bad='' stamp owner head want case got out
+  while IFS=$'\t' read -r stamp owner head want case; do
+    [ "$stamp" != - ] || stamp=''
+    if out=$(fix_human_escalated "$stamp" "$owner" "$head"); then got=yes; else got=no; fi
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head -> $got (want $want): $case"$'\n'
+    # own_parked_pr keeps a stamp for this head by its printed owners, and clears one for another head
+    if [ "${stamp%% *}" = "$head" ]; then want=owners; else want=none; fi
+    [ -n "$out" ] && got=owners || got=none
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head printed $got (want $want): $case"$'\n'
+    n=$((n + 1))
+  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/fix-human-stamp.tsv" | grep -v '^$')
+  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
+  [ -z "$bad" ] || fail "$bad"
 }
 
 # 2026-11-12: 26 items sat in review, 11 of them on green PRs nobody was asked to merge.
@@ -1231,4 +1631,35 @@ esac'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"\",\"row\":\"ar-90\",\"task\":\"update docs/orphan.md\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
+  # the control: the same task naming the plan under plans/ makes it a candidate
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan /h/.claude/plans/orphan.md: x\"}" ;;
+esac; exit 0'
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_output 'ar-92'
+  # a backslash in the text is kept, one line, and the file keeps its blank last line
+  printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
+  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
+  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
+  assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
+  # no ## Phases section: plans_orphaned does not return the plan for its loose rows
+  loose_plan
+  sed -i '/^## Phases/,$d' "$SANDBOX/orphan.md"
+  loose_row ar-91 ar-9 'fix(x): the loose one'
+  run reconcile_plans
+  assert_equal "$(adds)" 0
 }

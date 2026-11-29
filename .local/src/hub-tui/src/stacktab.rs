@@ -7,7 +7,6 @@ use hub_core::layout::{self, Inner, Tab};
 use hub_core::stack::{Agent, Flow, Hook, Rule, Skill, Stack};
 use hub_core::table::{Row, Val};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
@@ -318,7 +317,7 @@ impl StackView {
                         let title = if r.title.is_empty() {
                             r.session_id.get(..8).unwrap_or(&r.session_id)
                         } else {
-                            &r.title
+                            r.title.text()
                         };
                         part(
                             "Ran in",
@@ -412,11 +411,7 @@ fn text(s: &str) -> Cell {
 }
 
 fn flow_row(r: &Flow, p: Palette) -> Vec<Cell> {
-    let state = match r.state.as_str() {
-        hub_core::stack::OK => Style::default(),
-        hub_core::stack::BROKEN => p.bad(),
-        _ => p.warn(),
-    };
+    let state = p.hue(r.level);
     let short = |v: Val| match v {
         Val::Text(t) => t,
         _ => "-".into(),
@@ -491,11 +486,7 @@ fn hook_row(r: &Hook, p: Palette) -> Vec<Cell> {
 }
 
 fn rule_row(r: &Rule, p: Palette) -> Vec<Cell> {
-    let state = match r.state.as_str() {
-        hub_core::stack::OK => Style::default(),
-        hub_core::stack::DEAD => p.bad(),
-        _ => p.warn(),
-    };
+    let state = p.hue(r.level);
     vec![
         r.rule.clone().into(),
         cell(r.kind.clone(), p.dim()),
@@ -557,7 +548,7 @@ mod tests {
         let run = |sid: &str, title: &str| hub_core::stack::SkillRun {
             session_id: sid.into(),
             project: "dotfiles".into(),
-            title: title.into(),
+            title: hub_core::display::Shown::title(title),
             updated: "2026-11-18".into(),
             calls: 3,
             link: hub_core::links::Link::to(hub_core::links::Kind::Session, sid),

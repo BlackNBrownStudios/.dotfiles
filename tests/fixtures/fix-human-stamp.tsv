@@ -1,0 +1,17 @@
+# Whether a review item's PR is escalated, read by fleet-dispatch's fix_human_escalated (tests/unit/fleet_dispatch_reap.bats)
+# and hub-core's queue::fix_human_escalated (its cargo test) from the same rows, so dispatch and the hub cannot diverge.
+# fix_human stamp (- for none)<TAB>owner (fix|land)<TAB>PR head<TAB>escalated (yes|no)<TAB>case
+abc fix	fix	abc	yes	fix-ci's tries were escalated at this head
+abc fix	land	abc	no	fix-ci's row, then a green head: its lander is dispatch's own try
+abc fix land	land	abc	yes	both owners escalated at this head
+abc fix land	fix	abc	yes	both owners escalated at this head
+abc land	land	abc	yes	the lander's tries were escalated
+abc land	fix	abc	no	a lander's row, then a red head: its fix-ci is dispatch's own try
+abc	fix	abc	yes	a stamp from before it named owners (the head alone) was a fix-ci row
+abc	land	abc	no	the head alone names fix, so a green head still gets a lander
+abc fix	fix	def	no	a push moved the head: the count starts again
+abc	fix	def	no	a push moved the head of a head-only stamp
+abc fix land	land	def	no	a push moved the head past both rows
+-	fix	abc	no	no stamp
+-	land	abc	no	no stamp
+abc fixer	fix	abc	no	an owner matches as a whole word

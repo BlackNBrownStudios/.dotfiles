@@ -67,7 +67,7 @@ const dst = tblTab({
 const dShown = () => st.tab === "projects" && (pst.open ? pst.inner === "deliverables" : pTab() === "deliverables");
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
-  `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(r.title)}</td><td>${pDash(r.system)}</td>` +
+  `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
   `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
@@ -171,13 +171,13 @@ const pTop = (c, chips) => cardHead(c.name, chips.filter(Boolean)) +
   `<div class="pprog">${c.window_share == null ? "" : `${meter(c.window_share / 100)}<span class="ppct">${esc(c.window_cell)}</span>`}</div>` +
   `<div class="psum">${esc(c.summary)}</div>`;
 
-const P_COLS = { project: ["project"], state: ["state"], profile: ["profile"], stage: ["stage"], version: ["version"], prio: ["prio"], open: ["open", "n"], doing: ["doing", "n"], hot: ["hot", "n"], done: ["done", "n"], "7d": ["7d", "n"], pts: ["pts", "n"], pts7d: ["pts7d", "n"], window: ["window", "n"], due: ["due", "n"], pace: ["pace/wk", "n"], run: ["run", "n"], wait: ["wait", "n"], queued: ["queued", "n"], shipped: ["shipped", "n"], oldest: ["oldest", "n"] };
+const P_COLS = { project: ["project"], state: ["state"], profile: ["profile"], stage: ["stage"], version: ["version"], prio: ["prio"], open: ["open", "n"], net7d: ["net7d", "n"], doing: ["doing", "n"], hot: ["hot", "n"], done: ["done", "n"], "7d": ["7d", "n"], pts: ["pts", "n"], pts7d: ["pts7d", "n"], window: ["window", "n"], due: ["due", "n"], pace: ["pace/wk", "n"], run: ["run", "n"], wait: ["wait", "n"], queued: ["queued", "n"], shipped: ["shipped", "n"], oldest: ["oldest", "n"] };
 const pDash = (v) => esc(v == null || v === "" ? "-" : v);
 
 // One line of the list, its name a link; a click or Enter on it opens the project.
 const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c))}"><td>${tblLink(tblLinks(t, i).project, c.name)}</td><td>${statePill(c.state, c.state_level)}</td><td>${esc(c.profile)}</td>` +
   `<td>${pDash(c.stage)}</td><td>${pDash(c.version)}</td><td>${pDash(c.prio)}</td>` +
-  `<td class="n">${c.progress.open}</td><td class="n">${c.doing}</td><td class="n${c.hot ? " warn" : ""}">${c.hot}</td>` +
+  `<td class="n">${c.progress.open}</td><td class="n${c.growing ? " warn" : ""}">${esc(c.net7d_cell)}</td><td class="n">${c.doing}</td><td class="n${c.hot ? " warn" : ""}">${c.hot}</td>` +
   `<td class="n">${c.progress.done}</td><td class="n">${c.progress.closed_7d}</td>` +
   `<td class="n">${c.progress.done_weight}</td><td class="n">${c.progress.closed_weight_7d}</td>` +
   `<td class="n">${esc(c.window_cell)}</td><td class="n">${esc(c.due_cell)}</td>` +
@@ -262,11 +262,10 @@ function pSysTable(systems) {
   return `<div class="panel scroll"><table class="tbl">${P_SYS_HEAD}${systems.map(row).join("")}</table></div>`;
 }
 
-// Stage: the next stage's requirements not met, failing first, then a human's, then the rest. The
+// Stage: the next stage's requirements not met, in hub-core's order (failing first). The
 // head counts the met ones and a failing one hues it; the header's next stage line names the stage.
-const P_RESULT = { FAIL: 0, HUMAN: 1 };
 function pStage(pg) {
-  const rows = [...pg.next_rows].sort((a, b) => (P_RESULT[a.result] ?? 2) - (P_RESULT[b.result] ?? 2));
+  const rows = pg.next_rows;
   const g = pg.gate;
   return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
     ? `<div class="card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
@@ -307,15 +306,15 @@ function pActivity(c, pg) {
   }
   // The headline, then the labelled lines as a key table (hub_core::projects::Status, drawn as
   // sent: the opened card shows each line's uncut words). The note's date is a fact in its card.
-  const s = c.status, full = (x) => x.full || x.text;
+  const s = c.status;
   return html + secHead("p-note", "Agent note") + (s.headline || s.rows.length
-    ? `<div class="card">${s.headline ? `<div class="pstat">${esc(full(s.headline))}</div>` : ""}${facts(s.rows.map((f) => [f.label.text, full(f.value)]))}` +
+    ? `<div class="card">${s.headline ? `<div class="pstat">${esc(shownFull(s.headline))}</div>` : ""}${facts(s.rows.map((f) => [f.label.text, shownFull(f.value)]))}` +
       `${c.status_date ? `<div class="cline muted"><b>written</b> ${esc(c.status_date)}</div>` : ""}</div>`
     : `<div class="card muted">No agent note.</div>`);
 }
 
 // The Sprint inner tab: the project's open window, the ones queued behind it (the rest of a shrunk
-// or locked sprint), then its scored past, each in its own section (sprints.js draws the tables);
+// or locked sprint), its scored past, then By area across sprints, each in its own section (sprints.js draws the tables);
 // a version opens its page in their place (`pst.sprint`).
 function pSprint(c, pg) {
   if (pst.sprint) return `<div id="p-spg"></div>`;
@@ -326,7 +325,8 @@ function pSprint(c, pg) {
   const past = pg ? pg.sprint_past : null;
   return secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
     secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
-    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`);
+    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`) +
+    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(sprAcrossData());
 }
 
 // Departments: one chip per department the project's type gets (the count on a chip is its
@@ -336,6 +336,44 @@ function pDepartments(c) {
   return secHead("p-departments", "Departments", deptTotal(key) || null) +
     `<div class="dchips">${stripHtml(pChips(c), pst.dept, "pdept", [], n)}</div>` +
     pChips(c).map(([id]) => `<div data-pdp="${id}"${pst.dept === id ? "" : " hidden"}>${deptPane(key, id)}</div>`).join("");
+}
+
+// Knowledge: the project's whole space in one tab (hub_core::space, the page JSON's `space`): its
+// status, cadence and tracker, the lab's docs, the repo's docs, ADRs and CHANGELOG head, the agent's
+// plans, lessons, sessions and outcomes, the knowledge notes that name it, and its open asks and
+// queue items. A part with nothing says so; a source that failed is named in `errors`.
+const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th>title</th><th>modified</th></tr>`;
+const pDocRow = (d) => `<tr><td class="wrap">${esc(d.path)}</td><td class="wrap">${esc(shownFull(d.title))}</td><td class="muted">${esc(d.modified || "")}</td></tr>`;
+const pDocs = (id, title, docs, none) => secHead(id, title, docs.length) +
+  (docs.length ? pTbl(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="card muted">${esc(none)}</div>`);
+function pCadence(c) {
+  const m = c.measured_days == null ? "none measured yet" : `${c.measured_days} measured over ${c.cuts} cuts`;
+  return `<b>cadence</b> every ${c.target_days} days promised, ${m}` +
+    (c.due_on ? `, due ${esc(c.due_on)}${c.due ? ` <span class="warn">(due now)</span>` : ""}` : "");
+}
+function pKnowledge(pg) {
+  const s = pg.space;
+  if (!s) return `<div class="card muted">The knowledge space could not be read; see the page's errors.</div>`;
+  const t = s.tracker, urls = t.urls.map((u) => `<a href="${esc(u)}">${esc(u)}</a>`).join(" ");
+  let html = secHead("p-space-head", "Status", s.status.date || null) +
+    `<div class="card">${s.status.headline ? `<div class="pstat">${esc(shownFull(s.status.headline))}</div>` : `<div class="muted">No status line.</div>`}` +
+    `<div class="cline">${pCadence(s.cadence)}</div><div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
+  const lab = [...s.lab.core, ...s.lab.docs], r = s.repo, a = s.agent;
+  html += pDocs("p-space-docs", "Lab docs", lab, "No docs in the lab folder.");
+  html += r ? pDocs("p-space-repo", "Repo docs", r.docs, "No docs/ in the repo.") + pDocs("p-space-adrs", "ADRs", r.adrs, "No ADRs.") +
+    secHead("p-space-changelog", "Changelog", r.repo) + (r.changelog_head.length ? `<div class="card">${pLines(r.changelog_head)}</div>` : `<div class="card muted">No CHANGELOG.</div>`)
+    : secHead("p-space-repo", "Repo") + `<div class="card muted">No repo cloned here.</div>`;
+  html += pDocs("p-space-plans", "Plans", a.plans, "No plans.") +
+    secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +
+    pDocs("p-space-sessions", "Sessions", a.sessions, "No session notes.") + pDocs("p-space-outcomes", "Outcomes", a.outcomes, "No outcomes.");
+  html += secHead("p-space-notes", "Knowledge notes", s.knowledge.length) + (s.knowledge.length
+    ? pTbl(`<tr><th data-role="lead">note</th><th>title</th><th>names it in</th></tr>`,
+      s.knowledge.map((n) => `<tr><td class="wrap">${esc(n.path)}</td><td class="wrap">${esc(shownFull(n.title))}</td><td class="muted">${esc(n.why)}</td></tr>`))
+    : `<div class="card muted">No knowledge note names this project.</div>`);
+  html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
+    `<div class="card">${s.asks.length ? s.asks.map((k) => `<div><b>${esc(k.id)}</b> ${esc(k.title)}</div>`).join("") : `<div class="muted">No open asks.</div>`}</div>` +
+    `<div class="card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(i.title || "")}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+  return html + (s.errors.length ? `<div class="panel down">${s.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "");
 }
 
 // The inner tabs' own panes, each in its data-pin group, around the board's (Rows) and
@@ -349,7 +387,7 @@ function pPanes(c) {
   const pin = (id, html) => `<div data-pin="${id}"${pst.inner === id ? "" : " hidden"}>${html}</div>`;
   return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)) +
     pin("rows", secHead("p-rows", "Rows", c.progress.open)),
-  pin("releases", pg ? pReleases(pg) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait))];
+  pin("releases", pg ? pReleases(pg) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
 }
 
 // Read the opened card's page, once per open (it runs fleet-bench and the stage check).

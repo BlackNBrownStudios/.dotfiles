@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Only the board fills the queue: agent-queue's pull_ok and hand_caller decide which adds may go in,
+# Only the board fills the queue: agent-queue's pull_ok and lib/human-ask.sh's hand_caller decide which adds may go in,
 # and every other add files a board row and exits 5. Three things depend on that rule and drift
 # from it silently, so this file pins each:
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, an
@@ -16,6 +16,7 @@ setup() {
   load '../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
+  HLIB="$REPO_ROOT/.local/lib/human-ask.sh"
   DRIFT="$REPO_ROOT/.local/bin/skill-drift"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   QDOC="$PRIVATE/.config/agentctl/QUEUE.md"
@@ -130,9 +131,10 @@ COND=(
   'pull_ok;[ -n "$1" ];`--running`;--running'
   'pull_ok;[ -n "${AGENT_QUEUE_PULL:-}" ];`AGENT_QUEUE_PULL=dispatch`;AGENT_QUEUE_PULL='
   'pull_ok;[ -n "${AGENT_QUEUE_PULL:-}" ];`AGENT_QUEUE_PULL=hand`;AGENT_QUEUE_PULL='
+  'pull_ok;[ -n "${AGENT_QUEUE_PULL:-}" ];`AGENT_QUEUE_PULL=land`;AGENT_QUEUE_PULL='
   'hand_caller;[ -z "$2" ];no `--from`;--from'
   'hand_caller;[ "$1" = human ];other than `human`;"human"'
-  'hand_caller;! headless;not a headless Claude run;-'
+  'hand_caller;! headless_run;not a headless Claude run;-'
   'hand_caller;[ -n "${AGENT_QUEUE_ITEM:-}" ];no `AGENT_QUEUE_ITEM`;-'
   'hand_caller;[ -n "$f" ];-;-'
   'hand_caller;in hand | resume);`origin` is `hand` or `resume`;-'
@@ -143,12 +145,12 @@ fn_body() {
   awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
 }
 
-# conds <agent-queue> -> "<function>;<condition>" for each test, negated predicate call (`! headless ||`)
-# and case arm in pull_ok and hand_caller
+# conds <agent-queue> -> "<function>;<condition>" for each test, negated predicate call (`! headless_run ||`)
+# and case arm in pull_ok (agent-queue) and hand_caller (lib/human-ask.sh, $HLIB)
 conds() {
   local fn
   for fn in pull_ok hand_caller; do
-    fn_body "$1" "$fn" | grep -vE '^[[:space:]]*#' | grep -oE '\[ [^]]+ \]|! [a-z_]+ \|\||in [a-z |]+\)' | sed -E "s/ \|\|$//; s/^/$fn;/"
+    fn_body "$([ "$fn" = pull_ok ] && echo "$1" || echo "$HLIB")" "$fn" | grep -vE '^[[:space:]]*#' | grep -oE '\[ [^]]+ \]|! [a-z_]+ \|\||in [a-z |]+\)' | sed -E "s/ \|\|$//; s/^/$fn;/"
   done | sort -u
 }
 
@@ -206,7 +208,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {
-  printf '%s\n' '## Admission' '' '- May add: dispatch'"'"'s pull (`AGENT_QUEUE_PULL=dispatch`), `AGENT_QUEUE_PULL=hand`, `--running`, and the human: no `--from` other than `human`, not a headless Claude run (no `AGENT_QUEUE_ITEM`).' '## Next' > "$BATS_TEST_TMPDIR/q.md"
+  printf '%s\n' '## Admission' '' '- May add: dispatch'"'"'s pull (`AGENT_QUEUE_PULL=dispatch`), `AGENT_QUEUE_PULL=hand`, `AGENT_QUEUE_PULL=land`, `--running`, and the human: no `--from` other than `human`, not a headless Claude run (no `AGENT_QUEUE_ITEM`).' '## Next' > "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_failure
   assert_output 'May add does not name `origin` is `hand` or `resume` (hand_caller: in hand | resume))'

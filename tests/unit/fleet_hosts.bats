@@ -116,6 +116,52 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   done
 }
 
+@test "a worker agent-queue call inherits session and item identity literally in each login shell" {
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
+  mkdir -p "$SANDBOX/remote"
+  printf '#!/bin/sh\nprintf "[%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"\n' > "$SANDBOX/remote/agent-queue"
+  chmod +x "$SANDBOX/remote/agent-queue"
+  export CLAUDE_CODE_SESSION_ID="session's identity"
+  export AGENT_QUEUE_ITEM='item; $(exit 91) *'
+  local sh
+  for sh in zsh bash sh; do
+    command -v "$sh" >/dev/null || continue
+    LOGIN_SH=$sh run fleet_host_run hp-victus "$SANDBOX/remote/agent-queue" show x
+    assert_success
+    assert_output "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM]"
+  done
+}
+
+@test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
+  assert_success
+  assert_output "[][]"
+}
+
+@test "remote running queue records belong to the caller with either identity variable" {
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  local identity slug
+  for identity in CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM; do
+    slug=remote-session
+    [ "$identity" != AGENT_QUEUE_ITEM ] || slug=remote-item
+    export "$identity=remote-owner"
+    run fleet_host_run hp-victus "$REPO_ROOT/.local/bin/agent-queue" add --running --project game --slug "$slug" 'Fix the remote probe'
+    assert_success
+    run "$REPO_ROOT/.local/bin/agent-queue" show "$slug"
+    assert_success
+    if [ "$identity" = CLAUDE_CODE_SESSION_ID ]; then
+      assert_line 'from: session'
+    else
+      assert_line 'from: item:remote-owner'
+    fi
+    run "$REPO_ROOT/.local/bin/agent-queue" cancel "$slug" --why "Probe complete"
+    assert_success
+    unset "$identity"
+  done
+}
+
 @test "a worker command gets a UTF-8 LANG when the worker's ssh shell set none, and keeps one it set" {
   # A tmux client with no UTF-8 locale prints a -F format's tabs as `_`: agent-panel on razer-laptop
   # then parsed no pane, and worker-panel.json listed none of its 8 sessions (2026-11-18).
@@ -138,6 +184,22 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
         razer-laptop:
 EOF
   assert_equal "$(fleet_host razer-laptop | jq -r '"\(.max_live) \(.port)"')" '2 2200'
+}
+
+@test "a container worker is dialed at fleet_ssh_user and fleet_ssh_port, not the box Ansible manages" {
+  cat >> "$FLEET_INVENTORY" <<'EOF'
+        fleet-worker-1:
+          ansible_host: i-0abc
+          ansible_user: ubuntu
+          fleet_ssh_host: fleet-worker-1
+          fleet_ssh_user: kblack0610
+          fleet_ssh_port: 2223
+EOF
+  assert_equal "$(fleet_host fleet-worker-1 | jq -r '"\(.dest) \(.port)"')" 'kblack0610@fleet-worker-1 2223'
+  fleet_host_run fleet-worker-1 true </dev/null
+  assert_called '-p 2223 kblack0610@fleet-worker-1 '
+  # negative control: without the two, it is Ansible's user and port.
+  assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port)"')" 'kb@192.0.2.30 2222'
 }
 
 @test "cancel closes a worker's session on that worker, never one here; a requeue forgets the host" {
@@ -313,6 +375,8 @@ roster_lists() {
 
 @test "wp_main adds each row's checkout facts where the checkout is: gone, outside git, or branch, dirty, ahead, unpushed (ar-3358)" {
   # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
@@ -357,6 +421,8 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 }
 
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
   # shellcheck source=/dev/null

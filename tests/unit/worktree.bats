@@ -429,6 +429,27 @@ make_drifted_submodule() {
   assert_output 'dirty (1 uncommitted)'
 }
 
+@test "a worktree whose git status FAILS is held, never recycled or listed reapable" {
+  # Refusal first. A canary run on razer-laptop left a submodule .git holding a bare sha, so
+  # every status there died; read as zero lines, the tree was idle and dispatch tried to
+  # recycle it every pass, and the switch refused on the run's files (ar-6220).
+  make_drifted_submodule
+  git -C "$WT" submodule update --quiet
+  printf '%s\n' "$C1" >"$WT/sub/.git"
+  run git -C "$WT" status --porcelain=v2
+  assert_failure # the fixture really is in the broken state
+  run wt_dirty_count "$WT"
+  assert_failure
+  assert_output --regexp '.+' # git's own error, whatever its wording
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output --regexp '^git status fails: .+'
+  run wt_next_slot platform "$MAIN"
+  assert_output "2${PANEL_TAB}fresh"
+  run wt_row "$WT" agent-1 origin/main ''
+  assert_output --regexp $'\tdirty\t'
+}
+
 @test "a STAGED submodule pointer is somebody's intent, not drift" {
   make_drifted_submodule
   git -C "$WT" add sub
@@ -501,6 +522,38 @@ make_unfillable_submodule() {
   assert_success
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
+}
+
+@test "a recycle fills an empty submodule over the host's own credentials, scoped to the update" {
+  # ar-3218: on razer-laptop the clone of External/unity-core went to ssh with no GitHub key, and
+  # of External/asset-library to Forgejo with no credential in the store. Stubs stand in for
+  # github_over_https and so_forgejo_git_env (their own tests: origin_repo.bats, session_outcomes.bats),
+  # so a URL only the GitHub stub can rewrite proves the update ran under both, and nothing else did.
+  make_empty_submodule
+  git -C "$MAIN" config submodule.sub.url gh.invalid:o/sub.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$SUBORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/sub.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
+  wt_gh_has_token() { true; }
+  wt_recycle "$WT" 1 origin/main
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+  [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
+  assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
+}
+
+@test "a host whose gh holds no token keeps GitHub on its own transport" {
+  make_empty_submodule
+  github_over_https() { : >"$SANDBOX/https-called"; }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { false; }
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  [ ! -e "$SANDBOX/https-called" ] || fail "github_over_https ran with no gh token"
 }
 
 @test "a failed update on an already-filled submodule still only warns" {
@@ -1242,7 +1295,7 @@ Description=tmux child pane 40 launched by process 95
 ControlGroup=/s/mute
 EOF
   mkdir -p "$TMUX_TMPDIR/tmux-$(id -u)" "$SANDBOX/fakes"
-  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/hub"
   echo '81 10' > "$SANDBOX/panes.hub"
   printf '#!/bin/sh\ncat %q\n' "$SANDBOX/scopes" > "$SANDBOX/fakes/systemctl"
   # list-panes for the server after -L, from panes.<server>; no such file is a server that is silent

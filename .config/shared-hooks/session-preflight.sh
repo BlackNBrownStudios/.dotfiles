@@ -20,7 +20,7 @@ elif [[ "$PAYLOAD" == *UserPromptSubmit* ]]; then
   exit 0
 fi
 
-# Lessons for the first prompt. SessionStart sees only the cwd, branch and queue title, so a hand
+# Lessons and plans for the first prompt. SessionStart sees only the cwd, branch and queue title, so a hand
 # session on main got lessons matched to none of its work; the first prompt says what the work is.
 # On the first UserPromptSubmit of a session only: the top 3 of `lessons pick --matched` against
 # the prompt, less the lines turn 1 already carried, logged as delivered. A later prompt, or one
@@ -50,8 +50,17 @@ first_prompt_lessons() {
     NR == 1 { next }
     !($0 in seen) { body = body $0 "\n"; k++ }
     END { if (k) printf "## Lessons for this work (%d matched on the first prompt)\n%s", k, body }' <<<"$pick")
+  [ -z "$pick" ] || printf '%s\n' "$pick" | lessons log "$project" "$file" 2>/dev/null || true
+  # The plans whose titles match the prompt, from any project: a status question ("did we finish
+  # the board cleanup") is answered from the plans that did the work, and the session never looked
+  # for them (2026-11-28). Recent ones only: the cache read is about 0.3 s, paid on this prompt alone.
+  local plans=""
+  command -v sessions >/dev/null 2>&1 &&
+    plans=$(sessions plans --brief --days 14 -n 3 "$prompt" 2>/dev/null || true)
+  [ -z "$plans" ] ||
+    plans="## Plans whose titles match the first prompt (a question about past work: run \`sessions plans <topic>\` and read the Phases and Results first)"$'\n'"$plans"
+  pick="$pick${pick:+${plans:+$'\n'}}$plans"
   [ -n "$pick" ] || return 0
-  printf '%s\n' "$pick" | lessons log "$project" "$file" 2>/dev/null || true
   jq -nc --arg c "$pick" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
 }
 if [ "$HOOK_EVENT" = UserPromptSubmit ]; then
@@ -136,6 +145,12 @@ HEADER=$(
     HOLD_SHOWN=() HOLD_OTHER=0
     for hold in "$HOLD_DIR"/*; do
       [ -f "$hold" ] || continue
+      # A hold past its until is over, as agent-hold's expired reads it (an until no date reads too).
+      until_t="$(sed -n 's/^until: //p' "$hold")"
+      if [ -n "$until_t" ]; then
+        until_s=$(date -d "$until_t" +%s 2>/dev/null) || continue
+        [ "$until_s" -gt "$(date +%s)" ] || continue
+      fi
       res="${hold##*/}"
       # The default kind mirrors agent-hold's default_kind: resource for dispatch, else load.
       kind="$(sed -n 's/^kind: //p' "$hold")"

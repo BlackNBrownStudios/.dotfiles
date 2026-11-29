@@ -551,3 +551,75 @@ own_map() { printf '{"paths":{},"trackers":{"agent-runtime":{"systems":{"dispatc
   assert_failure
   assert_output --partial 'system must be a system id or a list'
 }
+
+# -- labels: what the Command Center groups a watch by (ar-6154) ----------------
+
+@test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
+  local d="$BATS_TEST_TMPDIR/watches"; mkdir -p "$d"
+  printf 'name: a\nprobe: http\nsystem: [tests, ci]\nbookkeeping: true\n' > "$d/a.yaml"
+  printf 'name: b\nprobe: http\nsystem: deploy\n' > "$d/b.yaml"
+  printf 'name: c\nprobe: http\nbookkeeping: "true"\n' > "$d/c.yaml.paused"
+  printf 'name: [unclosed\n' > "$d/broken.yaml"
+  run "$SM" labels "$d"
+  assert_success
+  assert_output "$(printf 'a\ttrue\tci,tests\nb\tfalse\tdeploy\nc\tfalse\t')"
+}
+
+@test "a bookkeeping value that is not a boolean fails validate, so a quoted true is never read as false" {
+  legible; without system; printf 'system: ci\nbookkeeping: "true"\n' >> "$M"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial 'bookkeeping must be true or false'
+  without bookkeeping; echo 'bookkeeping: true' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "labels skips a paused twin of a live manifest and an unreadable file, and keeps going" {
+  local d="$BATS_TEST_TMPDIR/watches2"; mkdir -p "$d"
+  printf 'name: a\nprobe: http\nbookkeeping: true\nsystem: ci\n' > "$d/a.yaml"
+  printf 'name: a\nprobe: http\n' > "$d/a.yaml.paused"
+  mkdir "$d/dir.yaml"
+  printf 'name: z\nprobe: http\nsystem: tests\n' > "$d/z.yaml"
+  run "$SM" labels "$d"
+  assert_success
+  assert_output "$(printf 'a\ttrue\tci\nz\tfalse\ttests')"
+}
+
+# -- standing: the beta row "A Sentinel health watch" of stages.md (ar-6543) ----
+
+@test "standing names a project's live, non-bookkeeping, expiry-free watches and no other" {
+  local d="$BATS_TEST_TMPDIR/watches3"; mkdir -p "$d"
+  printf 'name: a\nprobe: http\nproject: demo\nexpiry: null\n' > "$d/a.yaml"
+  printf 'name: b\nprobe: http\nproject: demo\n' > "$d/b.yaml"
+  printf 'name: c\nprobe: http\nproject: demo\nexpiry: 60m\n' > "$d/c.yaml"
+  printf 'name: d\nprobe: http\nproject: demo\nbookkeeping: true\n' > "$d/d.yaml"
+  printf 'name: e\nprobe: http\nproject: demo\n' > "$d/e.yaml.paused"
+  printf 'name: f\nprobe: http\nproject: other\n' > "$d/f.yaml"
+  printf 'name: [unclosed\n' > "$d/broken.yaml"
+  printf 'name: g\nproject: demo\nexpiry: null\n' > "$d/g.yaml"
+  printf 'name: h\nprobe: http\nproject: demo\nexpiry: ~\n' > "$d/h.yaml"
+  printf 'name: i\nprobe: http\nproject: demo\n' > "$d/i.yaml"
+  printf 'name: i\nprobe: http\nproject: demo\n' > "$d/i.yaml.paused"
+  run "$SM" standing demo "$d"
+  assert_success
+  assert_output "$(printf 'a\nb\nh')"
+}
+
+@test "standing prints nothing for a project with no health watch, and fails on an unreadable directory" {
+  local d="$BATS_TEST_TMPDIR/watches4"; mkdir -p "$d"
+  printf 'name: f\nprobe: http\nproject: other\n' > "$d/f.yaml"
+  run "$SM" standing demo "$d"
+  assert_success
+  assert_output ""
+  run "$SM" standing demo "$BATS_TEST_TMPDIR/none"
+  assert_failure
+  assert_output --partial 'unreadable:'
+}
+
+@test "standing refuses a missing project and --strict" {
+  run "$SM" standing
+  assert_failure 2
+  run "$SM" standing --strict demo
+  assert_failure 2
+}
