@@ -227,7 +227,7 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", busy: false };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false };
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
 function relBuildRun(b) {
@@ -261,15 +261,16 @@ function relBuildForm(d) {
   return `<div class="card qadd relbuild" id="rel-build"><div class="opts">${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}${field}` +
     `${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}${at}` +
     `<button class="btn primary" data-bqueue${b.busy ? " disabled" : ""}>${b.busy ? "Queueing..." : "Queue"}</button></div>` +
-    `${errPanel(b.msg, { id: "rel-build-msg" })}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
+    `${errPanel(b.msg, { id: "rel-build-msg" })}${b.done ? `<div class="cline muted">${esc(b.done)}</div>` : ""}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
     `<a href="#queue?q=mode:job">Queued builds</a> are the Queue's job items.</div></div>`;
 }
 // The fold stays shut until opened (a phone sees one line); a repaint with focus in the form puts it back.
 function relBuildFold(d) {
   const f = document.activeElement;
   if (f?.closest?.("#rel-build")) {
-    const { id } = f, a = f.selectionStart, z = f.selectionEnd;
-    queueMicrotask(() => { const n = id && $(id); if (n) n.focus(); else document.querySelector(`#rel-build [data-bf="${f.dataset.bf}"]`)?.focus(); if (a != null) document.activeElement?.setSelectionRange?.(a, z); });
+    const key = f.dataset.bf ? `[data-bf="${f.dataset.bf}"]` : f.dataset.bplayer ? `[data-bplayer="${f.dataset.bplayer}"]` : "";
+    const a = f.selectionStart, z = f.selectionEnd;
+    queueMicrotask(() => { const n = key && document.querySelector(`#rel-build ${key}`); if (!n) return; n.focus(); if (a != null) n.setSelectionRange?.(a, z); });
   }
   return cfold("rel-build-fold", "Queue build", relBuildForm(d), REL_OPEN);
 }
@@ -277,10 +278,12 @@ async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
   if (!r.run) { b.msg = r.err; relst.render(); return; }
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { b.msg = "Pick the time."; relst.render(); return; }
-  b.busy = true; b.msg = ""; relst.render();
+  b.busy = true; b.msg = b.done = ""; relst.render();
   try {
     const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
-    b.msg = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+    b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+    // The item is queued: a second click would queue the same build again, so the fields start over.
+    Object.assign(b, { version: "", sha: "", tag: "", players: [] });
   } catch (e) {
     b.msg = e.message;
   }
@@ -521,7 +524,7 @@ $("releases").addEventListener("toggle", (e) => { if (e.target.dataset?.k) REL_O
 // The form's fields are kept as typed, so a repaint (a new snapshot) never empties it.
 $("releases").addEventListener("input", (e) => {
   const f = e.target.dataset?.bf;
-  if (f && e.target.closest("#rel-build") && e.target.tagName === "INPUT") relBuild[f] = e.target.value.trim();
+  if (f && e.target.closest("#rel-build") && e.target.tagName === "INPUT") { relBuild[f] = e.target.value.trim(); relBuild.done = ""; }
 });
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
@@ -544,7 +547,7 @@ $("releases").addEventListener("click", (e) => {
 $("releases").addEventListener("change", (e) => {
   const bf = e.target.closest("#rel-build") && e.target.dataset;
   if (bf?.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#rel-build [data-bplayer="${p}"]`)?.checked); return; }
-  if (bf?.bf && e.target.tagName === "SELECT") { relBuild[bf.bf] = e.target.value; relBuild.msg = ""; relst.render(); return; }
+  if (bf?.bf && e.target.tagName === "SELECT") { relBuild[bf.bf] = e.target.value; relBuild.msg = relBuild.done = ""; relst.render(); return; }
   const pick = e.target.closest("select.rel-tag");
   if (pick) loadChangelog(pick.dataset.project, pick.value);
   const flow = e.target.closest("select.rel-flow");

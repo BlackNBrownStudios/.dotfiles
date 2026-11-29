@@ -2210,16 +2210,10 @@ pub struct Add {
     pub task: String,
 }
 
-/// A job's `run`: words of the characters a runner name, a version, a tag, a sha or a player
-/// has (the runner checks its own grammar when it starts), the first a runner name.
+/// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
+/// has; the runner checks its own grammar when it starts), the first a runner name.
 fn is_run(s: &str) -> bool {
-    let mut words = s.split_whitespace();
-    words.next().is_some_and(is_slug)
-        && s.split_whitespace().all(|w| {
-            !w.starts_with('-')
-                && w.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        })
+    s.split_whitespace().next().is_some() && s.split_whitespace().all(is_slug)
 }
 
 /// Tags are free words plus `at:HH:MM`; agent-queue checks the time, this only keeps them words.
