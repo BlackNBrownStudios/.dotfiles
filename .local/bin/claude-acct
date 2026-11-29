@@ -2347,8 +2347,10 @@ drop_legacy_ledgers() {
     return 0
 }
 
-# park_arg_ok <verb> <flag> <value> -- the value of --why, --for (a lowercase word) or --pr (<owner>/<repo>#<N>)
+# park_arg_ok <verb> <flag> <value> -- park's own flag: for park only, and the value of --why, --for (a
+# lowercase word) or --pr (<owner>/<repo>#<N>)
 park_arg_ok() {
+    [[ "$1" == park ]] || { echo "claude-acct: $1: $2 is for park" >&2; return 1; }
     local re='^[a-z0-9][a-z0-9._-]*$' need="a lowercase word"
     [[ "$2" != --pr ]] || { re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'; need="<owner>/<repo>#<N>"; }
     [[ "$3" =~ $re ]] || { echo "claude-acct: $1: $2 needs $need" >&2; return 1; }
@@ -2390,7 +2392,6 @@ park_flow() {
                   [[ -n "${2:-}" ]] || { echo "claude-acct: $verb: --to needs an account name" >&2; return 2; }
                   to_name="$2"; shift 2 ;;
             --why|--for|--pr)
-                [[ "$verb" == park ]] || { echo "claude-acct: $verb: $1 is for park" >&2; return 2; }
                 park_arg_ok "$verb" "$1" "${2:-}" || return 2
                 case "$1" in --why) reason="$2" ;; --for) for_item="$2" ;; *) pr="$2" ;; esac
                 shift 2 ;;
