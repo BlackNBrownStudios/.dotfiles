@@ -14,12 +14,10 @@
 //! epic it checks is admitted the same way ([`verify_gap`]; ar-6520).
 //!
 //! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
-//! admits and every writer the gate never asks, and on every project's agent board, gated or not
-//! (the human, 2026-11-25: "lets make sure rows dont come in aggressively"): a board takes at most
-//! that many new agent rows a local day, whoever filed them, bar the nightly `docs-cleanup` runner
-//! (`project_tasks::CAP_EXEMPT_FILERS`, counted but never refused). The person's `--want`, an urgent
-//! `#why` (except `quick-fault`, which ranks a row already on the board) and a verify pass's gap
-//! under its epic ([`verify_gap`]; the human's answer to ask KchbZD, 2026-11-29) pass it.
+//! admits and every writer the gate never asks, and on every project's agent board, gated or not:
+//! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
+//! Only the person's own words (`--want`, a person at a terminal) pass it (the human, 2026-11-29:
+//! "remove the exempts causing it to go in, we need intake done now"); every other writer is held.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -40,12 +38,6 @@ const ASKED: &str = "requested";
 /// pulled forward because it blocks landing or dispatch, answers a live red, or is a small fix;
 /// ar-6307). It is no red or outage: a new row carrying it is refused, and it passes no cap.
 const RANKED: &str = "quick-fault";
-
-/// The high reason fleet-bench triage gives the row it files for one firing fleet alert. It passes
-/// the daily cap like an urgent red, counted but never refused: what fires bounds these rows, each
-/// closes when its alert clears, and one held had no row and no fix (ar-4296, ask 3bydq8: 15 alert
-/// rows were refused on 2026-11-27).
-const FIRING: &str = "firing-alert";
 
 /// The reasons that admit a row at any level: the human's scope for the runtime board, source-of-truth
 /// and efficiency work (delightful-leaf P4, ar-5605).
@@ -208,51 +200,33 @@ fn admitted(events: &[Event], project: &str) -> usize {
         .count()
 }
 
-/// Whether the cap lets `row` through whatever the day's count: the person's want, or a row whose
-/// `#why` is an urgent reason (a red, an outage) or [`FIRING`]. `requested` is no reason a session may give itself,
-/// and [`RANKED`] ranks a row already on the board, so neither lets a new one past the cap.
-fn cap_exempt(all: &[Reason], row: &str, wanted: bool) -> bool {
-    wanted
-        || reasons::slug_of(row).is_some_and(|s| {
-            all.iter().any(|r| {
-                r.slug == s
-                    && (r.slug == FIRING
-                        || (r.slug != ASKED && r.slug != RANKED && r.priority == "urgent"))
-            })
-        })
-}
-
 /// Why `project`'s board takes no more new rows today, or None when `taken` is under `cap`.
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), the phases of a plan the human approved in the last 30 days (its path in ~/.agent/plans/approved.jsonl), a firing alert (--why firing-alert), a verify pass's gap under its epic and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
 
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
-/// too. `exempt` is read only for a row past the cap: true lets it through unrecorded (a verify
-/// pass's gap under its epic, [`verify_gap`], which the human exempted on ask KchbZD, 2026-11-29).
-/// A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
-/// cannot be read: the row is then not urgent, and the cap holds it.
+/// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
 pub(crate) fn cap_refusal(
     p: &Profile,
     project: &str,
     row: &str,
     wanted: bool,
     pending: usize,
-    exempt: impl FnOnce() -> bool,
 ) -> Result<Option<String>> {
-    let cap = crate::config::intake_daily_cap() as usize;
-    if cap == 0 || cap_exempt(&reasons::load().unwrap_or_default(), row, wanted) {
+    if wanted {
         return Ok(None);
     }
+    let cap = crate::config::intake_daily_cap() as usize;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
     let taken = admitted(&events, project) + pending;
-    let why = cap_why(project, taken, cap).filter(|_| !exempt());
+    let why = cap_why(project, taken, cap);
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
@@ -587,38 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn the_person_an_urgent_red_and_a_firing_alert_pass_the_cap_and_a_high_reason_or_requested_does_not(
-    ) {
-        let r = list();
-        assert!(cap_exempt(&r, "- [ ] fix(a): b #why/outage", false));
-        assert!(
-            cap_exempt(
-                &r,
-                "- [ ] check(alert): NodeQuarantined razer firing #high #why/firing-alert",
-                false
-            ),
-            "a firing alert"
-        );
-        assert!(
-            cap_exempt(&r, "- [ ] fix(a): b #normal", true),
-            "the person's want"
-        );
-        // NEGATIVE CONTROLS
-        for row in [
-            "- [ ] fix(a): b #why/red-main",
-            "- [ ] fix(a): b #why/runtime-fault",
-            "- [ ] fix(a): b #why/requested",
-            "- [ ] fix(a): b #urgent #why/quick-fault",
-            "- [ ] fix(a): b #urgent",
-            "- [ ] fix(a): b",
-            "- [ ] check(alert): NodeQuarantined razer firing #high #why/runtime-fault",
-            "- [ ] check(alert): NodeQuarantined razer firing #high",
-        ] {
-            assert!(!cap_exempt(&r, row, false), "{row}");
-        }
-    }
-
-    #[test]
     fn the_cap_holds_the_row_at_the_cap_and_not_before_and_names_it() {
         assert_eq!(cap_why("agent-runtime", 9, 10), None);
         let w = cap_why("agent-runtime", 10, 10).expect("row 11 is held");
@@ -627,5 +569,7 @@ mod tests {
             "{w}"
         );
         assert!(w.contains("notes improve agent-runtime"), "{w}");
+        // A cap of 0 takes no row at all; it no longer means no cap.
+        assert!(cap_why("agent-runtime", 0, 0).is_some());
     }
 }
