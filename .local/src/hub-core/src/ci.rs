@@ -633,10 +633,10 @@ fn unread_rows(infra: &Infra, g: &mut Glance) {
             return true;
         }
         cluster.busy += h.busy;
-        cluster.running.append(&mut h.running);
+        cluster.work.append(&mut h.work);
         false
     });
-    if cluster.busy > 0 || !cluster.running.is_empty() {
+    if cluster.busy > 0 || !cluster.work.is_empty() {
         g.machines.push(cluster);
     }
 }
