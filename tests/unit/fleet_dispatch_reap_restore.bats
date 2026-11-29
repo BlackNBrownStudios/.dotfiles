@@ -1322,6 +1322,40 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   [ ! -s "$NOTES_FIXTURE/imported.log" ] || fail "read a worker's record without the lease"
 }
 
+# ar-6548: a worker's close wakes only its own dispatch dir, where no kick runs; 18 of the 91 closes no kick read
+# within 60 s on 2026-11-28 were razer-laptop's. The holder's minute record carries them to a wake here.
+@test "record on the lease holder wakes a kick for a worker's close or add, once each, and never for a start (ar-6548)" {
+  record_setup
+  world '10 1000' "$PANE1"
+  sandbox_fleet --self hp 0
+  stub ssh '[[ "$*" == *192.0.2.40* ]] || exit 255
+case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
+  export WORKER_RECORD_DIR="$SANDBOX/cursors"
+  stub notes 'cat > /dev/null'   # no cursor: every read sees every line again, as the two-hour repeat does
+  mkdir -p "$HOME/.local/state/notes"
+  local f="$HOME/.local/state/notes/ingest.jsonl" wake="$FLEET_DISPATCH_DIR/.wake"
+  # Negative control: a start on the worker frees no slot and adds nothing, so it wakes nothing.
+  echo '{"ts":"2026-11-28T10:00:00.000000000-08:00","action":"item-moved","to":"running","stage":"queue","item":"a"}' > "$f"
+  rm -f "$wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  [ ! -e "$wake" ] || fail "a worker's start woke a kick: $(cat "$wake")"
+  echo '{"ts":"2026-11-28T10:01:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"a"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ record: hp closed or queued an item \(2026-11-28T10:01:00\.000000000-08:00\)$'
+  # The next read sees the close again and wakes nothing for it.
+  rm -f "$wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  [ ! -e "$wake" ] || fail "a repeated line woke a kick again: $(cat "$wake")"
+  echo '{"ts":"2026-11-28T10:02:00.000000000-08:00","action":"item-added","to":"queued","stage":"queue","item":"b"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  grep -qF '(2026-11-28T10:02:00.000000000-08:00)' "$wake" || fail "a worker's add woke no kick"
+}
+
 @test "restore reopens each worker's own sessions there with its flags, and a worker that does not answer is said, not failed" {
   restore_setup
   sandbox_fleet --self hp 0
