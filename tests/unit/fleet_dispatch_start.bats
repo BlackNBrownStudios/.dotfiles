@@ -1114,7 +1114,7 @@ agy_ready() {
   assert_failure 2
   assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
   # A canary tag without its task id is refused too: the score step would have nothing to score.
-  agent-queue set fix-menu tags=canary >/dev/null
+  agent-queue set fix-menu from=canary tags=canary >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
   assert_output --partial 'takes only a canary item with its task id'
@@ -1827,7 +1827,7 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
     codex_ran "c-$k" "th-$k"
     case $k in
       pr) agent-queue set c-pr pr=acme/game#7 >/dev/null ;;
-      canary) agent-queue set c-canary tags=canary >/dev/null ;;
+      canary) agent-queue set c-canary from=canary tags=canary >/dev/null ;;
       lost) rm "$HOME"/.codex/sessions/2026/11/09/*-th-lost.jsonl ;;
     esac
     run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "c-$k" --harness codex --model sol

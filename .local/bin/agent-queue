@@ -648,7 +648,9 @@ admission_now() {
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
 # the last-ranked runnable item to its board row (cmd_return: lossless, the row is un-started and dispatch promotes it
-# again), so the add goes in under the cap. Never chosen: urgent or red work, the human's (human_work),
+# again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves the count
+# at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
+# runnable against a cap of 50, ar-4026). Never chosen: urgent or red work, the human's (human_work),
 # an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:, salvage:, handoff:;
 # the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item), whatever the add's
 # priority: its phases go in past the cap (a --plan, a phase pull), and a returned one waits on its row behind
@@ -666,7 +668,7 @@ make_room() {
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -ge "$l" ] || return 0
+  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
   cands="$(collect queued | jq -r --argjson pr "$pr" --arg keep " ${AQ_ROOM_KEEP:-} " '
     ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
     | [.[] | select(.priority != "urgent" and (.row // "") != "")
@@ -1082,13 +1084,19 @@ row_live_load() {
 }
 
 # after_fix <id> -> "; <the gate it should be>" for an #after/ id no board row has, when the id says
-# what was meant: a date or a time is an #at/ gate, and a queue item's slug is #after/ its row. Nothing
-# otherwise. Why: 2026-11-21, ucp-2891 waited #after/2026-11-23 and ucp-2786 #after/<a slug>, and
-# starved named both dead with only the generic fix (ar-4471).
+# what was meant: a date or a time is an #at/ gate, an agent-ask's id (bare or as ask-<id>) is an #ask/
+# gate, and a queue item's slug is #after/ its row. Nothing otherwise. Why: 2026-11-21, ucp-2891 waited
+# #after/2026-11-23 and ucp-2786 #after/<a slug>, and starved named both dead with only the generic fix
+# (ar-4471); 2026-11-29, ucp-3962 waited #after/ask-EZJJhS and kept queue-starved red (ar-5747).
 after_fix() {
-  local f row
+  local f row a prev
   if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then printf '; a date is an at gate: #at/%s/HHMM' "$1"; return; fi
   if [[ "$1" =~ ^[0-9]{4}$ ]]; then printf '; a time is an at gate: #at/%s' "$1"; return; fi
+  for a in "$1" "${1#ask-}"; do
+    [ "$a" != "${prev-}" ] || continue; prev=$a
+    [[ "$a" =~ ^[A-Za-z0-9_-]+$ ]] && [ -n "$(compgen -G "$AQ_ASKS/*/$a.md")" ] || continue
+    printf '; %s is an agent-ask, its gate is #ask/%s' "$a" "$a"; return
+  done
   f="$(find_item "$1" any)" && [ -n "$f" ] || return 0
   row="$(item_row "$f")"
   [ -n "$row" ] && printf '; %s is a queue item, its row is #after/%s' "$1" "${row#*:}"
@@ -3866,7 +3874,7 @@ cmd_bump() {
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries takeover_tries provider_tries rerun_tries pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row host routed canary trainee direct review_fix proves_at validate verdict verdict_head "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries takeover_tries provider_tries rerun_tries pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
@@ -4437,7 +4445,7 @@ cmd_move() {
     # records it, and until then a stale `session:` points shepherd and fleet-sessions at a window
     # that no longer works it. `sessions:` stays: it is the history of who worked the item.
     # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
-    # may run it here.
+    # may run it here, and share_door, as the next start records the door it goes through (fleet-dispatch SHARE_JQ).
     # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
     # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
     # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
@@ -4446,7 +4454,7 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f"
       # A new run has not ended yet: the last run's reason goes.
