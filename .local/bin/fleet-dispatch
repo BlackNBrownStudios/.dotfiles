@@ -2,7 +2,7 @@
 # fleet-dispatch - start one session per easy board row, for the shepherd to see through.
 #
 #   fleet-dispatch run [--dry-run]   one pass: start the queue items the gates allow, else fill from the board and start those
-#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most; no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase
+#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most a round (another round while .wake moved, KICK_ROUNDS); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later, a repo, not on DISPATCH_OFF_PROJECTS
@@ -195,6 +195,8 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/wake-pace.sh"
 # shellcheck source=../lib/fleet-live.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
+# shellcheck source=../lib/dispatch-wake.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
 # The settle window is the start-load window too (pending_load): pace_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here.
 [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit 78; }
@@ -4934,6 +4936,28 @@ worker_record_one() {
   at=$(notes ingest import <<<"$lines" 2>/dev/null) || { say "record: $name: notes ingest import failed"; return 0; }
   [ -z "$at" ] || printf '%s\n' "$at" > "$dir/$name"
   worker_pull_live "$name" "$lines" "$dir/$name.pulled"
+  worker_wake "$name" "$lines" "$dir/$name.woke"
+}
+
+# worker_wake <worker> <lines> <woke file> -- a close or an add on a worker wakes a kick here, as agent-queue's
+# item_event does for one on this machine. A worker cannot reach this machine over ssh, so its item_event
+# wakes only its own dispatch dir, where no kick runs (fleet-lease), and store-sync wakes here only when a
+# pull it runs brings the queue change in: on 2026-11-28, 18 of the 91 closes no kick read within 60 s were
+# razer-laptop's, read 1 to 5 minutes later (ar-6548). This minute read carries them, so a worker's close is
+# read within about a minute. <woke file> keeps the newest event already woken for (epoch ns), since the import
+# cursor repeats two hours of lines.
+worker_wake() {
+  local ts newest seen
+  ts=$(jq -r 'select(.stage == "queue" and (.to == "done" or (.action == "item-added" and .to == "queued"))) | .ts // empty' \
+    <<<"$2" 2>/dev/null)
+  [ -n "$ts" ] || return 0
+  # Compared as epoch nanoseconds, since the worker's offset changes with DST and ISO strings then misorder.
+  newest=$(paste -d' ' <(date -f - +%s%N <<<"$ts" 2>/dev/null) - <<<"$ts" | sort -n | tail -n 1)
+  [[ "${newest%% *}" =~ ^[0-9]+$ ]] || return 0
+  seen=$(cat "$3" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
+  [ "${newest%% *}" -gt "$seen" ] || return 0
+  printf '%s\n' "${newest%% *}" > "$3"
+  dispatch_wake "record: $1 closed or queued an item (${newest#* })"
 }
 
 # worker_pull_live <worker> <lines> <pulled file> -- a worker's agent-land runs dotfiles-autopull on
@@ -9677,6 +9701,12 @@ settle() {
     *:NOOP:* | *:BLOCKED:*) set -- FAILED "$(judge_failed); $2" ;;
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
+  # Every line a kick settles is a kick's, and names the wake it read (kick_wake), so the activity log joins
+  # each close to the kick that read it (ar-6548).
+  if [ "${KICK:-0}" = 1 ]; then
+    case "$2" in kick:*) ;; *) set -- "$1" "kick: $2" ;; esac
+    [ -z "${KICK_WAKE:-}" ] || set -- "$1" "$2 [wake $KICK_WAKE]"
+  fi
   say "$2"; SETTLED=$1
   [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
@@ -9744,11 +9774,12 @@ KICK_WAIT_S=${KICK_WAIT_S:-120}
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
 REAP_WAIT_S=${REAP_WAIT_S:-300}
-# The most times one kick reads the queue again because its wake file moved during the run.
+# The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
-# The most sessions one kick starts, over all its rounds; the rest of the room waits for the next wake or
-# pass. A start costs about 15 s past the kick's 15 s of reads: uncapped, 5 starts held the lock 190 s at
-# p50, past KICK_WAIT_S, so the timed pass behind it stood down (ar-5068). 0 is no cap.
+# The most sessions one round of a kick starts; the rest of the room waits for the next wake or pass. A start
+# costs about 15 s past the round's 15 s of reads: uncapped, 5 starts held the lock 190 s at p50, past
+# KICK_WAIT_S, so the timed pass behind it stood down (ar-5068). A pass waiting on the lock ends a kick's
+# rounds (pass_waiting), so it waits one round at most. 0 is no cap.
 KICK_STARTS=${KICK_STARTS:-1}
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
@@ -9792,6 +9823,7 @@ pass_room() {
 cmd_kick() {
   KICK=1 DRY=0
   mkdir -p "$DIR"
+  kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -9807,23 +9839,63 @@ cmd_kick() {
   # The mark tells a timed pass that the lock is a kick's, held for seconds: it waits (cmd_run), where a
   # pass holding the lock is waited on by nobody. Burst kicks would otherwise leave every timed pass a NOOP.
   [ "$locked" = 0 ] || : > "$DIR/.kick"
-  # A wake that lands while this runs is lost to systemd (the .path finds its unit already running), and
-  # this run may have read the queue before the write: look again while the wake file moved, KICK_ROUNDS at most.
-  # The cap is the kick's, not a round's: a round past it would start again.
-  local rc round seen
-  KICK_STARTED=0 PASS_TIMES='' PASS_MARK=$SECONDS
-  for ((round = 0; round < KICK_ROUNDS; round++)); do
-    KICK_ROUND=""; [ "$round" = 0 ] || KICK_ROUND="round $((round + 1)): "
-    seen=$(stat -c %y "$DIR/.wake" 2>/dev/null)
+  # A wake that lands while this runs is lost to systemd: fleet-dispatch-kick.path stops watching while its
+  # unit is active and does not look again when it stops (PathChanged=, unlike PathExists=, is an edge). So a
+  # wake that moved during a round gets one more round, KICK_ROUNDS at most, each capped at KICK_STARTS. With
+  # the cap counted over the whole kick, a capped kick broke off unread: on 2026-11-28, 20 closes landed during
+  # one and no kick read them for minutes (ar-6548). A pass waiting on the lock reads the queue next, so it ends
+  # the rounds and the wake is its.
+  local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
+  PASS_TIMES='' PASS_MARK=$SECONDS
+  for ((round = 0; round < rounds; round++)); do
+    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     kick_start; start_failed_end $?; rc=$?
-    KICK_STARTED=$(( KICK_STARTED + ${STARTED:-0} ))
-    [ "$KICK_STARTS" -gt 0 ] && [ "$KICK_STARTED" -ge "$KICK_STARTS" ] && break
-    [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$seen" ] || break
+    kick_wake_moved || break
+    if pass_waiting; then
+      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass reads the queue next"
+      break
+    fi
   done
+  if [ "$round" -ge "$rounds" ]; then
+    kick_wake; settle "${SETTLED:-NOOP}" "kick: unserved, a wake landed during its last round (KICK_ROUNDS=$rounds); the next wake or the timed pass reads it"
+  fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
   return "$rc"
+}
+
+# kick_wake -- the wake this kick's next queue read serves: KICK_SEEN is the wake file's mtime (kick_wake_moved:
+# a later write moves it) and KICK_WAKE its words, `<epoch> <why>` (dispatch_wake), which settle puts on every
+# kick outcome line. A close no kick line names a wake at or after is one no kick read; one a line names and
+# that started nothing says why there (ar-6548).
+kick_wake() {
+  KICK_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
+  KICK_WAKE=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
+}
+kick_wake_moved() { [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$KICK_SEEN" ]; }
+
+# pass_wait <fd> -- a timed pass waits out a kick's hold of <fd>, KICK_WAIT_S at most, under $DIR/.pass-wait
+# naming its pid, so the kick runs no further round (pass_waiting). rc of the flock.
+pass_wait() {
+  local rc
+  printf '%s\n' "$$" > "$DIR/.pass-wait"
+  flock -w "$KICK_WAIT_S" "$1"; rc=$?
+  rm -f "$DIR/.pass-wait"
+  return "$rc"
+}
+
+# pass_waiting -- rc 0 when $DIR/.pass-wait names a live fleet-dispatch that started before the mark was
+# written. A pass killed mid-wait leaves its mark, and fleet-dispatch forks many subshells, any of which may
+# take that pid later: one started after the mark is not the pass that wrote it, and would end every kick's
+# rounds after one (/code-review high). Start time: /proc/<pid>/stat field 22, ticks since boot (btime).
+pass_waiting() {
+  local pid start
+  pid=$(cat "$DIR/.pass-wait" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  grep -qa fleet-dispatch "/proc/$pid/cmdline" 2>/dev/null || return 1
+  start=$(awk -v t="$(getconf CLK_TCK)" -v b="$(awk '/^btime/ {print $2}' /proc/stat)" \
+    '{ sub(/.*\) /, ""); print int(b + $20 / t) }' "/proc/$pid/stat" 2>/dev/null) || return 1
+  [ -n "$start" ] && [ "$(stat -c %Y "$DIR/.pass-wait" 2>/dev/null || echo 0)" -ge "$start" ]
 }
 
 # beside_open -- rc 0 when the pass holding the lock is outside its start phase: $DIR/.beside-open names its
@@ -9844,12 +9916,13 @@ beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
-# room. Fails when a kick holds .beside past the wait; the mark stays shut either way.
+# room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
+# (pass_wait), so a kick beside the pass runs no further round (ar-6548).
 beside_shut() {
   local fd rc=0
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
-  flock -w "$KICK_WAIT_S" "$fd" || rc=1
+  flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
   exec {fd}>&-
   return "$rc"
@@ -9881,20 +9954,20 @@ kick_start() {
   pass_mark pace
   pass_room; pass_mark room
   [ "$room" -gt 0 ] || { settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; return 0; }
-  # KICK_STARTED counts this kick's earlier rounds; cmd_kick runs no round once it reaches the cap.
-  if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt $(( KICK_STARTS - ${KICK_STARTED:-0} )) ]; then
-    room=$(( KICK_STARTS - ${KICK_STARTED:-0} )) KICK_AT_CAP=1
+  # The cap is a round's: a wake that moved during a capped round gets a round of its own (cmd_kick).
+  if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt "$KICK_STARTS" ]; then
+    room=$KICK_STARTS KICK_AT_CAP=1
   fi
   local items; items=$(next_items --points); pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
-  run_queue "$items" "$room"; local rc=$?
+  SETTLED=''; run_queue "$items" "$room"; local rc=$?
   pass_mark "starts (${STARTED:-0})"
-  # run_queue settles only a stop of its own (BLOCKED, a held floor): a clean end is settled here, so the
-  # unit declares an outcome and agentctl does not read the silent run as STALLED.
-  if [ "$rc" -ne 0 ]; then :
-  elif [ "$KICK_AT_CAP" = 1 ] && [ "${STARTED:-0}" -ge "$room" ]; then
-    settle WORKED "kick: started $STARTED, the kick's cap (KICK_STARTS=$KICK_STARTS); the rest of the room waits for the next wake or pass"
-  elif [ "${STARTED:-0}" -gt 0 ]; then settle WORKED "kick: started $STARTED"
+  # The round's outcome lines are run_queue's: a start settles one naming its item, a stop its reason. Only a
+  # clean end with neither is settled here, so the unit declares an outcome and agentctl does not read the
+  # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
+  if [ "$rc" -ne 0 ] || [ -n "$SETTLED" ]; then
+    [ "$KICK_AT_CAP" = 0 ] || [ "${STARTED:-0}" -lt "$room" ] ||
+      say "kick: started $STARTED, the kick's cap (KICK_STARTS=$KICK_STARTS); the rest of the room waits for the next wake or pass"
   else settle NOOP "kick: started nothing"; fi
   return "$rc"
 }
@@ -9908,11 +9981,11 @@ cmd_run() {
   exec 9>"$DIR/.lock"
   # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
   # A kick holds it for seconds: the pass waits out KICK_WAIT_S for it, never for another pass.
-  flock -n 9 || { [ -e "$DIR/.kick" ] && flock -w "$KICK_WAIT_S" 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
+  flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
   # A kick that started beside the last pass (cmd_kick) may still be starting: wait for it, as for a kick holding the lock.
   local beside_fd
   exec {beside_fd}>"$DIR/.beside"
-  flock -w "$KICK_WAIT_S" "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
+  flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
   exec {beside_fd}>&-
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
   beside_mark
