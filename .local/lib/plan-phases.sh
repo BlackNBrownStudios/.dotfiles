@@ -501,7 +501,8 @@ plans_orphaned() {
   # project dir again, 106 times and 18 s of a reap (ar-6530).
   while IFS= read -r f; do recent[$f]=1; done < <(find "$HOME"/.claude*/projects -maxdepth 2 -name '*.jsonl' -mmin "-$PLAN_QUIET_MIN" -printf '%f\n' 2>/dev/null)
   while IFS= read -r line; do
-    { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
+    plan=; sid=; { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
+    [ -n "$plan" ] || continue
     [ -z "${recent[$sid.jsonl]-}" ] || continue
     plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }' && printf '%s\n' "$line"
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \

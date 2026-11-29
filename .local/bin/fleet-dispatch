@@ -1158,7 +1158,7 @@ reap_close_ok() {
   SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = 75 ]; then
-    [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75; the Sentinel loop's, waited ${REAP_WATCH_WAIT_S}s)"
+    [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
     REAP_WATCH_BUSY=0; return 1
   fi
   [ "$rc" = 6 ] || return 1
@@ -6744,7 +6744,7 @@ trainee_board_pick() {
     [ -n "$c" ] || continue
     rc=0; trainee_row_why "$c" "$1" >/dev/null || rc=$?
     [ "$rc" != 0 ] || { echo "$c"; return 0; }
-    [ "$rc" != 1 ] || [ -z "${3:-}" ] || jq -r '"\(.project)\t\(.key)"' <<<"$c" >>"$3"
+    [ "$rc" != 1 ] || [ -z "${3:-}" ] || jq -r '(.project // "") + "\t" + (.key // "")' <<<"$c" >>"$3"
   done < <(jq -c 'select((.text // "") | test("#pts/[0-9]+"; "i"))' <<<"$2" 2>/dev/null)
   return 0
 }
@@ -8889,7 +8889,7 @@ board_fresh() {
 # what that one settled and what changed since it began; past the wait it stands down and says so.
 cmd_reap() {
   local fd rc=0
-  mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; return 1; }
+  mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
     exec {fd}>&-; say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down"; pass_mark "reap wait"; return 0
   }
