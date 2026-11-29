@@ -9335,11 +9335,14 @@ repose_ask() {
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. One still open after that shows in plans_unqueued.
-# `- [-]` is how a human drops a phase.
+# `- [-]` is how a human drops a phase. A plan whose orphan line carries loose rows (plans_orphaned: an open row
+# of its epic or one its items filed that no phase takes) gets one `takes <row>` phase line a row, appended to its
+# checklist, and a second agent-queue add --plan files them (plan_file_loose); a row so taken is no longer loose,
+# so the next pass files nothing (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open
+  local orphans c plan project out rc board rows open loose
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
@@ -9347,8 +9350,12 @@ reconcile_plans() {
   rows=$(plan_board_rows "$board") || return 0
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
+    loose=$(jq -c '.loose[]?' <<<"$c")
+    if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+    # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
+    [ -n "$open" ] || continue
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
@@ -9366,6 +9373,29 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done <<<"$orphans"
+}
+
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
+# `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
+# agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
+# landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
+# before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan_carried).
+plan_file_loose() {
+  local plan="$1" project="$2" row n text rows=() out rc open
+  while IFS= read -r row; do
+    n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
+    text=$(plan_loose_phase_text "$row" "$n")
+    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan: it has no ## Phases checklist"; return 0; }
+    rows+=("$(jq -r .row <<<"$row")")
+  done <<<"$3"
+  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+  out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
+    mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
+    logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
+  else
+    logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
+  fi
 }
 
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases
