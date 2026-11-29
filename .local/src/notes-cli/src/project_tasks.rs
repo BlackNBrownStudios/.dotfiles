@@ -2860,6 +2860,7 @@ pub fn reopen(
                 .find(|l| md::row_id(l).as_deref() == Some(id))
                 .unwrap_or_default();
             done("reopened", row, &sheet);
+            settle_parent_or_warn(p, log, name, row);
             return Ok(0);
         }
         // A row rolled off its sheet is in an agent note, under its lane's section.
@@ -2882,6 +2883,7 @@ pub fn reopen(
                 md::write_atomic(&note, &kept)?;
                 write_sheet(&sheet, &reopened)?;
                 done("reopened from the archive", &block[0], &note);
+                settle_parent_or_warn(p, log, name, &block[0]);
                 return Ok(0);
             }
         }
@@ -2893,6 +2895,46 @@ pub fn reopen(
         "no closed task with id {id} in {name}, on its sheet, its agent board or their archives"
     );
     Ok(1)
+}
+
+/// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
+/// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
+/// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
+/// parent, or loses the tag when none is open. A parent that is no row of this project's tree
+/// (another project's) is left as written: this tree cannot judge it.
+/// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
+fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
+    if let Err(e) = settle_parent(p, log, name, row) {
+        eprintln!("warning: reopened, but its #of/ parent was not settled: {e:#}");
+    }
+}
+
+fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) -> Result<()> {
+    let (Some(id), Some(parent)) = (md::row_id(row), crate::epics::parent_of(row)) else {
+        return Ok(());
+    };
+    let dir = projects::project_dir(p, name)?;
+    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
+    let Some(onto) = ix.open_above(&parent) else {
+        return Ok(());
+    };
+    let from = format!("#of/{parent}");
+    let to = onto.map(|q| format!("#of/{q}"));
+    let why = match &to {
+        Some(t) => format!("-{from} +{t}: {parent} closed while {id} was closed"),
+        None => {
+            format!("-{from}: {parent} closed while {id} was closed, and no open row is above it")
+        }
+    };
+    let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
+    let moved = |l: &str| {
+        let l = md::drop_tag(l, &from);
+        to.as_deref()
+            .map_or_else(|| l.clone(), |t| md::add_tag(&l, t))
+    };
+    rewrite_rows(p, log, name, "tagged", &why, hit, moved)?;
+    println!("  {why}");
+    Ok(())
 }
 
 /// `line` open again: `[ ]`, and the marker without what a close stamped. `done` puts its
@@ -6003,6 +6045,90 @@ Version: v0.0.1
         );
         // a second run has nothing left to move
         assert_eq!(rehome_rows(&dir, "demo", false).unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ar-6522: a row reopened under a parent that closed meanwhile moves under the nearest open
+    // row above it, or loses #of/ when none is; an open parent, or another project's, stays.
+    #[test]
+    fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
+        let root = std::env::temp_dir().join(format!("ptask-reopen-parent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut p = crate::config::test_profile(&root.to_string_lossy());
+        let projects = root.join("lab/projects/current");
+        let dir = projects.join("demo");
+        fs::create_dir_all(dir.join("agent")).unwrap();
+        let index = root.join("lab/projects/index.md");
+        fs::write(
+            &index,
+            "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
+        )
+        .unwrap();
+        fs::write(dir.join("summary.md"), "# demo\n").unwrap();
+        fs::write(
+            dir.join("README.md"),
+            "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("agent/README.md"),
+            "# demo - agent board\n\n## Tasks\n\
+             - [x] feat(a): split parent #size/m #of/dm-1 <!-- id:dm-2 dropped: split into dm-6 -->\n\
+             - [x] chore(a): pin bump #size/s #of/dm-2 <!-- id:dm-3 dropped: on the sheet -->\n\
+             - [x] feat(b): lone parent #size/m <!-- id:dm-4 dropped: stale -->\n\
+             - [x] chore(b): under the lone one #size/s #of/dm-4 <!-- id:dm-5 dropped: on the sheet -->\n\
+             - [ ] feat(a): the split row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
+             - [x] chore(c): under an open row #size/s #of/dm-6 <!-- id:dm-7 dropped: x -->\n\
+             - [x] chore(d): under another project #size/s #of/ar-9 <!-- id:dm-8 dropped: x -->\n\
+             - [x] feat(e): closed, under another project #size/m #of/ar-9 <!-- id:dm-9 dropped: x -->\n\
+             - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n",
+        )
+        .unwrap();
+        p.projects = Some(projects);
+        p.project_index = Some(index);
+        let log = Logger::new(root.join(".state/log"), false);
+        for id in ["dm-3", "dm-5", "dm-7", "dm-8", "dm-10"] {
+            assert_eq!(
+                reopen(&p, &log, "demo", id, "false close", Lane::Agent).unwrap(),
+                0,
+                "{id}"
+            );
+        }
+        let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+        let row = |id: &str| {
+            board
+                .lines()
+                .find(|l| l.contains(&format!("id:{id} ")))
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            row("dm-3").contains("#of/dm-1") && !row("dm-3").contains("#of/dm-2"),
+            "{board}"
+        );
+        assert!(
+            !row("dm-5").contains("#of/"),
+            "no open row above dm-4: {board}"
+        );
+        assert!(
+            row("dm-7").contains("#of/dm-6"),
+            "an open parent stays: {board}"
+        );
+        assert!(
+            row("dm-8").contains("#of/ar-9"),
+            "another project's parent stays: {board}"
+        );
+        assert!(
+            row("dm-10").contains("#of/dm-9"),
+            "a chain that leaves the project is left as written: {board}"
+        );
+        let events = fs::read_to_string(crate::ingest::path(&p)).unwrap_or_default();
+        assert!(
+            events
+                .lines()
+                .any(|l| l.contains("\"tagged\"") && l.contains("-#of/dm-2 +#of/dm-1")),
+            "the move is recorded with its why: {events}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

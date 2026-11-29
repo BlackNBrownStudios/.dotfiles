@@ -4729,6 +4729,24 @@ LIB
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
   restore
+  # negative control: an epic named in brackets closes on its leaves, and `<id> P<n>:` is one phase
+  # of that row's plan, so neither is a row the item landed (ar-6522: hc-183, ucp-2145)
+  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ga-5", type: "epic", tags: []}]' "$BJSON.ok" > "$BJSON"
+  item fin3 done high board:game:g-4 '{"title":"fix: the part (ga-5)","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  item fin4 done high board:game:g-4 '{"title":"ga-3 P3: one phase","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # and a first word with no phase colon after it is still the subject
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  item fin4 done high board:game:g-4 '{"title":"ga-3 p95 latency fix","merged":"def456"}' >> "$DONE"
+  run "$SUBJECT" chain
+  assert_line 'orphan_request_rows: game:ga-3 (fin4 landed it)'
+  restore
   # an empty title falls through to the task's first line, as agent-queue named_row does
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"","task":"ga-3: the fix\nthe rest","merged":"def456"}' >> "$DONE"

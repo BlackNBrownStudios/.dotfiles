@@ -386,6 +386,24 @@ impl Index {
         self.by_id.get(id).map(|&i| &self.nodes[i])
     }
 
+    /// Where a child of `id` belongs once `id` has closed: `Some(Some(q))`, the nearest open row
+    /// up `id`'s `#of/` chain; `Some(None)` when the chain ends (a root, a loop) with no open row.
+    /// `None` when `id` is open, or it or a row up its chain is no row of this tree (another
+    /// project's), which this tree cannot judge, so the link is left as written.
+    pub(crate) fn open_above(&self, id: &str) -> Option<Option<String>> {
+        let n = self.node(id).filter(|n| !n.open)?;
+        let mut seen = HashSet::from([id.to_string()]);
+        let mut at = n.parent.clone();
+        while let Some(q) = at.filter(|q| seen.insert(q.clone())) {
+            match self.node(&q) {
+                Some(m) if m.open => return Some(Some(q)),
+                Some(m) => at = m.parent.clone(),
+                None => return None,
+            }
+        }
+        Some(None)
+    }
+
     fn children(&self, id: &str) -> &[usize] {
         self.kids.get(id).map_or(&[], Vec::as_slice)
     }
