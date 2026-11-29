@@ -17,14 +17,27 @@ pub struct Registry {
     index: HashMap<String, String>,
 }
 
-/// `$PROJECT_MAP_FILE`, else the stowed `~/.config/shared-hooks/project-map.json`: the path
-/// `project_map_file` in `project-name.sh` resolves.
+/// The registry's path: `$AGENT_QUEUE_PROJECT_MAP` (agent-queue checks `--project` against the same
+/// file), else `$PROJECT_MAP_FILE`, else the stowed `~/.config/shared-hooks/project-map.json`.
+/// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
+/// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
-    match std::env::var("PROJECT_MAP_FILE") {
-        Ok(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-            .join(".config/shared-hooks/project-map.json"),
-    }
+    let set = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    map_path_from(
+        set("AGENT_QUEUE_PROJECT_MAP"),
+        set("PROJECT_MAP_FILE"),
+        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+    )
+}
+
+fn map_path_from(queue: Option<PathBuf>, file: Option<PathBuf>, home: String) -> PathBuf {
+    queue
+        .or(file)
+        .unwrap_or_else(|| PathBuf::from(home).join(".config/shared-hooks/project-map.json"))
 }
 
 /// How long `cached()` trusts the registry it holds before it stats the file again. A table
@@ -262,6 +275,21 @@ impl Registry {
         self.index.get(&name.to_lowercase()).map(String::as_str) == Some(name)
     }
 
+    /// The project keys the `paths` section names, sorted and unique.
+    pub fn path_projects(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .raw
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.values())
+            .filter_map(|p| p.as_str().map(String::from))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// The tracker entry for `name`, when it is an object (`_comment*` keys are strings).
     pub fn tracker(&self, name: &str) -> Option<&Map<String, Value>> {
         self.raw.get("trackers")?.get(name)?.as_object()
@@ -295,6 +323,12 @@ impl Registry {
             .filter(|(_, v)| v.as_str() == Some(repo))
             .map(|(k, _)| PathBuf::from(k))
             .find(|p| p.is_dir())
+    }
+
+    /// The host of forge `forge` (`forges.<forge>`); None when the
+    /// registry does not list it.
+    pub fn forge_host(&self, forge: &str) -> Option<&str> {
+        self.raw.get("forges")?.get(forge)?.as_str()
     }
 
     /// `trackers.<name>.type`: game, app or infra.
@@ -552,18 +586,17 @@ impl Registry {
     /// worktree is its repo; inside a registered repo the longest repo-relative app `path` wins,
     /// and at the worktree root a `<type>/<app>/<rest>` or `release/<app>-v<version>` branch names
     /// the app; a reaped worktree under the worktree root is named by the `<repo>-<slug>`
-    /// convention; a directory outside any repo, or in an unregistered repo under the temp dir, is
-    /// `_unscoped` unless its basename is a key.
+    /// convention; any other path whose checkout (or, outside a repo, whose own) basename is no
+    /// key is `_unscoped`.
     pub fn project_for_path(&self, abs_path: &str) -> String {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let wt_root = env("WT_ROOT")
             .unwrap_or_else(|| format!("{}/.worktrees", env("HOME").unwrap_or_default()));
-        let tmp = env("TMPDIR").unwrap_or_else(|| "/tmp".into());
-        self.project_under(abs_path, &wt_root, &tmp)
+        self.project_under(abs_path, &wt_root)
     }
 
-    /// `project_for_path` with the worktree root and temp dir passed in, so a test gives its own.
-    fn project_under(&self, abs_path: &str, wt_root: &str, tmp: &str) -> String {
+    /// `project_for_path` with the worktree root passed in, so a test gives its own.
+    fn project_under(&self, abs_path: &str, wt_root: &str) -> String {
         let co = Checkout::find(Path::new(abs_path));
         let mut base = fallback(abs_path);
         let mut repo_name: Option<String> = None;
@@ -611,13 +644,7 @@ impl Registry {
                 return hit.to_string();
             }
         }
-        let tmp = format!("{}/", tmp.trim_end_matches('/'));
-        let place = co.as_ref().map_or_else(
-            || abs_path.to_string(),
-            |c| c.repo.to_string_lossy().into_owned(),
-        );
-        let in_tmp = place.len() > tmp.len() && place.starts_with(&tmp);
-        if (co.is_none() || in_tmp) && !self.known(&base) {
+        if !self.known(&base) {
             return "_unscoped".into();
         }
         base
@@ -662,6 +689,24 @@ fn branch_app(branch: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_queue_project_map_wins() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        let h = || "/h".to_string();
+        assert_eq!(
+            super::map_path_from(p("/q.json"), p("/f.json"), h()),
+            PathBuf::from("/q.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, p("/f.json"), h()),
+            PathBuf::from("/f.json")
+        );
+        assert_eq!(
+            super::map_path_from(None, None, h()),
+            PathBuf::from("/h/.config/shared-hooks/project-map.json")
+        );
+    }
+
     use super::*;
 
     const FIXTURE_JSON: &str = concat!(
@@ -943,8 +988,8 @@ mod tests {
 
     /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name`, built as real
     /// git trees and answered by both the shell resolver and `project_for_path`; each must give
-    /// the expected key, so the two cannot drift. The roots go to the shell as `WT_ROOT` and `TMPDIR` and to Rust as
-    /// arguments, so no test mutates the process environment.
+    /// the expected key, so the two cannot drift. The worktree root goes to the shell as `WT_ROOT`
+    /// and to Rust as an argument, so no test mutates the process environment.
     #[test]
     fn project_for_path_matches_the_shell() {
         let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
@@ -1053,8 +1098,9 @@ mod tests {
             (wt.join("unrelated-name"), "mono-canon"),
             (tmp.join("tmp.AbC123xyZ"), "_unscoped"),
             (tmp.join("tmp.AbC123xyZ/sub"), "_unscoped"),
-            (repos.join("stranger/sub"), "stranger"),
-            (repos.join("stranger-wt"), "stranger"),
+            (repos.join("stranger"), "_unscoped"),
+            (repos.join("stranger/sub"), "_unscoped"),
+            (repos.join("stranger-wt"), "_unscoped"),
         ];
         for (path, want) in cases {
             let p = path.to_str().unwrap();
@@ -1075,7 +1121,7 @@ mod tests {
                 .expect("bash runs");
             let shell = String::from_utf8_lossy(&out.stdout).trim().to_string();
             assert_eq!(shell, *want, "shell resolver on {p}");
-            let got = reg.project_under(p, wt.to_str().unwrap(), tmp.to_str().unwrap());
+            let got = reg.project_under(p, wt.to_str().unwrap());
             assert_eq!(got, *want, "project_for_path on {p}");
         }
         // negative control: the basename rule this replaces in agent-panel names a worktree by

@@ -204,8 +204,8 @@ function releasesBody(d) {
   return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
 }
 
-// A snapshot older than the collector's cadence is stale.
-const relStale = (d) => d.at && Date.now() / 1e3 - d.at > d.stale_after;
+// A snapshot older than the collector's cadence is stale (hub-core `Releases::state`).
+const relStale = (d) => d.reading?.state === "stale";
 // When the snapshot was taken, after the apps' state tiles; amber once it is stale.
 const releasesTiles = (d) =>
   tile("REFRESHED", d.at ? clock(d.at * 1e3) : "-", relStale(d) ? "var(--b-stalled)" : "var(--c-other)", d.at ? `${ago(d.at)} ago` : "no snapshot read");
@@ -378,7 +378,7 @@ function versionPage() {
     `<div class="cline muted">${VER_BAR.map(([k]) => `${b[k]} ${k}`).join(", ")}</div></div>`;
   const pr = (c) => (c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a>` : esc(c.text)) + (c.state ? ` <span class="muted">${esc(c.state)}</span>` : "");
   const who = (r) => (r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`);
-  const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(r.title)}</td>` +
+  const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(shownFull(r.title))}</td>` +
     `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.priority)}</td><td>${who(r)}</td><td class="wrap">${r.prs.map(pr).join(", ") || `<span class="muted">-</span>`}</td></tr>`).join("");
   const table = secHead("", "Rows", p.rows.length) + `<div class="panel scroll">` + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") +
     (rows ? `<table class="tbl"><tr><th data-role="lead">row</th><th>title</th><th data-role="glance">state</th><th>priority</th><th>assignee</th><th>prs</th></tr>${rows}</table>` : "") + `</div>`;

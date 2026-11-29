@@ -97,6 +97,17 @@ pub struct Requirement {
     pub requirement: String,
 }
 
+impl Requirement {
+    /// Where a not-met requirement sorts: failing first, then a human's, then the rest.
+    fn rank(&self) -> u8 {
+        match self.result.as_str() {
+            "FAIL" => 0,
+            "HUMAN" => 1,
+            _ => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Page {
     pub project: String,
@@ -144,6 +155,9 @@ pub struct Page {
     pub check_groups: Vec<String>,
     /// The Timeline fold; None when `project-timeline` could not be read (named in `errors`).
     pub timeline: Option<crate::timeline::Timeline>,
+    /// The Knowledge tab: the project's docs, plans, lessons, notes, asks and queue items in one
+    /// place (`crate::space`); None when `notes projects <name> --json` could not be read.
+    pub space: Option<crate::space::Space>,
     pub errors: Vec<String>,
 }
 
@@ -647,6 +661,7 @@ pub fn read_with(
                     .into_iter()
                     .filter(|r| r.result != "PASS")
                     .collect();
+                p.next_rows.sort_by_key(Requirement::rank);
             }
             Err(e) => p
                 .errors
@@ -683,6 +698,9 @@ pub fn read_with(
     let (timeline, errors) = crate::timeline::read(runner, name, channels, now);
     p.timeline = timeline;
     p.errors.extend(errors);
+    p.space = crate::space::read(runner, name)
+        .map_err(|e| p.errors.push(e))
+        .ok();
     let chain = chain().map_err(|e| p.errors.push(e)).ok();
     if let Some(c) = &chain {
         p.flow_line = Some(epics::flow_line(&c.flow));
@@ -702,12 +720,17 @@ pub fn read_with(
     {
         p.systems_says += &format!(" ({n} rows with no epic)");
     }
-    p.shipped_says = match p.shipped.len() {
+    p.shipped_says = shipped_says(p.shipped.len());
+    p
+}
+
+/// The Activity tab's count of shipped versions in words.
+fn shipped_says(n: usize) -> String {
+    match n {
         0 => "none yet".into(),
         1 => "1 version".into(),
         n => format!("{n} versions"),
-    };
-    p
+    }
 }
 
 /// The page for a name alone, as `hub projects --page` and agent-web read it: its stage from
@@ -854,6 +877,18 @@ pub fn to_json(p: &Page) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_stage_lists_failing_first_then_a_humans() {
+        let r = |result: &str| Requirement {
+            result: result.into(),
+            ..Requirement::default()
+        };
+        let mut rows = [r("TODO"), r("HUMAN"), r("FAIL"), r("TODO")];
+        rows.sort_by_key(Requirement::rank);
+        let order: Vec<_> = rows.iter().map(|r| r.result.as_str()).collect();
+        assert_eq!(order, ["FAIL", "HUMAN", "TODO", "TODO"]);
+    }
     use std::sync::Mutex;
 
     /// Answers by the command's first two words; records every argv it was given.
@@ -934,6 +969,13 @@ mod tests {
                     stage.into(),
                 ),
                 ("notes projects --roadmap game", 0, roadmap.into()),
+                (
+                    "notes projects game --json",
+                    0,
+                    r#"{"project":"game","stage":"alpha","lab":{"core":[{"path":"README.md","title":"Game"}]}}"#.into(),
+                ),
+                ("agent-ask list", 0, String::new()),
+                ("agent-queue list", 0, String::new()),
                 (
                     "notes projects --sprints game",
                     0,

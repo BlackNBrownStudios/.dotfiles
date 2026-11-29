@@ -96,6 +96,32 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
+# 2026-11-25: tuf-b550 read 101-105 C at under 1x cores and powered off at 110 C, so heat holds a worker at any load.
+@test "a worker whose CPU reads at or over the critical mark takes nothing, and the skip names its temperature" {
+  game_ready
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  worker '2.0 16 1 50 0 1 101.5'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: CPU at 101.5 C is at or over the 100 C critical mark'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_not_called 'wt new --host'
+  # At the mark exactly it still holds; the mark is cpu-temp.sh's knob.
+  worker '2.0 16 1 50 0 1 100.0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: CPU at 100.0 C is at or over the 100 C critical mark'
+  # Negative control: under the mark, no sensor (-) and an older probe with no field all take the item.
+  for p in '2.0 16 1 50 0 1 99.9' '2.0 16 1 50 0 1 -' '2.0 16 1 50 0 1'; do
+    worker "$p"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+    refute_output --partial 'critical mark'
+  done
+  worker '2.0 16 1 50 0 1 96'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+}
+
 # 2026-11-18: canary work filled the workstation first while razer-laptop sat idle.
 @test "fleet_first: a canary item goes to a worker that lists canary while this machine has room" {
   project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
@@ -255,6 +281,20 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_success
   assert_output --partial 'started game-agent-1: app: fix-app'
   [ -n "$(qitem queued pd-p1)" ] || fail "a low plan phase passed the project share cap"
+}
+
+# ar-6060: a human ask deduped into a chain left its phases without #requested; the cap then held every ready
+# phase 8h (2026-11-25) and share_return sent them back to their rows.
+@test "project share: a phase behind the previous phase of its own plan has no share_why at any priority; the first phase of a session's plan and a plan-less item are held" {
+  local phase first plain
+  share_state() { :; }
+  SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":[]}'
+  phase='{"slug":"pe-p2","project":"game","priority":"low","from":"board:ar-1","plan":"/p/pe.md","after":"pe-p1"}'
+  first='{"slug":"pf-p1","project":"game","priority":"low","from":"session","plan":"/p/pf.md","after":"pe-one"}'
+  plain='{"slug":"pe-x","project":"game","priority":"low","from":"board:ar-1","after":"pe-p1"}'
+  [ -z "$(share_why "$phase")" ] || fail "the chain phase was held: $(share_why "$phase")"
+  [[ "$(share_why "$first")" == "project share: "* ]] || fail "a session plan's first phase passed the cap"
+  [[ "$(share_why "$plain")" == "project share: "* ]] || fail "a plan-less item passed the cap"
 }
 
 @test "project share: a canary or an agent's urgent on a capped project waits at the cap, as the human's urgent does not" {
@@ -545,7 +585,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   [ -n "$(qitem queued "$back")" ] || fail "the requeued item went back to its row at the project share"
 }
 
-@test "project share: while the share is full the canary top-up asks for no Claude lane" {
+@test "project share: the canary top-up names the full projects, so a Claude lane skips those alone" {
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_CANARY_KEEP=2
   stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued'"
@@ -553,8 +593,8 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   agent-queue add --project game --slug ca-held --tags canary "a claude canary" >/dev/null
   share_history 1 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'canary top-up (keep 2, 0 queued, 2 wanted, a project share full: no Claude lane): canary: 1 queued'
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 2 --off-claude'
+  assert_output --partial 'canary top-up (keep 2, 0 queued, 2 wanted, Claude lanes skip the full share of game): canary: 1 queued'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 2 --off-claude game'
   # The negative control: the cap off, the same pass asks for every lane.
   rm "$SANDBOX/bench.calls"
   DISPATCH_PROJECT_SHARE='' run "$REPO_ROOT/.local/bin/fleet-dispatch" run

@@ -219,6 +219,18 @@ J
   assert_output 'held (agent-hold dispatch) by binks: load 72.9; no new sessions'
 }
 
+# session-snapshot up releases its dispatch hold once it hands the reopens to the walk (ar-3601): the
+# walk itself keeps a pass from starting new work while it runs, and a walk that ended holds nothing.
+@test "gate reads closed while a restore walk runs, and open once it ends" {
+  acct
+  echo "activating" > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  run gate
+  assert_output --partial 'a restore walk is reopening sessions (fleet-restore.service;'
+  echo "inactive" > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  run gate
+  refute_output --partial 'restore walk'
+}
+
 @test "red: a red item merges its own PR: no --pr-only, and its brief names fix-red" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
@@ -236,6 +248,17 @@ J
   cmd_start --item r2 >/dev/null || fail "start r2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
+  refute_output --partial 'this is its cause item'
+  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-bench triage --backs
+  : > "$NOTES_FIXTURE/cmds.log"
+  stub fleet-bench "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
+  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
+  cmd_start --item r3 >/dev/null || fail "start r3"
+  run cat "$NOTES_FIXTURE/fb.log"
+  assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
+  assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
@@ -688,6 +711,18 @@ J
   assert_failure
   assert_output --partial 'stuck-red (high, red'
   rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
+  fleet_state 3
+  # A fresh ask behind a full fleet starves too: it may preempt like an urgent item (runs_now, ar-3468).
+  queued_item stuck-ask high "$old" requested
+  sed -i "s/^queued: /asked: $(date +%F)\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-ask (high, ask'
+  # Negative control: asked before DISPATCH_ASK_FRESH_H, it is a high item and the full fleet holds it.
+  sed -i "s/^asked: .*/asked: $(date -d '-3 days' +%F)/" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
+  run cmd_starved
+  assert_success
+  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
   # A standing hold still trips at a full fleet, led by its Stopped line.
   fleet_state 3
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
@@ -972,6 +1007,10 @@ J
   run cmd_stats
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high, .oldest_urgent_s]' <<<"$output")" '[0,2,null]'
   jq -e '.oldest_high_s >= 10790' <<<"$output"
+  # A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
+  sed -i "s/^queued: /asked: $(date +%F)\ntags: requested\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-high-a.md
+  run cmd_stats
+  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[1,1]'
 }
 
 @test "promote: the promoted row leaves the candidates snapshot at once, every other row stays" {
@@ -1004,6 +1043,34 @@ J
   run cmd_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
+}
+
+@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    echo '{"today":"2026-11-27","totals":{"open":4,"agent":2,"backlog":3},"sprints":[
+      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
+      {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
+      {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
+  }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
+  # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
+  notes() { echo '{"totals":{"open":4,"agent":2,"backlog":3},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '[.board_agent, .sprints[0].size, .sprints[0].days_left]' <<<"$output")" '[2,5,null]'
+  # A board without sprints, or one that fails, leaves the key out: a reader shows -, never 0.
+  notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2,"backlog":3}}'; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '[has("board_agent"), has("sprints")]' <<<"$output")" '[true,false]'
+  notes() { return 1; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c 'has("sprints")' <<<"$output")" false
 }
 
 @test "stats fails, saying so, when the queue is unreadable" {
@@ -1039,6 +1106,23 @@ J
   run cmd_start --item gone
   assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
+}
+
+@test "a task keeps the dropped tools only when it names one exactly: a CI task's workflow or artifacts drops them (ar-857)" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
+  agent-queue add --project game --slug ci "fix the tests.yml workflow and its workflow_dispatch input"
+  agent-queue add --project game --slug art "purge gh-artifacts-nas, then Artifacts older than a week"
+  agent-queue add --project game --slug wfs "list the Workflows that failed"
+  agent-queue add --project game --slug wf "run a Workflow over the PRs"
+  for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
+  mask_sid "$NOTES_FIXTURE/cmds.log"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  # Negative control: the tool named as a word keeps every tool.
+  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
 }
 
 @test "with no DISPATCH_SANDBOX_PROFILE a start has no --settings and keeps the ambient GitHub token (control)" {
@@ -1136,6 +1220,23 @@ J
   assert_line --index 0 --partial '/one-shot'
 }
 
+@test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
+  project game beta "$SANDBOX/repos/game"
+  it='{"slug": "ar-793", "mode": "oneshot", "project": "agent-runtime", "title": "perf(claude): re-measure Claude Code startup after the ar-491 fix", "task": "Re-measure startup.", "type": "perf", "row": "game:ar-793", "lane": "agent"}'
+  run item_brief "$it"
+  assert_line --index 0 'Re-measure startup.'
+  assert_output --partial 'a measure row: it ends on live proof, never a PR or agent-land'
+  refute_output --partial '/one-shot'
+  refute_output --partial 'red-fix gate'
+  tagged='{"slug": "m", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): the 24h numbers after #812", "task": "Read the window.", "type": "perf", "tags": "measure", "lane": "agent"}'
+  run item_brief "$tagged"
+  assert_line --index 0 'Read the window.'
+  assert_output --partial 'a measure row: it ends on live proof'
+  # Negative control: a perf fix that only names a measured number is still a /one-shot that lands a PR.
+  run item_brief '{"slug": "p", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): settle burst slots on measured load", "task": "Settle slots.", "type": "perf", "lane": "agent"}'
+  assert_line --index 0 --partial '/one-shot'
+}
+
 @test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
   run pr_line '{"slug": "a", "pr": null}'
   assert_output ''
@@ -1143,6 +1244,24 @@ J
   assert_output ''
   run pr_line '{"slug": "a", "pr": "o/game#12"}'
   assert_output --partial 'already opened o/game#12'
+}
+
+@test "item_brief: a phase stacked on its after: item's open PR is told its gate is met and to build now (ar-5878)" {
+  it='{"slug": "p6", "mode": "oneshot", "project": "game", "title": "feat(game): P6", "task": "feat(game): P6 #after/p5", "after": "p5", "stacked_on": "p5=o/game#12"}'
+  run item_brief "$it"
+  assert_success
+  assert_output --partial "This item is stacked on p5's open PR o/game#12"
+  assert_output --partial 'Build on it now and open your own PR'
+  # A plan stage and a kind that opens no PR are told their base, never to build or land.
+  run item_brief "$(jq -c '.mode = "plan"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  run item_brief "$(jq -c '.tags = "measure"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  # Negative control: an unstacked item gets no line.
+  run item_brief "$(jq -c 'del(.stacked_on)' <<<"$it")"
+  refute_output --partial 'stacked on'
 }
 
 @test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
@@ -1637,4 +1756,121 @@ J
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'is over the'
   assert_not_called 'wt new'
+}
+
+# stale_fixture -- game agent rows skipped (DISPATCH_TODAY 2026-11-26, DISPATCH_STALE_DAYS 14): sx-1 #high since
+# 11-01 (judged again 11-20 on the same text), sx-2 #low since 11-01, sx-3 #low since 11-01 that sx-7 gates
+# #after/ on, sx-4 skipped 11-01 on older text and 11-20 on this one, sx-5 #low edited since its skip, sx-6
+# #plan, sx-7 gated on sx-3, sx-8 a parent of open sx-9, sx-9 dispatched 11-01
+stale_fixture() {
+  printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_TODAY=2026-11-26
+  row game agent sx-1 "- [ ] fix(game): crash on load #high $T <!-- id:sx-1 -->"
+  row game agent sx-2 "- [ ] chore(game): tidy the menu #low $T <!-- id:sx-2 -->"
+  row game agent sx-3 "- [ ] chore(game): rename the scene #low $T <!-- id:sx-3 -->"
+  row game agent sx-4 "- [ ] fix(game): rewritten row $T <!-- id:sx-4 -->"
+  row game agent sx-5 "- [ ] chore(game): edited row #low $T <!-- id:sx-5 -->"
+  row game agent sx-6 "- [ ] fix(game): waits on its plan #plan $T <!-- id:sx-6 -->"
+  row game agent sx-7 "- [ ] fix(game): after the rename #after/sx-3 $T <!-- id:sx-7 -->"
+  row game agent sx-8 "- [ ] feat(game): the parent $T <!-- id:sx-8 -->"
+  row game agent sx-9 "- [ ] fix(game): a child #of/sx-8 $T <!-- id:sx-9 -->"
+  local k
+  for k in sx-1 sx-2 sx-3 sx-5 sx-6 sx-7 sx-8; do skipv "$k" unclear 'which scene is meant'; done
+  skipv sx-4 needs-person 'needs a device'
+  verdict game agent sx-9 dispatch
+  # sx-1 judged again on the same text on 11-20; sx-4 skipped on 11-01 on an older text, then on its own on 11-20
+  jq -c --arg old 2026-11-01T09:00:00-08:00 --arg new 2026-11-20T09:00:00-08:00 '
+    if .key == "sx-4" then (.line = "oldtext" | .at = $old), (.at = $new)
+    elif .key == "sx-1" then (.at = $old), (.at = $new) else .at = $old end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  sed -i 's/edited row/edited row, now clear/' "$NOTES_FIXTURE/rows.game.agent"
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+}
+
+@test "ask_stale_skips: a skip held 14 days asks about a #high row or a #low one another row gates on, and keeps a #low one in improvements.md and drops it" {
+  # NEGATIVE CONTROL: before ar-2933 nothing revisited a skip, so all three sat on the board for good.
+  stale_fixture
+  run ask_stale_skips --dry-run
+  assert_success
+  assert_output "$(printf 'ask\tgame\tsx-1\tunclear\t25\ndrop\tgame\tsx-2\tunclear\t25\nask\tgame\tsx-3\tunclear\t25\nstale: ask 2 drop 1')"
+  run ask_stale_skips
+  assert_success
+  assert_line 'asked about game: sx-1 (skipped 25 days, unclear, ask ask-1)'
+  assert_line 'dropped game: sx-2 to improvements.md (skipped 25 days, unclear)'
+  assert_line 'asked about game: sx-3 (skipped 25 days, unclear, ask ask-2)'
+  local post; post=$(grep '^agent-ask post' "$NOTES_FIXTURE/calls.log" | head -1)
+  [[ $post == *'--kind gate --project game'* ]] || fail "not a gate for game: $post"
+  [[ $post == *"start=start the row as it reads now, past the judge's skip|drop=drop the row from the board"* ]] || fail "options: $post"
+  [[ $post == *'skipped it since 2026-11-01 (unclear: which scene is meant)'* ]] || fail "context: $post"
+  [[ $post == *'Keep board row sx-1, which dispatch has skipped for 25 days?'* ]] || fail "question: $post"
+  grep -q '#ask/ask-1/start <!-- id:sx-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "sx-1 not gated on its ask"
+  grep -q 'improve game --why dispatch skipped it (unclear: which scene is meant) for 25 days.* -- chore(game): tidy the menu #low' "$NOTES_FIXTURE/calls.log" || fail "sx-2 not kept in improvements.md"
+  grep -q 'ptask game --agent drop sx-2 --why kept in game improvements.md: dispatch skipped it' "$NOTES_FIXTURE/calls.log" || fail "sx-2 not dropped with its why"
+  # each asked row is gated now, so a second pass asks nothing again
+  run ask_stale_skips --dry-run
+  assert_output 'stale: '
+}
+
+@test "ask_stale_skips: a row fleet-bench triage filed by key is never asked about or dropped, however old its skip (ar-6265)" {
+  stale_fixture
+  row game agent sx-10 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:sx-10 -->"
+  row game agent sx-11 "- [ ] fix(hold): briefing went red #low $T <!-- id:sx-11 -->"
+  skipv sx-10 needs-person 'Watch pages the human'; skipv sx-11 unclear 'which hold'
+  jq -c 'if (.key | IN("sx-10", "sx-11")) then .at = "2026-11-01T09:00:00-08:00" else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run ask_stale_skips --dry-run
+  assert_success
+  refute_output --partial 'sx-10'
+  refute_output --partial 'sx-11'
+  # NEGATIVE CONTROL: the fixture's plain stale rows are still asked about or dropped
+  assert_output --partial "$(printf 'ask\tgame\tsx-1\tunclear\t25')"
+  assert_output --partial "$(printf 'drop\tgame\tsx-2\tunclear\t25')"
+}
+
+@test "ask_stale_skips: DISPATCH_STALE_MAX caps a day, DISPATCH_STALE_DAYS 0 is off, and a failed gate cancels the ask" {
+  stale_fixture
+  DISPATCH_STALE_DAYS=0 run ask_stale_skips
+  assert_output ''
+  run grep -c '^agent-ask' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
+  stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
+  DISPATCH_STALE_MAX=1 run ask_stale_skips
+  assert_success
+  assert_output --partial 'ask_stale_skips: could not gate game agent row sx-1 on ask ask-1'
+  grep -q '^agent-ask cancel ask-1' "$NOTES_FIXTURE/calls.log" || fail "ask not cancelled"
+  run grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # the cap is the day's: the failed try counted, so a second pass today tries nothing
+  DISPATCH_STALE_MAX=1 run ask_stale_skips
+  assert_output ''
+  run grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
+@test "candidates: a hold's --scope skips a row of any project whose work lands there, and a grant passes it; suggest says why (ar-4187)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  project game beta "$SANDBOX/repos/game"
+  project app alpha "$SANDBOX/repos/app"
+  row game agent gm-1 "- [ ] fix(game): the score is wrong $T <!-- id:gm-1 -->"
+  row app agent ap-1 "- [ ] fix(app): tune game/tools/build in the game repo $T <!-- id:ap-1 -->"
+  row app agent ap-2 "- [ ] fix(app): a new page $T <!-- id:ap-2 -->"
+  row app agent ap-3 "- [ ] fix(app): the ci-runner-governor in infra lends $T <!-- id:ap-3 -->"
+  row app agent ap-4 "- [ ] fix(app): apps/ci-runner-governor again #of/ap-9 $T <!-- id:ap-4 -->"
+  row app agent ap-5 "- [ ] fix(app): our own ci-runner-governor page $T <!-- id:ap-5 -->"
+  row app agent ap-6 "- [ ] fix(app): edit apps/ci-runner-governor/main.go $T <!-- id:ap-6 -->"
+  "$REPO_ROOT/.local/bin/agent-hold" set lock --kind resource --by coordinator --scope 'game' "the human locked game"
+  "$REPO_ROOT/.local/bin/agent-hold" set gov --kind resource --by coordinator --scope 'infra:apps/ci-runner-governor' "governor"
+  "$REPO_ROOT/.local/bin/agent-hold" grant gov ap-9
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'ap-2,ap-4,ap-5'
+  run cmd_suggest --json
+  assert_success
+  b() { jq -r --arg k "$1" 'select(.key == $k) | .blocked | join("; ")' <<<"$output"; }
+  assert_equal "$(b gm-1)" 'held by the lock hold, whose scope game its work lands in (agent-hold show lock)'
+  assert_equal "$(b ap-1)" 'held by the lock hold, whose scope game its work lands in (agent-hold show lock)'
+  assert_equal "$(b ap-3)" 'held by the gov hold, whose scope infra:apps/ci-runner-governor its work lands in (agent-hold show gov)'
+  assert_equal "$(b ap-6)" 'held by the gov hold, whose scope infra:apps/ci-runner-governor its work lands in (agent-hold show gov)'
 }

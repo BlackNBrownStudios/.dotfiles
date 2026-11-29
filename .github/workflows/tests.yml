@@ -19,8 +19,10 @@ name: shell tests
 #          installer treats a failed build as non-fatal and keeps the OLD binary on PATH --
 #          so a crate could stop compiling and the only symptom would be a tool quietly
 #          behaving like an older version.
-#   notes  the bats cases that need a built notes binary, beside the rust job, not behind it.
-#   lint   shellcheck + house rules, in the pinned image.
+#   notes  the bats cases that need a built notes binary, beside the rust job, not behind it. On a
+#          pull request only when tests/pick.sh notes picks one of its files.
+#   lint   shellcheck + house rules, in the pinned image; on a pull request also shape-grow (no long
+#          function grows, no copy is added).
 #
 # Every job's tools come from one place, the tests/Dockerfile image (.github/actions/test-image
 # loads it, tests/docker.sh runs in it), so a runner needs only docker and a label. The image has
@@ -65,7 +67,7 @@ defaults:
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
-# never runs on the home LAN. fleet-agent.yml stays hosted: its 5 GB image build frees disk with sudo.
+# never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on.
 jobs:
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
@@ -512,10 +514,11 @@ jobs:
         uses: ./.github/actions/bats-vendor
       # The registry (tests/docker.sh's CARGO_HOME, .cargo-ci in the checkout) and every crate's
       # target/ in one cache. Cold, the Rust gate compiled six crates and their dependencies from
-      # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain and the lockfiles
-      # (rust.sh passes --locked), and a fresh checkout's mtimes make cargo rebuild this repo's own
-      # crates, so a cache never serves stale code. Only main saves it; a pull request restores
-      # main's. The notes job restores the same key (tests/unit/ci_gate.bats).
+      # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
+      # (rust.sh passes --locked) and tests/cargo-prune.sh (what a save keeps), and a fresh
+      # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
+      # code. Only main saves it; a pull request restores main's. The notes job restores the same
+      # key (tests/unit/ci_gate.bats). A change to the prune means one cold main run, about 5 min.
       - name: Restore cargo
         id: cargo
         if: steps.pick.outputs.run == 'true'
@@ -525,8 +528,8 @@ jobs:
             .cargo-ci/registry
             .cargo-ci/git
             .local/src/*/target
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain') }}-
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
       # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS).
       - name: Rust gate
@@ -562,7 +565,12 @@ jobs:
           retention-days: 7
       # Right after the gate and on a red too: a red main must not leave every later run cold.
       # Only main pushes, the schedule and a manual run save; a pull request never queues its own
-      # copy of a GB-sized cache.
+      # copy of a GB-sized cache. Before the save, our own crates' artifacts (every run rebuilds them)
+      # and the unpacked registry sources leave it, so a pull request restores less (ar-4235).
+      - name: Prune cargo
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        shell: bash -eo pipefail {0}  # a failed prune fails the step, so no unpruned cache is saved
+        run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save cargo
         if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -577,6 +585,14 @@ jobs:
   # Its own job, because they need only the restored notes-cli build and not the Rust gate's output:
   # behind the gate they added 42 s to the rust job, the critical path of most pull requests
   # (274-296 s of a 5.0-6.0 min run, 2026-11-19), and here they run beside it.
+  # Budget: p90 under 5 minutes, so a runner 2x slower still ends inside the 10-minute guard, which
+  # stays a hang guard and never a lever. Before ar-5836, 64 green jobs (2026-11-25/26) read p50
+  # 285 s, p90 420 s, max 537 s, and slow runners cut it at 616 s: Restore cargo (the shared 921 MB
+  # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
+  # test. So the job runs only for what tests/pick.sh notes picks, every step gated on it
+  # (tests/unit/ci_gate.bats), and the built binary has a cache of its own keyed on the sources it is
+  # built from: a run whose notes-cli and project-map match main's restores that one file and skips
+  # the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
   notes:
     name: notes bats (real notes binary)
     needs: image
@@ -587,37 +603,77 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/test-image
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # Its line ("picked N of M files" or "full: <why>") goes on the Summary page; an empty pick
+      # leaves the job green with every later step skipped.
+      - name: Pick the notes files
+        id: pick
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: |
+          files=$(tests/pick.sh notes $BASE 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          [ -z "$files" ] || echo run=true >>"$GITHUB_OUTPUT"
+      - if: steps.pick.outputs.run == 'true'
+        uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
+      # dependencies; ci_gate.bats checks that list against Cargo.toml). Only main saves it.
+      - name: Restore the notes binary
+        id: bin
+        if: steps.pick.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .local/src/notes-cli/target/debug/notes
+          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
+        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
             .cargo-ci/registry
             .cargo-ci/git
             .local/src/*/target
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain') }}-
-      - uses: ./.github/actions/bats-vendor
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+      - if: steps.pick.outputs.run == 'true'
+        uses: ./.github/actions/bats-vendor
       # The build and every run in the image; NOTES_BIN is the binary's path in there (/work).
       - name: Build notes
+        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml
+      # Right after the build, so a red test still leaves the next run a binary.
+      - name: Save the notes binary
+        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: .local/src/notes-cli/target/debug/notes
+          key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land.bats unit/fleet_dispatch_reap.bats integ/research_pick.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        if: steps.pick.outputs.run == 'true'
+        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land.bats unit/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
+        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
+        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
+        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Credit propose, on the real notes
+        if: steps.pick.outputs.run == 'true'
+        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
+        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
@@ -636,6 +692,9 @@ jobs:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # Runs in the image every job shares the base of (the lean stage), which pins shellcheck. Installing
       # it from apt here instead would mean CI lints with a different shellcheck than the
       # developer does, and the first version bump would produce findings nobody can
@@ -649,3 +708,19 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - name: lint
         run: tests/docker.sh lint
+      # No long function grows and no copy is added (.local/bin/shape-grow, whose header holds the
+      # rules; .config/shape-grow/copy.conf at the base tunes the copy checks). A pull request
+      # only: it measures what the merge adds to the base tip. The body comes from the API when the
+      # step runs, not from the event, so a re-run after adding a "Split:" or "Dup:" line sees it;
+      # agent-land checks that each such row is open and names what it covers. A body that cannot
+      # be read counts as empty, so a PR with nothing to escape still passes.
+      - name: copy and shape (shape-grow)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+        run: |
+          set -o pipefail
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
+            | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
+          tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD

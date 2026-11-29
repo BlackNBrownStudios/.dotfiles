@@ -22,7 +22,8 @@ eval "probe=$probe_word"
 
 image=${1:?usage: fleet-agent-smoke.sh <image> | --probe}
 run=smoke-$$
-work=$(mktemp -d)
+# Under RUNNER_TEMP on CI: a dind pod's docker sees the job's work volume, never its /tmp, and the key is bind-mounted.
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fleet-agent-smoke.XXXXXX")
 port=${SMOKE_PORT:-2299}
 
 cleanup() {
@@ -74,7 +75,7 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode agent-panel agent-web wt fleet-dispatch; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web wt fleet-dispatch; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
-  claude --version; tmux -V'
+  claude --version; tmux -V; pnpm --version; uv --version'
 echo "smoke: ok"

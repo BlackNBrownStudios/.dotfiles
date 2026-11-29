@@ -10,6 +10,7 @@
 
 use hub_core::deliverables::{Deliverable, Deliverables};
 use hub_core::departments::{self, Coverage};
+use hub_core::display::Shown;
 use hub_core::home::Running;
 use hub_core::layout::{self, Inner, Tab};
 use hub_core::page::{NeedGroup, Page, System};
@@ -86,6 +87,16 @@ pub struct ProjView {
     /// scored, `pickable`), and the window's page once Enter opened it.
     pub ssel: usize,
     pub sprint: Option<SprintOpen>,
+    /// The opened project's By area across sprints table, read once per opening in a worker.
+    pub across: Option<AcrossRead>,
+}
+
+/// A project's By area across sprints read (`hub_core::sprint_page::read_across`): asked for
+/// `scope` (`<profile>/<project>`), its table `None` until the worker answers.
+#[derive(Debug, Default)]
+pub struct AcrossRead {
+    pub scope: String,
+    pub table: Option<sprint_page::Across>,
 }
 
 /// One sprint's page as the tab holds it (`hub_core::sprint_page`): read in a worker, so it is
@@ -123,6 +134,7 @@ impl Default for ProjView {
             rv: DataTable::default(),
             ssel: 0,
             sprint: None,
+            across: None,
         }
     }
 }
@@ -159,6 +171,7 @@ impl ProjView {
         self.bv = DataTable::default();
         self.ssel = 0;
         self.sprint = None;
+        self.across = None;
     }
 
     /// The opened project's inner tabs: the work, then Departments when it has a chip.
@@ -899,14 +912,7 @@ fn overview(
 /// Stage: the next stage's checks not met, failing first, then a human's, then the rest.
 fn stage(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![sec_head("NEXT STAGE", &pg.next_says, "", p, w)];
-    let rank = |r: &str| match r {
-        "FAIL" => 0,
-        "HUMAN" => 1,
-        _ => 2,
-    };
-    let mut rows: Vec<_> = pg.next_rows.iter().collect();
-    rows.sort_by_key(|r| rank(&r.result));
-    for r in rows {
+    for r in &pg.next_rows {
         out.extend(wrapped(
             &format!("  {:<6} ", r.result),
             &format!("{} ({})", r.requirement, r.stage),
@@ -1048,6 +1054,173 @@ fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// A doc list as `path  title  day` lines under a head: the first `KNOWLEDGE_SHOWN`, then how
+/// many more the page holds (the CLI caps each list itself).
+fn doc_lines(
+    head: &str,
+    docs: &[hub_core::space::Doc],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let mut out = vec![sec_head(head, &docs.len().to_string(), "", p, w)];
+    for d in docs.iter().take(KNOWLEDGE_SHOWN) {
+        let day = if d.modified.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", d.modified)
+        };
+        out.push(clip_line(
+            Line::styled(
+                format!(
+                    "  {}  {}{day}",
+                    d.path,
+                    d.title.as_ref().map_or("", Shown::full)
+                ),
+                p.dim(),
+            ),
+            w,
+        ));
+    }
+    out.extend(crate::fmt::older(
+        docs.len(),
+        docs.len().min(KNOWLEDGE_SHOWN),
+        p,
+    ));
+    out
+}
+
+/// Rows each Knowledge list shows before `+N older`.
+const KNOWLEDGE_SHOWN: usize = 12;
+
+/// Knowledge (`hub_core::space`, agent-web's Knowledge tab): the project's lab docs, repo docs and
+/// ADRs, agent plans, lessons, sessions, knowledge notes, open asks and queue items in one place,
+/// then its cadence and tracker. A section with nothing says `0`, never an error.
+fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let Some(s) = &pg.space else {
+        return vec![Line::styled(
+            "  the knowledge space could not be read (see the page's errors)",
+            p.dim(),
+        )];
+    };
+    let mut out = vec![];
+    if let Some(h) = &s.status.headline {
+        out.push(sec_head("STATUS", &s.status.date, "", p, w));
+        out.extend(wrapped("  ", h.full(), p.dim(), p, w));
+        out.push(Line::raw(""));
+    }
+    out.push(sec_head(
+        "CADENCE",
+        &hub_core::space::cadence_says(&s.cadence),
+        "",
+        p,
+        w,
+    ));
+    let t = &s.tracker;
+    let tracker = [t.system.as_deref().unwrap_or("none").to_string()]
+        .into_iter()
+        .chain(t.urls.iter().cloned())
+        .collect::<Vec<_>>()
+        .join("  ");
+    out.extend(wrapped("  tracker  ", &tracker, p.dim(), p, w));
+    out.push(Line::raw(""));
+    out.extend(doc_lines(
+        "LAB DOCS",
+        &[&s.lab.core[..], &s.lab.docs[..]].concat(),
+        p,
+        w,
+    ));
+    if let Some(r) = &s.repo {
+        out.push(Line::raw(""));
+        out.extend(doc_lines("REPO DOCS", &r.docs, p, w));
+        out.push(Line::raw(""));
+        out.extend(doc_lines("ADRS", &r.adrs, p, w));
+        out.push(Line::raw(""));
+        out.push(sec_head("CHANGELOG", &r.repo, "", p, w));
+        for l in r.changelog_head.iter().take(KNOWLEDGE_SHOWN) {
+            out.push(clip_line(Line::styled(format!("  {l}"), p.dim()), w));
+        }
+    }
+    let a = &s.agent;
+    out.push(Line::raw(""));
+    out.extend(doc_lines("PLANS", &a.plans, p, w));
+    out.push(Line::raw(""));
+    let les = &a.lessons;
+    out.push(sec_head(
+        "LESSONS",
+        &format!(
+            "{}  {}",
+            les.count,
+            les.path.as_deref().unwrap_or("no lessons file")
+        ),
+        "",
+        p,
+        w,
+    ));
+    out.push(Line::raw(""));
+    out.extend(doc_lines("SESSIONS", &a.sessions, p, w));
+    out.push(Line::raw(""));
+    out.extend(doc_lines("OUTCOMES", &a.outcomes, p, w));
+    out.push(Line::raw(""));
+    out.push(sec_head(
+        "KNOWLEDGE NOTES",
+        &s.knowledge.len().to_string(),
+        "",
+        p,
+        w,
+    ));
+    for n in s.knowledge.iter().take(KNOWLEDGE_SHOWN) {
+        out.push(clip_line(
+            Line::styled(
+                format!(
+                    "  {:<11} {}  {}",
+                    n.why,
+                    n.path,
+                    n.title.as_ref().map_or("", Shown::full)
+                ),
+                p.dim(),
+            ),
+            w,
+        ));
+    }
+    out.extend(crate::fmt::older(
+        s.knowledge.len(),
+        s.knowledge.len().min(KNOWLEDGE_SHOWN),
+        p,
+    ));
+    out.push(Line::raw(""));
+    out.push(sec_head("OPEN ASKS", &s.asks.len().to_string(), "", p, w));
+    for k in s.asks.iter().take(KNOWLEDGE_SHOWN) {
+        out.extend(wrapped(&format!("  {}  ", k.id), &k.title, p.dim(), p, w));
+    }
+    out.extend(crate::fmt::older(
+        s.asks.len(),
+        s.asks.len().min(KNOWLEDGE_SHOWN),
+        p,
+    ));
+    out.push(Line::raw(""));
+    out.push(sec_head("QUEUE", &s.queue.len().to_string(), "", p, w));
+    for i in s.queue.iter().take(KNOWLEDGE_SHOWN) {
+        // The state as the web tab shows it: the serialized, lowercase word.
+        let state = format!("{:?}", i.state).to_lowercase();
+        out.extend(wrapped(
+            &format!("  {}  ", i.slug),
+            &format!("{state}  {}", i.title),
+            p.dim(),
+            p,
+            w,
+        ));
+    }
+    out.extend(crate::fmt::older(
+        s.queue.len(),
+        s.queue.len().min(KNOWLEDGE_SHOWN),
+        p,
+    ));
+    for e in &s.errors {
+        out.extend(wrapped("  ", e, p.dim(), p, w));
+    }
+    out
+}
+
 /// The version a sprint link names (`<profile>/<project>/<version>`).
 fn version_of(l: &hub_core::links::Link) -> Option<String> {
     let hub_core::links::Link::To(_, id) = l else {
@@ -1162,6 +1335,7 @@ fn sprint(
     ));
     if pg.sprint_past.is_empty() {
         out.push(none("No window has been cut with a score yet."));
+        out.extend(across_section(pv, p, w));
         return (out, at);
     }
     let dash = opt_dash;
@@ -1211,7 +1385,62 @@ fn sprint(
         from,
         pg.sprint_past.iter().map(|s| s.version.as_str()).collect(),
     );
+    out.extend(across_section(pv, p, w));
     (out, at)
+}
+
+/// The Sprint tab's last section, By area across sprints, once its worker read lands.
+fn across_section(pv: &ProjView, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let across = pv.across.as_ref().and_then(|r| r.table.as_ref());
+    let mut out = vec![sec_head(
+        "BY AREA ACROSS SPRINTS",
+        &across.map_or(String::new(), |a| a.lines.len().to_string()),
+        "  points delivered of the area's, per window",
+        p,
+        w,
+    )];
+    match across {
+        None => out.push(Line::styled("  reading the sprints...", p.dim())),
+        Some(a) => out.extend(across_lines(a, p, w)),
+    }
+    out
+}
+
+/// By area across sprints: one line per area group, one column per window, oldest first, each
+/// cell the PTS of that window's own By area table. The heads are versions, so they are the
+/// table's first row and its fixed header line is dropped; the oldest windows drop first.
+fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out: Vec<Line<'static>> = a
+        .errors
+        .iter()
+        .flat_map(|e| wrapped("  ", e, p.warn(), p, w))
+        .collect();
+    if a.lines.is_empty() {
+        out.push(Line::styled("  No window has a row yet.", p.dim()));
+        return out;
+    }
+    let n = a.heads.len();
+    let head: Vec<Cell> = std::iter::once("AREA")
+        .chain(a.heads.iter().map(|h| h.version.as_str()))
+        .map(|h| cell(h, p.head()))
+        .collect();
+    let rows = a.lines.iter().map(|l| {
+        std::iter::once(Cell::from(l.group.clone()))
+            .chain(l.cells.iter().map(|c| match c {
+                Some(pts) => pts.clone().into(),
+                None => cell("-", p.dim()),
+            }))
+            .collect()
+    });
+    let t = Table {
+        header: vec![""; n + 1],
+        rows: std::iter::once(head).chain(rows).collect(),
+        keep: std::iter::once(0).chain((1..=n).rev()).collect(),
+        right: (1..=n).collect(),
+        ..Default::default()
+    };
+    out.extend(t.fit(w, p.head()).into_iter().skip(1));
+    out
 }
 
 /// How many of a sprint's rows show at once; the rest scroll under the selection.
@@ -1496,6 +1725,7 @@ pub fn open_lines(
         SPRINT => sprint(c, pg, feed, pv, p, w),
         "releases" => (releases(pg, pv, p, w), None),
         "stage" => (stage(pg, p, w), None),
+        "knowledge" => (knowledge(pg, p, w), None),
         _ => (activity(c, pg, p, w), None),
     };
     out.extend(body);
@@ -1571,7 +1801,7 @@ fn deliverables(
             out.extend(wrapped("", e, p.warn(), p, w));
         }
         Some(Ok(d)) => {
-            out.push(head(&d.says, hint));
+            out.push(head(d.says.text(), hint));
             out.push(clip_line(Line::from(dv.status(&d.rows, p)), w));
             let shown = dv.view.apply(&d.rows);
             if shown.is_empty() {
@@ -1636,7 +1866,7 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
     };
     vec![
         r.project.clone().into(),
-        r.title.clone().into(),
+        r.title.text().into(),
         dash(&r.system).into(),
         r.done_says.clone().into(),
         dash(&r.eta_day).into(),
@@ -1834,6 +2064,7 @@ pub(crate) mod tests {
     fn a_page() -> Page {
         Page {
             project: "garden".into(),
+            space: None,
             releases: None,
             release_tab: Default::default(),
             sprint_past: vec![],
@@ -1918,7 +2149,7 @@ pub(crate) mod tests {
         // An untyped project has no department tabs, so its strip has no break.
         assert_eq!(
             l[7],
-            "[Overview 1] Sprint  Rows  Deliverables  Releases  Stage  Activity   <- -> switch"
+            "[Overview 1] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
         );
         let body = l[9..].join("\n");
         assert!(
@@ -2080,6 +2311,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
+        let pr = fixture();
+        let mut pg = a_page();
+        let at = |pg: &Page| {
+            draw(
+                &pr.cards[0],
+                Some(pg),
+                &ProjView {
+                    inner: "knowledge",
+                    ..Default::default()
+                },
+            )
+            .join("\n")
+        };
+        let none = at(&pg);
+        assert!(
+            none.contains("the knowledge space could not be read"),
+            "{none}"
+        );
+        pg.space = Some(
+            serde_json::from_value(serde_json::json!({
+                "project": "garden",
+                "status": {"headline": "beta next", "date": "2026-11-20"},
+                "cadence": {"target_days": 14, "measured_days": 16, "cuts": 8, "due_on": "2026-12-02"},
+                "tracker": {"system": "github", "urls": ["https://example.test/garden"]},
+                "lab": {"docs": [{"path": "docs/briefs/menu.md", "title": "Menu brief", "modified": "2026-11-01"}]},
+                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}], "changelog_head": ["## 0.1.0"]},
+                "agent": {"plans": [{"path": "garden/plan.md", "title": "Plan"}], "lessons": {"path": "garden.md", "count": 3}},
+                "knowledge": [{"path": "projects/garden.md", "title": "Garden", "why": "frontmatter"}]
+            }))
+            .unwrap(),
+        );
+        let k = at(&pg);
+        for s in [
+            "STATUS  2026-11-20\n  beta next",
+            "CADENCE  every 14 days promised, 16 measured over 8 cuts, due 2026-12-02",
+            "  docs/briefs/menu.md  Menu brief  2026-11-01",
+            "ADRS  1",
+            "  docs/adr/0001.md  Use SQLite",
+            "LESSONS  3  garden.md",
+            "frontmatter projects/garden.md  Garden",
+            "OPEN ASKS  0",
+            "QUEUE  0",
+        ] {
+            assert!(k.contains(s), "{s} in {k}");
+        }
+    }
+
+    #[test]
     fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_rows() {
         let pr = fixture();
         let mut pg = a_page();
@@ -2103,7 +2383,7 @@ pub(crate) mod tests {
         assert!(pv.page_key(&mut tv, k(KeyCode::Left), Some(&pg), None, 10));
         assert!(pv.page_key(&mut tv, k(KeyCode::Left), Some(&pg), None, 10));
         assert_eq!(
-            pv.inner, "activity",
+            pv.inner, "knowledge",
             "Left from the first wraps to the last"
         );
         pv.inner = OVERVIEW;
@@ -2427,7 +2707,7 @@ pub(crate) mod tests {
             project: project.into(),
             profile: "personal".into(),
             id: id.into(),
-            title: title.into(),
+            title: Shown::title(title),
             system: system.into(),
             done: 8,
             total: 19,
@@ -2445,7 +2725,7 @@ pub(crate) mod tests {
                 deliverable("garden", "g-1", "school days", "gameplay", "behind"),
                 deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
             ],
-            says: "Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)".into(),
+            says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
             coverage_says: "Coverage: 4 linked / 9 open rows (44%)".into(),
             legend: hub_core::deliverables::LEGEND,
             ..Default::default()
@@ -2667,7 +2947,7 @@ pub(crate) mod tests {
             .collect();
         let d = Ok(Deliverables {
             rows,
-            says: "Deliverables (30 open)".into(),
+            says: Shown::note("Deliverables (30 open)"),
             ..Default::default()
         });
         let p = Palette { no_color: true };
@@ -2700,14 +2980,14 @@ pub(crate) mod tests {
         let t = lines(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
         let s = t.iter().position(|s| s.starts_with("[Overview]")).unwrap();
-        // Eight tabs fit one line; Departments is the last, and its nine chips sit on their own
-        // strip beneath it, which is not drawn until Departments is open.
+        // Departments, the last tab, starts the second line; its chips show only when it is open.
         assert_eq!(
             t[s],
-            "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Departments "
+            "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge "
         );
+        assert!(t[s + 1].starts_with(" Departments"), "{t:#?}");
         let titles = layout::project_page(&pv.tabs);
-        assert_eq!(titles.len(), 8);
+        assert_eq!(titles.len(), 9);
         assert_eq!(layout::project_depts(&pv.tabs).len(), 9);
         assert!(!t.iter().any(|s| s.contains("Engineering")), "{t:#?}");
 
@@ -2809,11 +3089,11 @@ pub(crate) mod tests {
         assert_eq!(
             t[s..s + 2],
             [
-                "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Departments ",
-                "  <- -> switch"
+                "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge ",
+                " Departments   <- -> switch"
             ]
         );
-        assert_eq!(pv.page_tabs().len(), 8);
+        assert_eq!(pv.page_tabs().len(), 9);
         assert_eq!(layout::project_depts(&pv.tabs).len(), 2);
         pv.go(&mut tv, &pr.cards, "demo/legal");
         assert_eq!(
@@ -2965,6 +3245,67 @@ pub(crate) mod tests {
         );
         let t = lines(&open_lines(&pr.cards[0], Some(&pg), None, None, &pv, p, 120).0);
         assert!(t.iter().any(|l| l.contains("reading the board")), "{t:#?}");
+    }
+
+    #[test]
+    fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
+        let pr = fixture();
+        let pg = past_pg();
+        let mut pv = ProjView {
+            inner: SPRINT,
+            across: Some(AcrossRead {
+                scope: "home/garden".into(),
+                table: None,
+            }),
+            ..Default::default()
+        };
+        let p = Palette { no_color: true };
+        let f = windowed();
+        let draw = |pv: &ProjView| {
+            lines(&open_lines(&pr.cards[0], Some(&pg), None, Some(&f), pv, p, 120).0)
+        };
+        let t = draw(&pv);
+        let at = t
+            .iter()
+            .position(|l| l.starts_with("BY AREA ACROSS SPRINTS"))
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        assert!(t[at + 1].contains("reading the sprints"), "{t:#?}");
+        let page = |v: &str, area: &str| {
+            let json = format!(
+                r#"{{"version":"{v}","state":"closed","opened":"2026-01-01","rows":[
+                {{"id":"g-1","type":"fix","area":"{area}","title":"x","pts":3,"state":"done","outcome":"delivered","interrupt":false}}]}}"#
+            );
+            let areas =
+                hub_core::areas::Areas::parse("ci  Tests, CI and benches\ngameplay  Engine\n");
+            sprint_page::build(&json, &areas, "personal", "garden", vec![]).unwrap()
+        };
+        let mut a = sprint_page::across(
+            &[page("v0.1.0", "ci"), page("v0.2.0", "gameplay")],
+            "personal",
+            "garden",
+        );
+        a.errors.push("v0.0.9: no sprints/v0.0.9.md".into());
+        pv.across.as_mut().unwrap().table = Some(a);
+        let t = draw(&pv);
+        let at = t
+            .iter()
+            .position(|l| l.starts_with("BY AREA ACROSS SPRINTS  2"))
+            .unwrap_or_else(|| panic!("{t:#?}"));
+        let body: Vec<String> = t[at + 1..]
+            .iter()
+            .take(4)
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            body,
+            [
+                "v0.0.9: no sprints/v0.0.9.md",
+                "AREA v0.1.0 v0.2.0",
+                "Engine - 3/3",
+                "Tests, CI and benches 3/3 -",
+            ],
+            "a lost window is said, the heads are the versions oldest first, a window with no row of the area says -"
+        );
     }
 
     fn built_sprint() -> sprint_page::Page {

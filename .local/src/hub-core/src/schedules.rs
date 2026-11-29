@@ -4,6 +4,7 @@
 //! owns the route table and the red items; the watches behind a row are Sentinel's own files. A
 //! source that cannot be read is named in `errors` and the rest still list.
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -63,6 +64,8 @@ pub struct Schedule {
     pub state: JobState,
     /// The state's colour, so a surface need not know the words.
     pub state_level: Level,
+    /// The streak's colour: red while the last runs failed (`streak < 0`), else plain.
+    pub streak_level: Level,
     /// Why the state is what it is, when its runs alone do not say: `agentctl liveness`'s fault,
     /// or how long it has been quiet.
     pub state_why: String,
@@ -119,6 +122,14 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    fn streak_hue(streak: i32) -> Level {
+        if streak < 0 {
+            Level::Bad
+        } else {
+            Level::Ok
+        }
+    }
+
     /// The streak as the column shows it, empty with none.
     pub fn streak_text(&self) -> String {
         match self.streak {
@@ -137,6 +148,7 @@ impl Schedule {
             self.ok = r.ok;
         }
         (self.streak, self.red_since) = streak(&runs);
+        self.streak_level = Self::streak_hue(self.streak);
         self.ok_at = runs.iter().find(|r| r.ok == Some(true)).and_then(|r| r.at);
         self.fail_at = runs.iter().find(|r| r.ok == Some(false)).and_then(|r| r.at);
         self.took = runs.first().and_then(|r| r.took);
@@ -279,7 +291,7 @@ impl Row for Schedule {
 pub struct Schedules {
     pub at: i64,
     /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
-    pub summary: String,
+    pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
@@ -559,7 +571,9 @@ pub fn ci_state(text: &str) -> Result<CiState, String> {
 
 /// Where `schedules-sync` writes state.json: `$SCHEDULES_STATE`, else under `home`.
 pub fn state_path(home: &str) -> PathBuf {
-    path("SCHEDULES_STATE", home, ".local/state/schedules/state.json")
+    agent_core::paths::env_path("SCHEDULES_STATE").unwrap_or_else(|| {
+        agent_core::paths::state_under(Path::new(home)).join("schedules/state.json")
+    })
 }
 
 /// The job graph as its layers: `Plan -> PlayMode -> PlayMode report`.
@@ -848,6 +862,7 @@ fn timer_rows(
                     row.result = prop(sk, "Result").to_string();
                     row.ok = Some(row.result == "success");
                     row.streak = if row.ok == Some(true) { 1 } else { -1 };
+                    row.streak_level = Schedule::streak_hue(row.streak);
                     row.red_since = row.last.filter(|_| row.streak < 0);
                     (row.ok_at, row.fail_at) = if row.streak > 0 {
                         (row.last, None)
@@ -1122,14 +1137,6 @@ fn parse_liveness(out: &str) -> HashMap<String, String> {
         .filter(|(n, _)| *n != "fleet" && !n.contains(' '))
         .map(|(n, why)| (n.to_string(), why.trim().to_string()))
         .collect()
-}
-
-/// `home`'s path `rel`, or the variable's when it is set.
-fn path(var: &str, home: &str, rel: &str) -> PathBuf {
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(rel))
 }
 
 /// `systemctl --user show` for `units`, or nothing with none to ask about.
@@ -1428,7 +1435,7 @@ pub fn read_with(
     rank(&mut rows);
     Schedules {
         at,
-        summary: summary(&rows, ci_at, at),
+        summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
         errors,
     }

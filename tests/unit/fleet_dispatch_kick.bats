@@ -52,6 +52,33 @@ bats_require_minimum_version 1.5.0
   [ -n "$(qitem queued mine)" ] || fail "kick moved the item while a pass held the lock"
 }
 
+@test "kick starts beside a pass that is past its starts, and never beside one whose mark names no live pass (ar-5069)" {
+  game_ready
+  agent-queue add --project game --slug mine "mine"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # negative control: a mark left by a killed pass names a pid that is no fleet-dispatch (this shell)
+  echo "$$" > "$FLEET_DISPATCH_DIR/.past-starts"
+  run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'kick: a pass is running'
+  [ -n "$(qitem queued mine)" ] || fail "kick started beside a pass that is not past its starts"
+  # One kick at a time beside a pass: a second stands down while the first holds .beside (ar-5773 /code-review high).
+  run flock "$FLEET_DISPATCH_DIR/.beside" flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.past-starts"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  assert_success
+  assert_output --partial 'kick: another kick is starting beside the pass'
+  [ -n "$(qitem queued mine)" ] || fail "a second kick started beside the pass"
+  # The next pass waits for a kick still starting beside the last one, and stands down past KICK_WAIT_S.
+  KICK_WAIT_S=0 run flock "$FLEET_DISPATCH_DIR/.beside" "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'a kick is still starting beside the last pass'
+  [ -n "$(qitem queued mine)" ] || fail "a pass started beside a kick"
+  # The holder's mark names a live fleet-dispatch: the kick itself, exec'd under the held lock.
+  run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.past-starts"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  assert_success
+  assert_output --partial 'kick: started 1'
+  [ -n "$(qitem running mine)" ] || fail "kick did not start beside a pass past its starts"
+  [ ! -e "$FLEET_DISPATCH_DIR/.kick" ] || fail "a kick that holds no lock left the lock's mark"
+}
+
 @test "kick at the pace target starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"
@@ -120,6 +147,28 @@ bats_require_minimum_version 1.5.0
   [ -z "$(outcome)" ] || fail "kick published fleet-dispatch's outcome: $(outcome)"
 }
 
+# 2026-11-26/27 (ar-4387): kicks started items through a standing hold, and the Stopped line counted on.
+@test "a kick that starts an item ends the pass's standing hold without publishing the pass's outcome; one that starts nothing leaves it" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+  game_ready
+  mkdir -p "$d"; echo "$(( $(date +%s) - 3 * 3600 - 30 ))" > "$d/held_since"; printf 'no account has room; alt is the closest, 4 points over its weekly pace' > "$d/held_why"
+  # Negative control: a kick with nothing to start leaves the hold and its duration.
+  AGENTCTL_NAME=fleet-dispatch-kick run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_output --partial 'kick: nothing queued to start'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
+  assert_failure
+  assert_output --partial 'Dispatch stopped 3h00m: no account has room'
+  agent-queue add --project game --slug mine "mine"
+  AGENTCTL_NAME=fleet-dispatch-kick run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_output --partial 'kick: started 1'
+  [ ! -e "$d/held_since" ] || fail "a kick's start left the pass's hold standing"
+  [ ! -e "$d/held_why" ] || fail "a kick's start left held_why"
+  [ -z "$(outcome)" ] || fail "kick published fleet-dispatch's outcome: $(outcome)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
+  assert_success
+  assert_output ''
+}
+
 @test "fleet-dispatch-kick.path watches the wake file, starts the kick runner, and is enabled by default.target.wants" {
   local u="$REPO_ROOT/.config/systemd/user"
   grep -qxF 'PathChanged=%h/.agent/dispatch/.wake' "$u/fleet-dispatch-kick.path"
@@ -135,6 +184,7 @@ bats_require_minimum_version 1.5.0
 @test "a kick whose wake file moved during its run reads the queue again, once for each move" {
   game_ready
   agent-queue add --project game --slug mine "mine"
+  export KICK_STARTS=0   # no cap, so the round after the start runs (the cap ends the rounds: the case below)
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the add is a wake of its own
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$*\" >> '$SANDBOX/hold.calls'; [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo mid-run > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
@@ -157,4 +207,56 @@ bats_require_minimum_version 1.5.0
   refute_output --partial 'nothing queued'
   assert_equal "$(wc -l < "$SANDBOX/hold.calls")" 2
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the kick's own start wrote a wake"
+}
+
+# ar-5068: one kick started 5 items in 2 min 37 s, each start about 15 s past the kick's 15 s of reads, and a
+# timed pass waits KICK_WAIT_S (120 s) for a kick's lock. KICK_STARTS caps a kick; the rest waits.
+five_items() {
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  export DISPATCH_PER_PASS=0   # no pass cap: the room is the five units the pace target leaves
+  export DISPATCH_TARGET_AWAY=5
+  stub wt 'n=$(( $(cat "$NOTES_FIXTURE/wt.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/wt.n"; echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-$n"'
+  local i
+  for i in 1 2 3; do agent-queue add --project game --slug "g$i" "game $i" >/dev/null; done
+  for i in 1 2; do agent-queue add --project app --slug "a$i" "app $i" >/dev/null; done
+}
+queued_n() { find "$AGENT_QUEUE_DIR/queued" -name '*.md' 2>/dev/null | grep -c .; }
+running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c .; }
+
+@test "a kick starts at most KICK_STARTS items with room for more, leaves the rest queued, and names the cap (ar-5068)" {
+  five_items
+  KICK_STARTS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "kick: started 2, the kick's cap (KICK_STARTS=2); the rest of the room waits for the next wake or pass"
+  assert_output --partial 'kick steps: gates '
+  refute_output --partial 'under-used'
+  assert_equal "$(running_n)" 2
+  assert_equal "$(queued_n)" 3
+  # Negative control: with no cap the same kick starts all five.
+  KICK_STARTS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial "kick's cap"
+  assert_equal "$(running_n)" 5
+  assert_equal "$(queued_n)" 0
+}
+
+@test "a kick's cap counts the starts of all its rounds, so a moved wake file never starts past it (ar-5068)" {
+  five_items
+  export DISPATCH_PER_PASS=1   # one start a round, so the cap is reached only across rounds
+  rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
+  # Every hold read moves the wake file, so each round is followed by another, up to KICK_ROUNDS.
+  stub agent-hold "case \"\$*\" in 'check dispatch'*) date +%s%N > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
+  KICK_STARTS=2 KICK_ROUNDS=3 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'round 2: gates '
+  refute_output --partial 'round 3: '
+  assert_equal "$(running_n)" 2
+  assert_equal "$(queued_n)" 3
+  # Negative control: with no cap every one of the three rounds starts one.
+  KICK_STARTS=0 KICK_ROUNDS=3 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'round 3: gates '
+  assert_equal "$(running_n)" 5
+  assert_equal "$(queued_n)" 0
 }

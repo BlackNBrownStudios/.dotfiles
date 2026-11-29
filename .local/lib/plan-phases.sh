@@ -2,6 +2,9 @@
 # This file is SOURCED, never executed. One reader for a plan's `## Phases` checklist, used by
 # fleet-sessions (live sessions), fleet-dispatch (plans whose session has gone) and regen-anchor (Active plans).
 
+# The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
+: "${PLAN_STORE:=$HOME/.agent/plans}"
+
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
@@ -103,6 +106,18 @@ plan_gated_rows() {
     | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
 }
 
+# plan_whole_rows [<board json>] -> each open board row agent-queue add --plan filed for a whole plan (its brief
+# is the plan_row_task sentence), one {slug: the row id, plan: the path} line for PLAN_ITEMS_JQ: dispatch
+# promotes the row into the plan's chain, so until then the row holds every open phase of that plan, as
+# the chain's items will. A session that queued its plan from a dispatched run (one-shot step 1a) read
+# WORKING while its row waited (ar-5445). Nothing when the board cannot be read.
+plan_whole_rows() {
+  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
+    | .id as $id | (.details // []) | if type == "array" then join("\n") else tostring end
+    | capture("Run the open phases of the approved plan (?<p>/[^\n]*?[.]md) in order")
+    | {slug: $id, plan: .p}' 2>/dev/null || true
+}
+
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
 # opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
 # and that plan exists; else nothing. The queue items name the canonical plan, not the stub, and
@@ -163,6 +178,28 @@ plan_overlap_ids() {
     on' "$@" | grep -oE '\b[a-z][a-z0-9]*-[0-9]+\b' | sort -u
 }
 
+# plan_owners_line [<plan file>] -> the plan's `Owners:` line under `## Reviewed` (planning.md, Owners:), its
+# continuation lines joined: `none: <search>` when it says none, else each name on it, one a line, backticks
+# stripped, split on commas and spaces. Status 1 when the plan has no such line (an empty one prints nothing, status 0). The names are checked against
+# `fact-owners names`. Reads stdin with no file.
+plan_owners_line() {
+  [ $# -eq 0 ] || [ -f "$1" ] || return 1
+  local txt
+  txt=$(awk '/^```/ { f = !f; next } f { next }
+    /^## / { inr = ($0 ~ /^## Reviewed([[:space:]]|$)/); on = 0; next }
+    !inr { next }
+    { lab = $0; sub(/^[[:space:]]*([-*][[:space:]]+)?(\*\*)?/, "", lab)
+      if (lab ~ /^Owners:/) { on = 1; got = 1; sub(/^Owners:(\*\*)?[[:space:]]*/, "", lab); line = lab; next }
+      if (lab ~ /^[A-Z][A-Za-z ]*:/) on = 0 }
+    on && !NF { on = 0 }
+    on { line = line " " $0 }
+    END { if (got) print "x " line }' "$@") || return 1
+  [ -n "$txt" ] || return 1
+  txt=$(sed -E 's/^x //; s/`//g; s/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$txt")
+  if [[ "$txt" == none:* ]]; then printf '%s\n' "$txt"; return 0; fi
+  tr ', ' '\n\n' <<<"${txt%.}" | awk 'NF'
+}
+
 # plan_project [<plan file>] -> the project whose rows the plan names: the id on its `epic: <id>` line,
 # else, for an `epic: new` proposal, the ids on its Overlap: line, each read by its code (project_of_code,
 # so the caller has sourced project-name.sh). Overlap counts only there, because elsewhere it lists other
@@ -215,7 +252,7 @@ plan_epic_verdict() {
 }
 
 # plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
-# from the plan itself once settled, not from a log that keeps 30 days (notes log --trace).
+# from the plan itself once settled, not from a log that keeps a week (notes log --trace).
 plan_epic_settle() {
   local tmp
   [ -f "$1" ] && [[ "$2" =~ ^[a-z][a-z0-9]*-[0-9]+$ ]] || return 1
@@ -229,23 +266,41 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$HOME/.agent/plans}"
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
-# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here.
+# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. About seven forks a plan
+# over 400 plans was 3.5s serial: the files are split into PLAN_JOBS contiguous chunks read side by side
+# (output order unchanged), and one jq builds every line from tab-separated file, epic and phases (ar-1737).
+: "${PLAN_JOBS:=8}"
 epic_plans() {
-  local d f e seen=" " dirs
+  local d f e seen=" " dirs files=() tmp i n=$PLAN_JOBS size pids=()
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || n=8
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do
       case "$seen" in *" ${f##*/} "*) continue ;; esac
       seen+="${f##*/} "
-      e=$(plan_epic "$f"); [ -n "$e" ] || continue
-      jq -cn --arg f "$f" --arg e "$e" --argjson ph "$(plan_phase_list "$f")" '{file: $f, epic: $e, phases: $ph}'
+      files+=("$f")
     done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
   done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  tmp=$(mktemp -d) || return 1
+  size=$(( (${#files[@]} + n - 1) / n ))
+  for ((i = 0; i < n; i++)); do
+    ( for f in "${files[@]:i*size:size}"; do
+        e=$(plan_epic "$f"); [ -n "$e" ] || continue
+        printf '%s\t%s\t%s\n' "$f" "$e" "$(plan_phase_list "$f")"
+      done >"$tmp/$i" ) &
+    pids+=("$!")
+  done
+  wait "${pids[@]}"
+  # a plan whose phase list came back empty is skipped on its own, as before; it never ends the stream
+  for ((i = 0; i < n; i++)); do cat "$tmp/$i"; done |
+    jq -cR 'split("\t") | select((.[2] // "") != "") | {file: .[0], epic: .[1], phases: (.[2] | fromjson)}'
+  rm -rf -- "$tmp"
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
@@ -273,14 +328,14 @@ plan_taken_rows() {
   { phase_takes "$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2-)"; plan_rows "$1"; } | sort -u
 }
 
-# item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's 30 days, one id
+# item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id
 # a line: one it added itself (`added`, by it) and one inbox-triage filed from its outbox line (`filed`, the
 # line's `#from/<item>`). The board keeps no `#from/` tag (triage strips it), so the ingest record (`notes
 # log`) is the one place that says who filed a row. Fails when the record cannot be read.
 item_filed_rows() {
   local out st
-  # Streamed, not held in a variable: the record's 30 days run to tens of MB.
-  out="$(notes log --days 30 --json 2>/dev/null | jq -r --arg i "$1" 'select((.id // "") != "" and .lane == "agent")
+  # Streamed, not held in a variable: the record's week runs to tens of MB.
+  out="$(notes log --days 7 --json 2>/dev/null | jq -r --arg i "$1" 'select((.id // "") != "" and .lane == "agent")
     | select((.action == "added" and .by == $i)
         or (.action == "filed" and any((.text // "") | splits("\\s+"); . == "#from/" + $i)))
     | .id'; st=("${PIPESTATUS[@]}"); [ "${st[0]}" = 0 ] && [ "${st[1]}" = 0 ])" || return 1
@@ -335,12 +390,24 @@ plan_row_task() {
 # plan_heading <plan file> -> the plan's first `# ` heading (outside a leading `---` frontmatter block
 # and code fences) as one title-safe line, or nothing. `#`, `<` and `>` are dropped, or the heading
 # would add tags or a marker. The one reading of a plan's name for a board row's title.
+# The one heading parse, for one plan (plan_heading) or thousands in one awk (plan_headings): the first
+# `# ` line outside front matter and code fences. bulk=1 prefixes the file and cleans as title_clean does.
+_PLAN_HEADING_AWK='
+  FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
+  fm { if (/^---[[:space:]]*$/) fm = 0; next }
+  /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  !fence && /^# +[^[:space:]]/ {
+    sub(/^# +/, "")
+    if (!bulk) { print; nextfile }
+    gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
+    print FILENAME "\t" $0; nextfile
+  }'
 plan_heading() {
-  awk 'NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
-    fm { if (/^---[[:space:]]*$/) fm = 0; next }
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    !fence && /^# +[^[:space:]]/ { sub(/^# +/, ""); print; exit }' "$1" 2>/dev/null | title_clean
+  awk "$_PLAN_HEADING_AWK" "$1" 2>/dev/null | title_clean
 }
+
+# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
+plan_headings() { LC_ALL=C xargs -0 -r awk -v bulk=1 "$_PLAN_HEADING_AWK" 2>/dev/null; }
 
 # title_clean < text -> one title-safe line: `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
 title_clean() {
@@ -394,14 +461,16 @@ _epic_line() {
 # of a phase shares (agent-queue's `phases:` and item slugs, fleet-sessions): the line's own
 # `P<N>` label when it opens with one (`- [ ] P8 freellmapi ...`), else its place in the
 # checklist. A plan that files P9 above P8 is numbered by its labels, never by position.
-# A sub-phase line (`1b. ...`: a digit, a lowercase letter, a punctuation mark) is numbered by that
-# label, a string ("1b"), and takes no place: the phases below it keep their numbers, so adding a 1b to a plan whose phases are
+# A sub-phase line (`1b. ...`: a digit, a lowercase letter, a punctuation mark; or `P3b ...`) is numbered by that
+# label, a string ("1b"), and takes no place. A `P3b` read by position collided with the `P4` after it (ar-4970).
+# Lowercase only: `P2P sync` is a phase with a place.
+# The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
 plan_phase_list() {
   { [ -f "$1" ] && awk -v mode=list -v sup="$(_plan_sup "$1")" "$_PLAN_PHASES_AWK" "$1"; } \
     | jq -cRn '[inputs | split("\t") | {state: .[0], name: (.[1:] | join(" "))}]
       | reduce .[] as $p ({pos: 0, out: []};
-          (($p.name | capture("^(?<l>[0-9]+[a-z])[.:)]") | .l) // null) as $sub
+          (($p.name | capture("^(?<l>[0-9]+[a-z])[.:)]") | .l) // ($p.name | capture("^[Pp](?<l>[0-9]+[a-z])([^0-9A-Za-z]|$)") | .l) // null) as $sub
           | (($p.name | capture("^[Pp](?<l>[0-9]+)([^0-9A-Za-z]|$)") | .l | tonumber) // null) as $lab
           | if $sub != null then .out += [$p + {n: $sub}]
             else .pos += 1 | .out += [$p + {n: ($lab // .pos)}] end)
@@ -418,7 +487,7 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$HOME/.agent/plans/approved.jsonl}" live items line plan sid t
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.

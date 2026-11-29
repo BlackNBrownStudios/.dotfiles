@@ -139,6 +139,18 @@ off_pool() {
   assert_output 0
 }
 
+@test "fleet-agent.yml's image job runs where the &pool anchor says" {
+  local pool fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
+  pool=$(sed -nE 's/^    runs-on: &pool (\$\{\{ fromJSON\(.*\) \}\})$/\1/p' "$WF")
+  [ -n "$pool" ] || fail "no expression read from the &pool anchor"
+  run grep -cxF -- "    runs-on: $pool" "$fa"
+  assert_output 1
+  # Negative control: a copy whose fork test drifted is not the anchor's.
+  sed "/^    runs-on: /s/head.repo.full_name == github.repository/head.repo.fork == false/" "$fa" >"$BATS_TEST_TMPDIR/drift.yml"
+  run grep -cxF -- "    runs-on: $pool" "$BATS_TEST_TMPDIR/drift.yml"
+  assert_output 0
+}
+
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job image, no need
 # on the image job, or a test-image step that also runs inside the image
 job_pod_faults() {
@@ -275,6 +287,26 @@ kinds() {
   assert_output "1"
 }
 
+# notes_bin_unlisted <wf> <tests dir>: a bats file with a case that skips without NOTES_BIN (the real
+# notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
+# an unlisted one runs nowhere: agent_queue_part2.bats's end to end and credit_backfill.bats's FAIL criteria
+# case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
+# drops still runs nowhere, so name it to match that filter.
+notes_bin_unlisted() {
+  comm -23 <(cd "$2" && grep -lE '\|\| skip "NOTES_BIN' -- */*.bats | sort) \
+    <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
+}
+
+@test "every bats file with a case that needs the real notes is run by a NOTES_BIN step" {
+  run notes_bin_unlisted "$WF" "$BATS_TEST_DIRNAME/.."
+  assert_success
+  assert_output ''
+  # Negative control: a NOTES_BIN file dropped from its step is named.
+  sed 's# integ/agent_queue_part2.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'integ/agent_queue_part2.bats'
+}
+
 # waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
 waits_for_image() {
   awk '
@@ -402,4 +434,64 @@ print(s.get("if", ""), s.get("continue-on-error", ""), s.get("run", ""), sep="\n
   # A load run's cache restore is for a runner with no registry: the reg step ended the others.
   run step push
   assert_output --partial "exit 1"
+}
+
+# notes_faults <wf>: what breaks the notes job's budget (ar-5836), one fault a line: its guard is
+# not 10 minutes, a step after the pick runs whatever the pick says, the shared restore or the
+# build runs on a binary cache hit, or the binary key misses a crate the binary is built from (its
+# path dependencies in Cargo.toml, at any depth).
+notes_faults() {
+  python3 -I - "$1" "$BATS_TEST_DIRNAME/../.." <<'PY'
+import os, re, sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["notes"]
+root = sys.argv[2]
+if job.get("timeout-minutes") != 10:
+    print(f"timeout-minutes is {job.get('timeout-minutes')}, not 10")
+steps = job["steps"]
+ids = [s.get("id") for s in steps]
+if "pick" not in ids or "tests/pick.sh notes" not in steps[ids.index("pick")].get("run", ""):
+    print("no pick step running tests/pick.sh notes")
+    sys.exit()
+name = lambda s: s.get("name") or s.get("uses")
+for s in steps[ids.index("pick") + 1:]:
+    cond = s.get("if", "")
+    if "steps.pick.outputs.run == 'true'" not in cond:
+        print(f"{name(s)}: not gated on the pick")
+    if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in cond:
+        print(f"{name(s)}: runs on a binary cache hit")
+key = next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
+crates, todo = [], [".local/src/notes-cli"]
+while todo:
+    c = os.path.normpath(todo.pop())
+    if c in crates:
+        continue
+    crates.append(c)
+    text = re.sub(r"#.*", "", open(os.path.join(root, c, "Cargo.toml")).read())
+    # A [[bin]] or [lib] path is a source file, not a crate: only a directory with a manifest is one.
+    todo += [d for p in re.findall(r'path *= *"([^"]*)"', text)
+             if os.path.isfile(os.path.join(root, d := os.path.join(c, p), "Cargo.toml"))]
+for c in crates:
+    if f"'{c}/**'" not in key:
+        print(f"the notes binary key misses {c}")
+PY
+}
+
+@test "the notes job runs only what tests/pick.sh notes picks, and the binary cache skips the shared restore" {
+  run notes_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: one bats step ungated, the build run on a hit, a path dependency left out of
+  # the key, and a raised guard.
+  sed '/^      - name: Inbox triager and planner/{n;d}' "$WF" >"$BATS_TEST_TMPDIR/ungated.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/ungated.yml"
+  assert_output 'Inbox triager and planner, on the real notes: not gated on the pick'
+  sed "/^      - name: Build notes\$/{n;s/ && steps.bin.outputs.cache-hit != 'true'//}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/hit.yml"
+  assert_output 'Build notes: runs on a binary cache hit'
+  sed "s#, '.local/src/project-map/\*\*'##" "$WF" >"$BATS_TEST_TMPDIR/key.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/key.yml"
+  assert_output 'the notes binary key misses .local/src/project-map'
+  sed '/^  notes:$/,/^  [a-z]/ s/^    timeout-minutes: 10$/    timeout-minutes: 15/' "$WF" >"$BATS_TEST_TMPDIR/guard.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/guard.yml"
+  assert_output 'timeout-minutes is 15, not 10'
 }
