@@ -462,13 +462,13 @@ improve_line() {
   local rc=0
   if [ "$DRY" = 1 ]; then
     notes improve "$dest" --check -- "$text" >/dev/null 2>&1 || rc=$?
-    [ "$rc" != 3 ] || { leave "health work, not an improvement"; return 1; }
+    [ "$rc" != 3 ] || { leave "board work, not an improvement"; return 1; }
     printf 'would improve [%s -> %s] %s (%s)\n' "$from" "$dest" "$raw" "$why"; IMPROVED=$((IMPROVED + 1)); return 0
   fi
   # A failed write records nothing (an older notes with no `improve` verb is fixed by
   # notes-bootstrap --build-only): the line stays and the next sweep asks again.
   notes improve "$dest" --why "$why" -- "$text" >/dev/null || rc=$?
-  [ "$rc" != 3 ] || { leave "health work, not an improvement"; return 1; }
+  [ "$rc" != 3 ] || { leave "board work, not an improvement"; return 1; }
   [ "$rc" = 0 ] || {
     say "$from: not kept as an improvement of $dest (an old notes? notes-bootstrap --build-only), left: $raw"
     proof_why "notes improve failed"
@@ -888,17 +888,18 @@ prio_rank() { case "$1" in urgent) echo 4 ;; high) echo 3 ;; normal) echo 2 ;; l
 # improve_words <raw>: a backlog row's words, no checkbox, tags or marker.
 improve_words() { sed -E 's/^[[:space:]]*- \[.\] //; s/[[:space:]]*<!--.*-->[[:space:]]*$//; s/(^|[[:space:]])#[A-Za-z][^[:space:]]*//g; s/^[[:space:]]+//' <<<"$1"; }
 
-# improve_ok <project> <raw>: whether a row's words may go to improvements.md, asked of `notes
-# improve --check` (writes nothing) before backlog_row drops the row. Exit 3 is health work, which
-# stays on the board: no failure, the row is kept.
+# improve_ok <project> <raw> [<was>]: whether a row's words may go to improvements.md, asked of
+# `notes improve --check` (writes nothing) before backlog_row drops the row. <was> is the row's
+# `was:` session line (ROW_WAS), whose #from/ a verify pass's gap is known by (ar-6520). Exit 3 is
+# board work (health work or a verify gap), which stays on the board: no failure, the row is kept.
 improve_ok() {
   local p="$1" words rc=0
   words="$(improve_words "$2")"
   [ -n "$words" ] || return 1
-  notes improve "$p" --check -- "$words" >/dev/null 2>&1 || rc=$?
+  notes improve "$p" --check --line="$2 ${3-}" -- "$words" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) return 0 ;;
-    3) say "$p: health work, not an improvement, kept: $2" ;;
+    3) say "$p: board work, not an improvement, kept: $2" ;;
     *) say "$p: not kept as an improvement (an old notes? notes-bootstrap --build-only): $2"
        [ "$DRY" = 1 ] || { proof_why "notes improve --check failed"; FAILED=$((FAILED + 1)); } ;;
   esac
@@ -1019,7 +1020,7 @@ backlog_row() {
       # The human's own board and a row they asked for are theirs: never an improvement.
       why="$(clean 100 <<<"$why")"
       if [ "$lane" = agent ] && [ -n "$why" ] && ! [[ " $raw " =~ [[:space:]]#requested[[:space:]] ]] &&
-        improve_ok "$p" "$raw" &&
+        improve_ok "$p" "$raw" "${own:+${ROW_WAS[$own]-}}" &&
         pt "$p" "$lane" --exact drop --why "triage: improvement: kept in improvements.md" -- "$raw"; then
         # A write that fails after the drop reopens the row, so its words stay on the board.
         if improve_row "$p" "$raw" "$why"; then

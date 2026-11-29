@@ -43,7 +43,8 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// Exit code of a refusal: the text is health work, which belongs on the board.
+/// Exit code of a refusal: the text is board work (health work or a verify gap), which belongs on
+/// the board.
 const HEALTH_EXIT: i32 = 3;
 
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
@@ -191,26 +192,31 @@ pub struct Args {
     /// Why it is an improvement, kept on its `improvement` event (`notes log` shows it)
     #[arg(long, value_name = "WHY")]
     why: Option<String>,
-    /// Write nothing: exit 3 when the text is health work, else 0 (a dry run asks this)
+    /// Write nothing: exit 3 when the text is board work, else 0 (a dry run asks this)
     #[arg(long)]
     check: bool,
+    /// The session line the text came from (a backlog row's `was:` line), read only for the
+    /// `#from/<item>` the row's own words may have lost: a verify pass's follow-up is board work
+    #[arg(long, value_name = "LINE")]
+    line: Option<String>,
     #[arg(required = true, num_args = 1..)]
     text: Vec<String>,
 }
 
 /// `notes improve`: print `improved <project>: <text>` and record it. Exit 1 on an empty text,
-/// exit 3 (nothing written) on health work, which stays on the board; a project that is not one
+/// exit 3 (nothing written) on board work, which stays on the board; a project that is not one
 /// is an error naming it.
 pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     let text = a.text.join(" ");
+    let line = a.line.as_deref();
     if a.check {
         // Classifies the text only: no project is read, so a typo'd project is `save`'s error.
         if one_line(&text).is_empty() {
             return Ok(1);
         }
-        return Ok(health_of(&text).map_or(0, refused));
+        return Ok(board_work(p, &text, line).map_or(0, refused));
     }
-    save(p, log, &a.project, a.why.as_deref(), &text)
+    save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
 /// Why `text` (a row or a line, its bookkeeping tags ignored) is health work, or `None`: what
@@ -219,21 +225,40 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     health(&one_line(text))
 }
 
-/// The refusal exit, said on stderr, for health work.
+/// Why `text` belongs on the board and never in `improvements.md`: health work, or a follow-up of
+/// a verify pass (`gate::verify_epic_of` on `text` or its session `line`, read before [`one_line`]
+/// drops `#from/`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
+    health_of(text).or_else(|| {
+        std::iter::once(text)
+            .chain(line)
+            .any(|t| crate::gate::verify_epic_of(p, t).is_some())
+            .then_some("a gap a verify pass found in its epic")
+    })
+}
+
+/// The refusal exit, said on stderr, for board work.
 fn refused(why: &str) -> i32 {
-    eprintln!("health work, not an improvement ({why}): it stays on the board");
+    eprintln!("board work, not an improvement ({why}): it stays on the board");
     HEALTH_EXIT
 }
 
-fn save(p: &Profile, log: &Logger, project: &str, why: Option<&str>, text: &str) -> Result<i32> {
-    let text = one_line(text);
-    if text.is_empty() {
+fn save(
+    p: &Profile,
+    log: &Logger,
+    project: &str,
+    why: Option<&str>,
+    text: &str,
+    line: Option<&str>,
+) -> Result<i32> {
+    if one_line(text).is_empty() {
         eprintln!("nothing to keep: the text is empty");
         return Ok(1);
     }
-    if let Some(why) = health(&text) {
+    if let Some(why) = board_work(p, text, line) {
         return Ok(refused(why));
     }
+    let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
     let day = chrono::Local::now().format("%Y-%m-%d").to_string();
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
@@ -292,7 +317,8 @@ mod tests {
                 &log,
                 "demo",
                 Some("polish"),
-                "a nicer empty state #agent #from/sess1 #low #normal"
+                "a nicer empty state #agent #from/sess1 #low #normal",
+                None,
             )
             .unwrap(),
             0
@@ -338,7 +364,7 @@ mod tests {
             ("add tests for the parser", "plural"),
         ] {
             assert_eq!(
-                save(&p, &log, "demo", None, text).unwrap(),
+                save(&p, &log, "demo", None, text, None).unwrap(),
                 HEALTH_EXIT,
                 "{kind}: {text}"
             );
@@ -358,9 +384,51 @@ mod tests {
             "memory icon for the 3 settings tabs",
             "alert dialog redesign (2026-11-24)",
         ] {
-            assert_eq!(save(&p, &log, "demo", None, text).unwrap(), 0, "{text}");
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                0,
+                "{text}"
+            );
         }
         assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 6);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_verify_pass_follow_up_is_board_work_on_its_text_or_its_session_line() {
+        let (root, p, log) = project("verify");
+        let mut ev = Event::new(
+            "item-added",
+            "",
+            "agent-runtime",
+            "check(epics): verify ar-4819 the views epic",
+        );
+        ev.item = Some("verify-ar-4819-2".into());
+        ingest::record(&p, &ev);
+        let mut other = Event::new("item-added", "", "agent-runtime", "fix(views): a row");
+        other.item = Some("ar-6520".into());
+        ingest::record(&p, &other);
+        let gap = "fix(views): the tab drops its filter #agent #from/verify-ar-4819-2";
+        assert!(board_work(&p, gap, None).is_some(), "the gap's own #from/");
+        assert!(
+            board_work(&p, "fix(views): the tab drops its filter", Some(gap)).is_some(),
+            "a backlog row's words, its #from/ on the was: line"
+        );
+        assert_eq!(
+            save(&p, &log, "demo", None, gap, None).unwrap(),
+            HEALTH_EXIT
+        );
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert!(!f.exists(), "a refusal writes nothing");
+        // NEGATIVE CONTROLS: a follow-up of an item that is no verify, one in no record, none.
+        for (text, line) in [
+            ("a nicer tab #agent #from/ar-6520", None),
+            ("a nicer tab #agent #from/verify-ar-9-9", None),
+            ("a nicer tab", Some("a nicer tab #agent #from/ar-6520")),
+            ("a nicer tab", None),
+        ] {
+            assert_eq!(board_work(&p, text, line), None, "{text} {line:?}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -374,9 +442,9 @@ mod tests {
     fn a_second_line_appends_and_a_repeat_adds_nothing() {
         let (root, p, log) = project("repeat");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
-        save(&p, &log, "demo", None, "first nicety").unwrap();
-        save(&p, &log, "demo", None, "second nicety").unwrap();
-        save(&p, &log, "demo", None, "first   nicety").unwrap();
+        save(&p, &log, "demo", None, "first nicety", None).unwrap();
+        save(&p, &log, "demo", None, "second nicety", None).unwrap();
+        save(&p, &log, "demo", None, "first   nicety", None).unwrap();
         let got = fs::read_to_string(&f).unwrap();
         assert_eq!(got.matches("first nicety").count(), 1, "{got}");
         assert_eq!(got.matches("# demo - improvements").count(), 1, "{got}");
@@ -393,9 +461,10 @@ mod tests {
             "demo",
             None,
             "nicety #size/s #pts/1 #p:demo #plan #go #of/x",
+            None,
         )
         .unwrap();
-        save(&p, &log, "demo", None, "nicety").unwrap();
+        save(&p, &log, "demo", None, "nicety", None).unwrap();
         let rec = fs::read_to_string(ingest::path(&p)).unwrap();
         assert_eq!(
             rec.matches("\"action\":\"improvement\"").count(),
@@ -439,8 +508,11 @@ mod tests {
     #[test]
     fn an_empty_text_and_an_unknown_project_write_nothing() {
         let (root, p, log) = project("bad");
-        assert_eq!(save(&p, &log, "demo", None, "  #agent  #low ").unwrap(), 1);
-        assert!(save(&p, &log, "nosuch", None, "x").is_err());
+        assert_eq!(
+            save(&p, &log, "demo", None, "  #agent  #low ", None).unwrap(),
+            1
+        );
+        assert!(save(&p, &log, "nosuch", None, "x", None).is_err());
         assert!(!root
             .join("lab/projects/current/demo")
             .join(IMPROVEMENTS)
