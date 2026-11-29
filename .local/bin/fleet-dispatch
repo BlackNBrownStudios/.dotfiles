@@ -1389,7 +1389,7 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # an `agent-queue add --running` record (no origin), and a dispatch start that passed the cap. Each
 # dispatch start records the door it went through as `share_door` (start_item, share_door_at), and
 # headroom splits each capped project's n by it (share_doors): `gated`, judged by the cap and under it;
-# `let-go`, held but let go as nothing else could start (pick_item); `sprint`, `human floor` and
+# `let-go`, held but let go as nothing else could start (pick_item); `sprint`, `human floor`, `chain floor` and
 # `trainee`, the floors share_why skips (share_floor); and share_exempt's doors, which pass a full share.
 # A start from before the record reads `unstamped` (share_doors).
 # What the cap holds, share_held($s), $s being SHARE_STATE: a `gated` item of a project whose share is full
@@ -1501,10 +1501,11 @@ share_full_names() {
 }
 
 # share_floor -> the floor a pass starts on whose items the project share never holds, its door: `sprint`
-# (SPRINT_PASS, which runs with HUMAN_PASS), `human floor` (HUMAN_PASS) or `trainee` (TRAINEE_PASS); off
-# those floors, nothing.
+# (SPRINT_PASS, which runs with HUMAN_PASS), `human floor` (HUMAN_PASS), `chain floor` (CHAIN_PASS; live_chains counts
+# by this door) or `trainee` (TRAINEE_PASS); off those floors, nothing.
 share_floor() {
-  if [ "${SPRINT_PASS:-0}" = 1 ]; then echo sprint
+  if [ "${CHAIN_PASS:-0}" = 1 ]; then echo "chain floor"
+  elif [ "${SPRINT_PASS:-0}" = 1 ]; then echo sprint
   elif [ "${HUMAN_PASS:-0}" = 1 ]; then echo "human floor"
   elif [ "${TRAINEE_PASS:-0}" = 1 ]; then echo trainee; fi
 }
@@ -6631,14 +6632,13 @@ FLOOR_SHUT=10
 # budget still hold it.
 chain_floor_open() { [ "${CHAIN_PASS:-0}" = 1 ]; }
 
-# live_chains -> the sessions of the chain-floor items the runner started that are live (chain_high), one a line.
-live_chains() { live_where "$SHARE_JQ"' chain_high'; }
-
-# chain_item <item json> -- the item is an urgent or high plan phase or validate item behind its after: (SHARE_JQ chain_high).
-chain_item() { jq -e "$SHARE_JQ"'chain_high' <<<"$1" >/dev/null 2>&1; }
+# live_chains -> the sessions the chain floor started that are live, one a line: the items whose share_door is
+# `chain floor` (share_floor), never a chain item a normal pass started, which would keep the floor shut at the
+# steady count of live plan phases (code review of ar-5793).
+live_chains() { live_where '(.share_door // "") == "chain floor"'; }
 
 # chain_floor_slots -> how many more chain starts the chain floor takes now: DISPATCH_CHAIN_FLOOR less the live
-# chain items and the ones this pass started, at most DISPATCH_PER_PASS when set; 0 when DISPATCH_CHAIN_FLOOR is 0.
+# sessions the chain floor started and the ones this pass started, at most DISPATCH_PER_PASS when set; 0 when DISPATCH_CHAIN_FLOOR is 0.
 # CHAIN_LIVE is cmd_run's count before its first start, as RED_LIVE.
 chain_floor_slots() {
   [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }
@@ -7193,7 +7193,8 @@ start_items() {
       why=$(gate)
       [ -z "$why" ] || { say "$why, the pass stops after $n started"; return 0; }
     fi
-    if ! pick_item "$items" && ! preempt_pick; then
+    # The chain floor's items only: a runner parked for an unrelated urgent item is no chain start.
+    if ! pick_item "$items" && { [ "${CHAIN_PASS:-0}" = 1 ] || ! preempt_pick; }; then
       # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
       if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
       elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
@@ -7219,7 +7220,7 @@ start_items() {
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
     [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
-    [ "$rc" -eq 0 ] && chain_item "$PICKED" && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
+    [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
     # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
     [ "$rc" -eq 0 ] && jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 && PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
     if [ "$rc" -eq 0 ] && [ "${HUMAN_PASS:-0}" = 1 ]; then

@@ -58,18 +58,18 @@ chain_phase() {
   assert_equal "$(outcome)" WORKED
 }
 
-@test "chain floor: a live chain item takes a slot, the floor holds at DISPATCH_CHAIN_FLOOR, and a low phase waits" {
+@test "chain floor: a live session the floor started takes a slot, and the floor holds at DISPATCH_CHAIN_FLOOR; a low phase waits" {
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   started_item l1 "lab:game-agent-l1" run "area-l1"
-  sed -i '/^mode:/a after: lp-one\nplan: /p/lp.md' "$AGENT_QUEUE_DIR"/running/*-l1.md
+  sed -i '/^mode:/a share_door: chain floor' "$AGENT_QUEUE_DIR"/running/*-l1.md
   printf 'game-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   chain_phase pc-p1 high
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
   assert_not_called 'wt new'
-  # Negative control: the live chain session gone, the slot is free and pc-p1 starts on it.
+  # Negative control: the floor's session gone, the slot is free and pc-p1 starts on it.
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item pc-p1 on the chain floor'
@@ -77,6 +77,42 @@ chain_phase() {
   chain_phase pf-p1 low
   DISPATCH_CHAIN_FLOOR=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item pf-p1'
+}
+
+@test "chain floor: a chain session a normal pass started (door gated) takes no slot" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0
+  fleet_state 8
+  started_item l1 "lab:game-agent-l1" run "area-l1"
+  sed -i '/^mode:/a share_door: gated\nafter: lp-one\nplan: /p/lp.md' "$AGENT_QUEUE_DIR"/running/*-l1.md
+  printf 'game-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  chain_phase pc-p1 high
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item pc-p1 on the chain floor'
+}
+
+@test "chain floor: an account refused for its weekly pace alone takes a chain start, one refused for another reason does not" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0
+  fleet_state 8
+  chain_phase pc-p1 high
+  acct alt:reserve:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'on the chain floor'
+  assert_not_called 'wt new'
+  acct alt:pace:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item pc-p1 on the chain floor'
+}
+
+@test "chain floor: DISPATCH_PER_PASS caps the starts of a pass below DISPATCH_CHAIN_FLOOR" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=1
+  fleet_state 8
+  chain_phase pc-p1 high
+  chain_phase pd-p1 high
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(grep -c 'started queue item .* on the chain floor' <<<"$output")" 1
 }
 
 @test "chain floor: a validate item behind its author starts past a full target, a high one with no validate tag waits" {
