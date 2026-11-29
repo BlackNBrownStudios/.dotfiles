@@ -1594,7 +1594,7 @@ fn intake_refusal(
     };
     let why = match gate {
         Some(why) => Some(why),
-        None if writer.capped() => crate::gate::cap_refusal(p, canon, row, want, 0)?,
+        None if writer.capped() => crate::gate::cap_refusal(p, canon, row, want, 0, || false)?,
         None => None,
     };
     Ok(why.map(|why| {
@@ -1620,16 +1620,16 @@ fn followup_refusal(
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
         // A plan phase's pass is admitted as the phase is (gate::split_admits), and so is a verify
-        // pass's gap under its epic (gate::verify_gap); both read the record only on a refusal.
+        // pass's gap under its epic (gate::verify_gap), which passes the cap too (ask KchbZD); each
+        // reads the record only on a refusal.
+        let gap = || crate::gate::verify_gap(p, &line.text, row);
         if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
-            if !crate::gate::split_admits(p, &line.text, row)
-                && !crate::gate::verify_gap(p, &line.text, row)
-            {
+            if !crate::gate::split_admits(p, &line.text, row) && !gap() {
                 return Ok(Some(why));
             }
         }
         // The rows this filing already wrote count against the day too.
-        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i)? {
+        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i, gap)? {
             return Ok(Some(why));
         }
     }

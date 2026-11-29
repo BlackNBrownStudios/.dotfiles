@@ -17,8 +17,9 @@
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not
 //! (the human, 2026-11-25: "lets make sure rows dont come in aggressively"): a board takes at most
 //! that many new agent rows a local day, whoever filed them, bar the nightly `docs-cleanup` runner
-//! (`project_tasks::CAP_EXEMPT_FILERS`, counted but never refused). The person's `--want` and an urgent
-//! `#why` pass it, except `quick-fault`, which ranks a row already on the board.
+//! (`project_tasks::CAP_EXEMPT_FILERS`, counted but never refused). The person's `--want`, an urgent
+//! `#why` (except `quick-fault`, which ranks a row already on the board) and a verify pass's gap
+//! under its epic ([`verify_gap`]; the human's answer to ask KchbZD, 2026-11-29) pass it.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -225,14 +226,16 @@ fn cap_exempt(all: &[Reason], row: &str, wanted: bool) -> bool {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), the phases of a plan the human approved in the last 30 days (its path in ~/.agent/plans/approved.jsonl), a firing alert (--why firing-alert) and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): the person's words (--want), the phases of a plan the human approved in the last 30 days (its path in ~/.agent/plans/approved.jsonl), a firing alert (--why firing-alert), a verify pass's gap under its epic and an urgent red (--why with an urgent reason other than quick-fault) are never held, so keep this one with `notes improve {project} -- \"<text>\"` or file it again tomorrow, and nothing was added"
         )
     })
 }
 
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
-/// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
+/// too. `exempt` is read only for a row past the cap: true lets it through unrecorded (a verify
+/// pass's gap under its epic, [`verify_gap`], which the human exempted on ask KchbZD, 2026-11-29).
+/// A refusal is recorded as a [`CAPPED`] event, once a day for the same row. Never an error for a list of reasons that
 /// cannot be read: the row is then not urgent, and the cap holds it.
 pub(crate) fn cap_refusal(
     p: &Profile,
@@ -240,6 +243,7 @@ pub(crate) fn cap_refusal(
     row: &str,
     wanted: bool,
     pending: usize,
+    exempt: impl FnOnce() -> bool,
 ) -> Result<Option<String>> {
     let cap = crate::config::intake_daily_cap() as usize;
     if cap == 0 || cap_exempt(&reasons::load().unwrap_or_default(), row, wanted) {
@@ -248,7 +252,7 @@ pub(crate) fn cap_refusal(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
     let taken = admitted(&events, project) + pending;
-    let why = cap_why(project, taken, cap);
+    let why = cap_why(project, taken, cap).filter(|_| !exempt());
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
