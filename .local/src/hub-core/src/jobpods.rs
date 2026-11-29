@@ -343,6 +343,13 @@ pub fn cores(c: f64) -> String {
     format!("{:.1}", (c * 10.0).round() / 10.0)
 }
 
+/// A request in cores to two places, trailing zeros dropped: `1.69`, `0.5`, `2`. agent-web's
+/// `cpuText` prints it the same.
+pub fn cpu_text(c: f64) -> String {
+    let n = format!("{c:.2}");
+    n.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// Pods waiting for room, one row per kind and size.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Pending {
@@ -365,16 +372,10 @@ impl Pending {
         format!(
             "{}{n} ({} cpu {}{each})",
             self.kind,
-            request(self.cpu),
+            cpu_text(self.cpu),
             crate::host_now::bytes(self.mem)
         )
     }
-}
-
-/// `1.69`, `2`: a CPU request in cores, trailing zeros dropped.
-fn request(cpu: f64) -> String {
-    let n = format!("{cpu:.2}");
-    n.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The suffix of the pod ARC's kubernetes container mode runs a job's steps in, beside its runner.
@@ -392,6 +393,30 @@ pub fn kind_of(owner_kind: &str, owner: &str, pod: &str) -> String {
         _ => pod,
     }
     .to_string()
+}
+
+/// `kube_pod_info` over the job pods matching `sel` (more label matchers, or empty) with a
+/// `kind` label: `kind_of` in PromQL, for a range query that sums by kind (a machine page's
+/// history). A pod whose owner is none of the three has no kind and drops out.
+pub fn kind_info_query(sel: &str) -> String {
+    let info = |owner: &str| {
+        let sep = if sel.is_empty() { "" } else { "," };
+        format!(r#"kube_pod_info{{namespace="{NAMESPACE}",created_by_kind="{owner}"{sep}{sel}}}"#)
+    };
+    [
+        ("EphemeralRunner", "(.+)-runner-[^-]+"),
+        ("Job", "(.+)-[^-]+"),
+        ("DaemonSet", "(.+)"),
+    ]
+    .iter()
+    .map(|(owner, re)| {
+        format!(
+            r#"label_replace({}, "kind", "$1", "created_by_name", "{re}")"#,
+            info(owner)
+        )
+    })
+    .collect::<Vec<_>>()
+    .join(" or ")
 }
 
 /// Every job pod starting, running or waiting, by name, with its requests.

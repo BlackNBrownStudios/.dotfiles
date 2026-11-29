@@ -1482,6 +1482,19 @@ item_asks() {
   return 0
 }
 
+# held_asks <live items, jsonl> <item_of's answer> -> the pending asks an item running here (own:, never a waiting here:) holds through an
+# ask:<id>[=<option>] tag, one id per line. They are this session's to wait on, whoever posted them: the qheld hand-over
+# (ar-764) takes such an ask from its poster, and gave it to nobody, so the holder read STALLED (ar-5878: agent-39, OtPvmy, 9h).
+held_asks() {
+  case "${2:-}" in own:*) ;; *) return 0 ;; esac
+  local ids slugs="${2#*:}"
+  slugs="${slugs%% *}"
+  ids="$(jq -r --arg own ",$slugs," 'select(.slug as $s | $own | contains("," + $s + ","))
+    | (.tags // "") | splits("\\s+") | select(startswith("ask:")) | .[4:] | sub("=.*"; "")' <<<"$1" 2>/dev/null)"
+  [ -n "$ids" ] || return 0
+  grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
+}
+
 # pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
 # every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
 # still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
@@ -1747,11 +1760,11 @@ critical_of() {
 
 # ledger_repo <dir> -> the run ledger's key of the repo <dir> lands on (forge_of): `forgejo:owner/repo` for a clone
 # on a Forgejo host or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror, which has no runs),
-# else origin's owner/repo. The ledger keys a Forgejo repo without its host (schedules-sync runs).
+# else origin's owner/repo. so_ledger_repo builds the Forgejo name; an answer not HOST/OWNER/REPO is rc 1.
 ledger_repo() {
   local f
   f="$(forge_of "$1")"
-  if [ "$f" != origin ]; then printf 'forgejo:%s\n' "${f#* */}"; else origin_repo "$1"; fi
+  if [ "$f" != origin ]; then so_ledger_repo "${f#* }"; else origin_repo "$1"; fi
 }
 
 # branch_runs <dir> <branch> -> <branch>'s main_runs in the repo <dir> lands on (ledger_repo): gate_ci, main_health
@@ -2941,10 +2954,10 @@ collect() {
     item="$(item_of "$qitems" "$sid" "${target%%/*}:$tsess" "$solo" "$started")"
     # Every ask this session filed and nobody answered (ownask), the ones a queue item carries on included, and its
     # item's earlier sessions' (item_asks): the session may close (bucket), and the close verdict says whether its
-    # window must stay open for the answer (the close step "its own asks are its only blockers"). askids: still its own.
-    local ownids; ownids="$({ asks_for "$sid"; item_asks "$qjson" "$item" "$sid" "$panel"; } | grep . | sort -u)"
+    # window must stay open for the answer (the close step "its own asks are its only blockers"). askids: still its own, held_asks' too.
+    local held ownids; held="$(held_asks "$qjson" "$item")"; ownids="$({ asks_for "$sid"; item_asks "$qjson" "$item" "$sid" "$panel"; printf '%s\n' "$held"; } | grep . | sort -u)"
     ownask=0; [ -n "$ownids" ] && ownask="$(wc -l <<<"$ownids")"; ownask=$((ownask + 0))
-    askids="$(grep . <<<"$ownids" | { if [ -n "$qheld" ]; then grep -vxF "$qheld"; else cat; fi; } | paste -sd, -)"
+    askids="$(grep . <<<"$ownids" | { if [ -n "$qheld" ]; then grep -vxF -f <(grep -vxF -f <(printf '%s\n' "$held") <<<"$qheld"); else cat; fi; } | paste -sd, -)"
     asks=0; [ -n "$askids" ] && asks="$(tr ',' '\n' <<<"$askids" | wc -l)"
     hv=0; [ "$host" = - ] && [ -n "$pane" ] && grep -qxF "${target%%/*}/$pane" <<<"$heavy" && hv=1
     [ -z "$qblind" ] || blind_row

@@ -196,6 +196,36 @@ esac; exit 0'
   assert_equal "$(adds)" 2
 }
 
+@test "reap records a plan whose open phases all landed unticked, so it is not retried each pass (ar-6523)" {
+  plan_reconcile_fixture
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: every phase of x.md already landed; tick its boxes (nothing was added)" >&2; exit 4 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  refute_output --partial 'could not file the phases of'
+  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+}
+
+@test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'true'
+  approved_plan orphan gone-session
+  jq -nc --arg p "$HOME/.claude-x/plans/orphan.md" --argjson e "$(( $(date +%s) + 1 ))" \
+    '{epoch: $e, plan: $p, project: "game", session: "new-session", cwd: "/x"}' >> "$PLAN_LEDGER"
+  mkdir -p "$HOME/.claude-x/plans"; ln -s "$SANDBOX/orphan.md" "$HOME/.claude-x/plans/orphan.md"
+  run plans_orphaned
+  assert_success
+  assert_equal "$(grep -c . <<<"$output")" 1
+  assert_equal "$(jq -r .plan <<<"$output")" "$HOME/.claude-x/plans/orphan.md"
+  # the older approval's session still runs: it holds the plan, whichever approval is newer
+  stub agent-ask 'echo gone-session'
+  run plans_orphaned
+  assert_success
+  assert_equal "$output" ''
+}
+
 @test "reap files nothing when the board cannot be read (ar-4900)" {
   plan_reconcile_fixture
   stub notes 'exit 1'
@@ -1273,6 +1303,23 @@ OUT
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 green after 2 land tries'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix land"
+}
+
+# One case table for the rule, read by hub-core's queue::fix_human_escalated test too, so the hub cannot diverge from dispatch.
+@test "fix_human_escalated: every row of tests/fixtures/fix-human-stamp.tsv" {
+  local n=0 bad='' stamp owner head want case got out
+  while IFS=$'\t' read -r stamp owner head want case; do
+    [ "$stamp" != - ] || stamp=''
+    if out=$(fix_human_escalated "$stamp" "$owner" "$head"); then got=yes; else got=no; fi
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head -> $got (want $want): $case"$'\n'
+    # own_parked_pr keeps a stamp for this head by its printed owners, and clears one for another head
+    if [ "${stamp%% *}" = "$head" ]; then want=owners; else want=none; fi
+    [ -n "$out" ] && got=owners || got=none
+    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head printed $got (want $want): $case"$'\n'
+    n=$((n + 1))
+  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/fix-human-stamp.tsv" | grep -v '^$')
+  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
+  [ -z "$bad" ] || fail "$bad"
 }
 
 # 2026-11-12: 26 items sat in review, 11 of them on green PRs nobody was asked to merge.

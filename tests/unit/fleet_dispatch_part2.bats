@@ -248,6 +248,17 @@ J
   cmd_start --item r2 >/dev/null || fail "start r2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
+  refute_output --partial 'this is its cause item'
+  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-bench triage --backs
+  : > "$NOTES_FIXTURE/cmds.log"
+  stub fleet-bench "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
+  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
+  cmd_start --item r3 >/dev/null || fail "start r3"
+  run cat "$NOTES_FIXTURE/fb.log"
+  assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
+  assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
@@ -1235,6 +1246,24 @@ J
   assert_output --partial 'already opened o/game#12'
 }
 
+@test "item_brief: a phase stacked on its after: item's open PR is told its gate is met and to build now (ar-5878)" {
+  it='{"slug": "p6", "mode": "oneshot", "project": "game", "title": "feat(game): P6", "task": "feat(game): P6 #after/p5", "after": "p5", "stacked_on": "p5=o/game#12"}'
+  run item_brief "$it"
+  assert_success
+  assert_output --partial "This item is stacked on p5's open PR o/game#12"
+  assert_output --partial 'Build on it now and open your own PR'
+  # A plan stage and a kind that opens no PR are told their base, never to build or land.
+  run item_brief "$(jq -c '.mode = "plan"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  run item_brief "$(jq -c '.tags = "measure"' <<<"$it")"
+  assert_output --partial "stacked on p5's open PR o/game#12"
+  refute_output --partial 'Build on it now'
+  # Negative control: an unstacked item gets no line.
+  run item_brief "$(jq -c 'del(.stacked_on)' <<<"$it")"
+  refute_output --partial 'stacked on'
+}
+
 @test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
   run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
   assert_success
@@ -1389,7 +1418,7 @@ J
   # A verify row only reports (kinds.json does not register it), so it needs no gate either.
   harness_needs_why codex '{"slug":"x","project":"arena","type":"verify","mode":"oneshot","title":"verify the arena menu"}' 1 0
   # A canary replays a merged PR and opens none, so it needs no gate.
-  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","tags":"canary","canary":"c1"}' 1 0
+  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","from":"canary","tags":"canary","canary":"c1"}' 1 0
 }
 
 @test "an unreadable stack list fails the capability check closed" {

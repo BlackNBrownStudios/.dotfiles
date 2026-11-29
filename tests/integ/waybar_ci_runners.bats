@@ -197,6 +197,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_line --index 3 "KIND          RUNNING WAITING OLDEST  DONE USUAL  PASS"
   assert_line --index 4 "unity               2       2    15m     2   21m  50%"
   assert_line --index 5 "github-hosted       -       -      -     2     -  100%"
+  refute_output --partial "WEIGHT"
   refute_output --partial "FREE"
   refute_output --partial "not measured yet"
 }
@@ -232,6 +233,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_line "workstation               -        -"
   assert_line "mac-mini                  -        Checks (web) 5m"
   refute_output --partial "RUNNING  "
+  refute_output --partial "cloud:"
   refute_output --partial "held"
   refute_output --partial "WHERE"
   refute_output --partial "SPACE"
@@ -324,6 +326,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "nothing down draws no DOWN line" {
+  glance '{}'
   run "$MODULE"
   run plain
   refute_output --partial "cloud:"

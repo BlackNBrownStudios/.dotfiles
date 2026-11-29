@@ -2213,6 +2213,25 @@ EOF
   refute_output --partial 'gm-2 ('
 }
 
+@test "starved ends its evidence on the dead gate it trips on, after a dry trainee pool's line and the held-by-load line (ar-5747)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 "- [ ] feat(game): waits on a mistyped ask gate $T #after/ask-Zz9 <!-- id:gm-3 -->"
+  mkdir -p "$(dirname "$TRAINEE_DRY")"
+  printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
+  # Held by load, the pass prints its held line too; triage files a red under the evidence's last
+  # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'trainee pool dry since '
+  assert_equal "${lines[-1]}" '  gm-3 (game, #after/ask-Zz9: after ask-Zz9: no board row has that id)'
+  # Negative control: with the gate gone, the dry pool alone trips nothing.
+  notes ptask game --agent tag --remove after/ask-Zz9 gm-3
+  run cmd_starved
+  assert_success
+  refute_output --partial 'can never clear'
+}
+
 @test "run starts nothing when account usage cannot be read" {
   game_ready
   stub claude-acct 'exit 2'
@@ -2243,7 +2262,9 @@ EOF
 @test "a starved pool that names no repos holds every item" {
   game_ready
   findings "$(finding starved pool:unity)"
-  refuses 'finding firing: gm-1 (starved pool:unity), every queue item waits'
+  refuses 'finding firing: fix crash on load (starved pool:unity), every board row it holds waits'
+  [ -z "$(agent-queue list --json 2>/dev/null)" ] || fail "a row the finding holds was queued"
+  assert_equal "$(outcome)" BLOCKED
 }
 
 @test "headroom counts what could start now against each limit" {

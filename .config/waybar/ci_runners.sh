@@ -98,7 +98,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     else "\(.cpu | u1)/\(.cpu_alloc | u0) \(.mem | bytes)/\(.mem_alloc | bytes)" end;
   def share: [(if .cpu_alloc > 0 then .cpu / .cpu_alloc else 0 end), (if .mem_alloc > 0 then .mem / .mem_alloc else 0 end)] | max;
   def bbar: if .booked == null then "" else ubar(.booked | share * BAR; BAR) end;
-  # hub_core::jobpods::Pending::line, the cores as jobpods::request: `arc-org-light x3 (1.69 cpu 1.2G each)`.
+  # hub_core::jobpods::Pending::line, the cores as jobpods::cpu_text: `arc-org-light x3 (1.69 cpu 1.2G each)`.
   # hub_core::ci::Work: `.dotfiles #3592 fast tier: 16 of 24 unit shards, 6m (usual 6m) on arc-repo-dotfiles`,
   # `starting: x2 on arc-org-light` for pods whose runner reports no job yet.
   def wline: . as $w | [(if (.repo // "") == "" then empty
@@ -143,8 +143,8 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
          | if $hotrow then paint($red) else . end)
       + "  " + bbar + (" " * (if .booked == null then BAR else 0 end)) + "  " + (.nextline | esc),
       (.work // [] | .[] | "  " + (wline | esc))]) as $machines
-  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the slot state
-  # when that is no idle or busy slot), and when it starts.
+  # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the runner state
+  # when that is no idle or busy runner), and when it starts.
   | ([$g.next[] | . as $q
       | ($q.can | map(select(.host == $q.at)) | first | .state // "") as $st
       | {what: ($q.job + (if $q.repo == "" then "" else " (\($q.repo))" end)), n: $q.n,
