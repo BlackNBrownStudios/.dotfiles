@@ -684,9 +684,9 @@ STUB
   stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the present target is 40' 'Clears when a live session ends'
   jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the present target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
   {
-    echo "[$(lt 5000)] outcome=WORKED started queue item f0 on the run floor"
-    for a in 3000 2400 1800; do echo "[$(lt $a)] outcome=BLOCKED why: tagged 3 for a plan; pace target: 41 live sessions"; done
-  } > "$BENCH_DISPATCH_LOG"
+    echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
+    for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
+  } > "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '.steps[] | select(.step == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .held_kind, .clears, .why, has("floor_starts")]' <<<"$output"
@@ -695,7 +695,7 @@ STUB
   run jq -r '.headline.text' <<<"$output"
   assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
   # The hold is read live from fleet-dispatch, so an unreadable dispatch record still reads stopped
-  rm "$BENCH_DISPATCH_LOG"
+  rm "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
   run jq -r '.steps[] | select(.step == "dispatch") | .verdict' <<<"$output"
   assert_output 'stopped'
@@ -706,12 +706,39 @@ STUB
   assert_output '[0,"ok"]'
 }
 
+# ar-5022: the why tally reads fleet-dispatch's pass record (passes.jsonl), not the words of activity.log.
+@test "pipeline: the dispatch why reads the pass record: a start, a start on a floor and a failed start, the last hour only, a torn line skipped (ar-5022)" {
+  pipeline_fixture
+  lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
+  rec() { printf '{"ts":"%s","outcome":"%s","gate":"%s","started":%s,"floor":%s}\n' "$(lt "$1")" "$2" "$3" "$4" "$5"; }
+  {
+    rec 100 WORKED '' 1 false
+    rec 150 WORKED '' 1 false
+    rec 200 WORKED '' 1 true
+    rec 300 WORKED '' 1 true
+    rec 400 FAILED 'a start failed' 0 false
+    rec 500 BLOCKED 'no account has room' 0 false
+    rec 7200 BLOCKED 'older than the hour' 0 false
+    echo 'not json'
+  } > "$BENCH_PASSES"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output '[{"reason":"started","n":2},{"reason":"started on a floor","n":2},{"reason":"a start failed","n":1}]'
+  # NEGATIVE CONTROL: activity.log's words alone give no pass: the record is the only source
+  rm "$BENCH_PASSES"; echo "[$(lt 100)] outcome=WORKED started queue item f0" > "$SANDBOX/activity.log"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output 'null'
+}
+
 @test "pipeline: the dispatch stop reason reaches the snapshot whole, past the 160 the stop line keeps (ar-4985)" {
   pipeline_fixture
   why="no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and $(printf 'a great many more words %.0s' 1 2 3 4 5)"
   why=${why% }
   stop_stub "$((T0 - 600))" "$why" 'Clears when an account is back under its pace' 'Dispatch stopped 10m: no account has room'
-  : > "$BENCH_DISPATCH_LOG"   # a record that was read and holds no floor start
+  : > "$BENCH_PASSES"   # a record that was read and holds no pass
   run "$SUBJECT" pipeline --json
   assert_success
   json=$output
