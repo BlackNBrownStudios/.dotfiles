@@ -5963,6 +5963,8 @@ settle_partial() {
   # do, and that run's end parks it in review with a stuck row (ar-6520 ran twice on ask KchbZD). It waits in
   # waiting/, where the answer sends it back with the decision and the partial kept (agent-ask
   # requeue_waiting); `requeue --ask`, settle_item's way, would close it returned and drop the partial.
+  # Reap reads a waiting item every pass, so an ask that closes with no answer delivered to it (cancelled,
+  # or answered before the move) falls through to the requeue below on the next one.
   a=$(item_ask "$1" "$it") || {
     reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
       "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
