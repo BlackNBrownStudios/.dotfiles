@@ -1524,6 +1524,15 @@ night_file() {
   assert_output 1
 }
 
+@test "night set: the core and extended tiers read as the state's night and held" {
+  game_files; runs | page1
+  night_file n1 '{"core": {"test.yml": "Tests (all)"}, "wide": {}, "extended": {"multi.yml": "Multi (all)"}}'
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].night | [.night, .wide, .held, .sha]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},{},{"multi.yml":"Multi (all)"},"n1"]'
+}
+
 @test "night set: a failed read of nightly.json keeps the last set with its error, and the repo's sync stays good" {
   game_files; runs | page1
   night_file n1 '{"night": {"test.yml": "Tests (all)"}}'
