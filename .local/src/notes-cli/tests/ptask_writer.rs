@@ -2258,7 +2258,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
 }
 
 #[test]
-fn a_verify_passs_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_does() {
+fn a_verify_pass_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_does() {
     let h = Home::new("gate-cap-verify");
     h.gate();
     ok(&h.run(&[

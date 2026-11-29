@@ -1622,7 +1622,8 @@ fn followup_refusal(
         // A plan phase's pass is admitted as the phase is (gate::split_admits), and so is a verify
         // pass's gap under its epic (gate::verify_gap), which passes the cap too (ask KchbZD); each
         // reads the record only on a refusal.
-        let gap = || crate::gate::verify_gap(p, &line.text, row);
+        let seen = std::cell::OnceCell::new();
+        let gap = || *seen.get_or_init(|| crate::gate::verify_gap(p, &line.text, row));
         if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
             if !crate::gate::split_admits(p, &line.text, row) && !gap() {
                 return Ok(Some(why));
