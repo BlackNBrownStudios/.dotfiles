@@ -318,6 +318,19 @@ desc() { printf 'x%.0s' $(seq 1 "$1"); }
   assert_success
 }
 
+@test "LONGSKILL: a SKILL.md over 500 lines fails; one of 500 passes" {
+  d=$(mkskill ops long)
+  n=$(wc -l <"$d/SKILL.md")
+  seq $((500 - n)) >>"$d/SKILL.md"
+  lint
+  assert_success
+  echo 501 >>"$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "LONGSKILL"
+  assert_output --partial "501 lines"
+}
+
 # A folded block counts its folded value, not its raw lines. Six 49-byte lines
 # fold to 299 bytes (6*49 plus 5 joining spaces) while the raw block, with its
 # indent and newlines, is over 310: a raw-line counter fails a skill that fits.

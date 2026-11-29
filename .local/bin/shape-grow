@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""shape-grow - list the long functions a change makes longer, and the copies it adds.
+"""shape-grow - list the long functions and files a change makes longer, and the copies it adds.
 
 Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --stock [--conf <file>] [--name <repo>] [--ref <ref>] [--check [--baseline <file>]] [<dir>...]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
-at <head> and prints `path:line name base->head` for each one that is over LIMIT lines at <head> and
-longer than at <base> (a new function counts from 0).
+at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
+longer than at <base> (a new function counts from 0). The cap is LIMIT, unless the repo's SIZE_CONF at
+<base> gives the path one. That conf also caps whole files: a code file (those three languages, or
+TypeScript, JavaScript or C#) over its `files` cap at <head> and longer than at <base> prints
+`path file base->head lines, over N` (a new file counts from 0, a renamed one from its old path).
+A SIZE_CONF line is `files <n> <path glob>...` or `functions <n> <path glob>...`, `#` a comment; the
+first line of its kind whose glob matches a path sets that path's cap.
 
 Copy: only in a repo whose <base> has COPY_CONF, and over the code files of <head> (the same three
 languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` for each copy the
@@ -17,16 +22,18 @@ not count). The conf is read at <base>, so a change cannot loosen its own check.
 history before it has one; CI and pre-push never pass it.
 
 Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
-"Split: <row id> <function>..." and "Dup: <row id> <name or path>..." cover the grown functions and
-the copies they list (a copy's name is the function, the constant, or for a block the path it copies).
+"Split: <row id> <function or file name>..." and "Dup: <row id> <name or path>..." cover the grown
+functions and files (a file by its base name) and the copies they list (a copy's name is the
+function, the constant, or for a block the path it copies).
 A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
 
 Exit 0 when nothing uncovered is listed, 1 when something is, 2 on a usage, conf or git error.
 
 The rules it backs, run by the dotfiles CI lint job (under `gate`) and pre-push, and by agent-land
-in a repo whose CI does not run it: a function over LIMIT lines does not get longer, and a change
-does not add a second copy. Extract the new logic as a pure function (inputs in, result out) and
+in a repo whose CI does not run it: a function or file over its cap does not get longer, and a
+change does not add a second copy. A file at its cap grows by a new file: in a tool's own folder
+under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools share. Extract the new logic as a pure function (inputs in, result out) and
 call it: a helper that mutates shared state only moves the length, and makes the caller
 order-dependent. Use or extend the existing copy instead of adding one. A function moved to another
 file counts from 0 there; a function or block moved (gone from where it was) is no copy. Measured
@@ -34,7 +41,9 @@ file counts from 0 there; a function or block moved (gone from where it was) is 
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
 review read the whole function; the 11-18 re-review found 9 new copies hours after a 15-phase
-cleanup (plan everything-should-wondrous-snail).
+cleanup (plan everything-should-wondrous-snail). The file cap, 2026-11-29: the function cap never
+stopped a file, so fleet-dispatch grew from 6,353 to 11,016 lines in the 11 days after it shipped,
+each PR adding small functions (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P0).
 
 Stock: --stock counts the copies already in each repo's HEAD tree (default: the current directory), with
 the same indexes the copy check uses, never a second checker. It prints `<repo>_functions=N`,
@@ -64,6 +73,7 @@ import sys
 
 LIMIT = 150
 COPY_CONF = '.config/shape-grow/copy.conf'
+SIZE_CONF = '.config/shape-grow/size.conf'
 MAX_BLOB = 1 << 20
 
 # Shell: "name() {", "function name {" or "function name() {", the brace on the line or the next.
@@ -223,17 +233,57 @@ def changed(status):
             i += 2
 
 
+def parse_size_conf(text):
+    """SIZE_CONF -> {'files': [(cap, [glob])], 'functions': [(cap, [glob])]}, in file order."""
+    conf = {'files': [], 'functions': []}
+    for n, raw in enumerate(text.split('\n'), 1):
+        line = raw.split('#', 1)[0].split()
+        if not line:
+            continue
+        if line[0] in conf and len(line) >= 3 and line[1].isdigit() and int(line[1]) > 0:
+            conf[line[0]].append((int(line[1]), line[2:]))
+        else:
+            raise ValueError(f'{SIZE_CONF}:{n}: not "files <n> <glob>..." or "functions <n> <glob>...": {raw.strip()}')
+    return conf
+
+
+def cap_for(rules, path, default=None):
+    """The cap of the first rule with a glob matching path, else default."""
+    return next((n for n, globs in rules if any(fnmatch.fnmatchcase(path, g) for g in globs)), default)
+
+
+def line_count(text):
+    return text.count('\n') + (text != '' and not text.endswith('\n'))
+
+
+def file_hit(was_path, path, text, cap, base, cwd):
+    """The Split hit of a code file over cap at head and longer than at base, else None."""
+    if cap is None or not (kind(path, text) or path.endswith(STOCK_EXT)):
+        return None
+    n = line_count(text)
+    if n <= cap:
+        return None
+    was = line_count(blob(base, was_path, cwd))
+    return ('Split', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
+
+
 def grow_hits(files, base, head, cwd):
-    """(escape key, line) per long function the change made longer."""
+    """(escape key, line) per function and file over its cap that the change made longer."""
+    text = blob(base, SIZE_CONF, cwd)
+    size = parse_size_conf(text) if text else {'files': [], 'functions': []}
     hits = []
     for was_path, path in files:
-        new = keyed(funcs(path, blob(head, path, cwd)))
-        if not any(length > LIMIT for _, length in new.values()):
+        head_text = blob(head, path, cwd)
+        hit = file_hit(was_path, path, head_text, cap_for(size['files'], path), base, cwd)
+        hits += [hit] if hit else []
+        limit = cap_for(size['functions'], path, LIMIT)
+        new = keyed(funcs(path, head_text))
+        if not any(length > limit for _, length in new.values()):
             continue
         old = keyed(funcs(was_path, blob(base, was_path, cwd)))
         for name, (line, length) in new.items():
             was = old.get(name, (0, 0))[1]
-            if length > LIMIT and length > was:
+            if length > limit and length > was:
                 key = re.sub(r'#\d+$', '', name).rsplit('.', 1)[-1]
                 hits.append(('Split', key, f'{path}:{line} {name} {was}->{length}'))
     return hits
@@ -725,8 +775,9 @@ def main(argv):
     if failed:
         sys.stdout.flush()  # the list, then the hint, in a log that merges the two
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
-              'function and call it. A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. When that '
-              'cannot be done here, the PR body names an open board row that names it: "Split: <row id> <function>..." '
+              'function and call it. A grown file: put the new code in a new file (the tool\'s folder under .local/src, or '
+              '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. When that '
+              'cannot be done here, the PR body names an open board row that names it: "Split: <row id> <function or file name>..." '
               'or "Dup: <row id> <name or path>..."; CI reads the body when its lint job runs, so push or re-run '
               'that job after adding the line', file=sys.stderr)
     return 1 if failed else 0

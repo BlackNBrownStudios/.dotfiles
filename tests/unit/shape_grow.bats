@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# shape-grow: a function over 150 lines that a change makes longer is listed, in each language it
-# reads; with the repo's copy.conf at base, a copy the change adds is listed too. The copy fixtures
+# shape-grow: a function over 150 lines (or its size.conf cap) that a change makes longer is listed,
+# in each language it reads, and so is a file over its size.conf cap; with the repo's copy.conf at
+# base, a copy the change adds is listed too. The copy fixtures
 # model the 11-18b stack-review copies the gate can see (~/.agent/evals/dotfiles/stack-review-2026-11-18b):
 # a helper re-added under its name in a second tool, a pasted block, a constant set twice. The
 # stack-review skill adds one here for each copy a review finds that this missed.
@@ -117,6 +118,67 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'd.sh:2 decide 152->172'
+}
+
+# size <line>... -> the repo's size.conf; flat <file> <n> -> a shell script of n lines and no function
+size() { mkdir -p "$R/.config/shape-grow"; printf '%s\n' "$@" >"$R/.config/shape-grow/size.conf"; }
+flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do printf 'echo %s\n' "$i"; done; } >"$R/$1"; }
+
+@test "size: a file over its cap that grows is listed; one that shrinks, or a new file under the cap, is clean" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/tool file 25->30 lines, over 20'
+  # negative control: the same five lines moved to a new file under the cap
+  flat bin/tool 25; flat bin/part 6; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+  flat bin/fresh 21; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/fresh file 0->21 lines, over 20'
+}
+
+@test "size: a path no glob matches, or a file that is not code, has no file cap" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat other 25; seq 25 >"$R/bin/notes.txt"; a=$(commit)
+  flat other 30; seq 30 >"$R/bin/notes.txt"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "size: a functions line caps functions on its paths; other paths keep 150" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; py bin/a.py decide 59; py b.py decide 59; a=$(commit)
+  py bin/a.py decide 61; py b.py decide 61; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/a.py:1 decide 60->62'
+}
+
+@test "size: a Split: line naming the file's base name covers a grown file" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-6694 tool'
+  assert_success
+  assert_output 'bin/tool file 25->30 lines, over 20 [Split: ar-6694]'
+}
+
+@test "size: the caps are read at the base, so a change cannot set or loosen its own; a bad line exits 2" {
+  mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  size 'files 20 bin/*'; flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  size 'files 100 bin/*'; flat bin/tool 35; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'bin/tool file 30->35 lines, over 20'
+  size 'files many bin/*'; d=$(commit)
+  size 'files 20 bin/*'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'size.conf:1: not "files <n> <glob>..."'* ]]
 }
 
 # cnf <line>... -> the repo's copy.conf

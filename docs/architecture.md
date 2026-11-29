@@ -4,7 +4,7 @@ Two projects share this repo: notes-cockpit (below) and [agent-runtime](#agent-r
 
 ## Layout
 
-This is a stow repo: its tree mirrors `$HOME`, so the table documents the home tree it deploys, and a flat `.local/bin` (on PATH) is allowed. Tests are not colocated: they live in `tests/`. The rules are `~/.local/src/docs/layout.md`.
+This is a stow repo: its tree mirrors `$HOME`, so the table documents the home tree it deploys. `.local/bin` holds what is on PATH: a one-file command, or a link to a tool's entry point in its subsystem folder `.local/src/<tool>/`, as `.local/src/agent-run/` is (the stow-repo form of layout rule 2); `shape-grow` holds each code file there to `.config/shape-grow/size.conf`, and the fleet tools still flat in `.local/bin` move into folders under epic ar-6688. Tests are not colocated: they live in `tests/`. The rules are `~/.local/src/docs/layout.md`.
 
 | Path | Holds |
 | --- | --- |

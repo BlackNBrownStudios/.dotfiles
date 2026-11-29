@@ -91,7 +91,7 @@ if [ "${#shell[@]}" -gt 0 ] || grep -qE '\.bats$|^tests/lint' <<<"$changed"; the
   step lint env LINT_REQUIRE_SHELLCHECK=1 tests/lint.sh --only "${shell[@]}"
 fi
 
-# shape: the lint job's shape-grow step (no long function grows, no copy is added), offline: the
+# shape: the lint job's shape-grow step (no long function or file grows, no copy is added), offline: the
 # commit messages stand in for the PR body. Under the PREPUSH_CHANGED seam there is no range.
 if [ -n "$shape_base" ] && [ -x .local/bin/shape-grow ]; then
   step "copy+shape (shape-grow)" bash -c 'git log --format=%B "$1..$2" | .local/bin/shape-grow --body - "$1" "$2"' _ "$shape_base" "$shape_head"

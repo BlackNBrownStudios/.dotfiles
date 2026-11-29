@@ -98,7 +98,7 @@ Score each finding by impact (who or what is hurt, how often, how badly) and eff
 4. **Structure for scaling** - boundaries, folder layout, monoliths, build topology
 5. **Gates** - what would stop the next instance of tiers 1-4 from landing
 
-Every finding carries a concrete **why**: the failure it causes or will cause, for whom, when. "Best practice", "cleaner" or "more modular" alone is not a why - if you cannot name the cost, it is not a finding. Also record **what to leave alone and why** (e.g. "split this 2,000-line file when a feature next touches it, not before") - a review that only adds work is not a judgment.
+Every finding carries a concrete **why**: the failure it causes or will cause, for whom, when. "Best practice", "cleaner" or "more modular" alone is not a why - if you cannot name the cost, it is not a finding. Also record **what to leave alone and why** (e.g. "leave this working cron script as it is"); a file or function over its `shape-grow` cap (`.config/shape-grow/size.conf`) is never "leave alone": it is split by the epic that owns the split (fleet tools: ar-6688), so the finding names that row or files one - a review that only adds work is not a judgment.
 
 One finding, one tier: pick the tier of the harm. A red CI job nobody reads is Tier 1 if the thing it tests is broken, and the "nobody is told" half is a separate Tier 5 row that references it.
 
@@ -141,7 +141,7 @@ The task comes from `research-pick` (its roster: `~/.config/agentctl/research-fa
 - Edit anything in `review`. A report that quietly fixed things cannot be trusted as a report.
 - Delete on a single "unused" signal. Static tools miss dynamic entry points (slash commands, systemd units, keybinds, reflection, string-built paths). Trace every caller class before calling something dead.
 - Sweep-reformat or mass-rename a repo. That is an unreviewable diff with no defect behind it.
-- Split a large file with no feature driving it. A split is risk; do it when the next real change pays for it.
+- Split a large file in the review itself, or as a drive-by in an unrelated PR. A file over its `shape-grow` cap is split by its epic's move PRs, one concern per PR with its tests and no behaviour change; a file under the cap is split only when a change pays for it.
 - Add a tool, dependency or framework to the target repo to make the audit possible.
 - Recommend a pattern the repo's rules or lessons reject, or a second copy of a config as a "fix". One source of truth: the fix for duplication is routing every caller to the canonical one.
 - Report a performance problem you did not measure as High. Guessing at hot spots is how reviews send people to optimize the wrong thing.

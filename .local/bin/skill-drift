@@ -41,6 +41,8 @@
 #              lines). The session's skill listing has one shared budget of
 #              about 30 KB for every skill and command; past it the rest arrive
 #              as a bare name, so a long description costs other skills theirs.
+#   LONGSKILL  a SKILL.md over SKILL_MAX (500) lines: once loaded its body stays in
+#              context for the rest of the session (skills.md).
 #   NONASCII   the house plain-ASCII rule (em/en dash, arrows, >=, ellipsis...).
 #   NOHEADING  no `## Scope and triggers` heading, so a reader cannot find what the
 #              skill covers in the same place in every skill.
@@ -224,6 +226,7 @@ FLEET_BENCH="${SKILL_FLEET_BENCH:-$(dirname "$(readlink -f "$0")")/fleet-bench}"
 # totalling 72 KB, 88 of them arrived as a bare name. 300 B each keeps the
 # whole corpus inside the listing.
 DESC_MAX=300
+SKILL_MAX=500
 
 # What this tree may spend of that shared listing: about 30 KB, less about 6 KB of
 # built-in and plugin entries the harness adds that no deployed tree can show (measured
@@ -498,6 +501,12 @@ check_desc_len() {
   [ -n "$n" ] || return 0
   [ "$n" -gt "$DESC_MAX" ] \
     && add LONGDESC "$skill" "${n}B" "description over ${DESC_MAX} bytes - it spends the listing budget other skills need"
+  return 0
+}
+
+check_skill_len() {
+  local n; n=$(wc -l <"$2")
+  [ "$n" -le "$SKILL_MAX" ] || add LONGSKILL "$1" "$n lines" "SKILL.md over $SKILL_MAX lines - move what is read on demand to references/"
   return 0
 }
 
@@ -1023,6 +1032,7 @@ run_static() {
       check_name        "$s" "$m"
       [ "$contract" = full ] && check_meta "$s" "$m" "$parent" && check_system "$s" "$m"
       check_desc_len "$s" "$m"
+      check_skill_len "$s" "$m"
       check_ascii    "$s" "$m"
       check_heading  "$s" "$m"
       check_argsub   "$s" "$m"
@@ -1537,6 +1547,7 @@ cat <<'EOF'
   CATCOLLIDE -> rename the category; it cannot share a name with a skill
   LONGDESC   -> cut the description to a trigger line (what it is, the main
                 "use when" phrases, one "not this, use X"); detail goes in the body
+  LONGSKILL  -> move the parts read on demand to references/, templates to assets/
   NONASCII   -> plain ASCII (see the Writing Style rules)
   ARGSUB     -> write `${1}` in shell and `$(1)` in awk; money in words ("5 dollars")
   ADMIT      -> show the form that queues (--running, AGENT_QUEUE_PULL), or say it files a
