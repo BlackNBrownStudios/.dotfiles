@@ -6058,7 +6058,10 @@ triage_promote() {
     # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
     citems=$items
     case "$route" in alert | owned:?*)
-      [ -z "$trip" ] || [ "$trip" -ge "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || citems=$(triage_items "$trip") || citems=$items ;;
+      if [ -n "$trip" ] && [ "$trip" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] && ! citems=$(triage_items "$trip"); then
+        say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"
+        continue
+      fi ;;
     esac
     tries=$(cause_tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an

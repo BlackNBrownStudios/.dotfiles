@@ -2872,6 +2872,13 @@ fix_item() {
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  # a queue that cannot be read from the trip skips the row, never the narrow window's answer
+  printf '#!/usr/bin/env bash\n[ "$2" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
+    "$(date -d "@$((T0 - 12 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
+  : > "$PLOG"; run "$SUBJECT" triage
+  assert_success
+  assert_output --partial 'cannot read the queue since its trip: no item'
+  [ ! -s "$PLOG" ]
 }
 
 # 2026-11-20 (ar-4064): tries were counted over the whole TRIAGE_FIX_DAYS window, so a watch that
