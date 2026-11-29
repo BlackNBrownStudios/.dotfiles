@@ -28,42 +28,42 @@ shift 4
 [[ $sha =~ ^[0-9a-f]{40}$ && $before =~ ^[0-9a-f]{40}$ ]] || usage
 for key; do [[ $key =~ ^[A-Za-z0-9._-]+$ ]] || usage; done
 
-full() {
+no_skip() {
   echo skip=false
   echo "gated: full run: $*" >&2
   exit 0
 }
 
-# ask <var> <path> <jq filter>: the API's answer into <var>, or a full run naming the call that
-# failed. Not a command substitution, whose subshell a full run would only end.
-ask() {
+# api_into <var> <path> <jq filter>: the API's answer into <var>, or a full run naming the call that
+# failed. Not a command substitution, whose subshell no_skip would only end.
+api_into() {
   local out
-  out=$(gh api "$2" --jq "$3" 2>&1) || full "gh api $2 failed: $(tail -n 1 <<<"$out")"
+  out=$(gh api "$2" --jq "$3" 2>&1) || no_skip "gh api $2 failed: $(tail -n 1 <<<"$out")"
   printf -v "$1" '%s' "$out"
 }
 
 c='' pr='' ht='' behind='' run='' n=''
-ask c "repos/$repo/commits/$sha" '[.commit.tree.sha, (.parents | length), (.parents[0].sha // "-")] | @tsv'
+api_into c "repos/$repo/commits/$sha" '[.commit.tree.sha, (.parents | length), (.parents[0].sha // "-")] | @tsv'
 read -r tree parents parent <<<"$c"
-[ "$parents" = 1 ] || full "$sha has ${parents:-no} parents, so it is no squash merge"
-[ "$parent" = "$before" ] || full "the push moved main from $before to $sha, more than one commit"
+[ "$parents" = 1 ] || no_skip "$sha has ${parents:-no} parents, so it is no squash merge"
+[ "$parent" = "$before" ] || no_skip "the push moved main from $before to $sha, more than one commit"
 
-ask pr "repos/$repo/commits/$sha/pulls" ".[] | select(.merge_commit_sha == \"$sha\" and .merged_at != null) | [.number, .head.sha] | @tsv"
+api_into pr "repos/$repo/commits/$sha/pulls" ".[] | select(.merge_commit_sha == \"$sha\" and .merged_at != null) | [.number, .head.sha] | @tsv"
 read -r num head <<<"$(head -n 1 <<<"$pr")"
-[ -n "${head:-}" ] || full "no merged pull request has $sha as its merge commit"
+[ -n "${head:-}" ] || no_skip "no merged pull request has $sha as its merge commit"
 
-ask ht "repos/$repo/commits/$head" '.commit.tree.sha'
-[ "$ht" = "$tree" ] || full "main's tree $tree is not PR #$num head $head's tree $ht"
-ask behind "repos/$repo/compare/$before...$head" '.behind_by'
-[ "$behind" = 0 ] || full "PR #$num head $head is ${behind:-an unknown count of} commits behind $before"
+api_into ht "repos/$repo/commits/$head" '.commit.tree.sha'
+[ "$ht" = "$tree" ] || no_skip "main's tree $tree is not PR #$num head $head's tree $ht"
+api_into behind "repos/$repo/compare/$before...$head" '.behind_by'
+[ "$behind" = 0 ] || no_skip "PR #$num head $head is ${behind:-an unknown count of} commits behind $before"
 
-ask run "repos/$repo/actions/workflows/$wf/runs?event=pull_request&status=success&head_sha=$head&per_page=1" '.workflow_runs[0].id // empty'
-[ -n "$run" ] || full "$wf has no green pull_request run on PR #$num head $head"
+api_into run "repos/$repo/actions/workflows/$wf/runs?event=pull_request&status=success&head_sha=$head&per_page=1" '.workflow_runs[0].id // empty'
+[ -n "$run" ] || no_skip "$wf has no green pull_request run on PR #$num head $head"
 
 # The key parameter matches a prefix, so the filter keeps the exact key only.
 for key; do
-  ask n "repos/$repo/actions/caches?ref=refs/heads/main&key=$key" "[.actions_caches[] | select(.key == \"$key\")] | length"
-  [ "${n:-0}" -gt 0 ] || full "main holds no cache $key, which only a full main run saves"
+  api_into n "repos/$repo/actions/caches?ref=refs/heads/main&key=$key" "[.actions_caches[] | select(.key == \"$key\")] | length"
+  [ "${n:-0}" -gt 0 ] || no_skip "main holds no cache $key, which only a full main run saves"
 done
 
 echo skip=true
