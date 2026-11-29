@@ -1392,7 +1392,7 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # spends no Claude session, and held, the week's set never ran while the fleet sat over its share (ask
 # GDUmQQ, ar-4554). An item that already holds work passes too, as a continuation and not new intake: a PR
 # recorded on it (`pr`: a land or fix-ci requeue included, whose tries DISPATCH_FIX_TRIES bounds), a `handoff:` note (AGENT_HANDOFF_MAX bounds them), or a
-# `requeued` stamp (agent-queue move running -> queued). Held, share_return sent hc-857 back to its row and
+# `requeued` stamp (agent-queue move running -> queued). Held, held_return sent hc-857 back to its row and
 # left home-config#1406 green and unmerged (2026-11-23), and sent a handed-off ar-5776, ar-5813 and ar-5605
 # back too (2026-11-25, ar-5880). A new row carries none of the three, so the cap still holds it.
 # An urgent or high chain successor passes as well: an item with an `after:` key that is a plan phase or a validate item, agent-queue's
@@ -1402,18 +1402,20 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # phase of its own plan (`<plan>-pN` behind `<plan>-pM`) passes at any priority and from whoever queued the plan: a human
 # ask deduped into a chain left its phases without #requested, and the cap held them 8h (2026-11-25,
 # ar-6060). A session plan's first phase, and any other `--after` follow-up (high by default), still wait.
-# The one test share_why and queue_depth apply.
+# The one test share_why and queue_depth apply. `share_passes` is its exemptions alone (work held, a chain, red, the human's), which
+# held_return also applies to an item a finding holds.
 # shellcheck disable=SC2016
-SHARE_JQ="$HUMAN_ASK_JQ"'def share_held($s): (.project // "") as $p | (.agent // "claude") as $a | ($s.projects[$p].full // false)
-  and (((.pr // "") != "" or (.handoff // "") != "" or (.requeued // "") != "") | not)
-  and (((.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
+SHARE_JQ="$HUMAN_ASK_JQ"'def share_passes: ((.pr // "") != "" or (.handoff // "") != "" or (.requeued // "") != "")
+  or ((.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
     and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
-      or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")))) | not)
-  and (human_urgent_item | not)
-  and ((((.slug // "") | sub("-p[0-9]+$"; "")) as $pl | (.plan // "") != ""
-    and any(((.after // "") | split(" "))[]; test("^" + $pl + "-p[0-9]+$"))) | not)
-  and (human_plan_item | not)
-  and ((" " + (.tags // "") + " ") | test(" #?red ") | not) and (human_ask | not)
+      or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:"))))
+  or human_urgent_item
+  or (((.slug // "") | sub("-p[0-9]+$"; "")) as $pl | (.plan // "") != ""
+    and any(((.after // "") | split(" "))[]; test("^" + $pl + "-p[0-9]+$")))
+  or human_plan_item
+  or ((" " + (.tags // "") + " ") | test(" #?red ")) or human_ask;
+def share_held($s): (.project // "") as $p | (.agent // "claude") as $a | ($s.projects[$p].full // false)
+  and (share_passes | not)
   and (((" " + (.tags // "") + " ") | contains(" canary ")) and any(($s.sourced // [])[]; . == $a) | not);'
 
 # share_state -- SHARE_STATE, read once a process: {full, total, projects: {<project>: {cap, n, full}}},
@@ -1478,22 +1480,34 @@ share_why() {
   return 0
 }
 
-# share_return -- each queued item from a board row that the project share cap holds (share_why) and that
-# has waited DISPATCH_STARVED_MIN or longer goes back to its row (agent-queue return): the queue holds only
-# work that can start, and the fill promotes the row again once the share has room. Held in queued/, a
-# let-go fill's leftovers sat behind every other project's fresh row: ar-3412 and four more 9h on
-# 2026-11-21, the queued age p90 494m against its 420m bound (watch queue-age, ar-4554). A canary has no
-# row; canary_top_up skips a Claude lane's task of a full project (--off-claude <projects>, ar-5406). A sprint row is left to its floor
-# (sprint_floor_start). Run after the pass, so the floors and the let-go have started what they would.
-share_return() {
-  share_full || return 0
-  local cut it slug why err
+# held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
+# the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
+# return): the queue holds only work that can start, and the fill promotes the row again once the hold
+# clears (a finding-held row stays on the board, ar-5767). Held in queued/, a let-go fill's leftovers sat
+# behind every other project's fresh row: ar-3412 and four more 9h on 2026-11-21, the queued age p90 494m
+# against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19
+# unity-core-playground items 5h and more, and the p90 read 667m. A finding returns no item the share cap
+# would pass (share_passes: work held, red, the human's ask, urgent or plan phase) and no urgent one. A
+# canary has no row; canary_top_up skips a Claude lane's task of a full project (--off-claude <projects>,
+# ar-5406). A sprint row is left to its floor (sprint_floor_start). Unread findings return only what the
+# share cap holds. Run after the pass, so the floors and the let-go have started what they would.
+held_return() {
+  local cut it slug why err share=0 found=0
+  share_full && share=1
+  load_findings && [ -n "${FIRING}${DEEP_LANDING}" ] && found=1
+  [ "$share$found" != 00 ] || return 0
   cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
-    why=$(share_why "$it"); [ -n "$why" ] || continue
+    why=''
+    [ "$share" = 0 ] || why=$(share_why "$it")
+    if [ -z "$why" ] && [ "$found" = 1 ] &&
+      jq -e "$SHARE_JQ"'(share_passes or .priority == "urgent") | not' <<<"$it" >/dev/null 2>&1; then
+      why=$(finding_hold "$it"); why=${why:+finding $why}
+    fi
+    [ -n "$why" ] || continue
     slug=$(jq -r .slug <<<"$it")
-    if ! err=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held by the $why, for ${DISPATCH_STARVED_MIN}m or more: its row waits for room" 2>&1 >/dev/null); then
+    if ! err=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "queued ${DISPATCH_STARVED_MIN}m or more and held by the $why: its row waits for room" 2>&1 >/dev/null); then
       say "queue item $slug stays queued, held by the $why: agent-queue return refused it${err:+: ${err//$'\n'/; }}"; continue
     fi
     say "returned queue item $slug to its board row: the $why"
@@ -7011,14 +7025,15 @@ run_queue() {
     # Its start goes past those gates without proving them open, so the hold stands (start_item).
     # Else the human's urgent items go past the weekly pace alone. Then, with the room left, a class
     # under its min_live fills its gap past the weekly pace alone; the rest of the queue stays held.
-    local reds='' frc before=${STARTED:-0}; is_red "$head" && reds=$(red_items "$items")
+    local reds='' frc before=${STARTED:-0} sf=${START_FAILED:-}; is_red "$head" && reds=$(red_items "$items")
     if red_floor_due "$reds"; then
-      # A floor that started nothing has settled its own verdict (a full fleet is NOOP), so it ends the pass.
+      # A floor that started nothing has settled its own verdict (a full fleet is NOOP), so it ends the pass,
+      # unless all it did was fail one launch (launch_failed_only).
       red_floor_start "$reds" "$2" "$why"; frc=$?
-      [ "$frc" = 0 ] && [ "${STARTED:-0}" -gt "$before" ] || return "$frc"
+      [ "$frc" = 0 ] && { [ "${STARTED:-0}" -gt "$before" ] || launch_failed_only "$before" "$sf"; } || return "$frc"
     else
       human_floor_start "$items" "$2" "$why"; frc=$?
-      [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
+      [ "$frc" = "$FLOOR_SHUT" ] || { [ "$frc" = 0 ] && launch_failed_only "$before" "$sf"; } || return "$frc"
     fi
     short_floor_start "$items" $(( $2 - ${STARTED:-0} + before )) "$why"; frc=$?
     [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
@@ -7047,8 +7062,14 @@ short_floor_start() {
 # queue order, each the first no finding holds. Every start after the first reads the gate again, so
 # one pass cannot stack Unity runs past the load pace. Only a stop before anything started
 # is settled; a later one is said, so a pass that started a session still publishes WORKED.
+# A failed launch is that item's own (START_FAILED): it is dropped for the rest of the process and the
+# pass goes on as if it were not queued, rc 0; start_failed_end makes FAILED the outcome again when nothing
+# started. A second failed launch in one process is a fault every start would hit, so it ends the pass. Why: from 00:46 to 03:28 on 2026-11-29
+# every pass and kick ended on one red item tmux would not take ("command too long") and started
+# nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age, ar-4554).
 start_items() {
   local items="$1" room="$2" n=0 taken=0 why rc
+  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug != $s)' <<<"$items")
   while [ "$n" -lt "$room" ] && [ -n "$items" ]; do
     if [ "$n" -gt 0 ]; then
       why=$(gate)
@@ -7068,9 +7089,15 @@ start_items() {
       return 0
     fi
     start_item "$PICKED"; rc=$?
-    case "$rc" in 0 | 4 | 5) ;; 3) return 0 ;; *) return "$rc" ;; esac
+    case "$rc" in
+      0 | 4 | 5) ;;
+      3) return 0 ;;
+      1) [ -z "${START_FAILED:-}" ] || return 1
+        START_FAILED=$(jq -r .slug <<<"$PICKED") ;;
+      *) return "$rc" ;;
+    esac
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
-    [ "$rc" -ne 5 ] || continue
+    [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
     [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
@@ -7108,6 +7135,18 @@ start_items() {
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
+}
+
+# launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing
+# but fail its first launch: its caller goes on as if it had found nothing to start.
+launch_failed_only() { [ "${STARTED:-0}" -eq "$1" ] && [ "${START_FAILED:-}" != "$2" ]; }
+
+# start_failed_end <rc> -- the rc a pass or kick ends with: one that went on past its first failed launch
+# (start_items) and started nothing publishes that FAILED again, unless it is still the outcome, and ends 1.
+start_failed_end() {
+  [ "$1" = 0 ] && [ -n "${START_FAILED:-}" ] && [ "${STARTED:-0}" = 0 ] || return "$1"
+  [ "${SETTLED:-}" = FAILED ] || settle FAILED "$START_FAILED_WHY"
+  return 1
 }
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, priority, then the class mix and age),
@@ -8189,7 +8228,8 @@ start_item() {
     say "queue item $slug was started by another start"; return 4
   else
     PASS_GATE="a start failed"
-    settle FAILED "could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"; return 1
+    START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"
+    settle FAILED "$START_FAILED_WHY"; return 1
   fi
 }
 
@@ -9576,7 +9616,7 @@ settle() {
     *:NOOP:* | *:BLOCKED:*) set -- FAILED "$(judge_failed); $2" ;;
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
-  say "$2"
+  say "$2"; SETTLED=$1
   [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
@@ -9714,7 +9754,7 @@ cmd_kick() {
   for ((round = 0; round < KICK_ROUNDS; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || KICK_ROUND="round $((round + 1)): "
     seen=$(stat -c %y "$DIR/.wake" 2>/dev/null)
-    kick_start; rc=$?
+    kick_start; start_failed_end $?; rc=$?
     KICK_STARTED=$(( KICK_STARTED + ${STARTED:-0} ))
     [ "$KICK_STARTS" -gt 0 ] && [ "$KICK_STARTED" -ge "$KICK_STARTS" ] && break
     [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$seen" ] || break
@@ -9726,7 +9766,7 @@ cmd_kick() {
 }
 
 # pass_past_starts -- rc 0 when the pass holding the lock is past its starts: $DIR/.past-starts names its pid,
-# written after its starts and share return and removed when it ends (main, run), and that pid is a live
+# written after its starts and held return and removed when it ends (main, run), and that pid is a live
 # fleet-dispatch. The rest of a pass (judge, headroom, snapshots) starts nothing and runs a minute or more,
 # and passes run back to back, so a kick that stood down there was served by no pass: on 2026-11-23 to 25,
 # 697 kicks logged "a pass is running" and 113 started something (ar-5069). A new pass clears a mark a
@@ -9817,8 +9857,8 @@ cmd_run() {
   # the red floor: returning there held every red for a day behind three heavy urgent items (11-13).
   # A start, a park, a finding's hold or an error ends the pass here as before.
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
-    local before=${STARTED:-0} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
-    [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || return "$urc"
+    local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
+    [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi
   sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
@@ -9846,7 +9886,9 @@ cmd_run() {
     [ "$PER_PASS" -gt 0 ] && [ "$slots" -gt "$PER_PASS" ] && slots=$PER_PASS
     if [ "$slots" -gt 0 ]; then queued=${NEXT_QUEUED-$(next_items --points)}; reds=$(red_items "$queued"); fi
     if [ "$slots" -gt 0 ] && red_floor_due "$reds"; then
-      UNITS_FREE=$(( slots * 2 )) red_floor_start "$reds" "$slots" "pace target: $full"; return
+      local rbefore=${STARTED:-0} rsf=${START_FAILED:-} rrc
+      UNITS_FREE=$(( slots * 2 )) red_floor_start "$reds" "$slots" "pace target: $full"; rrc=$?
+      [ "$rrc" = 0 ] && launch_failed_only "$rbefore" "$rsf" || return "$rrc"
     fi
     # Nothing else interrupts a full target: canaries, plan phases and idle projects wait their turn
     # in the class mix (plan vast-soaring-prism P3).
@@ -10693,11 +10735,11 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; cmd_run "$@"; local rc=$?
+      shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "pass (${STARTED:-0} started)"
       # After the pass, so the floors and the cap's let-go have started what they would; under its lock.
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || share_return
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
       pass_mark share
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true

@@ -249,6 +249,47 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   assert_output --partial 'would queue: game'
 }
 
+# 2026-11-28 (ar-4554): the landing-queue finding held 19 unity-core-playground items in queued/ 5h and more,
+# and the queued age p90 read 667m against its 420m bound (watch queue-age): the fill kept new rows back,
+# but nothing returned the items queued before the finding began.
+@test "a board item a firing finding has held DISPATCH_STARVED_MIN goes back to its row; a fresh, a red or a handed-off one stays" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
+  verdict game human 'fix crash on load' dispatch
+  row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
+  verdict game human 'fix crash on save' dispatch
+  row game human 'fix crash on quit' "- [ ] fix crash on quit #high $T"
+  verdict game human 'fix crash on quit' dispatch
+  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  assert_success
+  local old fresh red hand=hand-it
+  old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
+  fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
+  red=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("quit")) | .slug')
+  [ -n "$old" ] && [ -n "$fresh" ] && [ -n "$red" ] || fail "the fill queued no item for each row"
+  agent-queue add --project game --slug "$hand" --from board:game:gm-98 "finish the handed-off fix" >/dev/null
+  sed -i '0,/^queued: .*/s//&\nhandoff: 1 of 2, batch branch unpushed/' "$(qitem queued "$hand")"
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")" "$(qitem queued "$red")" "$(qitem queued "$hand")"
+  export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
+  # The negative control: with nothing firing nothing goes back.
+  findings
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'to its board row'
+  [ -n "$(qitem queued "$old")" ] || fail "an item went back with no finding firing"
+  # Tagged red only now: with nothing firing, the red floor would have started it.
+  agent-queue set "$red" tags=red >/dev/null
+  findings "$(finding starved pool:unity '["game"]' capacity)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial "returned queue item $old to its board row: the finding starved pool:unity"
+  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | .slug')" ] || fail "the held item stayed in the queue"
+  [ -n "$(qitem queued "$fresh")" ] || fail "the item held under DISPATCH_STARVED_MIN left the queue"
+  # A red item and a handed-off one are the share cap's exemptions (share_passes): they stay queued.
+  refute_output --partial "returned queue item $red"
+  refute_output --partial "returned queue item $hand"
+  [ -n "$(qitem queued "$red")" ] || fail "the red item went back to its row"
+  [ -n "$(qitem queued "$hand")" ] || fail "the handed-off item went back to its row"
+}
+
 @test "a pass past held queue items that starts no board row either is BLOCKED by the hold, never NOOP" {
   held_game_app_row
   # No row qualifies: the hold still names the pass.
