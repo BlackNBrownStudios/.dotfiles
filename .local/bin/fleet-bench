@@ -6001,9 +6001,9 @@ cause_backs() {
     | .[] | [.slug, .pr, .finished] | @tsv' <<<"$1"
 }
 
-# triage_items -> the queue items of the last TRIAGE_FIX_DAYS as one array; rc 1 when unreadable
+# triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array; rc 1 when unreadable
 triage_items() {
-  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" +%F)" 2>/dev/null | jq -cs .
+  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}" +%F)" 2>/dev/null | jq -cs .
 }
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
@@ -6034,7 +6034,7 @@ triage_kind() { case "$1" in 'check(watch): '*) echo ' watch' ;; 'check(alert): 
 # the cause (cause_tries); once it closed this trip, or held under TRIAGE_PROVES_MAX before it, the cause is
 # spent. Not on an alert or owned route, whose merges are beside the red.
 triage_promote() {
-  local board key raw route cause tags items used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' '
+  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' '
   $TRIAGE_HOLD_CMD >/dev/null 2>&1 || { echo 0; return 0; }
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
@@ -6053,7 +6053,14 @@ triage_promote() {
       fi
     fi
     trip=$(watch_trip "$key")
-    tries=$(cause_tries "$items" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
+    # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_tries), so
+    # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
+    # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
+    citems=$items
+    case "$route" in alert | owned:?*)
+      [ -z "$trip" ] || [ "$trip" -ge "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || citems=$(triage_items "$trip") || citems=$items ;;
+    esac
+    tries=$(cause_tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an
     # unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
@@ -6073,14 +6080,14 @@ triage_promote() {
     esac
     if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ]; then
       [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one ask a cause, however many rows it has
-      spent+="$cause"$'\t'"$key"$'\t'"$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$items" "$cause" "$trip")" "$items")"$'\n'
+      spent+="$cause"$'\t'"$key"$'\t'"$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items")"$'\n'
       continue
     fi
     [ -n "$kind" ] || [ $((used + capped)) -lt "$TRIAGE_FIX_CAP" ] || continue
     [[ "$seen" != *" $cause "* ]] || continue
     seen+="$cause "
     [ "$tries" -ge 0 ] || continue
-    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$items" "$cause" "$trip")"
+    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip")"
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     raw=$(awk -F'\t' -v p="${key,,}" 'index($3, p) == 1 { print $4; exit }' <<<"$board")

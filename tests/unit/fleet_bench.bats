@@ -2846,6 +2846,34 @@ fix_item() {
   assert_output --partial '1 queued as red fixes'
 }
 
+# 2026-11-29 (ar-6326): ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip of 2026-11-17, aged out of the
+# 7-day items window, and triage filed the same owned red again; it would have every week until mkt-27's due date.
+@test "triage: an owned watch item closed ok this trip stands for it after the window, read from the trip" {
+  log_triage_setup
+  # the stub keeps --since as agent-queue does: items queued on or after that date
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
+    "$SANDBOX/since.log" "$ITEMS" > "$SANDBOX/bin/items-stub"
+  watch costs TRIP -$((12 * 86400)) low
+  route 'watch.: (costs) tripped' owned:ar-9 - 'its row owns it'
+  local want after before
+  want=$(printf '%s' 'check(watch):costs' | sha256sum | cut -c1-8)
+  after=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%TZ); before=$(date -u -d "@$((T0 - 13 * 86400))" +%FT%TZ)
+  jq -cn --arg t "red watch cause:$want" --arg q "$after" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  run grep -c -- "--since $(date -d "@$((T0 - 12 * 86400))" +%F)" "$SANDBOX/since.log"
+  assert_output 1
+  # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
+  : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+}
+
 # 2026-11-20 (ar-4064): tries were counted over the whole TRIAGE_FIX_DAYS window, so a watch that
 # cleared and tripped again found both tries spent by the last trip: 12 of 22 tripped watches,
 # release-links and alertmanager-fleet among them, had no owner.
