@@ -6739,25 +6739,25 @@ trainee_queued_pick() {
 # drops it before the next harness walks the board: three harnesses judged the same 430 rows, 47 s of a
 # pass (2026-11-29, ar-6530).
 trainee_board_pick() {
-  local c ri
+  local c rc
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    ri=$(row_item "$c")
-    trainee_why "$ri" >/dev/null || { [ -z "${3:-}" ] || jq -r '"\(.project)\t\(.slug)"' <<<"$ri" >>"$3"; continue; }
-    harness_project_why "$HARNESSES" "$1" "$(jq -r '.project // ""' <<<"$ri")" >/dev/null && { echo "$c"; return 0; }
+    rc=0; trainee_row_why "$c" "$1" >/dev/null || rc=$?
+    [ "$rc" != 0 ] || { echo "$c"; return 0; }
+    [ "$rc" != 1 ] || [ -z "${3:-}" ] || jq -r '"\(.project)\t\(.key)"' <<<"$c" >>"$3"
   done < <(jq -c 'select((.text // "") | test("#pts/[0-9]+"; "i"))' <<<"$2" 2>/dev/null)
   return 0
 }
 
 # trainee_row_why <candidate row> <harness>... -> why no trainee takes the board row, rc 1, or nothing
-# (rc 0): the first refusal of trainee_why (which holds trainee_public_why), then each harness's projects
-# allowlist. The verdict trainee_board_pick reads per harness, asked once for them all.
+# (rc 0): the first refusal of trainee_why (which holds trainee_public_why), rc 1, then each harness's projects
+# allowlist, rc 2. The verdict trainee_board_pick reads per harness, asked once for them all.
 trainee_row_why() {
   local ri h row="$1"; shift
   ri=$(row_item "$row")
   trainee_why "$ri" || return 1
   for h in "$@"; do harness_project_why "$HARNESSES" "$h" "$(jq -r '.project // ""' <<<"$ri")" >/dev/null && return 0; done
-  echo "no trainee harness takes its project"; return 1
+  echo "no trainee harness takes its project"; return 2
 }
 
 # trainee_reason_key <why> -> the refusal with its row's own words taken out (a number, a file, a repo
