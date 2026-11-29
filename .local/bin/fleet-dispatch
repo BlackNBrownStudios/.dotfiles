@@ -1421,8 +1421,12 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
 # counts in n and total. `share_passes` (share_exempt names a door) is the test held_return also applies
 # to an item a finding holds.
+# The one canary predicate: `from: canary`, the field `fleet-bench canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
+# items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
-SHARE_JQ="$HUMAN_ASK_JQ"'def share_exempt:
+CANARY_JQ='def canary_item: (.from // "") == "canary";'
+# shellcheck disable=SC2016
+SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ"'def share_exempt:
   if (.pr // "") != "" or (.handoff // "") != "" or (.requeued // "") != "" then "continuation"
   elif ((.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
       and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
@@ -1433,7 +1437,7 @@ SHARE_JQ="$HUMAN_ASK_JQ"'def share_exempt:
   elif human_urgent_item or human_plan_item or human_ask then "human"
   else null end;
 def share_passes: share_exempt != null;
-def share_canary($s): (.agent // "claude") as $a | ((" " + (.tags // "") + " ") | contains(" canary "))
+def share_canary($s): (.agent // "claude") as $a | canary_item
   and any(($s.sourced // [])[]; . == $a);
 def share_held($s): (.project // "") as $p | ($s.projects[$p].full // false)
   and (share_passes | not) and (share_canary($s) | not);
@@ -1577,7 +1581,7 @@ floor_open() {
 }
 
 # live_tagged <tag> -> the sessions of the items tagged <tag> the runner started that are live, one a
-# line: the red floor's count (live_reds) and the canaries canary_top_up keeps. live_plans -> those of
+# line: the red floor's count (live_reds); the canaries canary_top_up keeps are live_canaries (CANARY_JQ), never a tag. live_plans -> those of
 # the approved plan phases (human_plan_phases' items): the plan load floor's count.
 live_tagged() { live_where '(" " + (.tags // "") + " ") | contains(" '"$1"' ")'; }
 live_plans() { live_where "$HUMAN_ASK_JQ"' human_plan_item'; }
@@ -1590,6 +1594,7 @@ live_where() {
   return 0
 }
 live_reds() { live_tagged red; }
+live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
 
 # watch_reds -> how many red items of a tripped watch (tags `red watch`, fleet-bench triage) are
 # running, or queued and not held: each one widens the red floor by one.
@@ -3386,8 +3391,8 @@ resumes() { harness_flag "$1" resume; }
 # harness_flag <harness> <key> -- that key is true in the harness's map entry.
 harness_flag() { jq -e --arg h "$1" --arg k "$2" '.harnesses[$h][$k] == true' "$HARNESSES" >/dev/null 2>&1; }
 
-# is_canary <item json> -- the item is a fleet-bench canary: it replays a merged PR and is scored fresh.
-is_canary() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" canary "* ]]; }
+# is_canary <item json> -- the item is a fleet-bench canary (CANARY_JQ): it replays a merged PR and is scored fresh.
+is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 
 # harness_tier_why <harness> <item json> -> why the harness may not take the item, rc 1: the item's tier
 # (item_tier) is over the harness's `max_tier` in the map, its trust ceiling until its runs score beside
@@ -6672,9 +6677,9 @@ canary_top_up() {
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
   # A canary the project share holds is not counted: it cannot start, so it keeps no lane busy.
   share_state
-  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s --argjson s "$SHARE_STATE" "$SHARE_JQ"'[.[] | select((" " + (.tags // "") + " ") | contains(" canary ")) | select(share_held($s) | not)] | length') || have=
+  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s --argjson s "$SHARE_STATE" "$SHARE_JQ"'[.[] | select(canary_item) | select(share_held($s) | not)] | length') || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
-  live=$(live_tagged canary | grep -c . || true)
+  live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
   [ "$want" -gt 0 ] || return 0
   floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
@@ -7773,13 +7778,12 @@ host_lacks_clone() {
 # runner logs and units are this lease holder's, and its probe needs this machine's mounts and
 # kubeconfig: ar-3613 reached razer-laptop, which has neither; a red canary too, and a red no floor
 # starts here waits for this machine) and other harnesses stay here. Roster order. With
-# "first", only the workers whose fleet_first names a class of the item, the item's own tags
-# canary (is_canary), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
+# "first", only the workers whose fleet_first names a class of the item, the item's own
+# canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
 host_takers() {
   local dir classes=null agent name need
   if [ "${2:-}" = first ]; then
-    classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" '(" " + (.tags // "") + " ") as $t
-      | [if ($t | contains(" canary ")) then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
+    classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" "$CANARY_JQ"'[if canary_item then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0

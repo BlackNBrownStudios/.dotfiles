@@ -302,7 +302,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
   agent-queue add --project app --slug fix-app --priority low "fix the app" >/dev/null
-  for t in "--tags canary" "--priority urgent --from session"; do
+  for t in "--from canary --tags canary" "--priority urgent --from session"; do
     agent-queue list --json --state active 2>/dev/null | jq -r 'select(.project == "game") | .slug' | while read -r s; do agent-queue move "$s" done --status cancelled >/dev/null; done
     # shellcheck disable=SC2086 # $t is several words on purpose
     agent-queue add --project game --slug "fleet-$RANDOM" $t "the fleet's own work" >/dev/null
@@ -590,7 +590,7 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   export DISPATCH_CANARY_KEEP=2
   stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued'"
   # A Claude canary the cap holds keeps no lane busy, so it is not counted.
-  agent-queue add --project game --slug ca-held --tags canary "a claude canary" >/dev/null
+  agent-queue add --project game --slug ca-held --from canary --tags canary "a claude canary" >/dev/null
   share_history 1 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'canary top-up (keep 2, 0 queued, 2 wanted, Claude lanes skip the full share of game): canary: 1 queued'
@@ -606,8 +606,8 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
   local full sourced claude plain
   share_state() { :; }
   SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":["codex"]}'
-  sourced='{"slug":"ca-cx","project":"game","agent":"codex","tags":"canary"}'
-  claude='{"slug":"ca-cl","project":"game","agent":"claude","tags":"canary"}'
+  sourced='{"slug":"ca-cx","project":"game","agent":"codex","from":"canary","tags":"canary"}'
+  claude='{"slug":"ca-cl","project":"game","agent":"claude","from":"canary","tags":"canary"}'
   plain='{"slug":"fix-cx","project":"game","agent":"codex","tags":""}'
   [ -z "$(share_why "$sourced")" ] || fail "the sourced canary was held: $(share_why "$sourced")"
   [[ "$(share_why "$claude")" == "project share: "* ]] || fail "the Claude canary passed the cap"
@@ -682,8 +682,8 @@ load 'fleet_dispatch/fleet_dispatch_run_holds'
 red|{"slug":"a","project":"game","tags":"red watch"}
 continuation|{"slug":"b","project":"game","pr":"o/game#1"}
 continuation|{"slug":"b2","project":"game","requeued":"2026-11-29T10:00:00Z"}
-canary|{"slug":"c","project":"game","tags":"canary","agent":"agy"}
-let-go|{"slug":"d","project":"game","tags":"canary"}
+canary|{"slug":"c","project":"game","from":"canary","tags":"canary","agent":"agy"}
+let-go|{"slug":"d","project":"game","from":"canary","tags":"canary"}
 let-go|{"slug":"e","project":"game","tags":"requested","asker":"agent"}
 human|{"slug":"f","project":"game","tags":"requested"}
 human|{"slug":"g","project":"game","priority":"urgent","from":"human"}
