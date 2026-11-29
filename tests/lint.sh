@@ -27,8 +27,8 @@
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
 SEVERITY="${SHELLCHECK_SEVERITY:-error}"
-# The binary; a test points it at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
-SHELLCHECK="${SHELLCHECK:-shellcheck}"
+# The binary; a test points LINT_SHELLCHECK_BIN at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
+SHELLCHECK="${LINT_SHELLCHECK_BIN:-shellcheck}"
 
 # No `-e`: this script reports on several tools and accumulates rc, so an individual failure
 # must not abort it. That makes the explicit `|| exit` on cd load-bearing (SC2164).
@@ -181,7 +181,7 @@ elif [ "${LINT_REQUIRE_SHELLCHECK:-0}" = 1 ]; then
   # .githooks/pre-push sets this: a push that skipped shellcheck reached CI red on a finding
   # (SC2115, ar-6538). An unmet requirement fails; the install line is the fix.
   echo "shellcheck: NOT INSTALLED, and this run requires it. Install it: pacman -S shellcheck (Arch), apt install shellcheck (Debian), brew install shellcheck (macOS); the installers list it (packages.conf)." >&2
-  ran+=("shellcheck")
+  skipped+=("shellcheck")
   rc=1
 else
   echo "shellcheck: NOT INSTALLED (skipped)"
