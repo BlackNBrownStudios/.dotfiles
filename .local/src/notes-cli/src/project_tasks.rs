@@ -1619,9 +1619,12 @@ fn followup_refusal(
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
-        // A plan phase's pass is admitted as the phase is (gate::split_admits); read only on a refusal.
+        // A plan phase's pass is admitted as the phase is (gate::split_admits), and so is a verify
+        // pass's gap under its epic (gate::verify_gap); both read the record only on a refusal.
         if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
-            if !crate::gate::split_admits(p, &line.text, row) {
+            if !crate::gate::split_admits(p, &line.text, row)
+                && !crate::gate::verify_gap(p, &line.text, row)
+            {
                 return Ok(Some(why));
             }
         }
