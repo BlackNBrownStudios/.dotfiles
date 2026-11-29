@@ -33,10 +33,12 @@ Exit 0 when nothing uncovered is listed, 1 when something is, 2 on a usage, conf
 The rules it backs, run by the dotfiles CI lint job (under `gate`) and pre-push, and by agent-land
 in a repo whose CI does not run it: a function or file over its cap does not get longer, and a
 change does not add a second copy. A file at its cap grows by a new file: in a tool's own folder
-under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools share. Extract the new logic as a pure function (inputs in, result out) and
-call it: a helper that mutates shared state only moves the length, and makes the caller
-order-dependent. Use or extend the existing copy instead of adding one. A function moved to another
-file counts from 0 there; a function or block moved (gone from where it was) is no copy. Measured
+under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools share. Extract
+the new logic as a pure function (inputs in, result out) and call it: a helper that mutates
+shared state only moves the length, and makes the caller order-dependent. Use or extend the
+existing copy instead of adding one. A function moved to another file (gone from a file the change
+touches) is measured against its length there, so a move that does not lengthen it is clean; a
+function or block moved is no copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
@@ -267,11 +269,23 @@ def file_hit(was_path, path, text, cap, base, cwd):
     return ('Split', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
 
 
+def moved_lengths(files, base, head, cwd):
+    """name -> its longest length at <base> in a changed file that no longer defines it at <head>."""
+    out = {}
+    for was_path, path in files:
+        new = keyed(funcs(path, blob(head, path, cwd)))
+        for name, (_, length) in keyed(funcs(was_path, blob(base, was_path, cwd))).items():
+            if name not in new:
+                out[name] = max(out.get(name, 0), length)
+    return out
+
+
 def grow_hits(files, base, head, cwd):
-    """(escape key, line) per function and file over its cap that the change made longer."""
+    """(escape key, line) per function and file over its cap that the change made longer; a function
+    new to its file keeps the length it had where the change moved it from (moved_lengths)."""
     text = blob(base, SIZE_CONF, cwd)
     size = parse_size_conf(text) if text else {'files': [], 'functions': []}
-    hits = []
+    hits, moved = [], None
     for was_path, path in files:
         head_text = blob(head, path, cwd)
         hit = file_hit(was_path, path, head_text, cap_for(size['files'], path), base, cwd)
@@ -284,6 +298,9 @@ def grow_hits(files, base, head, cwd):
         old = keyed(funcs(was_path, blob(base, was_path, cwd)))
         for name, (line, length) in new.items():
             was = old.get(name, (0, 0))[1]
+            if length > limit and length > was and name not in old:
+                moved = moved_lengths(files, base, head, cwd) if moved is None else moved
+                was = moved.get(name, 0)
             if length > limit and length > was:
                 key = re.sub(r'#\d+$', '', name).rsplit('.', 1)[-1]
                 hits.append(('Split', key, f'{path}:{line} {name} {was}->{length}'))

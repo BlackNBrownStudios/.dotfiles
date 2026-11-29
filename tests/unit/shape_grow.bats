@@ -157,6 +157,19 @@ flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do print
   assert_output 'bin/a.py:1 decide 60->62'
 }
 
+@test "size: a function moved to another file keeps its old length as its base; lengthened, it is listed" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; shf bin/a.sh decide 98; shf bin/b.sh other 1; a=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 98; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf bin/a.sh decide 98; shf bin/b.sh other 1; c=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 108; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/b.sh:2 decide 100->110'
+}
+
 @test "size: a Split: line naming the file's base name covers a grown file" {
   size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
   flat bin/tool 30; b=$(commit)

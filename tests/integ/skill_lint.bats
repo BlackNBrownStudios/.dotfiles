@@ -100,7 +100,10 @@ lint() { run "$DRIFT" --lint "$REPO"; }
   for i in $(seq 15000); do pad+=("  # padding line $i, long enough that fifteen thousand of them run past a megabyte"); done
   mkskill ops big "${pad[@]}" >/dev/null
   lint
-  assert_success
+  # its only finding is its length, LONGSKILL
+  assert_failure
+  assert_output --partial "LONGSKILL"
+  assert_output --partial "1 error(s)"
   refute_output --partial "NOFRONTMATTER"
 }
 
