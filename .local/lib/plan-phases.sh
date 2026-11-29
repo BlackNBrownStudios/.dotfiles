@@ -36,6 +36,13 @@ plan_phases() {
   if [ -n "$out" ]; then printf '%s\n' "$out"; else printf -- '-\t-\t-\n'; fi
 }
 
+# plan_has_open_phase <plan file> -> succeeds when the plan still works: an open phase, or no `## Phases` checklist
+# to read (a plan with none is not finished by that). The one test plans_loose and plans_orphaned share.
+plan_has_open_phase() {
+  grep -Eq '^## Phases([[:space:]]|$)' "$1" 2>/dev/null || return 0
+  plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
+}
+
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
 plan_superseded() {
@@ -439,7 +446,7 @@ _plans_loose() {
     [ -n "$epic" ] || jq -e --arg b "$base" '(.by_base[$b] // []) | length > 0' "$tmp/items" >/dev/null || continue
     plan_superseded "$p" && continue
     # a finished plan owns no row of its epic: the epic's later rows are the epic's own work, already on the board
-    open=false; ! plan_phases "$p" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }' || open=true
+    open=false; ! plan_has_open_phase "$p" || open=true
     jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
@@ -632,7 +639,7 @@ plans_orphaned() {
   while IFS= read -r line; do
     plan=$(jq -r .plan <<<"$line"); sid=$(jq -r .session <<<"$line")
     mine=""
-    if ! plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'; then
+    if ! plan_has_open_phase "$plan"; then
       # no open phase: read the loose rows once, on the first plan that needs them
       if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
       [ -n "$loose" ] || continue
