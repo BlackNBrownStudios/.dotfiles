@@ -80,7 +80,7 @@ struct RawConfig {
     #[serde(default)]
     intake_gated: Option<Vec<String>>,
     /// The most new agent rows any project's board takes in a local day ([`intake_daily_cap`],
-    /// `gate.rs`), gated or not. Absent = [`DAILY_CAP`]; 0 turns the cap off.
+    /// `gate.rs`), gated or not. Absent = [`DAILY_CAP`]; 0 takes no row.
     #[serde(default)]
     intake_daily_cap: Option<u32>,
 }
