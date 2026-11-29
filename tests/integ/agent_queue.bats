@@ -3083,18 +3083,22 @@ EOF2
   [ "$(field "$(item queued takes-p4)" priority)" = high ]
 }
 
-@test "add --plan: a phase that takes rows files its story row tagged #takes/<id>, and a phase that takes none carries no #takes (ar-3886)" {
+@test "add --plan: a phase that takes one open row runs on it and files none; several or a closed one file a row tagged #takes/<id> (ar-6672, ar-3886)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
-                 {project: "level", id: "lv-2", state: "open", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
-  printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n- [ ] P2 Second (independent), takes lv-2\n- [ ] P3 Third (independent)\n' > "$SANDBOX/tk.md"
+                 {project: "level", id: "lv-2", state: "open", priority: "low"},
+                 {project: "level", id: "lv-3", state: "done", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n- [ ] P2 Second (independent), takes lv-2 and takes lv-1\n- [ ] P3 Third (independent), takes lv-3\n- [ ] P4 Fourth (independent)\n' > "$SANDBOX/tk.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tk.md" --project level --priority high
   assert_success
+  # P1 takes one open row: its item runs on lv-1, and no second row is written beside it.
+  [ "$(field "$(item queued tk-p1)" row)" = level:lv-1 ]
   run grep '^notes --profile bnb ptask level --agent add' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 --regexp ' #high #takes/lv-1$'
-  assert_line --index 1 --regexp ' #high #takes/lv-2$'
-  # NEGATIVE CONTROL: the phase with no marker files its row with no #takes.
-  assert_line --index 2 --regexp ' #high( #c[0-9]+)?$'
+  assert_equal "${#lines[@]}" 3
+  # NEGATIVE CONTROL: several taken rows, or one that is not open, still file the phase its own tagged row.
+  assert_line --index 0 --regexp ' #high #takes/lv-2 #takes/lv-1$'
+  assert_line --index 1 --regexp ' #high #takes/lv-3$'
+  # the phase with no marker files its row with no #takes.
   refute_line --index 2 --partial '#takes/'
 }
 
