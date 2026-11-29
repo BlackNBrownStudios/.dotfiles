@@ -423,14 +423,6 @@ fn cmd_ptask_file(
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
 fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
-    let PtaskCtx {
-        prof,
-        log,
-        name,
-        lane,
-        pick,
-        writer,
-    } = *ctx;
     let PtaskCmd::Edit {
         text,
         append,
@@ -444,19 +436,26 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         unreachable!("routed by cmd_ptask")
     };
     match brief {
-        Some(b) => project_tasks::rebrief(prof, log, name, &pick(&query)?, &b, lane),
+        Some(b) => project_tasks::rebrief(
+            ctx.prof,
+            ctx.log,
+            ctx.name,
+            &(ctx.pick)(&query)?,
+            &b,
+            ctx.lane,
+        ),
         None => project_tasks::retext(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            ctx.prof,
+            ctx.log,
+            ctx.name,
+            &(ctx.pick)(&query)?,
             text.as_deref(),
             append.as_deref(),
             &detail,
             was,
             link.then_some(standing::SYSTEMS_BIN),
-            lane,
-            writer,
+            ctx.lane,
+            ctx.writer,
         ),
     }
 }
