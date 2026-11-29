@@ -109,7 +109,22 @@ $HOME/ov.md"
   assert_success
   run jq -r '.pairs' <<< "$output"
   assert_output '0'
+  # the form the real skills use: a block scalar, its regex on the indented lines below the key
+  for s in x y; do
+    printf -- '---\nname: %s\nmetadata:\n  replaces:\n    - match: |-\n        %s\n      unless:\n        %s\n      use: %s fix\n---\n' "$s" "${RE#- match: }" "${RE#- match: }" "$s" > "$HOME/.claude/skills/$s/SKILL.md"
+  done
+  run "$DRIFT" --dups --json
+  run jq -r '.pairs' <<< "$output"
+  assert_output '0'
+  # control: a file opening on --- with no closing one has no frontmatter, so its lines are scanned
+  for s in x y; do printf -- '---\n%s\n' "$RE" > "$HOME/.claude/skills/$s/SKILL.md"; done
+  run "$DRIFT" --dups --json
+  run jq -r '.pairs' <<< "$output"
+  assert_output '1'
   # control: the same regex in the body is still scanned
+  for s in x y; do
+    printf -- '---\nname: %s\nmetadata:\n  replaces:\n    %s\n---\n# %s\n' "$s" "$RE" "$s" > "$HOME/.claude/skills/$s/SKILL.md"
+  done
   printf '%s\n' "$RE" >> "$HOME/.claude/skills/y/SKILL.md"
   printf '%s\n' "$RE" >> "$HOME/.claude/skills/x/SKILL.md"
   run "$DRIFT" --dups --json
