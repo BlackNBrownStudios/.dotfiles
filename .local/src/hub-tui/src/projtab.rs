@@ -1709,6 +1709,10 @@ pub fn open_lines(
     }
     let Some(pg) = page else {
         out.push(Line::styled("  reading the page...", p.dim()));
+        // The note is the card's own, so it shows before the page is read.
+        if pv.inner == OVERVIEW {
+            out.extend(folded_note(c, p, w));
+        }
         return (out, None);
     };
     let top = out.len();
@@ -1716,15 +1720,7 @@ pub fn open_lines(
         OVERVIEW => {
             let (mut body, at) =
                 overview(c, pg, prod, dept_note(pv, cov, &key).as_deref(), pv, p, w);
-            // The note comes last, folded to one line: Activity opens it.
-            body.push(Line::raw(""));
-            body.push(clip_line(
-                Line::styled(
-                    format!("  {}", projects::note_line(c, w.saturating_sub(2))),
-                    p.dim(),
-                ),
-                w,
-            ));
+            body.extend(folded_note(c, p, w));
             (body, at)
         }
         DELIVERABLES => deliverables(
@@ -1743,6 +1739,12 @@ pub fn open_lines(
     };
     out.extend(body);
     (out, at.map(|a| a + top))
+}
+
+/// The Agent note folded to one line after a blank one: the card's last part, which Activity opens.
+fn folded_note(c: &Card, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let line = format!("  {}", projects::note_line(c, w.saturating_sub(2)));
+    vec![Line::raw(""), clip_line(Line::styled(line, p.dim()), w)]
 }
 
 /// One line of the list: `Card`'s columns, a blank word as `-`.
@@ -2267,9 +2269,14 @@ pub(crate) mod tests {
             "the checks line leads to the app's page under Releases: {lines:?}"
         );
         assert!(at("  checks").unwrap() < at("  alerts").unwrap());
-        assert_eq!(
-            draw(&pr.cards[0], None, &pv).last().unwrap(),
-            "  reading the page..."
+        let reading = draw(&pr.cards[0], None, &pv);
+        assert!(reading.contains(&"  reading the page...".to_string()));
+        assert!(
+            reading
+                .last()
+                .unwrap()
+                .starts_with("  Agent note (model-written, 2026-11-05)"),
+            "{reading:?}"
         );
         let mut c = pr.cards[0].clone();
         c.goal.clear();

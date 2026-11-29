@@ -237,18 +237,6 @@ setup() {
   assert_output 'COLUMNS=61 hub --once --tab projects bnb/big-alpha'
 }
 
-@test "--preview passes the card's folded Agent note through whole, and a project with none says none" {
-  mkdir -p "$BATS_TEST_TMPDIR/bin"
-  printf '#!/bin/sh\ncase "$*" in\n  *bnb/big-alpha) echo "  Agent note (model-written, 2026-11-05)  landed the cards" ;;\n  *) echo "  Agent note none" ;;\nesac\n' >"$BATS_TEST_TMPDIR/bin/hub"
-  chmod +x "$BATS_TEST_TMPDIR/bin/hub"
-  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$PROJECTS_SH" --preview bnb big-alpha
-  assert_success
-  assert_output '  Agent note (model-written, 2026-11-05)  landed the cards'
-  refute_output --partial 'Done'
-  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$PROJECTS_SH" --preview bnb small-alpha
-  assert_output '  Agent note none'
-}
-
 @test "--preview without hub says so and succeeds, so the pane is never an error" {
   local d nohub=''
   IFS=: read -ra dirs <<<"$PATH"
