@@ -3624,6 +3624,54 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
+# loose_fixture -- chain_fixture plus a ledger plan whose phases all landed, with epic ar-9, a board feed of two open rows
+# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
+loose_fixture() {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl"
+  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' > "$SANDBOX/done.md"
+  jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
+  printf '#!/usr/bin/env bash\n[ "$1" != log ] || { [ ! -e %q ] || exit 2; cat %q 2>/dev/null; exit 0; }\nexec %q "$@"\n' \
+    "$SANDBOX/log.fail" "$SANDBOX/notes.log.jsonl" "$SANDBOX/bin/notes.orig" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/notes"
+  jq -cn '{rows: [{project: "game", lane: "agent", state: "open", id: "ar-91", type: "fix", parent: "ar-9", text: "fix(x): nothing takes this", details: []},
+                  {project: "game", lane: "agent", state: "open", id: "ar-92", type: "fix", parent: "ar-9", text: "fix(x): a phase takes this", details: []}]}' > "$BOARD.feed"
+  : > "$SANDBOX/notes.log.jsonl"
+  printf '%s\n' plan_rows_loose_max=0 >> "$KPI_THRESHOLDS"
+}
+
+@test "chain: plan_rows_loose counts an open row of an approved plan's epic that no phase takes, and names it (read-1-file-ctrl-o-jiggly-quasar P3)" {
+  loose_fixture
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
+  run "$SUBJECT" chain
+  assert_line 'plan_rows_loose: no phase takes game:ar-91 (done.md)'
+  # NEGATIVE CONTROL: the phase takes it, so none is loose
+  printf -- '- [x] P3 close out ar-91 (takes ar-91)\n' >> "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
+}
+
+@test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {
+  loose_fixture
+  sed -i '/^epic:/d' "$SANDBOX/done.md"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1
+  touch "$SANDBOX/log.fail"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" null
+}
+
 # --- canary: a fixed eval set. canary_fixture makes a repo where greet.sh says "hi" at base and
 # "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
 canary_fixture() {
