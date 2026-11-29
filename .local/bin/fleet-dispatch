@@ -5948,7 +5948,7 @@ after_cleared_since() {
 # the landing again parks for good. Like the two below, it runs inside settle_item and reads its st and it,
 # and its set_end and requeue_blocked.
 settle_partial() {
-  local cleared='' v
+  local cleared='' v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
   v=$(jq -r '.validate // ""' <<<"$it")
@@ -5957,6 +5957,22 @@ settle_partial() {
     agent-queue move "$1" review --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended; $v lands its final landing"
     logline "reaped $2: queue item $1 in review: $v lands its final landing"
+    return 0
+  fi
+  # Its final landing waits on a pending ask it holds (item_ask): a requeue starts a session with nothing to
+  # do, and that run's end parks it in review with a stuck row (ar-6520 ran twice on ask KchbZD). It waits in
+  # waiting/, where the answer sends it back with the decision and the partial kept (agent-ask
+  # requeue_waiting); `requeue --ask`, settle_item's way, would close it returned and drop the partial.
+  a=$(item_ask "$1" "$it") || {
+    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
+      "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
+    return 0
+  }
+  if [ -n "$a" ]; then
+    [ "$st" != waiting ] || return 0
+    agent-queue move "$1" waiting --if "$st" >/dev/null || return 0
+    note_add "$1" "$it" "session $2 ended; its final landing waits on ask ${a%%=*}, whose answer requeues it"
+    logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
   fi
   [ "$st" != review ] || cleared=$(after_cleared_since "$it" "$(jq -r '.review // ""' <<<"$it")") || cleared=''

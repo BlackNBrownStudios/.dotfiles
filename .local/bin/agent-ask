@@ -1356,9 +1356,11 @@ released_by() {
 # one another pending ask names, which still waits on that one. Any answer requeues, as any answer
 # releases a held item (agent-queue ask_pending). Why (ar-6242): VZtnyM's answer went to its resume,
 # `reopen` deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted.
+# An ask with options tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one,
+# so every such answer left its item waiting (ar-6520, ask KchbZD).
 requeue_waiting() {
-  local f="$1" id task sids items others o slug tags want isids s
-  id="$(field "$f" id)" task="$(field "$f" task)"
+  local f="$1" id task sids items others o slug tags want isids s opts
+  id="$(field "$f" id)" task="$(field "$f" task)" opts="$(field "$f" options)"
   sids=" $(ask_sessions "$f" | tr '\n' ' ')"
   items="$($AGENT_ASK_QUEUE_CMD list --json --state waiting 2>/dev/null)" || return 0
   [ -n "$items" ] || return 0
@@ -1374,7 +1376,7 @@ requeue_waiting() {
       [[ "$others" != *" $s "* ]] && [ -z "$(live_row "$s")" ] || continue 2
     done
     want="$tags"
-    case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id" ;; esac
+    case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id${opts:+=${opts//|/+}}" ;; esac
     if $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$want" >/dev/null 2>&1 &&
       $AGENT_ASK_QUEUE_CMD move "$slug" queued --if waiting >/dev/null 2>&1; then
       printf '%s\n' "$slug"
