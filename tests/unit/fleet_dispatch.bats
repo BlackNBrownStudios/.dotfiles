@@ -2243,7 +2243,9 @@ EOF
 @test "a starved pool that names no repos holds every item" {
   game_ready
   findings "$(finding starved pool:unity)"
-  refuses 'finding firing: gm-1 (starved pool:unity), every queue item waits'
+  refuses 'finding firing: fix crash on load (starved pool:unity), every board row it holds waits'
+  [ -z "$(agent-queue list --json 2>/dev/null)" ] || fail "a row the finding holds was queued"
+  assert_equal "$(outcome)" BLOCKED
 }
 
 @test "headroom counts what could start now against each limit" {
