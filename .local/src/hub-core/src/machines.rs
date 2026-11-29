@@ -950,10 +950,10 @@ pub(crate) mod tests {
         i.instant.insert("gates", series(vec![gate]));
         // The rules also record the gates as a pool: that must not add a second gates row.
         let cc = |name: &str, v: &str| json!({"__name__": name, "pool": LOCAL_POOL, "v": v});
-        i.instant.get_mut("cc").unwrap().extend(series(vec![
-            cc("cc:pool_busy", "1"),
-            cc("cc:pool_waiting", "0"),
-        ]));
+        i.instant
+            .get_mut("cc")
+            .unwrap()
+            .extend(series(vec![cc("cc:pool_waiting", "0")]));
         let (_, ps) = build(&i);
         let names: Vec<&str> = ps.iter().map(|p| p.pool.as_str()).collect();
         assert_eq!(names, ["unity", LOCAL_POOL, "macos"]);
