@@ -3291,7 +3291,15 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   run "$AQ" add --project game --mode job --run "daemon x" --slug j-daemon
   assert_failure
   assert_output --partial "KIND=persistent"
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+  job_runner_conf retrier oneshot none
+  printf 'RESTART=on-abnormal\n' >> "$SANDBOX/agents/retrier.conf"
+  run "$AQ" add --project game --mode job --run "retrier x" --slug j-retry
+  assert_failure
+  assert_output --partial "RESTART=on-abnormal"
+  sed -i "s/^RESTART=.*/RESTART=no/" "$SANDBOX/agents/retrier.conf"
+  run "$AQ" add --project game --mode job --run "retrier x" --slug j-retry-no
+  assert_success
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null | grep -v j-retry-no)" ]
 }
 
 @test "only the human queues a job item: a dispatched session's add is refused" {

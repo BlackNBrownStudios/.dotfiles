@@ -7129,6 +7129,7 @@ start_job() {
   read -ra w <<<"$run"; name=${w[0]:-}
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$name.conf"
   if ! [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || [ ! -f "$conf" ]; then
+    if [ "$DRY" = 1 ]; then say "would close job $slug failed: run: \"$run\" names no agentctl runner"; return 0; fi
     job_close "$slug" failed "run: \"$run\" names no agentctl runner ($conf is missing)" queued "$name"
     return 0
   fi
@@ -9991,7 +9992,7 @@ project_gaps() {
   mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
   jq -rs --argjson m "$mix" 'if $m.on != true then empty else . as $it
     | $m.classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
-    | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p))
+    | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
         | select(.state == "running" or .state == "waiting" or (.state == "queued" and .hold == null))] | length) as $n
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
 }

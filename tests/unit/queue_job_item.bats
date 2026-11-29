@@ -214,3 +214,27 @@ job_running() {
   reap_jobs
   [ -n "$(qitem running nostart)" ] || fail "a job item with no started time was closed from midnight's ledger line"
 }
+
+@test "a dry run never closes a job item: a missing runner conf says it would, and the queue is unchanged" {
+  job_fixture
+  job_add ghost "at:01:00"
+  rm "$SANDBOX/agents/game-build.conf"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial "would close job ghost failed"
+  [ "$(agent-queue show ghost --json | jq -r .state)" = queued ] || fail "a dry run moved the job item"
+  # Negative control: the same pass for real closes it.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ "$(agent-queue show ghost --json | jq -r '.state + " " + .status')" = "done failed" ]
+}
+
+@test "a running job item is no project session: project_gaps counts the plain item and not the job one" {
+  job_fixture
+  class_floors 0 0 2
+  job_add gapjob; job_running gapjob 60
+  [ "$(project_gaps)" = "2 game" ] || fail "a running job item filled the project floor: $(project_gaps)"
+  # Negative control: a plain running item of the project counts.
+  agent-queue add --project game --slug plain "feat(menu): plain" >/dev/null
+  agent-queue move plain running >/dev/null
+  [ "$(project_gaps)" = "1 game" ] || fail "the plain item did not count: $(project_gaps)"
+}

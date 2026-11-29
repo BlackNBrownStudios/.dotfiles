@@ -4526,10 +4526,10 @@ own_pr() {
 
 # job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments, which
 # `agentctl start <runner> -- <args>` takes word for word (no shell reads it). Dies on no command, a runner with
-# no conf, a KIND=call runner (its caller starts it), a KIND=persistent one (no run ends) or one that may run a model (EFFECT is not none: a job
+# no conf, a KIND=call runner (its caller starts it), a KIND=persistent one (no run ends), a RESTART runner (a retry has no args) or one that may run a model (EFFECT is not none: a job
 # item runs no model session), and on --running, since dispatch starts a job item and nothing works it.
 job_check() {
-  local name="${1%% *}" conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/${1%% *}.conf" eff kind
+  local name="${1%% *}" conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/${1%% *}.conf" eff kind rst
   [ -n "$1" ] || die "--mode job needs --run \"<runner> [args]\": the agentctl runner a dispatch pass starts with no model"
   [ -z "$2" ] || die "--mode job items are started by dispatch: no --running"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "--run starts with a runner name (agentctl list), not $name"
@@ -4538,6 +4538,8 @@ job_check() {
   [ "$kind" != call ] || die "--run: $name is KIND=call, started by its caller, not by a job item"
   [ "$kind" != persistent ] || die "--run: $name is KIND=persistent, which has no run end for the item to close on"
   [ "$eff" = none ] || die "--run: $name has EFFECT=${eff:-unset}, and a job item runs no model: only an EFFECT=none runner"
+  rst="$(sed -n 's/^RESTART=//p' "$conf" | tail -1 | tr -d "\"'")"
+  [ -z "$rst" ] || [ "$rst" = no ] || die "--run: $name has RESTART=$rst, and a restart runs with no arguments (the stop report removes them): only a RESTART=no runner"
 }
 
 # job_admit <mode> <run> <running> -- the --mode and --run of an add must agree (die). A job item's own words are its
