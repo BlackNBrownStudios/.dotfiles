@@ -116,17 +116,28 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   done
 }
 
-@test "worker commands inherit session and item identity literally in each login shell" {
+@test "a worker agent-queue call inherits session and item identity literally in each login shell" {
   stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
+  mkdir -p "$SANDBOX/remote"
+  printf '#!/bin/sh\nprintf "[%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"\n' > "$SANDBOX/remote/agent-queue"
+  chmod +x "$SANDBOX/remote/agent-queue"
   export CLAUDE_CODE_SESSION_ID="session's identity"
   export AGENT_QUEUE_ITEM='item; $(exit 91) *'
   local sh
   for sh in zsh bash sh; do
     command -v "$sh" >/dev/null || continue
-    LOGIN_SH=$sh run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"'
+    LOGIN_SH=$sh run fleet_host_run hp-victus "$SANDBOX/remote/agent-queue" show x
     assert_success
     assert_output "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM]"
   done
+}
+
+@test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
+  assert_success
+  assert_output "[][]"
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {
