@@ -2297,7 +2297,10 @@ ledger_systems() {
 # (requested_unstarted_h, next_up_blocked) has no bar in kpi-thresholds, so it prints but never trips --check. ledger_coverage and
 # untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many an item
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
-# no active item names. merged_open_rows: done items with merge proof whose row is still open.
+# no active item names. merged_open_rows: done ok items with merge proof whose row is still open and
+# was not reopened after the item finished (the ingest record's newest reopened event, row_reopens): a
+# watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
+# the landing lost (ar-6521). A cancelled or failed item never closes its row, whatever it merged.
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
@@ -2616,19 +2619,30 @@ prio_defaults() {
        origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'
 }
 
+# row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
+# it cannot be read, so merged_open_rows then counts every open row (it can only over-count, never hide a lost close)
+row_reopens() {
+  [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
+  { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
+    reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
+        | {k: "\(.from):\(.id)", t: (.ts | sub("\\.[0-9]+"; "") | try iso_epoch catch empty)}) as $e ({};
+      .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
+}
+
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
 chain_links() {
-  local t=$1 since active done board projects ci links
+  local t=$1 since active done board projects ci links reopens
   since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
+  reopens=$(row_reopens) || reopens='{}'
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") "$JQ_LIB"'
+     --slurpfile c <(printf '%s' "$ci") --argjson reopens "$reopens" "$JQ_LIB"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -2645,7 +2659,9 @@ chain_links() {
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
       "merged_open_rows=\(n(if $d == null or $b == null then null
-        else $d | map(select(.merged and any(rowkey | strings; $open[.] != null))) | length end))",
+        else $d | map(select(.merged and (.status // "ok") == "ok")
+            | ((.finished // "") | fromdateiso8601? // null) as $f
+            | select(any(rowkey | strings; $open[.] != null and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
       "ownerless_running=\(n(if $a == null then null
         else $a | map(ownerless) | length end))",
       "epic_linked_share=\(n(if $b == null or $p == null then null

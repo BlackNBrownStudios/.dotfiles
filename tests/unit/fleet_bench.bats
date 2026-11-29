@@ -4681,6 +4681,20 @@ LIB
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
+  # that row reopened after the item finished is a new open (a watch row's next trip), not a lost close;
+  # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
+  open_g2() { jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  reopened() { printf '{"ts":"%s","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' "$1" > "$BENCH_INGEST"; }
+  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T05:00:00.25-08:00
+  run "$SUBJECT" chain --check
+  assert_success
+  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
+  check 'merged_open_rows 1 (max 0)'
+  rm -f "$BENCH_INGEST"
+  open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
   check 'ownerless_running 1 (max 0)'

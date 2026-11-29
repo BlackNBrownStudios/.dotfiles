@@ -137,7 +137,7 @@ Windows count human sessions by `updated_epoch` in session-outcomes; a line with
 | `ledger_coverage` (now) | PRs merged in the last `CHAIN_DAYS` (7) in `pr-ci.jsonl` that an active or done item's `pr` names (`owner/repo#N` or a forge URL by repo, a bare `N` by number) / all of them |
 | `untracked_merged_prs` (now) | those same PRs no item names |
 | `board_orphan_started` (now) | started (`[/]`) agent rows in `notes board --json` that no active item's `row` names |
-| `merged_open_rows` (now) | items done in the window with `merged:` whose row is still open |
+| `merged_open_rows` (now) | items done ok in the window with `merged:` whose row is still open and was not reopened after the item finished (the ingest record's `reopened` events): a watch row reopened on its next trip is a new open, not a lost close |
 | `orphan_request_rows` (now) | open rows whose `#of/` parent is no open row, or that a done item with merge proof names as its subject (agent-queue `named_row`) while it worked another row; the chain table names them |
 | `next_up_blocked` (now) | open agent rows whose latest dispatch verdict (`BENCH_VERDICTS`) is a skip by a `DISPATCH_PLAN_RULES` rule over 24h old: the split dispatch waits on never ran |
 | `stale_urgent_d` (now) | days since the oldest triaged `#urgent` agent row not yet started (open, or Next up) was filed |
