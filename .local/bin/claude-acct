@@ -488,11 +488,17 @@ gateway_refused() {
 # GoUsageLimitError) refuses on any route probed (budgeted or shed): it is no passing 429, and the gateway's
 # budgets mirror only Go's 5h window, so a spent month read as room and dispatch ran 24 go runs into
 # it on 11-27 and 11-28 (ar-4225).
-# The verdict is cached for TTL like a source's reading, so a pass's retries send one probe.
+# The verdict is cached for TTL like a source's reading, so a pass's retries send one probe. A plan's
+# window refusal is held until the reset it names (the epoch in <cache>.until): each probe of a spent
+# route is a failed request, and one per Go route per dispatch pass was enough of a quiet hour's traffic
+# to fire LiteLLMHighFailureRate (11-28 22:06Z, ar-4225). Extra Usage turned on early: delete
+# $CACHE/route-* to probe again.
 route_refused() {
     local info='' body cache="$CACHE/route-${2//[^A-Za-z0-9._-]/_}.txt" why='' re='crossed budget.*: ([0-9]+(\.[0-9]+)?) >= ([0-9]+[smhdw])'
-    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)'
-    if [[ -f "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )); then cat "$cache"; return 0; fi
+    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)' now held=0 last=0 t reset until
+    now=$(date +%s)
+    until=$(cat "$cache.until" 2>/dev/null); [[ "$until" =~ ^[0-9]+$ ]] || until=0
+    if [[ -f "$cache" ]] && (( now - $(stat -c %Y "$cache") < TTL || now < until )); then cat "$cache"; return 0; fi
     # A route with no budget that is not shed is cached as room too, so a pass asks Prometheus once a TTL.
     if ! info=$(route_info "$1" "$2"); then
         info=''
@@ -507,6 +513,16 @@ route_refused() {
         why="the gateway refuses $2: its deployment budget is spent"
     elif [[ "$body" =~ $plan_re ]]; then
         why="the upstream refuses $2: its ${BASH_REMATCH[1]} usage limit is spent, resets in ${BASH_REMATCH[2]}"
+        reset=${BASH_REMATCH[2]}
+        # "13d 5h" drops its minutes, so the hold runs one smallest unit past it rather than just short.
+        local -A unit=([w]=604800 [d]=86400 [h]=3600 [m]=60 [s]=1)
+        for t in $reset; do
+            [[ "$t" =~ ^([0-9]+)([wdhms])$ ]] || { held=0; last=0; break; }
+            last=${unit[${BASH_REMATCH[2]}]}
+            held=$((held + 10#${BASH_REMATCH[1]} * last))
+        done
+        held=$((held + last))
+        (( held > 0 )) || echo "claude-acct: ${1##*/}: $2 resets in \"$reset\", which is not read; its refusal is cached for TTL only" >&2
     # Only on a shed route: on a budgeted one a 429 that Prometheus does not show may be a passing one.
     elif [[ -z "$info" && "$body" == *RateLimitError* ]]; then
         why="the upstream refuses $2: it answers 429, a rate limit or a spent quota"
@@ -515,6 +531,8 @@ route_refused() {
         return 0
     fi
     mkdir -p "$CACHE" && printf '%s' "$why" > "$cache"
+    if (( held > 0 )); then echo $((now + held)) > "$cache.until.$$" && mv -f "$cache.until.$$" "$cache.until"
+    else rm -f "$cache.until"; fi
     printf '%s' "$why"
 }
 
