@@ -1005,25 +1005,36 @@ move_item() {
 
 # kept_close_lines <slug> <state> -> how many chain record lines (the notes stub's calls.log) close <slug>
 # as a store-sync merge that dropped its <state> copy writes it.
-kept_close_lines() { grep -c -- "--action item-moved .*--item $1 .*--to done --why store-sync kept the ok close over a stale $2 copy" "$NOTES_FIXTURE/calls.log"; }
+kept_close_lines() { grep -c -- "--action item-moved .*--item $1 .*--to done --why $2 -> done (ok): store-sync kept the close over this stale copy" "$NOTES_FIXTURE/calls.log"; }
+
+# real_item <machine> <dir under queue/> <slug> [line] -- an item as agent-queue writes it (header, `---`,
+# task), long enough that git pairs its moves as renames, with one more header line; its old copies go.
+real_item() {
+  local i
+  rm -f "$SANDBOX/$1"/queue/*/"$3.md"
+  mkdir -p "$SANDBOX/$1/queue/$2"
+  { printf 'slug: %s\nproject: p\n' "$3"; for i in $(seq 1 20); do printf 'k%s: v%s\n' "$i" "$i"; done
+    [ -z "${4:-}" ] || printf '%s\n' "$4"; printf -- '---\ntask\n'; } > "$SANDBOX/$1/queue/$2/$3.md"
+}
 
 # razer-laptop closed after-deploy-3792-ce29a78-dotfiles at 19:53 and the fleet home's reap requeued its
 # stale copy at 19:55; the merge kept the close, but the record held the requeue, so drift counted it (ar-6542).
 @test "a merge that keeps a close over a stale open copy writes that close to the chain record, whichever syncs first (ar-6542)" {
-  peer a; queue_item a; peer b
-  move_item a done/2026-11-21 'status: ok'
-  move_item b running 'host: a'
+  peer a; real_item a queued x; on a --now >/dev/null; peer b
+  real_item a done/2026-11-21 x 'status: ok'
+  real_item b running x 'host: a'
   on b --now >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run on a --now
   assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued queue/running
+  assert_output ''
   run kept_close_lines x running
   assert_output 1
   # the other order: the close pushed first, the merge that drops the running copy is the open side's
-  ITEM=y
-  peer c; queue_item c; peer d
-  move_item c done/2026-11-21 'status: ok'
-  move_item d running 'host: c'
+  peer c; real_item c queued y; on c --now >/dev/null; peer d
+  real_item c done/2026-11-21 y 'status: ok'
+  real_item d running y 'host: c'
   on c --now >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run on d --now

@@ -73,6 +73,8 @@ BRANCH=master
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
+# shellcheck source=../lib/frontmatter.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"
 TRIES=3
@@ -454,30 +456,32 @@ drop_twins() {
 
 # record_kept_closes <ref> <paths>: one chain record line (item-moved to done, chain-event.sh) for each
 # item whose open copy at <paths> (one a line) the merge of HEAD and <ref> dropped beside its close
-# (settle_closes, drop_twins), read from the close HEAD now holds. The dropped move was written to the
-# record when it was made, often after the close it lost to, so without this line the record holds the
-# item open while the queue holds it done: fleet-bench pipeline drift. A repeat done is no step.
+# (settle_closes, drop_twins), read from the newest close HEAD now holds. The dropped move was written
+# to the record when it was made, often after the close it lost to, so without this line the record
+# holds the item open while the queue holds it done: fleet-bench pipeline drift. The record keys an
+# item-moved on --item and reads the step it left from `why`; a move to the step an item is at is no
+# step (notes-cli steps.rs), so a close the record already holds is not counted twice.
 # Why: razer-laptop closed after-deploy-3792-ce29a78-dotfiles at 19:53, and the fleet home's reap read
 # its stale copy and requeued it at 19:55; the merge kept the close, and the record kept it queued (ar-6542).
 record_kept_closes() {
-  local p n st d f slug
-  local -A seen=()
-  # hdr <key> -> its value in the header of the close $f holds (a leading `---`, as tests write, is skipped).
-  hdr() { awk -v k="$1: " 'NR == 1 && $0 == "---" { next } $0 == "---" { exit } index($0, k) == 1 { print substr($0, length(k) + 1); exit }' <<<"$f"; }
+  local p n st f slug
+  local -A closes=() seen=()
+  while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
+  f=$(mktemp) || return 0
   while IFS= read -r p; do
     [[ "$p" =~ ^queue/(queued|running|waiting|review)/([^/]+\.md)$ ]] || continue
     st=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
     # A rename/rename lists the base path too, which neither side holds: no copy was dropped there.
     g cat-file -e "HEAD^1:$p" 2>/dev/null || g cat-file -e "$1:$p" 2>/dev/null || continue
-    [ -z "${seen[$n]:-}" ] || continue
-    d=$(g ls-tree -r --name-only HEAD -- queue/done | awk -v n="$n" '{ b = $0; sub(/.*\//, "", b) } b == n { print; exit }')
-    [ -n "$d" ] && f=$(g show "HEAD:$d") || continue
-    slug=$(hdr slug)
+    [ -n "${closes[$n]:-}" ] && [ -z "${seen[$n]:-}" ] || continue
+    g show "HEAD:${closes[$n]}" > "$f" 2>/dev/null || continue
+    slug=$(fm_get "$f" slug)
     [ -n "$slug" ] || continue
     seen[$n]=1
-    chain_event queue item-moved "$(hdr project)" "$(hdr title)" --item "$slug" --pr "$(hdr pr)" --sha "$(hdr merged)" \
-      --to done --why "store-sync kept the $(hdr status) close over a stale $st copy"
+    chain_event queue item-moved "$(fm_get "$f" project)" "$(fm_get "$f" title)" --item "$slug" --pr "$(fm_get "$f" pr)" \
+      --sha "$(fm_get "$f" merged)" --to "done" --why "$st -> done ($(fm_get "$f" status)): store-sync kept the close over this stale copy"
   done <<<"$2"
+  rm -f "$f"
 }
 
 # commit_paths <message> <path>...: stage and commit those paths (those that exist), nothing else.
