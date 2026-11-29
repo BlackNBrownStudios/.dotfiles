@@ -149,6 +149,10 @@ pub struct Infra {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grafana: Option<String>,
     pub instant: BTreeMap<&'static str, Vec<Series>>,
+    /// The `OPTIONAL` queries that failed, each with its error, so a reader whose rows rest on
+    /// one can say so instead of drawing what is left (`pods_unread`).
+    #[serde(skip)]
+    pub unread: Vec<(&'static str, String)>,
     /// `runners_down()` as `gather` found it, for the browser, which only draws it.
     pub down: Vec<Series>,
     /// The CI runners board, built once here for both surfaces (`ci::build`).
@@ -232,7 +236,7 @@ fn prometheus() -> Infra {
         match res {
             Ok(s) => _ = out.instant.insert(name, s),
             Err(e) if !OPTIONAL.contains(&name) => errors.push(e),
-            Err(_) => {}
+            Err(e) => out.unread.push((name, e)),
         }
     }
     judge(&mut out, errors);
@@ -529,6 +533,27 @@ impl Infra {
         }
     }
 
+    /// Why the CI job pods are unread, when `job_pods` or `job_requests` failed: every machine
+    /// row's jobs and taken units rest on them, so the CI surfaces say this line, not the rest.
+    pub fn pods_unread(&self) -> Option<String> {
+        self.unread
+            .iter()
+            .find(|(n, _)| ["job_pods", "job_requests"].contains(n))
+            .map(|(n, e)| {
+                format!("cluster pods unread ({n}: {e}): ARC jobs on one cluster row, taken hidden")
+            })
+    }
+
+    /// The CI surfaces' one feed line: a failed pod read first, since it makes every machine row
+    /// wrong, then `feed`, both when both hold.
+    pub fn ci_feed(&self) -> Option<String> {
+        let why: Vec<String> = [self.pods_unread(), self.feed().map(String::from)]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!why.is_empty()).then(|| why.join("; "))
+    }
+
     /// The `cc` series keyed as the boards key them: `name` or `name/<domain|host|pool|site>`.
     pub fn cc_values(&self) -> HashMap<String, f64> {
         let mut v = HashMap::new();
@@ -595,7 +620,7 @@ fn is_up(s: &Series) -> bool {
 }
 
 /// A host the exporter gives an ARC runner pod: unknown, arc or arc-<set>.
-fn ephemeral_host(host: &str) -> bool {
+pub fn ephemeral_host(host: &str) -> bool {
     host == "unknown" || host == "arc" || host.starts_with("arc-")
 }
 

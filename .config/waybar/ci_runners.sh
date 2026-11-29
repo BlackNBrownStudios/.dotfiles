@@ -12,12 +12,12 @@
 # shares, a part cell as an eighth block on the dim colour, the rest dim), then the board's head
 # line less its runner count (jobs running, queued, the units taken of the CI pool, done
 # in 1h and 5h once reported, each with its pass rate, done in 24h, every pass rate painted red under
-# 70% and amber under 90%), the ci domain's parts and why runner rows may be short, the jobs no online
-# runner can take in red, the busy ARC runners with no pod series in amber (on no machine, so no row
-# or unit counts them), the Unity pool (each set's jobs running of its most), GitHub's own runners
-# by repo, then jobs by kind (running, waiting, oldest, done, usual, pass), CI POOL
-# (its units, taken, free and real use, and TAKEN BY: the units each job kind, other pods and free
-# hold, as hub_core words them), one row per machine: TAKEN (the CPU and memory pods take of its allocatable, then its cells like the
+# 70% and amber under 90%), the ci domain's parts and why runner rows may be short (or that the
+# cluster pods are unread), the jobs no online runner can take in red, the busy ARC runners with no
+# pod series in amber (on no machine, so no row or unit counts them), the Unity pool (each set's jobs
+# running of its most), GitHub's own runners by repo, then jobs by kind (running, waiting, oldest,
+# done, usual, pass), one row per machine right under them (the CI POOL and TAKEN BY breakdown is the
+# hub CI tab's and agent-web's, not this hover's): TAKEN (the CPU and memory pods take of its allocatable, then its cells like the
 # title's, `-` on no CI node) and NEXT (the oldest waiting job that fits it, how long it has
 # waited), and under it one line per run there (hub_core::ci::Work: repo and PR or branch, job, a
 # matrix's shards as `n of N`, its time and usual, its scale set or kind). A machine's name and booking are red when its load per core is past HOT_RATIO (the
@@ -158,16 +158,10 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | ((("WAITING" | pad($jw)) + "  N WAITED  " + ("WHERE" | pad($ww)) + "  STARTS")) as $nhead
   | ([$nx[] | (.what | pad($jw) | esc) + " " + (.n | tostring | lpad(2)) + " " + (.wait | lpad(6)) + "  "
       + (.where | pad($ww) | esc) + "  " + .when]) as $next
-  # CI POOL (hub_core::jobpods::Units): its head, its line and TAKEN BY, every cell as Rust words it;
-  # the first column left, the rest right, each as wide as its widest cell.
-  | (if $g.units == null then [] else $g.units as $u
-      | ([range($u.columns | length) as $i | [$u.columns[$i], ($u.rows[][$i])] | map(length) | max]) as $w
-      | ([$u.columns] + $u.rows | map([range(length) as $i | .[$i] | if $i == 0 then pad($w[$i]) else lpad($w[$i]) end] | join("  ") | esc)) as $t
-      | [($u.head | esc), ($u.line | esc), ""] + $t + [""] end) as $pool
   | (("KIND" | pad($kw)) + " RUNNING WAITING OLDEST  DONE USUAL  PASS") as $khead
   | (("MACHINE" | pad($mw)) + " " + ("TAKEN" | lpad($uw)) + "  " + ("" | pad(BAR)) + "  NEXT") as $mhead
   | ([$khead] + (if ($kinds | length) > 0 then $kinds else ["no job kind reports"] end)
-     + [""] + $pool + [$mhead] + (if ($machines | length) > 0 then $machines else ["no machine reports"] end)
+     + [""] + [$mhead] + (if ($machines | length) > 0 then $machines else ["no machine reports"] end)
      + (if ($g.pending | length) > 0 then ["waiting for room: " + ([$g.pending[] | ptext] | join(", ")) | esc | paint($yel)] else [] end)
      + (if ($g.down | length) > 0 then ["", "DOWN:"] + [$g.down[] | "  \(.host | esc)  \(.n) \(.state | esc)"] else [] end)
      + (if ($g.long | length) > 0 then ["", ("long runs: " + ([$g.long[] | "\(.what | esc) \(.ran | dur)"] | join(", ")) | paint($yel))] else [] end)
