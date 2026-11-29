@@ -183,7 +183,7 @@ def holds(mb, head, rules, paths=None):
     return out
 
 
-def blob(rev, path):
+def blob_id(rev, path):
     r = subprocess.run(["git", "rev-parse", "-q", "--verify", "%s:%s" % (rev, path)], capture_output=True, text=True)
     return r.stdout.strip() or None
 
@@ -195,8 +195,8 @@ def judge(base, head, list_rules):
     rules = list_rules if list_rules is not None else parse_list(show(mb, LIST))
     paths = set()
     found = holds(mb, head, rules, paths)
-    files = tuple((p, blob(mb, p), blob(head, p)) for p in sorted(paths))
-    return mb, rules, found, (tuple(found), blob(mb, LIST), files)
+    files = tuple((p, blob_id(mb, p), blob_id(head, p)) for p in sorted(paths))
+    return mb, rules, found, (tuple(found), blob_id(mb, LIST), files)
 
 
 def passed_run(sha, pr):
