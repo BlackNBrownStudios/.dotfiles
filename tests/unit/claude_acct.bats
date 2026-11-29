@@ -2767,6 +2767,18 @@ route_info() {
   run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
   assert_failure 1
   assert_output 'res: the upstream refuses m1 (glm): its monthly usage limit is spent, resets in 13d 5h'
+  # Held until the reset it names, past TTL: each probe is a failed request the failure-rate alert counts.
+  : > "$SANDBOX/curl.argv"
+  CLAUDE_ACCT_TTL=0 run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  assert_output 'res: the upstream refuses m1 (glm): its monthly usage limit is spent, resets in 13d 5h'
+  run grep -q 'chat/completions' "$SANDBOX/curl.argv"
+  assert_failure
+  # Negative control: a hold whose reset has passed probes again.
+  echo 1 > "$XDG_CACHE_HOME/claude-acct/route-m1__glm_.txt.until"
+  CLAUDE_ACCT_TTL=0 run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  grep -q 'chat/completions' "$SANDBOX/curl.argv"
   # Negative control: a plain 429 on the same budgeted route is still read as a passing one, room.
   rm -f "$XDG_CACHE_HOME/claude-acct/route-"*
   echo '{"error":{"message":"litellm.RateLimitError: RateLimitError: OpenAIException - Rate limit exceeded. Please try again later.","code":"429"}}' > "$SANDBOX/gw/route-spent"
