@@ -597,9 +597,13 @@ own_map() { printf '{"paths":{},"trackers":{"agent-runtime":{"systems":{"dispatc
   printf 'name: e\nprobe: http\nproject: demo\n' > "$d/e.yaml.paused"
   printf 'name: f\nprobe: http\nproject: other\n' > "$d/f.yaml"
   printf 'name: [unclosed\n' > "$d/broken.yaml"
+  printf 'name: g\nproject: demo\nexpiry: null\n' > "$d/g.yaml"
+  printf 'name: h\nprobe: http\nproject: demo\nexpiry: ~\n' > "$d/h.yaml"
+  printf 'name: i\nprobe: http\nproject: demo\n' > "$d/i.yaml"
+  printf 'name: i\nprobe: http\nproject: demo\n' > "$d/i.yaml.paused"
   run "$SM" standing demo "$d"
   assert_success
-  assert_output "$(printf 'a\nb')"
+  assert_output "$(printf 'a\nb\nh')"
 }
 
 @test "standing prints nothing for a project with no health watch, and fails on an unreadable directory" {
@@ -611,4 +615,11 @@ own_map() { printf '{"paths":{},"trackers":{"agent-runtime":{"systems":{"dispatc
   run "$SM" standing demo "$BATS_TEST_TMPDIR/none"
   assert_failure
   assert_output --partial 'unreadable:'
+}
+
+@test "standing refuses a missing project and --strict" {
+  run "$SM" standing
+  assert_failure 2
+  run "$SM" standing --strict demo
+  assert_failure 2
 }
