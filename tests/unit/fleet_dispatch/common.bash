@@ -854,7 +854,7 @@ harness_sandboxed() {
 }
 
 # canary_item <slug> <canary id> -- the queued item is a fleet-bench canary that names its task.
-canary_item() { agent-queue set "$1" tags=canary canary="$2" >/dev/null; }
+canary_item() { agent-queue set "$1" from=canary tags=canary canary="$2" >/dev/null; }
 
 # --- claude-cloud: a #cloud-ok item runs as a Claude cloud session ---------------------------
 
