@@ -210,22 +210,20 @@ A hand-made estimate can be added as a line in `estimates.jsonl` with `basis: "s
 
 Each runner publishes under its own name (`$AGENTCTL_NAME`) through `agent-proof.sh`'s `proof_report`.
 
-- `sample`: WORKED when it wrote lines, NOOP when no session is live, STALLED with exit 1 when `fleet-sessions` failed. On STALLED nothing is written: the history gets a gap, and every number around it stays correct. Its epics step (freeze and score) runs after the session rows, with or without a live session; when it fails it says so on stderr and the outcome stands.
+- `sample`: WORKED when it wrote lines, NOOP when no session is live, FAILED with exit 1 when `fleet-sessions` failed. On FAILED nothing is written: the history gets a gap, and every number around it stays correct. Its epics step (freeze and score) runs after the session rows, with or without a live session; when it fails it says so on stderr and the outcome stands.
 - `review`: WORKED when it counted a PR, NOOP when nothing new merged, FAILED with exit 1 when `gh` failed while counting.
 
 ## Runners and liveness
 
-Three runners carry the bench, all in the private repo's `agents/`: `fleet-bench` (`sample`, every 10 min), `nightly-measure` (its `fleet-review` step is `fleet-bench review`, 02:30) and `briefing` (06:45 and 18:45: scorecard, asks, the Monday `retro`, `triage`). The plan's `fleet-review`, `ask-digest` and `fleet-retro` runners were built as verbs, so none has a conf of its own. Nothing is registered with `fleet-liveness` by hand: `agentctl liveness` takes every enabled conf with a `SCHEDULE`, so a bench runner left STALLED or FAILED, or whose timer is not armed, is named by the watch without an entry. A run's outcome is on `fleet-bench report` and `agentctl status <name>`; the contract is DREAMING.md "Fleet bench".
+Three runners run the bench's own verbs, all in the private repo's `agents/`: `fleet-bench` (`sample`, every 10 min), `nightly-measure` (its `fleet-review` step is `fleet-bench review`, 02:30) and `briefing` (the 06:45 run writes the scorecard and `asks --write`, and on Monday runs `retro`; the 18:45 run only stores the comms snapshot). `triage` runs from every `fleet-dispatch run` pass. The plan's `fleet-review`, `ask-digest` and `fleet-retro` runners were built as verbs, so none has a conf of its own. Nothing is registered with `fleet-liveness` by hand: `agentctl liveness` takes every enabled conf with a `SCHEDULE` or `AUTOSTART` (its header comment is the rule; a singleton runner is checked on the fleet-lease holder), so a bench runner left STALLED or FAILED, or whose timer is not armed, is named by the watch without an entry. A run's outcome is on `fleet-bench report` and `agentctl status <name>`; the contract is DREAMING.md "Fleet bench".
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| A nightly run publishes STALLED, or the sampler's slot shows another runner's verdict | The script hardcoded its runner name. Publish under `${AGENTCTL_NAME:-fleet-bench}` (the board-runner and night-shift convention) |
-| `jq: error` on a computed object value in CI, fine on the workstation | CI's jq 1.7 rejects an unparenthesised computed value (`{(k): v}` needs the parens on the value side too) that jq 1.8.2 accepts. Parenthesise it |
-| `sample` is STALLED and the history has a gap | `fleet-sessions` failed. Nothing was written, so every number around the gap stays right: fix `fleet-sessions`, never backfill `progress.jsonl` |
+| `jq` compiles on the workstation and fails in CI | CI's jq is 1.7, the workstation's 1.8.2. Parenthesise every computed object value and every operand before `as`: the 2026-10-27 lesson in `~/.agent/lessons/dotfiles.md` has the forms and the CI-image run |
+| `sample` is FAILED and the history has a gap | `fleet-sessions` failed. Nothing was written, so every number around the gap stays right: fix `fleet-sessions`, never backfill `progress.jsonl` |
 | `review` counts a red CI run that was 20 s before the PR opened | The CI window starts at the PR's first commit, so a red push just before the PR opened counts. Working as designed |
-| A bats test fails after `agent-ask list` gained a column | The column positions are pinned in `tests/integ/agent_ask.bats` only; update them there and nowhere else |
 
 ## Cost
 
