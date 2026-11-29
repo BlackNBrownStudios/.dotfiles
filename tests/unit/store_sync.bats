@@ -521,7 +521,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
@@ -1098,7 +1098,7 @@ running_item() {
   on "$1" --now >/dev/null
 }
 
-# set_key <machine> <key> <value>: agent-queue's header_set on item r, a new key just above the ---.
+# set_key <machine> <key> <value>: agent-queue's fm_set on item r, a new key just above the ---.
 set_key() {
   local f="$SANDBOX/$1/queue/running/r.md"
   awk -v k="$2" -v v="$3" '!d && $0 == "---" {if (!s) print k ": " v; d = 1; print; next}

@@ -9,6 +9,7 @@ pub mod asks;
 pub mod dialog;
 pub mod names;
 pub mod parked;
+pub mod paths;
 pub mod procmap;
 pub mod send;
 pub mod session;

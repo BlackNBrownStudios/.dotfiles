@@ -2,6 +2,9 @@
 # This file is SOURCED, never executed. One reader for a plan's `## Phases` checklist, used by
 # fleet-sessions (live sessions), fleet-dispatch (plans whose session has gone) and regen-anchor (Active plans).
 
+# The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
+: "${PLAN_STORE:=$HOME/.agent/plans}"
+
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
@@ -263,23 +266,41 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$HOME/.agent/plans}"
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
-# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here.
+# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. About seven forks a plan
+# over 400 plans was 3.5s serial: the files are split into PLAN_JOBS contiguous chunks read side by side
+# (output order unchanged), and one jq builds every line from tab-separated file, epic and phases (ar-1737).
+: "${PLAN_JOBS:=8}"
 epic_plans() {
-  local d f e seen=" " dirs
+  local d f e seen=" " dirs files=() tmp i n=$PLAN_JOBS size pids=()
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || n=8
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do
       case "$seen" in *" ${f##*/} "*) continue ;; esac
       seen+="${f##*/} "
-      e=$(plan_epic "$f"); [ -n "$e" ] || continue
-      jq -cn --arg f "$f" --arg e "$e" --argjson ph "$(plan_phase_list "$f")" '{file: $f, epic: $e, phases: $ph}'
+      files+=("$f")
     done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
   done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  tmp=$(mktemp -d) || return 1
+  size=$(( (${#files[@]} + n - 1) / n ))
+  for ((i = 0; i < n; i++)); do
+    ( for f in "${files[@]:i*size:size}"; do
+        e=$(plan_epic "$f"); [ -n "$e" ] || continue
+        printf '%s\t%s\t%s\n' "$f" "$e" "$(plan_phase_list "$f")"
+      done >"$tmp/$i" ) &
+    pids+=("$!")
+  done
+  wait "${pids[@]}"
+  # a plan whose phase list came back empty is skipped on its own, as before; it never ends the stream
+  for ((i = 0; i < n; i++)); do cat "$tmp/$i"; done |
+    jq -cR 'split("\t") | select((.[2] // "") != "") | {file: .[0], epic: .[1], phases: (.[2] | fromjson)}'
+  rm -rf -- "$tmp"
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
@@ -369,12 +390,24 @@ plan_row_task() {
 # plan_heading <plan file> -> the plan's first `# ` heading (outside a leading `---` frontmatter block
 # and code fences) as one title-safe line, or nothing. `#`, `<` and `>` are dropped, or the heading
 # would add tags or a marker. The one reading of a plan's name for a board row's title.
+# The one heading parse, for one plan (plan_heading) or thousands in one awk (plan_headings): the first
+# `# ` line outside front matter and code fences. bulk=1 prefixes the file and cleans as title_clean does.
+_PLAN_HEADING_AWK='
+  FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
+  fm { if (/^---[[:space:]]*$/) fm = 0; next }
+  /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  !fence && /^# +[^[:space:]]/ {
+    sub(/^# +/, "")
+    if (!bulk) { print; nextfile }
+    gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
+    print FILENAME "\t" $0; nextfile
+  }'
 plan_heading() {
-  awk 'NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
-    fm { if (/^---[[:space:]]*$/) fm = 0; next }
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    !fence && /^# +[^[:space:]]/ { sub(/^# +/, ""); print; exit }' "$1" 2>/dev/null | title_clean
+  awk "$_PLAN_HEADING_AWK" "$1" 2>/dev/null | title_clean
 }
+
+# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
+plan_headings() { LC_ALL=C xargs -0 -r awk -v bulk=1 "$_PLAN_HEADING_AWK" 2>/dev/null; }
 
 # title_clean < text -> one title-safe line: `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
 title_clean() {
@@ -449,12 +482,13 @@ plan_phase_list() {
 PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 
-# plans_orphaned -> one ledger line for each approved plan, its newest approval, that still has an
+# plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
+# one file, and a live session of any of its approvals holds it), its newest approval, that still has an
 # open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
 # is neither running nor recently written to. Fails when the sessions or the queue cannot be read: a
 # blind pass acts on nothing.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$HOME/.agent/plans/approved.jsonl}" live items line plan sid t
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
@@ -470,7 +504,35 @@ plans_orphaned() {
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
-    | map(select(.epoch >= $since)) | group_by(.plan) | map(max_by(.epoch))[]
-    | . as $l | select(($live | index($l.session) | not) and ($items | any(.[]; names_plan($l.plan)) | not))' "$ledger")
+    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last)
+    | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
+    | . as $l | select($items | any(.[]; names_plan($l.plan)) | not)' "$ledger")
   rm -f "$items"
+}
+
+# plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines
+# joined, for plan_carried; fails when the feed is empty or has no rows array, since a board that cannot be
+# read would show every plan as carried by nothing.
+plan_board_rows() {
+  [ -n "$1" ] || return 1
+  jq -r 'if (.rows | type) != "array" then error("no rows") else .rows[] | select(.type != "epic" and .state != "done")
+    | [.raw, ((.details // [])[] | tostring)] | join(" ") end' <<<"$1"
+}
+
+# plan_carried <plan> <plan_board_rows output> -> 0 when the board carries an orphaned plan's open phases:
+# an open row names its file (`/<slug>.md`, as agent-queue's phase briefs do, or the older `<slug> P<n>`
+# title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
+# phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
+# fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
+plan_carried() {
+  local plan="$1" rows="$2" slug open filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-filed}"
+  slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
+  grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
+  [ -s "$filed" ] || return 1
+  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
+  awk -F'\t' -v b="${plan##*/}" -v o="$open" \
+    '{ n = $1; sub(/.*\//, "", n) } n != b { next } NF == 1 { f = 1; next }
+      { split("", r); k = split($2, t, ","); for (i = 1; i <= k; i++) r[t[i]] = 1
+        ok = 1; m = split(o, c, ","); for (i = 1; i <= m; i++) if (!(c[i] in r)) ok = 0; if (ok) f = 1 }
+      END { exit !f }' "$filed"
 }

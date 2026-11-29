@@ -111,6 +111,7 @@ teardown() {
 # story.rc set, prints story.out on stderr and exits story.rc (3 is ptask's "already open").
 # `ptask ... propose` prints propose.out, else its words unchanged; propose.rc makes it refuse.
 # `ptask ... done` fails once done.rc exists (no open row), `ptask ... run` once run.rc does; `ptask ... list` prints list.out, or fails with list.rc.
+# `log ... --action reopened` prints reopened.jsonl (the row's reopen events), or fails once log.rc exists.
 story_notes() {
   jq '.trackers.level.lab = "bnb" | .trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json"
   mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
@@ -118,6 +119,7 @@ story_notes() {
 #!/usr/bin/env bash
 printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"
 case " $* " in
+*' log '*'--action reopened'*) [ ! -e "$NOTES_FIXTURE/log.rc" ] || exit 2; cat "$NOTES_FIXTURE/reopened.jsonl" 2>/dev/null; exit 0 ;;
 *' propose '*)
   if [ -e "$NOTES_FIXTURE/propose.rc" ]; then echo "error: unrecognized subcommand 'propose'" >&2; exit 2; fi
   if [ -e "$NOTES_FIXTURE/propose.out" ]; then cat "$NOTES_FIXTURE/propose.out"; else printf '%s\n' "${@: -1}"; fi

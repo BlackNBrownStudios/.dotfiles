@@ -216,7 +216,7 @@ apply_merge_drivers() {
 # `status: ok` or `cancelled` wins whole over a `status: failed`, which is a reaper that read a stale
 # copy of the item (razer-laptop, 2026-11-20: 5 items closed ok there, failed here minutes later; ar-268
 # cancelled there, failed here while this store was stuck; ar-4091). Otherwise the header (each
-# `key: value` line before the first `---`, as agent-queue's header_set writes it) merges key by key
+# `key: value` line before the first `---`, as fm_set writes it) merges key by key
 # and the rest as text, so two hosts that set different keys both keep theirs: the fleet home recorded
 # pr: and merged: on a running item while razer-laptop's session set open_pr: and branch: on the next
 # lines, and the text merge stuck that store 35 minutes (2026-11-21, ar-3439). A key both sides set
@@ -569,7 +569,7 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.past-starts dispatch/.beside dispatch/.reap dispatch/after-pending)
+LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending)
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
@@ -708,13 +708,15 @@ cmd_sync() {
     # (2026-11-18). Inside a service's cgroup it gets its own scope: there a fork started after the
     # stop sweep (an agent-queue the sweep TERMed runs its EXIT hook) sat in flock -w unsignalled until
     # the stop timeout SIGKILLed it and failed the unit (ar-4685). The cgroup decides, not INVOCATION_ID,
-    # which every session a unit's tmux spawned still carries.
+    # which every session a unit's tmux spawned still carries. A scope takes systemd-run's own PID, so a
+    # stop sweep that kills systemd-run before the manager attaches it fails the scope 'resources': --collect
+    # unloads it, since the sync it would have run is the next write's or the timer's (ar-6516).
     [ "${STORE_SYNC_FG:-0}" = 1 ] || {
       local cg="" cgf="${STORE_SYNC_CGROUP:-/proc/self/cgroup}"
       [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done < "$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && eval "exec $a>&-"; done
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
+          systemd-run --user --scope --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
           log "WARN: systemd-run gave the background sync no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" ) </dev/null >/dev/null 2>/dev/null

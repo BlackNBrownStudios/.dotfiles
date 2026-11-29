@@ -310,6 +310,71 @@ load 'agent_queue/common'
   assert_success
 }
 
+@test "add from a board row: the row's newest item decides, and a reopen after an ok one is new work (ar-6517)" {
+  story_notes
+  "$AQ" add --project game --from board:game:g-1 --slug g-1 "x" >/dev/null
+  "$AQ" move g-1 done --status ok >/dev/null
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  assert_output --partial "g-1 already finished ok ("
+  # a reopen before that item finished is its own work, and a log it cannot read refuses, as before
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" >> "$NOTES_FIXTURE/reopened.jsonl"
+  touch "$NOTES_FIXTURE/log.rc"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_failure 4
+  # triage reopened the row after the ok close: new work, on the slug and on the row
+  rm "$NOTES_FIXTURE/log.rc"
+  run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
+  assert_success
+  # a row whose newest item was returned (cancelled) passes, whatever an older item on it did
+  rm "$NOTES_FIXTURE/reopened.jsonl"   # the stub answers every row with it
+  "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
+  "$AQ" move g-2 done --status ok >/dev/null
+  run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
+  assert_failure 4
+  assert_output --partial "game:g-2 already finished ok on its own item g-2 ("
+  "$AQ" add --project game --from board:game:g-2 --slug other-g-2 --repeat "y" >/dev/null
+  "$AQ" move other-g-2 done --status cancelled >/dev/null
+  run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
+  assert_success
+}
+
+@test "reclose closes a row whose newest item closed ok with no PR, the item as proof; a PR, a reopen or a later failed item does not (ar-6517)" {
+  story_notes
+  "$AQ" add --project game --from board:game:g-1 --slug g-1 "x" >/dev/null
+  touch "$NOTES_FIXTURE/done.rc"   # the move's own close is lost, as on a worker whose notes did not sync
+  "$AQ" move g-1 done --status ok >/dev/null 2>&1
+  rm "$NOTES_FIXTURE/done.rc"
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  run "$AQ" reclose game:g-1
+  assert_failure 1
+  touch "$NOTES_FIXTURE/log.rc"
+  run "$AQ" reclose game:g-1
+  assert_failure 2
+  rm "$NOTES_FIXTURE/log.rc" "$NOTES_FIXTURE/reopened.jsonl"
+  ! grep -q ' done ' "$NOTES_FIXTURE/calls.log" || fail "a reopened or unread row was closed"
+  run "$AQ" reclose game:g-1
+  assert_success
+  assert_output "g-1: board row g-1 closed"
+  grep -qF -- '--agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  # negative controls: an item with a PR waits for its merge, and a later failed item is a retry
+  "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
+  "$AQ" move g-2 done --status ok >/dev/null
+  "$AQ" set g-2 pr=o/game#5 >/dev/null
+  run "$AQ" reclose game:g-2
+  assert_failure 1
+  "$AQ" add --project game --from board:game:g-3 --slug g-3 "z" >/dev/null
+  "$AQ" move g-3 done --status ok >/dev/null
+  "$AQ" add --project game --from board:game:g-3 --slug g-3 --repeat "z" >/dev/null
+  "$AQ" move g-3 done --status failed >/dev/null
+  run "$AQ" reclose game:g-3
+  assert_failure 1
+}
+
 @test "a slug cut from the task's words is refused only for the same words: a 40-character twin is other work" {
   t="fix(queue): one long subject line that runs past forty characters"
   "$AQ" add --project game "$t" >/dev/null
@@ -1336,6 +1401,19 @@ load 'agent_queue/common'
   [ "$(st after/0900)" = "dead|after 0900: no board row has that id; a time is an at gate: #at/0900" ]
   [ "$(st after/build-it)" = "dead|after build-it: no board row has that id; build-it is a queue item, its row is #after/ar-1" ]
   [ "$(st after/nothing-here)" = "dead|after nothing-here: no board row has that id" ]
+}
+
+@test "gate names the fix for a dead after/ on an agent-ask, bare or as ask-<id>, and only for an ask that exists (ar-5747)" {
+  jq -n '{rows: [], done: []}' > "$NOTES_FIXTURE/board.json"
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: EZJJhS\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/EZJJhS.md"
+  run "$AQ" gate --json after/ask-EZJJhS after/EZJJhS after/ask-Nope12
+  assert_failure 3
+  st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
+  [ "$(st after/ask-EZJJhS)" = "dead|after ask-EZJJhS: no board row has that id; EZJJhS is an agent-ask, its gate is #ask/EZJJhS" ]
+  [ "$(st after/EZJJhS)" = "dead|after EZJJhS: no board row has that id; EZJJhS is an agent-ask, its gate is #ask/EZJJhS" ]
+  # Negative control: no ask has that id, so no ask fix is named.
+  [ "$(st after/ask-Nope12)" = "dead|after ask-Nope12: no board row has that id" ]
 }
 
 @test "a queued item whose body's last Blocked heading is not followed by an Unblocked one holds, and has no ready (ar-4471)" {
@@ -3192,4 +3270,146 @@ EOF
   assert_failure
   assert_output --partial "--dry-run and --check go with --plan"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+}
+
+# A job item (ar-3040): `--mode job --run "<runner> [args]"` queues an agentctl runner run, no model session.
+job_runner_conf() { # <name> [KIND] [EFFECT]
+  mkdir -p "$SANDBOX/agents"
+  printf 'NAME=%s\nKIND=%s\nEFFECT=%s\n' "$1" "${2:-oneshot}" "${3:-none}" > "$SANDBOX/agents/$1.conf"
+  export AGENTCTL_CONF_DIR="$SANDBOX/agents"
+}
+
+@test "a job item is written with its run:, light weight and mode, and the cap never holds it" {
+  job_runner_conf game-build
+  export AGENT_QUEUE_CAP=1
+  unset AGENT_QUEUE_PULL # a hand caller goes through admission itself
+  run "$AQ" add --project game --slug one "feat(menu): one"
+  assert_success
+  # Negative control: the cap holds the next plain add.
+  run "$AQ" add --project game --slug two "feat(menu): two"
+  assert_failure 5
+  run "$AQ" add --project game --mode job --run "game-build all beta" --tags "at:01:00" --slug nightly-build
+  assert_success
+  assert_output --partial "queued nightly-build"
+  f="$(item queued nightly-build)"
+  [ "$(field "$f" mode)" = job ]
+  [ "$(field "$f" run)" = "game-build all beta" ]
+  [ "$(field "$f" weight)" = light ]
+  # The task text is the command when none is given, so the views have a title.
+  run awk 'f { print } $0 == "---" { f = 1 }' "$f"
+  assert_output "job: game-build all beta"
+}
+
+@test "a job item files no story row: its command is its record, so a failed job has no row to un-start" {
+  story_notes
+  job_runner_conf game-build
+  # Negative control: a plain add under the same project files its row through notes.
+  run "$AQ" add --project level --slug plain "feat(menu): plain"
+  assert_success
+  [ "$(grep -c '^notes .* add ' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --mode job --run "game-build all beta" --slug nightly-row
+  assert_success
+  [ "$(grep -c '^notes .* add ' "$NOTES_FIXTURE/calls.log")" = 0 ]
+  [ -z "$(field "$(item queued nightly-row)" row)" ]
+}
+
+@test "set run= goes through the same runner check as add --run: a runner with no conf or an EFFECT that acts is refused" {
+  job_runner_conf game-build
+  job_runner_conf actor oneshot acts
+  run "$AQ" add --project game --mode job --run "game-build all beta" --slug j-set
+  assert_success
+  run "$AQ" set j-set "run=ghost all"
+  assert_failure
+  assert_output --partial "names no agentctl runner"
+  run "$AQ" set j-set "run=actor all"
+  assert_failure
+  assert_output --partial "EFFECT=acts"
+  run "$AQ" set j-set "run=game-build all stable"
+  assert_success
+  [ "$(field "$(item queued j-set)" run)" = "game-build all stable" ]
+}
+
+@test "add --mode job without --run exits non-zero, and --run without --mode job is refused" {
+  job_runner_conf game-build
+  run "$AQ" add --project game --mode job --slug no-run "build it"
+  assert_failure
+  assert_output --partial "--mode job needs --run"
+  run "$AQ" add --project game --run "game-build all beta" --slug no-mode "build it"
+  assert_failure
+  assert_output --partial "--run is the command of a --mode job item"
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+}
+
+@test "--mode job --plan and --mode job --running are refused" {
+  job_runner_conf game-build
+  printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/plan.md"
+  run "$AQ" add --project game --mode job --run "game-build all beta" --plan "$SANDBOX/plan.md"
+  assert_failure
+  assert_output --partial "--plan items are queued oneshot items"
+  run "$AQ" add --project game --mode job --run "game-build all beta" --running --slug j-running
+  assert_failure
+  assert_output --partial "no --running"
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+}
+
+@test "a job item names a real runner that runs no model: no conf, KIND=call and EFFECT=acts are refused" {
+  job_runner_conf game-build
+  run "$AQ" add --project game --mode job --run "ghost all" --slug j-ghost
+  assert_failure
+  job_runner_conf caller call
+  run "$AQ" add --project game --mode job --run "caller x" --slug j-call
+  assert_failure
+  assert_output --partial "KIND=call"
+  job_runner_conf thinker oneshot acts
+  run "$AQ" add --project game --mode job --run "thinker x" --slug j-model
+  assert_failure
+  assert_output --partial "EFFECT=acts"
+  job_runner_conf daemon persistent
+  run "$AQ" add --project game --mode job --run "daemon x" --slug j-daemon
+  assert_failure
+  assert_output --partial "KIND=persistent"
+  job_runner_conf retrier oneshot none
+  printf 'RESTART=on-abnormal\n' >> "$SANDBOX/agents/retrier.conf"
+  run "$AQ" add --project game --mode job --run "retrier x" --slug j-retry
+  assert_failure
+  assert_output --partial "RESTART=on-abnormal"
+  sed -i "s/^RESTART=.*/RESTART=no/" "$SANDBOX/agents/retrier.conf"
+  run "$AQ" add --project game --mode job --run "retrier x" --slug j-retry-no
+  assert_success
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null | grep -v j-retry-no)" ]
+}
+
+@test "only the human queues a job item: a dispatched session's add is refused" {
+  job_runner_conf game-build
+  unset AGENT_QUEUE_PULL
+  printf 'slug: runner\nproject: game\npriority: high\nfrom: human\norigin: run\nqueued: 2026-11-26T00:00:00Z\n---\nthe session\n' > "$SANDBOX/runner.md"
+  mkdir -p "$AGENT_QUEUE_DIR/running" && cp "$SANDBOX/runner.md" "$AGENT_QUEUE_DIR/running/2026-11-26T00-00-00-runner.md"
+  run env AGENT_QUEUE_ITEM=runner "$AQ" add --project game --priority normal --mode job --run "game-build all beta" --slug j-agent
+  assert_failure
+  assert_output --partial "--mode job goes straight into the queue only from the human"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*j-agent* 2>/dev/null)" ]
+  # Negative control: the same add at a terminal queues.
+  run "$AQ" add --project game --mode job --run "game-build all beta" --slug j-hand
+  assert_success
+}
+
+@test "a gated job item stays in the queue with its holds: a board row cannot carry --run, so it is not filed as one" {
+  job_runner_conf game-build
+  run "$AQ" add --project game --mode job --run "game-build all beta" --tags "at:23:00 hold:unity" --slug gated
+  assert_success
+  assert_output --partial "queued gated"
+  f="$(item queued gated)"
+  [ "$(field "$f" run)" = "game-build all beta" ]
+  [ "$(field "$f" tags)" = "at:23:00 hold:unity" ]
+  run "$AQ" list --state queued
+  assert_output --partial "gated"
+  # Negative control: a plain item with the same tags is the board's, not the queue's.
+  run "$AQ" add --project game --tags "at:23:00" --slug plain "feat(menu): plain"
+  assert_failure
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-plain.md 2>/dev/null)" ]
+  # A wait on a board row has no form on a queued item.
+  run "$AQ" add --project game --mode job --run "game-build all beta" --after gm-7 --slug on-row
+  assert_failure
+  assert_output --partial "waits on queue items"
 }

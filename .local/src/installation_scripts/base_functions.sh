@@ -448,6 +448,7 @@ fleet_steps() {
     step fleet      install_agent_harnesses
     step fleet      install_rust
     step fleet      build_fleet_tools
+    step fleet      install_fleet_build_tools
 }
 
 # tmux 3.8 with tree-mode-self-kill.patch, built from the release tarball into
@@ -534,6 +535,44 @@ install_agent_harnesses() {
         log_warning "agy install failed"
     fi
     rm -rf "$scratch"
+    return "$failed"
+}
+
+# pnpm and uv, what the standard fleet_repos build with (personal-sites is a pnpm workspace, trader's
+# checks install their pins with uv). Arch's catalog carries both (PACKAGES_FLEET_ARCH); apt carries
+# neither, so on Debian and the fleet-agent image pnpm comes from npm into ~/.local and uv from its
+# standalone installer into ~/.local/bin, told to leave the shell rc files alone (home-config hc-746).
+# Unpinned, like codex and opencode: the image tag pins what a node runs. Last in fleet_steps, so a
+# failed download fails the install only after the session tools are built.
+install_fleet_build_tools() {
+    log_section "Installing fleet build tools (pnpm, uv)"
+    mkdir -p "$HOME/.local/bin"
+    local bin try out failed=0
+    for bin in pnpm uv; do
+        if command -v "$bin" &>/dev/null; then
+            log_info "$bin already installed"
+            continue
+        fi
+        if [[ $bin == pnpm ]] && ! command -v npm &>/dev/null; then
+            log_error "pnpm install failed: npm not found"
+            failed=1
+            continue
+        fi
+        for try in 1 2 3; do
+            case $bin in
+                pnpm) out=$(npm install -g --prefix "$HOME/.local" pnpm 2>&1) ;;
+                uv) out=$( (set -o pipefail; curl -LsSf https://astral.sh/uv/install.sh |
+                    UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh) 2>&1) ;;
+            esac && [[ -x "$HOME/.local/bin/$bin" ]] && break
+            [[ $try -eq 3 ]] || { log_warning "$bin install failed, try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
+        done
+        if [[ -x "$HOME/.local/bin/$bin" ]]; then
+            log_info "$bin installed ($("$HOME/.local/bin/$bin" --version 2>/dev/null))"
+        else
+            log_error "$bin install failed: $(tail -n 3 <<<"$out")"
+            failed=1
+        fi
+    done
     return "$failed"
 }
 
@@ -936,7 +975,7 @@ export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
 export -f install_nvim install_tmux install_kitty install_lazygit install_rust build_local_rust_tools
-export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses build_fleet_tools
+export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools build_fleet_tools
 export -f install_kubernetes setup_kubernetes setup_printing setup_sunshine
 export -f install_fonts setup_ssh_key apply_dotfiles setup_dotfiles_private deploy_skills install_npm_packages setup_ai_memory
 export -f setup_keyd setup_theme install_music post_install_notes

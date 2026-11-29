@@ -540,6 +540,39 @@ LOG
   ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
+@test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a log it cannot read, leaves it to the timer (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-7 '- [/] fix y <!-- id:gm-7 -->'
+  agent-queue add --project game --from board:game:gm-7 --slug gm-7 "fix y" >/dev/null
+  echo "no open task matches" > "$NOTES_FIXTURE/ptask.done.fail"   # the move's own close is lost
+  agent-queue move gm-7 done --status ok >/dev/null 2>&1
+  rm "$NOTES_FIXTURE/ptask.done.fail"
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "fixture: the move closed the row"
+  # first sighting: a row a session started a moment ago keeps it while its item is filed
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 1
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  touch "$NOTES_FIXTURE/log.fail"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "a reopened or unread row was closed"
+  # a reopen before the item finished is that item's own work: the close it lost is made now
+  rm "$NOTES_FIXTURE/log.fail"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed game: gm-7 (its item closed ok, the row close was lost)'
+  grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
+  grep -qF -- '--agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
+}
+
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
@@ -1289,6 +1322,40 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   [ ! -s "$NOTES_FIXTURE/imported.log" ] || fail "read a worker's record without the lease"
 }
 
+# ar-6548: a worker's close wakes only its own dispatch dir, where no kick runs; 18 of the 91 closes no kick read
+# within 60 s on 2026-11-28 were razer-laptop's. The holder's minute record carries them to a wake here.
+@test "record on the lease holder wakes a kick for a worker's close or add, once each, and never for a start (ar-6548)" {
+  record_setup
+  world '10 1000' "$PANE1"
+  sandbox_fleet --self hp 0
+  stub ssh '[[ "$*" == *192.0.2.40* ]] || exit 255
+case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
+  export WORKER_RECORD_DIR="$SANDBOX/cursors"
+  stub notes 'cat > /dev/null'   # no cursor: every read sees every line again, as the two-hour repeat does
+  mkdir -p "$HOME/.local/state/notes"
+  local f="$HOME/.local/state/notes/ingest.jsonl" wake="$FLEET_DISPATCH_DIR/.wake"
+  # Negative control: a start on the worker frees no slot and adds nothing, so it wakes nothing.
+  echo '{"ts":"2026-11-28T10:00:00.000000000-08:00","action":"item-moved","to":"running","stage":"queue","item":"a"}' > "$f"
+  rm -f "$wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  [ ! -e "$wake" ] || fail "a worker's start woke a kick: $(cat "$wake")"
+  echo '{"ts":"2026-11-28T10:01:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"a"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ record: hp closed or queued an item \(2026-11-28T10:01:00\.000000000-08:00\)$'
+  # The next read sees the close again and wakes nothing for it.
+  rm -f "$wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  [ ! -e "$wake" ] || fail "a repeated line woke a kick again: $(cat "$wake")"
+  echo '{"ts":"2026-11-28T10:02:00.000000000-08:00","action":"item-added","to":"queued","stage":"queue","item":"b"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  grep -qF '(2026-11-28T10:02:00.000000000-08:00)' "$wake" || fail "a worker's add woke no kick"
+}
+
 @test "restore reopens each worker's own sessions there with its flags, and a worker that does not answer is said, not failed" {
   restore_setup
   sandbox_fleet --self hp 0
@@ -1464,6 +1531,45 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+}
+
+# ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
+# that run's end would have parked it in review with a stuck row.
+@test "reap: a partial whose final landing waits on a pending ask waits on it, and the answer requeues it with the partial kept" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'waiting yes'
+  # Parked, it is settled: no second note, no stuck row.
+  run cmd_reap
+  refute_output --partial 'agent row for queue item fix-crash'
+  assert_not_called 'ptask game --agent add chore(land)'
+  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_DIR/log.md")" 1
+  ( unset AGENT_ASK_NO_RESUME; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
+  # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+}
+
+# Review of ar-6520: reap visits a waiting item each pass, so an ask closed without an answer (cancelled,
+# superseded) or answered before the move releases it there, not only through requeue_waiting.
+@test "reap: a partial waiting on an ask that closes with no delivered answer goes back for its final landing on the next pass" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  agent-ask cancel "$id" test >/dev/null 2>&1
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
 }
 
 # ar-2897: kblack0610/asset-library-hd#4, a repo gh does not know, logged "could not read PR" on every pass.
@@ -1777,6 +1883,13 @@ paced_restore() {
   run worker_pull_live razer "$done_priv"$'\n''{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' "$seen"
   assert_called "autopull --now $pub --bg"
   assert_not_called "autopull --now $priv --bg"
+  # Under a unit the pull starts in a scope that unloads if a stop kills systemd-run before the
+  # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  : > "$NOTES_FIXTURE/calls.log"
+  INVOCATION_ID=abc run worker_pull_live razer '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' "$seen"
+  assert_success
+  assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
 }
 
 # settle_fixture -- asks and stubs for the settle_answered_gates tests: agent-ask show reads the ask
@@ -1792,6 +1905,11 @@ settle_fixture() {
   ask mint1 answered human question credential_or_account 'b: mint a new key'
   ask appr1 answered human approval '' 'b: not yet'
   ask judge1 answered judge question credential_or_account 'b: skip it'
+  # a pick as agent-ask stores it: the bare slug, its meaning in option_notes (gbLMPs, ar-4665)
+  ask slug1 answered human question human_physical_action 'b'
+  printf 'options: a|b\noption_notes: I wore it, run the check|skip the live check for now\n' >> "$d/slug1.md"
+  ask slug2 answered human question proceed_or_hold 'B (human: the new board first)'
+  printf 'options: a|b\noption_notes: go ahead|wait for the new board, do not drop it\n' >> "$d/slug2.md"
   ask gone1 cancelled '' question credential_or_account ''
   printf 'closed_reason: superseded by #later\n' >> "$d/gone1.md"
   ask gone2 cancelled '' question credential_or_account ''
@@ -1806,6 +1924,7 @@ settle_fixture() {
   # post writes a pending ask rep<N> from its flags and prints its id, as the real one does
   stub agent-ask 'case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md ;;
+answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 cancel) echo "agent-ask $*" >> "$NOTES_FIXTURE/calls.log" ;;
 post) printf "agent-ask" >> "$NOTES_FIXTURE/calls.log"; printf " %q" "$@" >> "$NOTES_FIXTURE/calls.log"; echo >> "$NOTES_FIXTURE/calls.log"
   n=$(( $(cat "$NOTES_FIXTURE/posts" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/posts"
@@ -1843,6 +1962,8 @@ esac'
   row game agent gm-5 "- [ ] feat(game): still waits $T #ask/hold1/a <!-- id:gm-5 -->"
   row game agent gm-6 "- [ ] feat(game): use the old key $T #ask/mint1/a <!-- id:gm-6 -->"
   row game agent gm-7 "- [ ] feat(game): approved launch $T #ask/appr1/a <!-- id:gm-7 -->"
+  row game agent gm-15 "- [ ] check(deploy): live check $T #ask/slug1/a <!-- id:gm-15 -->"
+  row game agent gm-16 "- [ ] feat(game): new board $T #ask/slug2/a <!-- id:gm-16 -->"
   row game human hm-1 "- [ ] feat(game): the human's own row $T #ask/skip1/a <!-- id:hm-1 -->"
   run settle_answered_gates
   assert_success
@@ -1856,6 +1977,13 @@ esac'
   grep -q '^agent-hold set row-gm-1 --kind resource --by fleet-dispatch the human answered "a: keep it held until I say now" to ask hold1' "$NOTES_FIXTURE/calls.log"
   # dropped, with the answer as its why
   grep -q '^- \[x\] feat(game): posthog counts .*dropped: the human answered "b: skip it for now" to ask skip1, and #ask/skip1/a waited on another answer' <<<"$rows"
+  # a pick stored as its slug is read by its option's meaning: one that opens with a skip drops, the meaning
+  # in its why; one with a skip word further in ("do not drop it"), picked with a note, is held as typed.
+  # NEGATIVE CONTROL: before ar-4665 gm-15 read "b", matched no skip, and took #hold/row-gm-15.
+  grep -q '^- \[x\] check(deploy): live check .*dropped: the human answered "b: skip the live check for now" to ask slug1' <<<"$rows"
+  grep -q '^- \[ \] feat(game): new board .*#hold/row-gm-16 <!-- id:gm-16 -->' <<<"$rows"
+  grep -q '^agent-hold set row-gm-16 --kind resource --by fleet-dispatch the human answered "B (human: the new board first)" to ask slug2' "$NOTES_FIXTURE/calls.log"
+  ! grep -q '^agent-hold set row-gm-15 ' "$NOTES_FIXTURE/calls.log"
   # a cancelled ask (nobody decided) is posed again and the row gated on the new one, option kept; one
   # that joined another moves the gate to it. NEGATIVE CONTROL: before ar-4646 both rows took #hold/row-<id>.
   grep -q '^- \[ \] feat(game): cancelled ask .*#ask/rep1/a <!-- id:gm-4 -->' <<<"$rows"

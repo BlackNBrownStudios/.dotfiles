@@ -1,5 +1,5 @@
 //! One runner pool's page on both surfaces (`#infra/pools/<pool>`): its Pools row as labelled
-//! parts, the machines with a slot in it, the CI jobs
+//! parts, the machines running its jobs, the CI jobs
 //! waiting for it, and its running and waiting over the last `DAYS` days. hub-core reads it;
 //! agent-web and the TUI only draw it, as they draw a machine's page (`machine_page`).
 //!
@@ -61,7 +61,7 @@ pub struct PoolPage {
     /// The header line: `unity, 1 running, 2 free, 2 waiting`.
     pub head: String,
     pub parts: Vec<Part>,
-    /// The machines with a slot in it, in the Machines table's order.
+    /// The machines running its jobs, in the Machines table's order.
     pub machines: Vec<Machine>,
     /// The CI jobs waiting for it, as the queued table has them.
     pub waiting: Vec<Queued>,
@@ -133,20 +133,19 @@ pub fn build(infra: &Infra, p: &Pool, history: Result<PoolHistory, String>, now:
     }
 }
 
-/// Its row as labelled parts: Slots, Waiting, Last 24h, Usual run, Grafana.
+/// Its row as labelled parts: Running, Waiting, Last 24h, Usual run, Grafana.
 fn parts(infra: &Infra, p: &Pool, waiting: &[Queued]) -> Vec<Part> {
     let n = |v: f64| format!("{v:.0}");
     let mut out = vec![];
-    // Its own jobs running: never "busy of slots", since a slot busy with another kind's job is
-    // in none of them.
-    let mut slots = match p.running {
+    // Its own jobs running, on the machines that run them.
+    let mut running = match p.running {
         Some(r) => format!("{} running", n(r)),
-        None => "no slot reading".into(),
+        None => "no job reading".into(),
     };
     let hosts = p.machines.len();
-    slots = format!("{slots}, on {}", counted(hosts, "machine"));
-    // No reading at all is the warning; 0 running is slots busy with other kinds.
-    out.push(Part::new("Slots", slots).warn(p.running.is_none()));
+    running = format!("{running}, on {}", counted(hosts, "machine"));
+    // No reading at all is the warning; 0 running is a kind with nothing to do.
+    out.push(Part::new("Running", running).warn(p.running.is_none()));
     let stuck = waiting.iter().filter(|q| q.stuck).count();
     let wait = match p.waiting {
         Some(w) if w > 0.0 => {
@@ -306,7 +305,7 @@ mod tests {
     fn the_page_reads_its_row_machines_and_waiting_jobs() {
         let p = page(&infra(), "unity");
         assert_eq!(p.head, "unity, 1 running, 2 waiting");
-        assert_eq!(part(&p, "Slots").unwrap().text, "1 running, on 1 machine");
+        assert_eq!(part(&p, "Running").unwrap().text, "1 running, on 1 machine");
         let w = part(&p, "Waiting").unwrap();
         assert_eq!(
             w.text,
@@ -343,6 +342,14 @@ mod tests {
     #[test]
     fn the_local_gates_page_has_its_machines_and_day() {
         let p = page(&infra(), LOCAL_POOL);
+        // No gate running: no machine runs its jobs now.
+        assert!(p.machines.is_empty());
+        let mut i = infra();
+        let gate = serde_json::json!({"__name__": "cc:host_local_gate", "host": "cachyos-x8664-main", "v": "60"});
+        i.instant
+            .insert("gates", crate::machines::tests::series(vec![gate]));
+        (i.machines, i.pools) = machines(&i);
+        let p = page(&i, LOCAL_POOL);
         let hosts: Vec<&str> = p.machines.iter().map(|m| m.host.as_str()).collect();
         assert_eq!(hosts, ["workstation"]);
         assert_eq!(part(&p, "Last 24h").unwrap().text, "4 done, 50% passed");
@@ -350,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn slots_warn_only_with_no_reading_never_on_zero_running() {
+    fn running_warns_only_with_no_reading_never_on_zero_running() {
         let i = infra();
         let slots = |running| {
             let p = Pool {
@@ -360,13 +367,13 @@ mod tests {
             };
             parts(&i, &p, &[]).remove(0)
         };
-        // Every heavy-capable slot busy with unity jobs: 0 running, and nothing wrong with it.
+        // Nothing of the kind to run: 0 running, and nothing wrong with it.
         let busy_elsewhere = slots(Some(0.0));
         assert_eq!(busy_elsewhere.text, "0 running, on 0 machines");
         assert!(!busy_elsewhere.warn);
         assert_eq!(slots(Some(2.0)).text, "2 running, on 0 machines");
         let none = slots(None);
-        assert_eq!(none.text, "no slot reading, on 0 machines");
+        assert_eq!(none.text, "no job reading, on 0 machines");
         assert!(none.warn);
     }
 

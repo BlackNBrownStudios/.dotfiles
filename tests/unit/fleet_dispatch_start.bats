@@ -1114,7 +1114,7 @@ agy_ready() {
   assert_failure 2
   assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
   # A canary tag without its task id is refused too: the score step would have nothing to score.
-  agent-queue set fix-menu tags=canary >/dev/null
+  agent-queue set fix-menu from=canary tags=canary >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
   assert_output --partial 'takes only a canary item with its task id'
@@ -1827,7 +1827,7 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
     codex_ran "c-$k" "th-$k"
     case $k in
       pr) agent-queue set c-pr pr=acme/game#7 >/dev/null ;;
-      canary) agent-queue set c-canary tags=canary >/dev/null ;;
+      canary) agent-queue set c-canary from=canary tags=canary >/dev/null ;;
       lost) rm "$HOME"/.codex/sessions/2026/11/09/*-th-lost.jsonl ;;
     esac
     run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "c-$k" --harness codex --model sol
@@ -2130,10 +2130,11 @@ stacked_pair() {
 
 # --- rollup ---------------------------------------------------------------------------
 
-# reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back
+# reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back;
+# its id is its line number, since the log folds a run's copies by id
 reject() {
   jq -nc --arg h "$1" --arg m "$2" --arg w "$3" --arg t "$(date -u -d "${4:-0} days ago" +%FT%T+00:00)" \
-    '{id: ("r" + ($t | gsub("[^0-9]"; ""))), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
+    --arg n "$(wc -l < "$DISPATCH_LANE_RUNS")" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
 }
 
 rollup_setup() {
@@ -2163,6 +2164,17 @@ rollup_setup() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
   run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+}
+
+@test "rollup: a trainee reject the union merge doubled beside its later ok rating counts by the newest, so it files nothing" {
+  rollup_setup
+  for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
+  # each run was re-rated ok on another clone; ~/.agent's union merge kept the old redo copy beside it
+  printf '%s\n' "$(jq -c '. + {outcome: "ok", rated: "2099-01-01T00:00:00+00:00"}' "$DISPATCH_LANE_RUNS")" >> "$DISPATCH_LANE_RUNS"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
+  assert_not_called 'ptask agent-runtime --agent add'
 }
 
 @test "rollup: two rejects of a cause, or three older than the window, file nothing" {

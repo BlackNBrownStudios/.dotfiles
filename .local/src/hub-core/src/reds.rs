@@ -4,6 +4,7 @@
 //! red, ...), so this module only types them, splits them into open and settled, orders the open
 //! ones worst first and words the summary line.
 
+use crate::display::Shown;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -204,7 +205,7 @@ impl Red {
 pub struct Reds {
     pub open: Vec<Red>,
     pub settled: Vec<Red>,
-    pub summary: String,
+    pub summary: crate::display::Shown,
 }
 
 fn argv() -> Vec<String> {
@@ -315,7 +316,7 @@ pub fn split(rows: Vec<Red>) -> Reds {
     Reds {
         open,
         settled,
-        summary,
+        summary: Shown::sub(&summary),
     }
 }
 
@@ -421,7 +422,7 @@ mod tests {
             "newest first"
         );
         assert_eq!(
-            r.summary,
+            r.summary.full(),
             "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route in 7d, fix p50 34m"
         );
     }

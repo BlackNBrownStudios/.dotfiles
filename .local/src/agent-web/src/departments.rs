@@ -158,6 +158,7 @@ pub async fn get_project(Path(name): Path<String>) -> Json<serde_json::Value> {
 mod tests {
     use super::*;
     use hub_core::departments::{Cell, Department, Dept};
+    use hub_core::display::Shown;
 
     fn coverage() -> Coverage {
         let departments: Vec<Department> = [
@@ -182,7 +183,7 @@ mod tests {
                 .iter()
                 .map(|d| Dept {
                     id: d.id.clone(),
-                    title: d.title.clone(),
+                    title: Shown::title(&d.title),
                     cell: if d.id == "legal" { legal } else { Cell::Off },
                     ..Default::default()
                 })

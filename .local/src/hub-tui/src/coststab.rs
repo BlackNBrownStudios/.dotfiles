@@ -1569,7 +1569,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
                 x.cap.clone().into(),
                 cell(x.spent.clone(), s),
                 x.month.clone().into(),
-                cell(x.note.clone(), p.dim()),
+                cell(x.note.text().to_string(), p.dim()),
             ]);
         }
     }

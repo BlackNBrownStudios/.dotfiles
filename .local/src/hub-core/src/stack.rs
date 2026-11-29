@@ -12,6 +12,7 @@
 //! and names its day. A part that could not be read says so in `hub_core::reading`'s words,
 //! never as an empty table (rule 6).
 
+use crate::display::Shown;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -63,7 +64,7 @@ impl Paths {
             settings: home.join(".claude/settings.json"),
             codex_hooks: home.join(".config/codex/hooks.json"),
             hooks: home.join(".claude/hooks"),
-            drift: home.join(".local/state/agentctl/docs-cleanup"),
+            drift: agent_core::paths::home_state("agentctl/docs-cleanup"),
             tokens: crate::boards::token_usage_dir(),
             runners: home.join(".config/agentctl/agents"),
             rule_files: home.join(".dotfiles/.claude/rules"),
@@ -120,7 +121,7 @@ pub struct Skill {
 pub struct SkillRun {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub updated: String,
     pub calls: u64,
     pub link: Link,
@@ -951,7 +952,7 @@ impl From<outcomes::Ran> for SkillRun {
     fn from(r: outcomes::Ran) -> SkillRun {
         SkillRun {
             link: Link::to(Kind::Session, &r.session_id),
-            title: crate::text::headline(r.title.as_deref().unwrap_or("")).0,
+            title: Shown::title(&crate::text::headline(r.title.as_deref().unwrap_or("")).0),
             updated: r.updated.unwrap_or_default(),
             session_id: r.session_id,
             project: r.project,

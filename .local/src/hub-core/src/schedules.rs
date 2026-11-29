@@ -4,6 +4,7 @@
 //! owns the route table and the red items; the watches behind a row are Sentinel's own files. A
 //! source that cannot be read is named in `errors` and the rest still list.
 
+use crate::display::Shown;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -290,7 +291,7 @@ impl Row for Schedule {
 pub struct Schedules {
     pub at: i64,
     /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
-    pub summary: String,
+    pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
@@ -570,7 +571,9 @@ pub fn ci_state(text: &str) -> Result<CiState, String> {
 
 /// Where `schedules-sync` writes state.json: `$SCHEDULES_STATE`, else under `home`.
 pub fn state_path(home: &str) -> PathBuf {
-    path("SCHEDULES_STATE", home, ".local/state/schedules/state.json")
+    agent_core::paths::env_path("SCHEDULES_STATE").unwrap_or_else(|| {
+        agent_core::paths::state_under(Path::new(home)).join("schedules/state.json")
+    })
 }
 
 /// The job graph as its layers: `Plan -> PlayMode -> PlayMode report`.
@@ -1136,14 +1139,6 @@ fn parse_liveness(out: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// `home`'s path `rel`, or the variable's when it is set.
-fn path(var: &str, home: &str, rel: &str) -> PathBuf {
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(rel))
-}
-
 /// `systemctl --user show` for `units`, or nothing with none to ask about.
 fn show(
     runner: &dyn Runner,
@@ -1440,7 +1435,7 @@ pub fn read_with(
     rank(&mut rows);
     Schedules {
         at,
-        summary: summary(&rows, ci_at, at),
+        summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
         errors,
     }

@@ -273,7 +273,7 @@ impl Paths {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
-        let state = agent_core::vocab::state_home();
+        let state = agent_core::paths::state_home();
         let agentctl = env("AGENTCTL_STATE_DIR")
             .or_else(|| env("AGENTCTL_STATE"))
             .unwrap_or_else(|| state.join("agentctl"));

@@ -10,7 +10,6 @@
 //! guessed at.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -238,6 +237,30 @@ pub fn note_says(c: &Card) -> String {
     }
 }
 
+/// The Agent note folded to one line, the card's last: `Agent note (model-written, <date>)` over
+/// the headline clamped to `w` columns, or `Agent note none`. The labelled lines stay in the
+/// opened note; every surface that folds the note reads this one.
+pub fn note_line(c: &Card, w: usize) -> String {
+    if c.status.is_empty() {
+        return format!("Agent note {}", note_says(c));
+    }
+    let head = format!("Agent note ({})", note_says(c));
+    let Some(h) = &c.status.headline else {
+        return head;
+    };
+    let room = w.saturating_sub(head.chars().count() + 2);
+    let words = h.full().split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown = if words.chars().count() <= room {
+        words
+    } else if room > 3 {
+        let cut: String = words.chars().take(room - 3).collect();
+        format!("{}...", cut.trim_end())
+    } else {
+        return head;
+    };
+    format!("{head}  {shown}")
+}
+
 /// `notes projects --prio <name> --profile <profile> --set <value> [--hours H]`: the one
 /// writer. `hours` is how long a focus lasts; `None` takes notes' default.
 pub fn set_prio(
@@ -299,15 +322,6 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
         })
 }
 
-/// project-map.json: `$AGENT_QUEUE_PROJECT_MAP`, else the shared-hooks copy. agent-queue checks
-/// `--project` against the same file.
-pub fn map_path() -> PathBuf {
-    std::env::var("AGENT_QUEUE_PROJECT_MAP").map_or_else(
-        |_| agent_core::session::home().join(".config/shared-hooks/project-map.json"),
-        PathBuf::from,
-    )
-}
-
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
 /// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
 /// `machine` does not list.
@@ -317,15 +331,18 @@ pub fn queueable(reg: &project_map::Registry, machine: &str) -> Vec<String> {
     names
 }
 
-/// `queueable` for this machine, from the registry at `map_path()`; empty when it cannot be read,
+/// `queueable` for this machine, from the registry at `paths::map_path()`; empty when it cannot be read,
 /// with the reason on stderr (the server's journal).
 pub fn queueable_here(runner: &dyn Runner) -> Vec<String> {
     // The machine's profile does not change while a server runs, so notes is asked once.
     static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    match project_map::Registry::from_path(&map_path()) {
+    match project_map::Registry::from_path(&agent_core::paths::map_path()) {
         Some(reg) => queueable(&reg, MACHINE.get_or_init(|| machine_profile(runner))),
         None => {
-            eprintln!("queueable projects: cannot read {}", map_path().display());
+            eprintln!(
+                "queueable projects: cannot read {}",
+                agent_core::paths::map_path().display()
+            );
             Vec::new()
         }
     }
@@ -1326,6 +1343,46 @@ mod tests {
         let walk = serde_json::to_value(&s).unwrap();
         assert_eq!(walk["rows"][0]["label"]["role"], "chip");
         assert_eq!(walk["headline"]["role"], "note");
+    }
+
+    #[test]
+    fn the_note_folds_to_one_labelled_line_and_none_says_none() {
+        let stats: Stats = serde_json::from_value(json!({
+            "status": "Waves are landing.",
+            "status_date": "2026-11-05",
+            "status_parts": {"done": "AI skins (#412).", "needs": "nothing."},
+        }))
+        .unwrap();
+        let mut card = Card {
+            status: Status::of(&stats.status, &stats.status_parts),
+            status_date: stats.status_date.clone(),
+            ..Default::default()
+        };
+        let line = note_line(&card, 80);
+        // One line: the head, then the headline, and none of the labelled lines.
+        assert_eq!(
+            line,
+            "Agent note (model-written, 2026-11-05)  Waves are landing."
+        );
+        assert!(!line.contains("Done") && !line.contains("Needs you") && !line.contains('\n'));
+        // The headline gives way to the width; a width with no room for it keeps the head.
+        assert_eq!(
+            note_line(&card, 50),
+            "Agent note (model-written, 2026-11-05)  Waves a..."
+        );
+        assert_eq!(
+            note_line(&card, 20),
+            "Agent note (model-written, 2026-11-05)"
+        );
+        // Labelled lines alone fold to the head.
+        card.status = Status::of("", &stats.status_parts);
+        assert_eq!(
+            note_line(&card, 80),
+            "Agent note (model-written, 2026-11-05)"
+        );
+        // No note: the negative control.
+        card.status = Status::default();
+        assert_eq!(note_line(&card, 80), "Agent note none");
     }
 
     #[test]
