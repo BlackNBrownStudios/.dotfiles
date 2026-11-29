@@ -173,6 +173,105 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
+# loose_plan [phases] [epic line] -- the fixture plan, every phase ticked (or the given checklist), with an `epic:` line;
+# loose_row <id> <parent> <text> [state] [details json] -- an agent-lane board row, as `notes board --json` gives it
+# (a readable, empty ingest record comes with the first row)
+loose_plan() {
+  plan_reconcile_fixture
+  printf '# Plan\n\nepic: %s\n\n## Phases\n\n%b\n' "${2:-ar-9}" "${1:-- [x] P1 one\n- [x] P2 two}" > "$SANDBOX/orphan.md"
+  : > "$NOTES_FIXTURE/log.jsonl"
+}
+loose_row() {
+  jq -cn --arg i "$1" --arg p "$2" --arg t "$3" --arg s "${4:-open}" --argjson d "${5:-[]}" \
+    '{project: "game", lane: "agent", id: $i, state: $s, type: "fix", parent: $p, text: $t, tags: [], details: $d}' >> "$NOTES_FIXTURE/board.rows"
+}
+
+@test "reap files one takes phase for an open row of the epic of a plan whose phases all landed, once (read-1-file-ctrl-o-jiggly-quasar P3)" {
+  loose_plan
+  loose_row ar-91 ar-9 'fix(x): the loose one #normal'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): the loose one (takes ar-91)' "$SANDBOX/orphan.md"
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+  grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
+  grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_DIR/log.md"
+  # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+}
+
+@test "reap files nothing for a row a phase or rows: takes, a closed row, another epic's row, or a phase row of the plan (P3 negative controls)" {
+  loose_plan '- [x] P1 one\n- [x] P2 close out ar-91 (takes ar-91)'
+  loose_row ar-91 ar-9 'fix(x): taken by a phase'
+  loose_row ar-92 ar-9 'fix(x): closed' done
+  loose_row ar-93 ar-8 'fix(x): another epic'
+  loose_row ar-94 ar-9 'fix(x): the chain row of a phase' open '["Phase 2 of the plan /p/orphan.md: two"]'
+  loose_row ar-95 ar-9 'check(epics): verify ar-9 the epic'
+  loose_row ar-96 ar-9 'fix(x): taken by rows:'
+  sed -i 's/^epic: ar-9$/epic: ar-9\nrows: ar-96/' "$SANDBOX/orphan.md"
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
+  # the control: with ar-91 no longer taken the same plan has one loose row
+  sed -i 's/ (takes ar-91)//' "$SANDBOX/orphan.md"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_output 'ar-91'
+}
+
+@test "a row the plan's item filed, named by #from/<item> in the ingest record, is as loose as an #of/ row (P3)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$HOME/.claude/plans/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-90 '' 'feat(x): the row the item works'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  loose_row ar-93 '' 'fix(x): nobody filed this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this #size/s"}' > "$NOTES_FIXTURE/log.jsonl"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
+  assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
+}
+
+@test "an unreadable board or ingest record: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
+  loose_plan
+  loose_row ar-91 ar-9 'fix(x): the loose one'
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  touch "$NOTES_FIXTURE/log.fail"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_failure
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  # the record reads again, the board does not
+  rm "$NOTES_FIXTURE/log.fail"
+  stub notes 'case "$1" in board) exit 1 ;; esac; exit 0'
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_failure
+  run reconcile_plans
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+}
+
+@test "a loose-row failure leaves a plan with an open phase filed as before; its filing is not held by it (P3)" {
+  plan_reconcile_fixture
+  touch "$NOTES_FIXTURE/log.fail"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+}
+
 @test "reap files a plan again only when a phase it did not file is open; an old bare record holds it (ar-4900)" {
   plan_reconcile_fixture
   run reconcile_plans
