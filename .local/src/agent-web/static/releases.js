@@ -262,7 +262,7 @@ function relBuildForm(d) {
     `${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}${at}` +
     `<button class="btn primary" data-bqueue${b.busy ? " disabled" : ""}>${b.busy ? "Queueing..." : "Queue"}</button></div>` +
     `${errPanel(b.msg, { id: "rel-build-msg" })}${b.done ? `<div class="cline muted">${esc(b.done)}</div>` : ""}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
-    `<a href="#queue?q=mode:job">Queued builds</a> are the Queue's job items.</div></div>`;
+    `Queued builds are the Queue tab's job items (search mode:job).</div></div>`;
 }
 // The fold stays shut until opened (a phone sees one line); a repaint with focus in the form puts it back.
 function relBuildFold(d) {

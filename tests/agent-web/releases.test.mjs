@@ -693,7 +693,7 @@ test("Queue build is a fold on the head, shut at first, holding the form and the
   const h = box.innerHTML;
   assert.match(h, /<details class="cfold" data-k="rel-build-fold"><summary>Queue build<\/summary>/);
   assert.match(h, /data-bf="version"[^>]*placeholder="version 0\.5\.6"/);
-  assert.match(h, /<a href="#queue\?q=mode:job">Queued builds<\/a>/);
+  assert.match(h, /Queued builds are the Queue tab's job items \(search mode:job\)/);
   assert.ok(h.indexOf("rel-build-fold") < h.indexOf(`data-key="binks"`), "on the head, above the apps");
 });
 
