@@ -2086,13 +2086,19 @@ file_story() {
   command -v notes >/dev/null || { echo "agent-queue: no story row filed: no notes on PATH" >&2; return 0; }
   # A plan phase that takes one open row runs on that row, on whichever board it lives: a row of its own
   # beside it was a second copy of the same work that dispatch could pick as well (96 copies in one
-  # reconcile pass, 2026-11-29, ar-6672). A taken row that is not open, or a board that cannot be read,
-  # falls through to filing the phase its own row.
+  # reconcile pass, 2026-11-29, ar-6672). The row keeps its own brief, as a linked twin does (ar-2943),
+  # and takes the phase's gates, so a held phase still waits on the board. A taken row that is not open,
+  # one a live item already runs, or a board that cannot be read, falls through to filing the phase its own row.
   read -ra tk <<<"${AQ_ITEM_TAKES:-}"
-  if [ "${#tk[@]}" = 1 ] && tp="$(notes board --json --id "${tk[0]}" 2>/dev/null | jq -r --arg id "${tk[0]}" \
-      'first(.rows[]? | select(.id == $id and (.state == "open" or .state == "doing")) | .project) // empty' 2>/dev/null)" && [ -n "$tp" ]; then
+  if [ "${#tk[@]}" = 1 ] && [[ "${tk[0]}" =~ ^[a-z0-9]+-[0-9]+$ ]] &&
+    tp="$(notes board --json --id "${tk[0]}" 2>/dev/null | jq -r --arg id "${tk[0]}" \
+      'first(.rows[]? | select(.id == $id and .state == "open") | .project) // empty' 2>/dev/null)" && [ -n "$tp" ]; then
     IFS=$'\t' read -r project lab code < <(project_board "$tp")
-    if [ -n "$lab" ]; then
+    if [ -n "$lab" ] && [ -z "$(live_owner row "$project:${tk[0]}" 2>/dev/null)" ]; then
+      if [ -n "$gates" ] && ! gate_row "$project:${tk[0]}" "$lab" agent $gates; then
+        echo "agent-queue: taken row ${tk[0]} did not take its gates ($gates); add them by hand: $GATE_HINT" >&2
+        return 0
+      fi
       [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "${tk[0]}" >/dev/null 2>&1 ||
         echo "agent-queue: taken row ${tk[0]} on $project could not be started" >&2
       printf '%s\t%s\t%s\n' "$project" "$lab" "${tk[0]}"
