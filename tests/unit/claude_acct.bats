@@ -2767,6 +2767,29 @@ route_info() {
   run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
   assert_failure 1
   assert_output 'res: the upstream refuses m1 (glm): its monthly usage limit is spent, resets in 13d 5h'
+  # Held until the reset it names, past TTL: each probe is a failed request the failure-rate alert counts.
+  : > "$SANDBOX/curl.argv"
+  CLAUDE_ACCT_TTL=0 run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  assert_output 'res: the upstream refuses m1 (glm): its monthly usage limit is spent, resets in 13d 5h'
+  run grep -q 'chat/completions' "$SANDBOX/curl.argv"
+  assert_failure
+  # Rounded up by its smallest unit: 13d 5h, plus 1h.
+  hold=$(( $(cat "$XDG_CACHE_HOME/claude-acct/route-m1__glm_.txt.until") - $(date +%s) ))
+  (( hold > 13 * 86400 + 5 * 3600 + 3000 && hold <= 13 * 86400 + 6 * 3600 )) || fail "hold $hold"
+  # Negative control: a hold whose reset has passed probes again, and a route that admits clears it.
+  echo 1 > "$XDG_CACHE_HOME/claude-acct/route-m1__glm_.txt.until"
+  rm "$SANDBOX/gw/route-spent"
+  CLAUDE_ACCT_TTL=0 run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_success
+  grep -q 'chat/completions' "$SANDBOX/curl.argv"
+  [ ! -e "$XDG_CACHE_HOME/claude-acct/route-m1__glm_.txt.until" ] || fail "hold kept after the route admitted"
+  # A reset it cannot read holds nothing.
+  echo '{"error":{"message":"OpenCode Go usage limit reached (monthly, resets in 13 days)","code":"429"}}' > "$SANDBOX/gw/route-spent"
+  CLAUDE_ACCT_TTL=0 run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  [ ! -e "$XDG_CACHE_HOME/claude-acct/route-m1__glm_.txt.until" ] || fail "hold written for an unread reset"
+  [[ "$stderr" == *'which is not read'* ]] || fail "$stderr"
   # Negative control: a plain 429 on the same budgeted route is still read as a passing one, room.
   rm -f "$XDG_CACHE_HOME/claude-acct/route-"*
   echo '{"error":{"message":"litellm.RateLimitError: RateLimitError: OpenAIException - Rate limit exceeded. Please try again later.","code":"429"}}' > "$SANDBOX/gw/route-spent"
