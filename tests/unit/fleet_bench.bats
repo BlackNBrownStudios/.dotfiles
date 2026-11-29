@@ -4540,7 +4540,8 @@ LIB
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
   # the fixture's rows all carry a priority and a reason; d-2 has a priority and no reason, d-3 no priority
   # (both agent-queue's: its first event wins over a later one), d-4 was filed by the human, d-5 has no
-  # event; a closed row, a row of a project with automation off and a playtest check never count
+  # event; a closed row, a row of a project with automation off, a playtest check and an epic (notes
+  # refuses it a priority: it ranks as its most urgent open row, ar-6525) never count
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"})' "$BJSON" > "$BJSON.reasoned"
   jq -c '.rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: ["of/t-0"]},
@@ -4549,7 +4550,8 @@ LIB
     {project: "game", id: "d-5", lane: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
     {project: "game", id: "d-6", lane: "agent", state: "done", tags: []},
     {project: "off", id: "o-1", lane: "agent", state: "open", automation: false, tags: []},
-    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []}]' "$BJSON.reasoned" > "$BJSON"
+    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []},
+    {project: "game", id: "e-9", lane: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
   {
     jq -cn '{action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
@@ -4584,6 +4586,29 @@ LIB
   assert_output ''
   run bench_prom "$T0" '{"steps": []}'
   refute_line --partial 'kpi="prio_default",subject='
+}
+
+@test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
+  local tsv="$BATS_TEST_DIRNAME/../../.config/inbox-triage/rules/priority-reasons.tsv" key pri why
+  source "$SUBJECT"
+  # each kind of key at each priority triage files; the reason must exist and belong to that priority
+  for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
+             'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do
+    for pri in '#high' '#normal' '#low'; do
+      why=$(upsert_why "$key" "$pri")
+      [ -n "$why" ] || fail "$key at $pri files with no reason (ar-6525: a #normal watch row was a default)"
+      [ "$(awk -F'\t' -v w="$why" '$1 == w { print "#" $2 }' "$tsv")" = "$pri" ] || fail "$key at $pri: $why is not a $pri reason"
+    done
+  done
+  run upsert_why 'check(alert): a h firing' '#high'
+  assert_output firing-alert
+  run upsert_why 'check(watch): w tripped since' '#normal'
+  assert_output fault
+  run upsert_why 'check(lesson): guard 0123abcd:' '#low'
+  assert_output upkeep
+  # negative control: a priority triage never writes gets no reason, so the pass judges the row
+  run upsert_why 'check(watch): w tripped since' '#urgent'
+  assert_output ''
 }
 
 @test "inflow: every open row has a source, and each source's arrivals say how they ended" {

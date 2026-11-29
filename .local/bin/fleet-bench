@@ -2597,7 +2597,9 @@ chain_counts() {
 # row's first added or filed event in the ingest record, most first, ids sampled (PRIO_SAMPLE). An origin
 # is the event's origin, else its writer, "human" for a hand write; a row with no event is "unrecorded".
 # Nothing and rc 1 when the board feed cannot be read; an unreadable ingest record leaves every origin
-# "unrecorded", the count unchanged. Rows of a project with automation off are not counted.
+# "unrecorded", the count unchanged. Rows of a project with automation off are not counted, and nor is
+# an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
+# never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
   { grep -hE '"action":"(added|filed)"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
@@ -2610,7 +2612,7 @@ prio_defaults() {
   origins=$(bench_read prio_origins) || origins=null
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" '
     select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
-        | select(.automation != false and (.untriaged == true or .prio_why == null))
+        | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
         | {id, origin: ((($o // {})[.id // ""]) // "unrecorded")}] as $r
     | {total: ($r | length),
        origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'
@@ -5323,16 +5325,19 @@ cmd_retro() {
   upsert_report "$grows" "$IMPROVE_LINE"
 }
 
-# upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a row whose key
-# says what it is: a firing alert at #high is a firing-alert, which the board's daily cap never
-# holds (ar-4296), a tripped watch, a dispatch hold or a recurring lesson at #high is a runtime
-# fault, a lesson at #low is upkeep. Any other row files without one, and the priority pass judges
-# it.
+# upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a triage row, by
+# its priority: a firing alert at #high is a firing-alert, which the board's daily cap never holds
+# (ar-4296); any other red at #high is a runtime fault, at #normal a fault, at #low a minor fault, and
+# a lesson at #low is upkeep. Every row it files carries one, since the nightly priority pass asks a
+# row with a priority but no reason only in its --reasons mode (a #normal watch row filed bare was a
+# prio_default, ar-6525). Any other priority files without one, and the pass judges it.
 upsert_why() {
   case "$1:$2" in
     'check(alert)'*:'#high') echo firing-alert ;;
-    'check(watch)'*:'#high'|'fix(hold)'*:'#high'|'check(lesson)'*:'#high') echo runtime-fault ;;
     'check(lesson)'*:'#low') echo upkeep ;;
+    *:'#high') echo runtime-fault ;;
+    *:'#normal') echo fault ;;
+    *:'#low') echo minor-fault ;;
   esac
 }
 
