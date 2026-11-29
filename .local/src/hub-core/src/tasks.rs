@@ -809,7 +809,7 @@ impl Feed {
 
     /// Give every row its [`row_title`] (plan files under `home`), each row
     /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by (project, parent).
+    /// and the closed rows by their `of/<id>` tags.
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
             (r.title, r.summary) = row_title(home, &r.text);
@@ -825,9 +825,12 @@ impl Feed {
                 ))
             })
             .collect();
-        let mut kids: std::collections::HashMap<(String, String), Children> =
+        // The rows link (`Kind::Children`) is the `of/<id>` tag filter, so the count reads the
+        // same tag: a row with a second `#of/` tag counts under each epic, and another project's
+        // row counts too. A sub-epic lists on the epics chip, not among the epic's rows, so it is
+        // not counted.
+        let mut kids: std::collections::HashMap<String, Children> =
             std::collections::HashMap::new();
-        // A sub-epic lists on the epics chip, not among the epic's rows, so it is not counted.
         for (r, closed) in self
             .rows
             .iter()
@@ -835,8 +838,8 @@ impl Feed {
             .chain(self.done.iter().map(|r| (r, true)))
             .filter(|(r, _)| !r.is_epic())
         {
-            if let (Some(p), Some(e)) = (r.project.as_deref(), r.parent.as_deref()) {
-                let c = kids.entry((p.to_lowercase(), e.to_string())).or_default();
+            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                let c = kids.entry(e.to_lowercase()).or_default();
                 if closed {
                     c.done += 1;
                 } else {
@@ -849,12 +852,8 @@ impl Feed {
                 (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
                 _ => None,
             };
-            r.children = match (r.is_epic(), r.project.as_deref(), r.id.as_deref()) {
-                (true, Some(p), Some(id)) => Some(
-                    kids.get(&(p.to_lowercase(), id.to_string()))
-                        .copied()
-                        .unwrap_or_default(),
-                ),
+            r.children = match (r.is_epic(), r.id.as_deref()) {
+                (true, Some(id)) => Some(kids.get(&id.to_lowercase()).copied().unwrap_or_default()),
                 _ => None,
             };
         }
@@ -1900,23 +1899,28 @@ mod tests {
             out: Ok(r#"{"today":"2026-11-12","rows":[
                 {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
                 {"project":"ucp","lane":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
-                {"project":"ucp","lane":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1"},
-                {"project":"ucp","lane":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1"},
-                {"project":"other","lane":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1"},
+                {"project":"ucp","lane":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1","tags":["of/ucp-1"]},
+                {"project":"ucp","lane":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1","tags":["of/ucp-1","of/ucp-7"]},
+                {"project":"other","lane":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1","tags":["of/ucp-1"]},
                 {"project":"ucp","lane":"agent","id":"ucp-4","section":"next","text":"fix(ui): loose"},
                 {"project":"ucp","lane":"human","id":"ucp-7","type":"epic","section":"epics","text":"epic(net): sub","parent":"ucp-1"}],
                 "done":[
-                {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1"}]}"#),
+                {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
             calls: RefCell::default(),
         };
         let f = feed(&fake).unwrap();
         let kids = |i: usize| f.rows[i].children;
         assert_eq!(
             kids(0),
-            Some(Children { open: 2, done: 1 }),
-            "a sub-epic lists on the epics chip, so it is not one of the rows"
+            Some(Children { open: 3, done: 1 }),
+            "a sub-epic lists on the epics chip, so it is not one of the rows; another project's row is"
         );
-        assert_eq!(f.rows[0].val("rows"), Val::Text("2 open / 1 done".into()));
+        assert_eq!(
+            kids(6),
+            Some(Children { open: 1, done: 0 }),
+            "a row with a second #of tag counts under that epic too"
+        );
+        assert_eq!(f.rows[0].val("rows"), Val::Text("3 open / 1 done".into()));
         assert_eq!(
             kids(1),
             Some(Children { open: 0, done: 0 }),
@@ -1929,6 +1933,22 @@ mod tests {
         );
         assert!(f.rows[2].link("rows").is_none());
         let rows = f.board_rows(None);
+        // The count and the link select the same rows: the link is the tag filter.
+        let linked = |i: usize| -> Children {
+            let q = f.rows[i].link("rows").unwrap().href();
+            let q = q.split_once("?q=").unwrap().1.to_string();
+            let hit = View::new::<Row>(&q, "", "", "").apply(&rows);
+            Children {
+                open: hit.iter().filter(|r| r.state != "done").count(),
+                done: hit.iter().filter(|r| r.state == "done").count(),
+            }
+        };
+        assert_eq!(
+            Some(linked(0)),
+            kids(0),
+            "ucp-1's link lists what its count says"
+        );
+        assert_eq!(Some(linked(6)), kids(6), "and so does the sub-epic's");
         let on = |s: &str| -> Vec<String> {
             View::new::<Row>("", s, "", "")
                 .apply(&rows)
