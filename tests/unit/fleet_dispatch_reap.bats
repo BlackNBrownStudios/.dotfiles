@@ -1632,3 +1632,34 @@ esac'
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
+
+@test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"\",\"row\":\"ar-90\",\"task\":\"update docs/orphan.md\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
+  # the control: the same task naming the plan under plans/ makes it a candidate
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan /h/.claude/plans/orphan.md: x\"}" ;;
+esac; exit 0'
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_output 'ar-92'
+  # a backslash in the text is kept, one line, and the file keeps its blank last line
+  printf '# Plan\n\n## Phases\n\n- [x] P1 one\n\n' > "$SANDBOX/bs.md"
+  plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
+  grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
+  assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
+  # no ## Phases section: plans_orphaned does not return the plan for its loose rows
+  loose_plan
+  sed -i '/^## Phases/,$d' "$SANDBOX/orphan.md"
+  loose_row ar-91 ar-9 'fix(x): the loose one'
+  run reconcile_plans
+  assert_equal "$(adds)" 0
+}

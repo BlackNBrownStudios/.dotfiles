@@ -369,8 +369,10 @@ plan_loose_rows() {
 # in place, so a link stays a link. Fails with no such section.
 plan_phase_append() {
   [ -f "$1" ] || return 1
-  local out
-  out="$(awk -v add="- [ ] $2" '
+  local tmp
+  tmp="$(mktemp "${1}.XXXXXX")" || return 1
+  # the text by environment: awk -v reads a backslash in it as an escape
+  if ADD="- [ ] $2" awk '
     { line[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (line[i] ~ /^## Phases([[:space:]]|$)/) { s = i; break }
@@ -379,9 +381,13 @@ plan_phase_append() {
       for (i = s + 1; i <= NR; i++) if (line[i] ~ /^## /) { e = i; break }
       at = s
       for (i = s + 1; i < e; i++) if (line[i] !~ /^[[:space:]]*$/) at = i
-      for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print add }
-    }' "$1")" || return 1
-  printf '%s\n' "$out" > "$1"
+      for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print ENVIRON["ADD"] }
+    }' "$1" > "$tmp"; then
+    # cat, not mv: the plan may be a link, and a link stays a link
+    cat "$tmp" > "$1"; rm -f "$tmp"
+  else
+    rm -f "$tmp"; return 1
+  fi
 }
 
 # plan_next_label <plan file> -> the number after the highest phase number the plan's checklist has, for a new
@@ -396,7 +402,7 @@ plan_next_label() {
 # taken: dispatch files it a phase (reconcile_plans), and fleet-bench counts it (plan_rows_loose). The plans are
 # the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
-# (_PLAN_PHASE_ROW_RE), an epic, a verify row, or the row an item of the plan works. With a plan file, that plan
+# (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
 # alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
 # ingest record or the queue cannot be read: a blind pass finds none.
 plans_loose() {
@@ -419,7 +425,7 @@ _plans_loose() {
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
   agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
   jq -sc 'reduce .[] as $i ({by_base: {}, row: {}};
-      ([($i.plan // "" | split("/") | last)] + [($i.task // "") | match("/([^/\\s]+\\.md)"; "g").captures[0].string]
+      ([($i.plan // "" | split("/") | last // "")] + [($i.task // "") | match("/plans/(?:[^/\\s]+/)*([^/\\s]+\\.md)"; "g").captures[0].string]
         | map(select(. != "")) | unique) as $bs
       | reduce $bs[] as $b (.; .by_base[$b] += [$i.slug])
       | .row[$i.slug] = ($i.row // ""))' "$tmp/items.raw" > "$tmp/items" 2>/dev/null || return 1
@@ -608,7 +614,8 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # is neither running nor recently written to. A plan with no open phase is returned too when it has loose rows
 # (plans_loose), its line then carrying them as `loose`: an approved plan is unfinished while found work no phase
 # takes is open. Fails when the sessions or the queue cannot be read: a blind pass acts on nothing. Loose rows
-# that cannot be read leave a plan with no open phase out, and a plan with one as it was.
+# that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
+# `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
   local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t loose="" read_loose=0 mine
   [ -s "$ledger" ] || return 0
@@ -625,6 +632,8 @@ plans_orphaned() {
       # no open phase: read the loose rows once, on the first plan that needs them
       if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
       [ -n "$loose" ] || continue
+      # plan_phase_append has no section to add to: left to the KPI (plan_rows_loose), not retried every pass
+      grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
       mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
       [ "$mine" != "[]" ] || continue
     fi
