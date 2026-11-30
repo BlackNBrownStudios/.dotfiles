@@ -1,6 +1,7 @@
 // The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
 // tokens.css, ui.css and shell.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
-// Each test names its rule; a failure names the stylesheet and the rule that broke it.
+// Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
+// colour (`red`), inline styles in the JS, and the sign-in page's own card.css (ui.md "Not met yet").
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -23,7 +24,8 @@ test("no shadow: a border marks elevation (rule 2)", () => {
 
 test("no left stripe: state is a tint or a pill, never a coloured edge (rule 11)", () => {
   // A markdown blockquote's rule is the quote's own mark, not a state stripe.
-  const hits = breaking(/border-left(-color|-width)?:\s*([2-9]|\d{2,})px|border-left-(color|width):/, (s, sel) => sel === ".md blockquote");
+  // Any left or inline-start edge wider than a 1px hairline, in any unit, or one coloured on its own.
+  const hits = breaking(/border-(left|inline-start)(-width)?:\s*(?!0\b|1px\b)[\d.]+[a-z]*|border-(left|inline-start)-(color|width):/, (s, sel) => sel === ".md blockquote");
   assert.equal(hits.length, 0, `use a soft tint (--ok-bg, --warn-bg, --bad-bg, --accent-bg) instead:\n${where(hits)}`);
 });
 
@@ -38,7 +40,7 @@ test("every font size is a step of the type scale (rule 5)", () => {
 });
 
 test("every colour comes from tokens.css (rule 1)", () => {
-  const hits = breaking(/#[0-9a-f]{3,8}\b|rgba?\(/i, (s) => s === "web-kit/tokens.css");
+  const hits = breaking(/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, (s) => s === "web-kit/tokens.css");
   assert.equal(hits.length, 0, `alias a kit token instead:\n${where(hits)}`);
 });
 

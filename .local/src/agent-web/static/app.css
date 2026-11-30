@@ -3,7 +3,7 @@
 :root {
   --user: var(--accent-bg);
   /* fleet-sessions buckets, named on the kit's status hues and series (one palette, ui.md rule 1) */
-  --b-needs: var(--wait); --b-stalled: var(--busy); --b-landed: var(--c5); --b-chat: var(--c-other); --b-parked: var(--muted); --b-working: var(--accent); --b-done: var(--idle);
+  --b-needs: var(--wait); --b-stalled: var(--busy); --b-landed: var(--c5); --b-chat: var(--c-other); --b-parked: color-mix(in srgb, var(--c-other) 55%, var(--panel)); --b-working: var(--accent); --b-done: var(--idle);
 }
 html, body { height: 100%; }
 /* The bar and tab list are web-kit's <kb-shell> (shell.css). The open tab's outline (nav.js) sits
@@ -463,7 +463,8 @@ span.warn { color: var(--b-stalled); }
 .bopen .card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
 .tbl tr.rc, .tbl tr.rh { cursor: pointer; }
 .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.tbl tr.jr.sel td, .tbl tr.wr.sel td, .tbl tr.qr.sel td, .tbl tr.rc.sel td, .tbl tr.rh.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
+.tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: 6px 10px 10px; }
 .tbl tr.wdet .tbl { margin-top: 6px; }
