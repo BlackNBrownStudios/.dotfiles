@@ -675,7 +675,7 @@ fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
 /// The version a release of `cur` opens: `--next` when given (checked by
 /// [`next_target_check`]), else `cur` bumped by `level`, or by [`derived_bump`] with no level.
 /// The second value is the closed feature that derived a minor bump, for the caller to print.
-fn next_version_of(
+pub(super) fn next_version_of(
     cur: V,
     ix: &crate::epics::Index,
     level: Option<Bump>,
@@ -762,22 +762,20 @@ pub(super) fn frozen_parts(
     (with_carried(body, carried, next), prs)
 }
 
-/// Stamp WHEN this version was frozen, `secs` past the epoch: that epoch is the boundary between
-/// one version's work and the next, and consumers scope "what happened this version" by it.
-/// Written here rather than read from the file's mtime, because regenerating an old note's
-/// summary rewrites the file and would drag the boundary forward.
-pub(super) fn stamp_rolled(body: &str, secs: u64) -> String {
-    format!("{body}\n<!-- rolled: {secs} -->\n")
-}
-
-/// Write `body` to `frozen`, stamped with the time now ([`stamp_rolled`]): a new file, or with
-/// `append` the close-out added below the note already there ([`append_closeout`]).
+/// Write `body` to `frozen`: a new file, or with `append` the close-out added below the note
+/// already there ([`append_closeout`]).
 fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let stamped = stamp_rolled(body, now);
+    // Stamp WHEN this version was frozen: that epoch is the boundary between one version's
+    // work and the next, and consumers scope "what happened this version" by it. Written
+    // here rather than read from the file's mtime, because regenerating an old note's
+    // summary rewrites the file and would drag the boundary forward.
+    let stamped = format!(
+        "{body}\n<!-- rolled: {} -->\n",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    );
     if append {
         let prior = fs::read_to_string(frozen)?;
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
