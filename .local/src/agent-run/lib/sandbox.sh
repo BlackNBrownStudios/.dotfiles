@@ -310,10 +310,12 @@ sandbox_srt_settings() {
 # where it writes its conversations, and a tmp for srt's sockets (TMPDIR must be writable inside).
 # fleet-dispatch (harness_prep) and harnesses/agy.sh both build it here.
 SANDBOX_AGY_STATE="${SANDBOX_AGY_STATE:-$HOME/.gemini/antigravity-cli}"
+# The agy binary, the one home of its name: harnesses/agy.sh runs it and fleet-dispatch jails it here.
+AGY_BIN="${AGY_BIN:-agy}"
 
 # sandbox_agy_settings <tmp dir> -> the srt --settings JSON for an agy run from the cwd, or rc 1.
 sandbox_agy_settings() {
-  local bin; bin=$(realpath -e -- "$(command -v agy)" 2>/dev/null) || return 1
+  local bin; bin=$(realpath -e -- "$(command -v "$AGY_BIN")" 2>/dev/null) || return 1
   sandbox_srt_settings --ro "$bin" --rw "$SANDBOX_AGY_STATE" --rw "$1"
 }
 

@@ -98,7 +98,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
-from rust_tests import is_rust_test_file  # noqa: E402
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 LIMIT = 150
 COPY_CONF = '.config/shape-grow/copy.conf'
@@ -460,12 +460,14 @@ RUST_VISIBILITY = re.compile(r'^pub(\([a-z]+( [\w:]+)?\))? ')
 
 def significant(lang, text):
     """(line number, normalized line) for each line a block copy counts. A Rust file stops at its
-    `#[cfg(test)]` module: test cases repeat their setup, and those were the block hits that were no
-    copy over 200 merged PRs. A Rust line is read without its leading `pub`, `pub(crate)` or `pub(super)`:
-    widening an item for the module it moved to makes it no other text."""
+    `#[cfg(test)]` module (a `#[cfg(test)]` helper fn does not end it): test cases repeat their setup,
+    and those were the block hits that were no copy over 200 merged PRs. A Rust line is read without its
+    leading `pub`, `pub(crate)` or `pub(super)`: widening an item for the module it moved to makes it no
+    other text."""
     out = []
-    for i, raw in enumerate(text.split('\n'), 1):
-        if lang == 'rs' and raw.startswith('#[cfg(test)]'):
+    lines = text.split('\n')
+    for i, raw in enumerate(lines, 1):
+        if lang == 'rs' and heads_test_module(lines, i - 1):
             break
         s = ' '.join(raw.split())
         if lang == 'rs':
