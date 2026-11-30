@@ -126,7 +126,7 @@ load 'common'
   printf "slug: q\n${hdr}phases: one two\n---\nq\n" > "$AGENT_QUEUE_DIR/queued/20261107-010003-q.md"
   export AGENT_QUEUE_NOW=12:00
   # Fixtures add as dispatch's pull; the board-only tests unset it to be an agent or a filer.
-  export AGENT_QUEUE_PULL=dispatch
+  export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   list="$("$AQ" list --json --state all --date 2026-11-07)"
   for s in b c n p q; do
     [ "$(jq -c --arg s "$s" 'select(.slug == $s)' <<<"$list")" = "$("$AQ" show "$s" --json)" ]
@@ -2823,7 +2823,7 @@ nrun() {
 
 @test "the human's want added at hand starts at add; the same add without --want, a dispatched session's want and a low want do not" {
   story_notes
-  unset AGENT_QUEUE_PULL # each add below goes through admission itself, as a real session's does
+  unset AGENT_CALLER_FAKE # each add below goes through admission itself, as a real session's does
   run "$AQ" add --project game --want human --slug w1 "the human asked for this"
   assert_success
   assert_called 'fleet-dispatch start --item w1'
@@ -2833,7 +2833,7 @@ nrun() {
   assert_not_called 'start --item w0'
   # a dispatched session (its item not origin hand) is not the human: admission files it on the board
   "$AQ" set w1 origin=run >/dev/null
-  run env AGENT_QUEUE_ITEM=w1 "$AQ" add --project level --want human --slug wd "a dispatched session's want"
+  run env AGENT_CALLER_FAKE='{"kind":"session","item":"w1","claude":true}' AGENT_QUEUE_ITEM=w1 "$AQ" add --project level --want human --slug wd "a dispatched session's want"
   assert_failure 5
   assert_output --partial 'only the board fills the queue'
   [ -z "$(item queued wd)" ]
@@ -2845,18 +2845,17 @@ nrun() {
 
 @test "an add from the human's interactive session starts at add at high; a dispatched session, a headless one, a terminal add and a low one do not (ar-4452)" {
   story_notes
-  unset AGENT_QUEUE_PULL
-  export CLAUDE_CODE_ENTRYPOINT=cli
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
   run "$AQ" add --project game --priority high --slug i1 "my own task"
   assert_success
   assert_called 'fleet-dispatch start --item i1'
   # NEGATIVE CONTROLS
-  run env CLAUDE_CODE_ENTRYPOINT=sdk-cli "$AQ" add --project game --priority high --slug i2 "headless"
+  run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --priority high --slug i2 "headless"
   assert_not_called 'start --item i2'
-  run env -u CLAUDE_CODE_ENTRYPOINT "$AQ" add --project game --priority high --slug i3 "terminal"
+  run env -u AGENT_CALLER_FAKE "$AQ" add --project game --priority high --slug i3 "terminal"
   assert_not_called 'start --item i3'
   "$AQ" set i1 origin=hand >/dev/null
-  run env AGENT_QUEUE_ITEM=i1 "$AQ" add --project game --priority high --slug i4 "dispatched"
+  run env AGENT_CALLER_FAKE='{"kind":"human","claude":true,"item":"i1","origin":"hand"}' AGENT_QUEUE_ITEM=i1 "$AQ" add --project game --priority high --slug i4 "dispatched"
   assert_not_called 'start --item i4'
   run "$AQ" add --project game --priority low --slug i5 "low"
   assert_success
@@ -2865,11 +2864,11 @@ nrun() {
 
 @test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
   story_notes
-  unset AGENT_QUEUE_PULL AGENT_QUEUE_ITEM
-  export CLAUDE_CODE_ENTRYPOINT=sdk-cli
+  unset AGENT_QUEUE_ITEM
+  export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}'
   run "$AQ" add --project game --want human --slug hw "a runner claims the human's want"
   assert_failure
-  assert_output --partial 'a headless Claude run (sdk-cli) has no human at hand'
+  assert_output --partial 'a headless Claude run has no human at hand'
   [ -z "$(item queued hw)" ]
   run "$AQ" add --project level --priority urgent --slug hu "a runner's urgent"
   assert_failure 5
@@ -2884,10 +2883,10 @@ nrun() {
   assert_success
   assert_not_called 'start --item hr'
   # NEGATIVE CONTROLS: the same want from the human's interactive session and from an SDK host's entrypoint
-  run env CLAUDE_CODE_ENTRYPOINT=cli "$AQ" add --project game --want human --slug cw "the human's want"
+  run env AGENT_CALLER_FAKE='{"kind":"human","claude":true}' "$AQ" add --project game --want human --slug cw "the human's want"
   assert_success
   assert_called 'fleet-dispatch start --item cw'
-  run env CLAUDE_CODE_ENTRYPOINT=sdk-ts "$AQ" add --project game --want human --slug tw "an SDK host's want"
+  run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --want human --slug tw "an SDK host's want"
   assert_failure
   [ -z "$(item queued tw)" ]
 }
@@ -3347,7 +3346,7 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
 @test "a job item is written with its run:, light weight and mode, and the cap never holds it" {
   job_runner_conf game-build
   export AGENT_QUEUE_CAP=1
-  unset AGENT_QUEUE_PULL # a hand caller goes through admission itself
+  unset AGENT_CALLER_FAKE # a hand caller goes through admission itself
   run "$AQ" add --project game --slug one "feat(menu): one"
   assert_success
   # Negative control: the cap holds the next plain add.
@@ -3447,7 +3446,7 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
 
 @test "only the human queues a job item: a dispatched session's add is refused" {
   job_runner_conf game-build
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   printf 'slug: runner\nproject: game\npriority: high\nfrom: human\norigin: run\nqueued: 2026-11-26T00:00:00Z\n---\nthe session\n' > "$SANDBOX/runner.md"
   mkdir -p "$AGENT_QUEUE_DIR/running" && cp "$SANDBOX/runner.md" "$AGENT_QUEUE_DIR/running/2026-11-26T00-00-00-runner.md"
   run env AGENT_QUEUE_ITEM=runner "$AQ" add --project game --priority normal --mode job --run "game-build all beta" --slug j-agent

@@ -27,7 +27,7 @@ cmd_validate() {
   vslug="validate-$slug-${head:0:8}"
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
@@ -291,7 +291,7 @@ cmd_adopt_prs() {
     head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
       { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
-    out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+    out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
     # admit's own line, since its exits are not the cap's alone: 5 is also a similar-rows shortlist, 6 any
     # board refusal. Only a full queue stops the pass; any other refusal is this PR's.

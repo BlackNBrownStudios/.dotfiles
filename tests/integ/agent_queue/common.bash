@@ -13,7 +13,7 @@ setup() {
   # The wall clock never decides a test: holds read this hour (a test that needs another sets its own).
   export AGENT_QUEUE_NOW=12:00
   # Fixtures add as dispatch's pull; the board-only tests unset it to be an agent or a filer.
-  export AGENT_QUEUE_PULL=dispatch
+  export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   REPO="$SANDBOX/repos/game"
   git init -q "$REPO"
   # Two games in the game repo (level, arena), a repo whose work counts on its owner (tools ->

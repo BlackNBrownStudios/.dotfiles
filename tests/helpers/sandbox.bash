@@ -197,8 +197,8 @@ sandbox_detach_env() {
 
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
-  # and agent-land lands on the item. Its entrypoint (cli) makes an agent-queue add a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT
+  # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list

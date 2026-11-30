@@ -3144,9 +3144,9 @@ drop_ask() {
 # drop_items: hc-820, a #requested row dispatch promoted as in 67SUbf; mine, the human's own add; chore, a shepherd's.
 drop_items() {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  AGENT_QUEUE_PULL=dispatch "$AGENT_ASK_QUEUE_CMD" add --project demo --from board:demo:hc-820 --tags requested --slug hc-820 "take back a lent seat" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AGENT_ASK_QUEUE_CMD" add --project demo --from board:demo:hc-820 --tags requested --slug hc-820 "take back a lent seat" >/dev/null
   "$AGENT_ASK_QUEUE_CMD" add --project demo --from human --slug mine "the human's own add" >/dev/null
-  AGENT_QUEUE_PULL=dispatch "$AGENT_ASK_QUEUE_CMD" add --project demo --from shepherd --slug chore "a shepherd chore" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AGENT_ASK_QUEUE_CMD" add --project demo --from shepherd --slug chore "a shepherd chore" >/dev/null
 }
 
 @test "post: an ask that could take the human's work off the queue is an approval the judge never answers; other work is judged (ar-5962)" {

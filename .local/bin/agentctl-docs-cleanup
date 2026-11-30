@@ -208,7 +208,7 @@ for a in $AREAS; do
         continue
     fi
     # An automated filer: the add files a board row and exits 5 (QUEUE.md "Admission"); exit 0 is a
-    # pulled run (AGENT_QUEUE_PULL), queued under $slug. High plus `cleanup` is where the queue orders
+    # pulled run (a dispatch caller), queued under $slug. High plus `cleanup` is where the queue orders
     # the fleet's own housekeeping (agent-queue ORDER); a row the add files keeps the priority, not the
     # tag, and an open twin row it lands on takes both, with this brief (agent-queue file_story).
     out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup "$task" 2>&1)"

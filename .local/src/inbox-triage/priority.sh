@@ -50,10 +50,10 @@ priority_batch() {
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
     [ "${st[n - 1]}" = open ] || [ "$(prio_rank "$prio")" -ge "$(prio_rank "${cur[n - 1]:-normal}")" ] || continue
-    # The ingest record names the writer inbox-priority, whoever ran the pass: judge-eval scores
-    # these tags as that lane's verdicts (SCORE=priority-kept), so a session or queue item must not
-    # take the credit, and the triager's own score must not count them.
-    AGENTCTL_NAME=inbox-priority AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' \
+    # The ingest record names the writer inbox-priority: judge-eval scores these tags as that lane's
+    # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
+    # machine (agent-panel caller), so the record carries the runner, not a session or queue item.
+    AGENTCTL_NAME=inbox-priority \
       pt "$p" "$lane" tag --why "$why" "${ids[n - 1]}" && TAGGED=$((TAGGED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done

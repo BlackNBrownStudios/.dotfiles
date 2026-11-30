@@ -138,7 +138,8 @@ impl Home {
             )
             .env_remove("AGENT_QUEUE_ITEM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENTCTL_NAME");
+            .env_remove("AGENTCTL_NAME")
+            .env("AGENT_CALLER_FAKE", fake_caller(&[]));
         c
     }
 
@@ -1137,15 +1138,41 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
     assert!(!out.status.success(), "--brief with --text is refused");
 }
 
+/// The caller `agent-panel caller` would derive for a writer a test describes by the old facts: a queue
+/// item (a dispatched session), a session id alone (one the human opened), an `AGENTCTL_NAME` alone (a
+/// machine), or none (a person). The notes binary under `cargo test` reads it from `AGENT_CALLER_FAKE`
+/// (agent-core's `fixtures` feature); a release binary never does.
+fn fake_caller(env: &[(&str, &str)]) -> String {
+    let get = |k: &str| env.iter().find(|(n, _)| *n == k).map_or("", |(_, v)| *v);
+    let (item, session, runner) = (get("AGENT_QUEUE_ITEM"), get("CLAUDE_CODE_SESSION_ID"), get("AGENTCTL_NAME"));
+    let kind = if !item.is_empty() {
+        "session"
+    } else if session.is_empty() && !runner.is_empty() {
+        "machine"
+    } else {
+        "human"
+    };
+    format!(
+        r#"{{"kind":"{kind}","item":"{item}","session":"{session}","claude":{},"unit":"agentctl@{runner}.service"}}"#,
+        !item.is_empty() || !session.is_empty()
+    )
+}
+
+/// `c` run as the writer `env` describes: those variables, and the caller derived from them.
+fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.env("AGENT_CALLER_FAKE", fake_caller(env));
+}
+
 /// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
 fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
     let mut args = vec!["ptask", "demo", "--agent", "add"];
     args.extend_from_slice(flags);
     args.push(text);
     let mut c = h.cmd(&args);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
 }
 
@@ -1242,9 +1269,7 @@ fn add_from(
             None => c2.env_remove(k),
         };
     }
-    for (k, v) in env {
-        c2.env(k, v);
-    }
+    as_writer(&mut c2, env);
     // A test thread forking while the stub was open for writing holds it busy until its child
     // execs (ETXTBSY), an event no API reports, so the spawn is retried a bounded number of times.
     for _ in 0..100 {
@@ -1532,9 +1557,7 @@ const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
 /// [`add_as`] on the human lane, where an epic lives.
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {
     let mut c = h.cmd(&["ptask", "demo", "add", text]);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
 }
 
@@ -1793,7 +1816,7 @@ fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
     .unwrap();
     ok(&h.run(&["projects", "--commit", "demo"]));
     let mut c = h.cmd(&["ptask", "game", "add", "fix(ui): a later game bug #low"]);
-    c.env("AGENTCTL_NAME", "inbox-triage");
+    as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
     ok(&c.output().unwrap());
     let sheet = fs::read_to_string(game.join("README.md")).unwrap();
     let row = sheet
@@ -2295,6 +2318,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
         ])
         .env("AGENTCTL_NAME", "inbox-triage")
+        .env("AGENT_CALLER_FAKE", fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]))
         .output()
         .unwrap()
     };

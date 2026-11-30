@@ -63,12 +63,9 @@ doc_states() {
   done
 }
 
-@test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch and agent-land set" {
+@test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch sets" {
   local code
-  code=$({
-    grep -ohE 'AGENT_QUEUE_PULL="?\$?\{?(PULL:-)?[a-z]+' "${FDS[@]}" "$LAND" "$PUB"/.local/src/agent-land/lib/*.sh | grep -oE '[a-z]+$'
-    sed -nE 's/^start_pull\(\) \{.*&& echo ([a-z]+) \|\| echo ([a-z]+);.*/\1\n\2/p' "${FDS[@]}"
-  } | sort -u)
+  code=$(grep -ohE '(^|[ (])PULL=[a-z]+' "${FDS[@]}" | grep -oE '[a-z]+$' | sort -u)
   [ -n "$code" ]
   run diff <(section Admission | grep -oE 'AGENT_QUEUE_PULL=[a-z]+' | sed 's/.*=//' | sort -u) <(echo "$code")
   assert_success
@@ -166,7 +163,7 @@ intake_files() {
   mkdir -p "$root/.local/bin" "$root/.claude/hooks"
   printf '#!/usr/bin/env bash\nout="$(agent-queue add --project x "y")"\n' > "$root/.local/bin/new-filer"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$t" | agent-queue add --project x\n' > "$root/.local/bin/piped-filer"
-  printf '#!/usr/bin/env bash\nAGENT_QUEUE_PULL=dispatch agent-queue add --plan p\n' > "$root/.local/bin/env-filer"
+  printf '#!/usr/bin/env bash\nAGENT_QUEUE_START=0 agent-queue add --plan p\n' > "$root/.local/bin/env-filer"
   printf '#!/usr/bin/env bash\nnotes ptask "$p" --agent add -- "$row"\n' > "$root/.claude/hooks/ptask-filer"
   printf '#!/usr/bin/env bash\n# agent-queue add --project x\ndie "no item: run agent-queue add --running first"\necho "notes ptask <project> --agent add"\n' > "$root/.local/bin/hint-only"
   printf 'import subprocess\nsubprocess.run(["agent-queue", "add", "--project", p])\n' > "$root/.local/bin/list-filer.py"
@@ -176,13 +173,13 @@ intake_files() {
   assert_output $'.claude/hooks/ptask-filer\n.local/bin/env-filer\n.local/bin/list-filer.py\n.local/bin/new-filer\n.local/bin/piped-filer'
 }
 
-@test "Intake channels: the writer classes name the environment notes-cli reads, and the section is the one that says it" {
-  local body v
+@test "Intake channels: the writer classes name the caller notes-cli derives and the runner name it reads, and the section is the one that says it" {
+  local body
   body=$(section 'Intake channels')
-  for v in CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM AGENTCTL_NAME; do
-    grep -qF "\`$v\`" <<<"$body" || { echo "Intake channels does not name $v"; return 1; }
-    grep -rqF "\"$v\"" "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads $v"; return 1; }
-  done
+  grep -qF 'agent-core `caller`' <<<"$body" || { echo "Intake channels does not name agent-core's caller"; return 1; }
+  grep -rqF 'agent_core::caller::current' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer derives the caller"; return 1; }
+  grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Intake channels does not name AGENTCTL_NAME"; return 1; }
+  grep -rqF '"AGENTCTL_NAME"' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads AGENTCTL_NAME"; return 1; }
   grep -qF 'agent_direct_filers' <<<"$body" || { echo "Intake channels does not name agent_direct_filers"; return 1; }
 }
 

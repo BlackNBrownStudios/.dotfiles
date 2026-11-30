@@ -302,7 +302,7 @@ take_epic() {
     { say "skip $project: epic $id waits on the human: its plan ${wait[*]} has no approval in the last $PLAN_LEDGER_DAYS days (plan-approved.sh), or the session that approved it is still live"; return 1; }
   for f in "${queue[@]}"; do
     rc=0
-    out=$(AGENT_QUEUE_PULL="${PULL:-dispatch}" AGENT_QUEUE_START=0 agent-queue add --plan "$f" --project "$project" --priority low --from auto:epics 2>&1) || rc=$?
+    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --plan "$f" --project "$project" --priority low --from auto:epics 2>&1) || rc=$?
     # Held: its phases filed on their gated board rows, which dispatch pulls as each gate clears (reconcile_plans).
     if [ "$rc" -eq 0 ] || [ "$rc" -eq "$AQ_EX_HELD" ]; then flight+=("${f##*/}"); logline "took epic $id on $project as the chain of $(basename "$f")"
     else say "epic $id: could not queue the chain of $f: $out"; fi
@@ -457,10 +457,10 @@ promote() {
   if [ -n "$gone" ]; then
     out=$gone rc=1
   elif [ -n "$plan" ]; then
-    out=$(AGENT_QUEUE_PULL="${PULL:-dispatch}" AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
+    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
         --from "board:$project:$id" ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} 2>&1) || rc=$?
   else
-    out=$(AGENT_QUEUE_PULL="${PULL:-dispatch}" AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
+    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
         ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
@@ -504,11 +504,11 @@ promote() {
   echo "queued $project: $id"
 }
 
-# cmd_promote --project P [--profile X] [--agent] [--dispatch] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
+# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
 # human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. No load
-# gate: the item starts like any board item (a row gate not yet clear refuses it, promote). --dispatch is a
-# machine caller's pull, capped like dispatch's own (fleet-triage triage's reds, which as a hand start went
-# past the cap with no make_room); without it a caller with no queue item is the human's hand start.
+# gate: the item starts like any board item (a row gate not yet clear refuses it, promote). Who runs it
+# decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
+# capped pull like dispatch's own, fleet-triage triage's reds; the human is a hand start past the cap).
 # --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
@@ -518,7 +518,6 @@ cmd_promote() {
     case "$1" in
       --agent) lane=agent; shift; continue ;;
       --restart) PROMOTE_RESTART=1; shift; continue ;;
-      --dispatch) PULL=dispatch; shift; continue ;;
       --project | --profile | --raw | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
       *) say "promote: unknown argument: $1"; return 2 ;;
     esac
@@ -536,7 +535,7 @@ cmd_promote() {
 # cmd_pull_after <row id> -- the open board rows gated #after/<row id>, pulled the moment that row's item
 # closed ok (agent-queue pull_after), so a plan's next phase takes the slot the closing session frees and
 # waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote), its add
-# a pull of AGENT_QUEUE_PULL=after, for which agent-queue's cap makes room (make_room) rather than hold
+# a pull in the `after` mode (AGENT_QUEUE_PULL=after, honoured for kind dispatch only), for which agent-queue's cap makes room (make_room) rather than hold
 # it, since a held row waits for a pass; a row it could not
 # queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
 # pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR

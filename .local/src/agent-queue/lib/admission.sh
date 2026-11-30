@@ -11,7 +11,7 @@ admission_now() {
 }
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
-# #after/ an ok close just cleared (AGENT_QUEUE_PULL=after, fleet-dispatch pull-after: held, that row
+# #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
 # the last-ranked runnable item to its board row (cmd_return: lossless, the row is un-started and dispatch promotes it
 # again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves the count
@@ -29,7 +29,7 @@ admission_now() {
 # push each other out.
 make_room() {
   local now r l victim="" cands c f pr=0
-  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || [ "${AGENT_QUEUE_PULL:-}" = after ]; } || return 0
+  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pull_after; } || return 0
   [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
@@ -85,25 +85,30 @@ admission_log() {
 }
 
 # Only the board fills the queue (the human, 2026-11-18, after three filers' 225 `night` items took the
-# runnable count from 205 to 362 when the night window opened): dispatch's pull (AGENT_QUEUE_PULL=dispatch,
-# set by fleet-dispatch on its promote, trainee and epic-verify adds), agent-land's merge-owed steps
-# (AGENT_QUEUE_PULL=land, ar-5865), a session's own --running record,
-# and the human, at a terminal or in a session they started (hand_caller, lib/human-ask.sh). Any other add, a
-# dispatch-run agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD.
+# runnable count from 205 to 362 when the night window opened): dispatch's pull (kind dispatch: fleet-dispatch's
+# promote, trainee and epic-verify adds), agent-land's merge-owed steps (kind land, ar-5865), a session's own
+# --running record, and the human, at a terminal or in a session they started (caller_hand). The kind is what
+# `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
+# caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
+# agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD.
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
 # the human, 2026-11-19, made their want start at add there (start_at_add).
 # running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
 # work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
 # (a terminal add, --want, the hub's Add) (ar-4154).
 running_from() {
-  if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then echo "item:$AGENT_QUEUE_ITEM"
-  elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then echo session
+  if [ -n "$(caller_item)" ]; then echo "item:$(caller_item)"
+  elif [ -n "$(caller_session)" ]; then echo session
   else echo human; fi
 }
 
+# pull_after -> this add is dispatch's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after, fleet-dispatch
+# pull-after): a mode of the board's own pull, so it is honoured for kind dispatch only and a flag set by anyone else is ignored.
+pull_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && caller_is dispatch; }
+
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
 # gate: aq-pull-ok
-pull_ok() { [ -n "$1" ] || [ -n "${AGENT_QUEUE_PULL:-}" ] || hand_caller "$2" "$3"; }
+pull_ok() { [ -n "$1" ] || caller_pull || caller_hand "$2" "$3"; }
 
 # board_only_say -> the one line every add the board takes instead prints first.
 board_only_say() {

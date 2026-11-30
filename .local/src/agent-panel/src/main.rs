@@ -46,6 +46,13 @@ enum Cmd {
     /// Print a transcript's closed time by what it waited on, as one JSON object. The nightly
     /// session-outcomes run reads this, so the rule lives only in `time_use`.
     TimeUse { transcript: PathBuf },
+    /// Who is calling, derived from the cgroup and the claude ancestor (agent-core `caller`): the kind
+    /// (human, session, dispatch, land, machine) on one line, or its facts as one JSON object. Exits 3,
+    /// printing kind `unknown`, where there is no /proc to read: never a guess from the environment.
+    Caller {
+        #[arg(long)]
+        json: bool,
+    },
     /// Jump to a `<server>/<session>:<window>` target from `list`.
     Jump { target: String },
     /// Type a message into a pane (`list --json`'s `pane`, `<server>/<pane>`) and submit it once
@@ -176,6 +183,18 @@ fn main() -> anyhow::Result<()> {
                 "{}",
                 serde_json::to_string(&agent_core::transcript::time_use_at(&transcript))?
             );
+            Ok(())
+        }
+        Some(Cmd::Caller { json }) => {
+            let c = agent_core::caller::current();
+            if json {
+                println!("{}", serde_json::to_string(&c)?);
+            } else {
+                println!("{}", c.kind.as_str());
+            }
+            if c.kind == agent_core::caller::Kind::Unknown {
+                std::process::exit(3);
+            }
             Ok(())
         }
         Some(Cmd::Jump { target }) => chooser::run_jump(&target),

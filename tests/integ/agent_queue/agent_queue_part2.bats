@@ -2229,7 +2229,7 @@ second line of the brief
   run grep -c ' ptask level --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # So does dispatch's pull of a board row: the row it came from is the row (ar-3407).
-  AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): pulled"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): pulled"
   assert_failure 5
   assert_output --partial "row level:lv-7 is left un-started where it is"
   assert_line "held lv-7 -> level:lv-7"
@@ -2247,7 +2247,7 @@ second line of the brief
   # ar-6187 and ar-6102, 2026-11-25: fleet-triage triage promoted each open check row at the cap; the held add filed an
   # overflow twin with the cut title on every pass, which inbox-triage then dropped as a dup of the open row.
   story_notes
-  export AGENT_QUEUE_CAP=1 AGENT_QUEUE_PULL=dispatch
+  export AGENT_QUEUE_CAP=1 AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   "$AQ" add --project level --slug one "feat(menu): one" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   local n=6109 t
@@ -2336,23 +2336,23 @@ a"
   for s in a b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
   export AGENT_QUEUE_CAP=2
   # Negative control: the same row from dispatch's pass is held, and nothing is returned.
-  AGENT_QUEUE_PULL=dispatch run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the doors"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the doors"
   assert_failure 5
   refute_output --partial "returned"
-  AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the doors"
+  AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the doors"
   assert_success
   assert_output --partial "returned b to its board row to make room for low gm-9 under the cap of 2"
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
   assert_output "a,gm-9"
   # A low pull never returns the high item a; and a sibling the same pull-after queued (AQ_ROOM_KEEP) is
   # never returned for the next, so both are held.
-  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority low --from board:game:gm-8 --slug gm-8 "feat(game): the hinges"
+  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-8 --slug gm-8 "feat(game): the hinges"
   assert_failure 5
   refute_output --partial "returned a"
-  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority high --from board:game:gm-7 --slug gm-7 "feat(game): the locks"
+  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority high --from board:game:gm-7 --slug gm-7 "feat(game): the locks"
   assert_success
   assert_output --partial "returned a to its board row"
-  AQ_ROOM_KEEP=" gm-9 gm-7" AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority high --from board:game:gm-6 --slug gm-6 "feat(game): the bolts"
+  AQ_ROOM_KEEP=" gm-9 gm-7" AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority high --from board:game:gm-6 --slug gm-6 "feat(game): the bolts"
   assert_failure 5
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
   assert_output "gm-7,gm-9"
@@ -2369,11 +2369,11 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   legacy p3 "plan: $SANDBOX/plan.md" --project game --from shepherd --priority low "feat(game): P3"
   for s in p2 p3 b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
   export AGENT_QUEUE_CAP=3
-  AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the hinges"
+  AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the hinges"
   assert_success
   assert_output --partial "returned b to its board row to make room for low gm-9 under the cap of 3"
   # What is left is the two phases and gm-9, a sibling of this pull-after (AQ_ROOM_KEEP): all held.
-  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after run "$AQ" add --project game --priority low --from board:game:gm-8 --slug gm-8 "feat(game): the locks"
+  AQ_ROOM_KEEP=" gm-9" AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-8 --slug gm-8 "feat(game): the locks"
   assert_failure 5
   refute_output --partial "returned p"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
@@ -2466,13 +2466,13 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run "$AQ" add --project game --priority urgent --slug urgent "urgent"
   assert_failure 5
   "$AQ" add --project game --running --session s1 --slug mine "mine" >/dev/null
-  AGENT_QUEUE_PULL=hand "$AQ" add --project game --from board:game:gm-3 --slug gm-3 "feat(game): started by hand" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' "$AQ" add --project game --from board:game:gm-3 --slug gm-3 "feat(game): started by hand" >/dev/null
   "$AQ" add --project game --from auto:epics --tags verify --slug verify-e-1 "verify e" >/dev/null
   run "$AQ" add --project game --from board:game:gm-4 --slug gm-4 "feat(game): dispatch's fill"
   assert_failure 5
-  AGENT_QUEUE_PULL=dispatch "$AQ" add --project game --from canary --tags canary --slug canary "check(canary): x" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project game --from canary --tags canary --slug canary "check(canary): x" >/dev/null
   # Negative control: the same add without dispatch's pull is a filer's, and goes to the board.
-  run env -u AGENT_QUEUE_PULL "$AQ" add --project game --from canary --tags canary --slug canary-b "check(canary): y"
+  run env -u AGENT_CALLER_FAKE "$AQ" add --project game --from canary --tags canary --slug canary-b "check(canary): y"
   assert_failure
   assert_output --partial "only the board fills the queue"
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
@@ -2482,14 +2482,14 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 
 # ar-5865: agent-land's after-merge apply, added from a dispatched session as item:<landed>, went board-only to
 # the outbox 17 times and never ran, so ConvergenceDrift fired on 8 hosts.
-@test "agent-land's merge-owed step (AGENT_QUEUE_PULL=land) goes in past the cap from an item's session; without the pull it is board-only" {
+@test "agent-land's merge-owed step (a land caller) goes in past the cap from an item's session; without the pull it is board-only" {
   export AGENT_QUEUE_CAP=1
   "$AQ" add --project game --slug one "one" >/dev/null
   # NEGATIVE CONTROL: the same add with no pull is an item's follow-up, and the queue does not take it
-  run env -u AGENT_QUEUE_PULL AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "chore(after-merge): apply (left by o/game#1)"
+  run env -u AGENT_CALLER_FAKE AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "chore(after-merge): apply (left by o/game#1)"
   assert_failure
   assert_output --partial "only the board fills the queue"
-  run env AGENT_QUEUE_PULL=land AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "chore(after-merge): apply (left by o/game#2)"
+  run env AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "chore(after-merge): apply (left by o/game#2)"
   assert_success
   [ "$(field "$(item queued after-merge-a-2-game)" from)" = item:ship ]
 }
@@ -2502,7 +2502,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_output --partial "held pp-p2 -> level:"
   brief=$(sed -n 's/.*--agent add --detail=\(Phase 2 of the plan .*: two\. .*\) -- two (P2) .*/\1/p' "$NOTES_FIXTURE/calls.log")
   [[ "$brief" == "Phase 2 of the plan $SANDBOX/pp.md: two. "* ]] || fail "no P2 brief in calls.log: $brief"
-  export AGENT_QUEUE_CAP=1 AGENT_QUEUE_PULL=dispatch
+  export AGENT_QUEUE_CAP=1 AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   # Negative controls: the brief naming a plan file that is gone, a row that only mentions a plan,
   # and the same brief from no board pull are each held at the cap.
   mv "$SANDBOX/pp.md" "$SANDBOX/pp.gone"
@@ -2511,7 +2511,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   mv "$SANDBOX/pp.gone" "$SANDBOX/pp.md"
   run "$AQ" add --project level --priority low --from board:level:lv-7 --slug lv-7 "feat(level): the plan of the planet, phase 2"
   assert_failure 5
-  run env -u AGENT_QUEUE_PULL "$AQ" add --project level --priority low --slug p-human "$brief"
+  run env -u AGENT_CALLER_FAKE "$AQ" add --project level --priority low --slug p-human "$brief"
   assert_failure 5
   # Dispatch's pull of that row, as fleet-dispatch pull-after promotes it, goes in past the cap.
   run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
@@ -2522,7 +2522,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 
 @test "only the board fills the queue: an agent's or a filer's add is filed as a board row, the human's and dispatch's go in" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up"
   assert_failure 5
@@ -2543,7 +2543,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run grep -c ' ptask level --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A dispatch-run agent (its item not opened by the human) is held the same, even on --after.
-  AGENT_QUEUE_PULL=dispatch "$AQ" add --project level --slug agent-item "agent item" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --slug agent-item "agent item" >/dev/null
   run env AGENT_QUEUE_ITEM=agent-item "$AQ" add --project level --priority low --after agent-item --slug next "fix(menu): next phase"
   assert_failure 5
   # The human: at a terminal, in a session they started (no item, or an item they opened), or --running.
@@ -2551,7 +2551,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   "$AQ" set agent-item origin=hand >/dev/null
   AGENT_QUEUE_ITEM=agent-item "$AQ" add --project level --priority low --slug from-hand "feat(menu): from a hand session" >/dev/null
   AGENT_QUEUE_ITEM=agent-item "$AQ" add --project level --from shepherd --running --session s9 --slug own "own work" >/dev/null
-  AGENT_QUEUE_PULL=dispatch "$AQ" add --project level --from board:level:lv-8 --slug lv-8 "feat(menu): eight" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from board:level:lv-8 --slug lv-8 "feat(menu): eight" >/dev/null
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
   assert_output "agent-item,by-hand,from-hand,lv-8,own"
   # admission counts them as sent to the board, not as held by the cap
@@ -2568,7 +2568,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 # brief, "Run the open phases of the approved plan", is filed no more.
 @test "a filer's --plan files each open phase as its own board row, the later one #after/ the first; no plan row, nothing queued" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
   run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
@@ -2595,7 +2595,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   printf '# P\n\n## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/proj-plan.md"
   local own="$HOME/.claude/plans/sess-1.md" canon
@@ -2622,7 +2622,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   refute_output --partial 'now points at'
   # The queue path (the human's plan, queued as items) writes it too.
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
-  AGENT_QUEUE_PULL=1 AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success
   assert_equal "$(plan_pointer "$HOME/.claude/plans/sess-3.md")" "$canon	2"
   # NEGATIVE CONTROL: a session whose task does not name the plan it queues keeps its own plan.
@@ -2648,16 +2648,16 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
   cp "$SANDBOX/pp.md" "$SANDBOX/pp.orig"
   # Without dispatch's pull the row stays where it is and nothing is written.
-  run env -u AGENT_QUEUE_PULL "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5
+  run env -u AGENT_CALLER_FAKE "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5
   assert_failure 5
   assert_output --partial "its row lv-5 is left where it is"
   cmp "$SANDBOX/pp.md" "$SANDBOX/pp.orig" || fail "a held add wrote the plan"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/ 2>/dev/null)" ] || fail "a held add queued a phase"
   # A plan file that is gone is refused by name.
-  run env AGENT_QUEUE_PULL=dispatch "$AQ" add --plan "$SANDBOX/gone.md" --project level --from board:level:lv-5
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/gone.md" --project level --from board:level:lv-5
   assert_failure
   assert_output --partial "no such file"
-  run env AGENT_QUEUE_PULL=dispatch "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5 --slug pp
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5 --slug pp
   assert_success
   assert_output --partial "held pp-p2 -> level:lv-9 (#after/lv-9)"
   f=$(ls "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md)
@@ -2670,7 +2670,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
   cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
-  run env AGENT_QUEUE_PULL=dispatch "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
   assert_failure 4
   assert_output --partial "every phase of $SANDBOX/one.md already landed"
   cmp "$SANDBOX/one.md" "$SANDBOX/one.orig" || fail "an all-landed plan got a rows: line"
@@ -2682,7 +2682,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 @test "a filer's --plan for a repo with an owner files its phase rows on the owner's board" {
   story_notes
   jq '.trackers.cockpit.lab = "bnb" | .trackers.cockpit.code = "ck"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/owned.md"
   run "$AQ" add --plan "$SANDBOX/owned.md" --project tools --from auto:plans --priority low
   assert_failure 5
@@ -3025,7 +3025,7 @@ already"
 # item's own story row name their origin, so notes writes them directly.
 @test "a session's held follow-up that notes inboxes (exit 4) is reported as inboxed, with no row" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 4 > "$NOTES_FIXTURE/story.rc"
   echo "inboxed: follow-up" > "$NOTES_FIXTURE/story.out"
   : > "$NOTES_FIXTURE/calls.log"
@@ -3041,7 +3041,7 @@ already"
 # then, and the shortlist reaches the session so it can join one or file with --checked.
 @test "a held follow-up that notes answers with a shortlist (exit 5) has no row and prints the shortlist" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 5 > "$NOTES_FIXTURE/story.rc"
   printf 'dm-4\t62\tagent\tfix(menu): the follow-up already filed\n' > "$NOTES_FIXTURE/story.out"
   : > "$NOTES_FIXTURE/calls.log"
@@ -3056,7 +3056,7 @@ already"
 # PR no board row records (release-links). The session joins a row, or reruns with --checked, which notes takes.
 @test "an add whose own story row notes answers with a shortlist (exit 5) queues nothing; --checked files it" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 5 > "$NOTES_FIXTURE/story.rc"
   printf 'dm-4\t62\tagent\tfix(menu): the work already filed\n' > "$NOTES_FIXTURE/story.out"
   rc=0; "$AQ" add --project level --running --want human --slug mine "fix(menu): the session's own work" 2>"$SANDBOX/err" || rc=$?
@@ -3078,7 +3078,7 @@ already"
 
 @test "a story row for work already on the ledger and a plan's rows name their origin, new work and a want name none" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
@@ -3091,18 +3091,18 @@ already"
   # A queued add that continues work already on the ledger names it (story_owed): agent-land's
   # merge-owed step, dispatch's validate or adopt of an open PR.
   : > "$NOTES_FIXTURE/calls.log"
-  AGENT_QUEUE_PULL=land run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
+  AGENT_CALLER_FAKE='{"kind":"land"}' run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
   assert_success
   assert_called "ptask level --agent add --origin agent-queue -- chore(deploy): restart it #high"
   for f in auto:validate auto:adopt; do
     : > "$NOTES_FIXTURE/calls.log"
-    AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
+    AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
     assert_success
     assert_called "ptask level --agent add --origin agent-queue -- chore(menu): owed by $f #high"
   done
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
-  AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
   assert_success
   assert_called "ptask level --agent add -- check(epics): verify it #high"
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/orig.md"
@@ -3328,7 +3328,7 @@ already"
   legacy mine "after: par" --project level "the item"
   legacy nopr "after: par" --project level "an item with no PR yet"
   "$AQ" set mine pr=Kblack0610/game#12 >/dev/null
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --slug l1 "Land PR 12 on its branch"
   assert_failure 5
   assert_output --partial "held l1 -> level:lv-9 (#after/lv-9)"
@@ -3356,7 +3356,7 @@ already"
   "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
   "$AQ" move base running >/dev/null
   "$AQ" set base pr=Org/game#7 >/dev/null
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --row lv-5 --after base --slug hand "chore(x): land lv-5 after base lands"
@@ -3371,7 +3371,7 @@ already"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
   # So does fleet-dispatch validate's item, which reviews base's open PR before it lands (ar-1689).
-  run env AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
   assert_success
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
   # The phase's landing follow-up waits on base too: a landing is no plan phase.

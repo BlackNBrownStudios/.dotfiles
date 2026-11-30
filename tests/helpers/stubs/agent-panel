@@ -23,10 +23,23 @@
 #   agent-panel.options the "<key>\t<free>\t<text>" lines of `agent-panel dialog <target> --options`
 #   agent-panel.answer  `agent-panel answer` exits with its first line and prints the rest to
 #                       stderr; absent: exit 0 (sent)
+#   AGENT_CALLER_FAKE   (env, not a fixture) the JSON line `agent-panel caller --json` prints, as the real one's fixtures
+#                       build does; unset: derived from the test's own
+#                       AGENT_QUEUE_ITEM, CLAUDE_CODE_SESSION_ID and CLAUDE_CODE_ENTRYPOINT (none set: the human at a terminal). `caller` is not logged to calls.log: every add asks.
 #   (none)              `agent-panel plain` passes stdin through: the cleaning is md.rs's, tested
 #                       there; a caller's test checks only that it routes text through plain
 set -uo pipefail
 
+if [ "${1:-}" = caller ]; then
+  if [ -n "${AGENT_CALLER_FAKE:-}" ]; then printf '%s\n' "$AGENT_CALLER_FAKE"; exit 0; fi
+  # No fake: the test's own env stands for the claude ancestor's environ, as the real one reads it.
+  jq -nc --arg item "${AGENT_QUEUE_ITEM:-}" --arg sid "${CLAUDE_CODE_SESSION_ID:-}" --arg ep "${CLAUDE_CODE_ENTRYPOINT:-}" '
+    ($ep | startswith("sdk-")) as $hl
+    | ($item != "" or $sid != "" or $ep != "") as $cl
+    | {kind: (if $item != "" then "session" elif $hl then "machine" else "human" end),
+       item: $item, session: $sid, claude: $cl, headless: ($cl and $hl)}'
+  exit 0
+fi
 FIX="${NOTES_FIXTURE:?NOTES_FIXTURE unset - stub used outside the sandbox}"
 printf 'agent-panel %s\n' "$*" >> "$FIX/calls.log"
 

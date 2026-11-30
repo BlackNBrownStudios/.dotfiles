@@ -2318,7 +2318,7 @@ quietrun() {
   run grep -c 'fix(logs): alpha error' "$BOARD"
   assert_output 1
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) "
 }
 
 @test "triage: a stderr error seen in two runs is one row; one seen once and a rotated range are none" {
@@ -2410,7 +2410,7 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) hold:x --raw - \[ \] fix\(logs\): alpha error [0-9a-f]{8}: .*fix with fix-red"
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) hold:x --raw - \[ \] fix\(logs\): alpha error [0-9a-f]{8}: .*fix with fix-red"
   run grep -c '#size/s' "$BOARD"
   assert_output 0
   # started on the board: never queued twice
@@ -2440,7 +2440,7 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --restart --project agent-runtime --tags red cause:$(cause_of) retry:$id --raw - \[/\] fix\(logs\): alpha error .*id:$id -->$"
+  assert_output --regexp "^--agent --restart --project agent-runtime --tags red cause:$(cause_of) retry:$id --raw - \[/\] fix\(logs\): alpha error .*id:$id -->$"
   # negative control: a live item of the row holds it, so nothing is queued
   : > "$PLOG"
   jq -cn --arg id "$id" '{slug: "ar-78", tags: "", state: "running", queued: "2020-01-01T00:00:00Z", row: ("agent-runtime:" + $id)}' >> "$ITEMS"
@@ -2499,18 +2499,18 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$want "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$want "
   : > "$BOARD"; : > "$PLOG"; : > "$TRIAGE_ROUTES"
   route 'error: (lock|mutex) [^ ]+ held by pid [0-9]+' agent fix-red 'clear it'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$want "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$want "
   # Negative control: a line with no capture group is still its ERE's one cause.
   : > "$BOARD"; : > "$PLOG"; : > "$TRIAGE_ROUTES"; lock_route
   run "$SUBJECT_TRIAGE" triage
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) "
 }
 
 @test "triage: a cause in hand is not queued again: running, or in review with its PR waiting on a merge" {
@@ -2542,7 +2542,7 @@ fix_item() {
     assert_success
     assert_output --partial '1 queued as red fixes'
     run cat "$PLOG"
-    assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+    assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
   done
 }
 
@@ -2557,7 +2557,7 @@ fix_item() {
     assert_success
     assert_output --partial '1 queued as red fixes'
     run cat "$PLOG"
-    assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+    assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
   done
 }
 
@@ -2578,7 +2578,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
 }
 
 # 2026-11-22 (ar-4215): a CronJob alert clears only on its next run, 3 h away; the fix merged at 09:07Z
@@ -2599,7 +2599,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
   # a proves_at past TRIAGE_PROVES_MAX holds only that long after the merge
   : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
   jq -c --arg f "$(at -7200)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
@@ -2633,7 +2633,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
   # a runner that never runs again holds its fix only TRIAGE_PROVES_MAX past the merge
   : > "$PLOG"; : > "$BOARD"
   touch -d "@$((T0 - 9000))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
@@ -2657,7 +2657,7 @@ fix_item() {
   assert_output --partial '1 queued as red fixes'
   refute_output --partial 'for the human'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red cause:$(cause_of) escalate retry:ar-1,ar-2 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red cause:$(cause_of) escalate retry:ar-1,ar-2 --raw "
   [ ! -s "$BOARD.agent-runtime" ]
   [ ! -s "$NOTIFY" ]
   [ ! -s "$ASKLOG" ]
@@ -2833,7 +2833,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # ... and so is one that merged a PR before this trip
   : > "$ITEMS"; : > "$PLOG"; watch_item ar-1 ok "$before" o/r#5
   run "$SUBJECT_TRIAGE" triage
@@ -2852,7 +2852,7 @@ fix_item() {
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want retry:ar-1 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want retry:ar-1 --raw "
 }
 
 # 2026-11-21 (ar-4538): source-pace, on the alert route, tripped on after the human answered "keep"
@@ -2891,7 +2891,7 @@ fix_item() {
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # ... and so does one whose ask was cancelled, or that agent-ask cannot show
   : > "$PLOG"; ASKSTATUS=cancelled run "$SUBJECT_TRIAGE" triage
   assert_output --partial '1 queued as red fixes'
@@ -2924,7 +2924,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a queue that cannot be read from the trip skips the row, never the narrow window's answer
   printf '#!/usr/bin/env bash\n[ "$2" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
     "$(date -d "@$((T0 - 12 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
@@ -2954,19 +2954,19 @@ fix_item() {
   refute_output --partial 'for the human'
   [ ! -s "$BOARD.agent-runtime" ]
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # one try this trip: the retry names it, not the earlier trip's
   : > "$PLOG"; watch_item ar-3 failed "$this"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want retry:ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want retry:ar-3 --raw "
   # two tries this trip that did not hold get the escalation, this trip's own slugs named
   : > "$PLOG"; watch_item ar-4 cancelled "${this%Z}.5Z"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want escalate retry:ar-3,ar-4 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want escalate retry:ar-3,ar-4 --raw "
   # NEGATIVE CONTROL: the escalation failed too, so the trip is spent: no fourth item, and the red
   # stays its agent row (ar-4018), never a human row
   : > "$PLOG"; watch_item ar-5 cancelled "${this%Z}.7Z"
@@ -3067,7 +3067,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a second item recording the same PR (one landing closed both) and one merged 8 days ago are no second fix
   : > "$PLOG"; fix_item ar-2 "${older%Z}.5Z" o/r#5; fix_item ar-0 "$ancient" o/r#4
   run "$SUBJECT_TRIAGE" triage
@@ -3080,7 +3080,7 @@ fix_item() {
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
   [ "$(grep -c . "$PLOG")" = 1 ]
   # its brief reads both PRs from the queue, once each, oldest first
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200))
@@ -3095,7 +3095,7 @@ fix_item() {
   TRIAGE_CAUSE_BACKS=99 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a further trip while the cause item is open queues nothing
   : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
   run "$SUBJECT_TRIAGE" triage
@@ -3118,7 +3118,7 @@ fix_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-4,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-4,ar-3 --raw "
 }
 
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.

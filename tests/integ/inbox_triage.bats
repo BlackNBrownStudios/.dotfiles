@@ -2365,7 +2365,7 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
 # (`notes ptask add` exits 4), and triage alone decides it, through epic_new and the CLI's checks.
 # propose <epic text>: the add a queue item makes, so the outbox line is the writer's own.
 propose() {
-  run env AGENT_QUEUE_ITEM=fix-x CLAUDE_CODE_SESSION_ID= AGENTCTL_NAME= notes ptask scratch add -- "$1"
+  run env AGENT_QUEUE_ITEM=fix-x AGENT_CALLER_FAKE='{"kind":"session","item":"fix-x"}' CLAUDE_CODE_SESSION_ID= AGENTCTL_NAME= notes ptask scratch add -- "$1"
   assert_failure 4
 }
 events() { jq -r 'select(.action == "dup" or .action == "filed" or .action == "dropped" or .action == "refused" or .action == "left") | .action + " | " + (.id // "-") + " | " + (.why // "") + " | " + .text' "$HOME/.local/state/notes/ingest.jsonl"; }

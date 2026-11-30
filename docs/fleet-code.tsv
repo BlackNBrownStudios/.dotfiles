@@ -634,7 +634,6 @@ fleet-dispatch	item_size	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	start_pull	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	queue_headroom	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	prio_rank_set	.local/src/fleet-dispatch/lib/row-facts.sh
