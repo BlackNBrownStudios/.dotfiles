@@ -1,0 +1,153 @@
+"""schedules-sync, the gh and Forgejo API clients: calls, pages, the token, the bouncer gate.
+
+A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
+"""
+
+import base64
+import json
+import os
+import subprocess
+import time
+
+from .base import GhDeferred, GhError, GhShared
+from .config import (
+    CURL,
+    FJ_GATED,
+    FJ_GATE_TRIES,
+    FJ_GATE_WAIT,
+    FORGEJO_ENTRY,
+    FORGEJO_TOKEN_BIN,
+    GH,
+    GH_CALL_TIMEOUT_S,
+    RBW,
+)
+
+
+GH_DEFER_RC = 75  # .local/bin/gh: a read refused while the budget is under GH_BUDGET_RESERVE
+
+
+def gh_fail(path, text, rc=None):
+    """A failed gh call as a GhError: one short cause, the same on every repo it hits, so the
+    dashboards fold them into one line; the raw text and the path go to the journal."""
+    raw = text.strip()
+    low = raw.lower()
+    if rc == GH_DEFER_RC:
+        return GhDeferred("GitHub REST budget under the reserve: waits for the reset", f"gh api {path}: {raw}")
+    try:
+        first = str(json.loads(raw).get("message") or "")
+    except (ValueError, AttributeError):
+        first = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+    if "rate limit" in low and "exceeded" in low:
+        return GhShared("GitHub API rate limit hit", f"gh api {path}: {raw}")
+    if "http 401" in low or "bad credentials" in low or "gh auth login" in low:
+        why = "gh is not logged in: run gh auth login"
+    else:
+        why = first.removeprefix("gh: ").split(". If you reach out")[0][:160] or "gh failed with no output"
+    return GhError(why, f"gh api {path}: {raw}")
+
+
+def gh_run(path, text=True):
+    try:
+        return subprocess.run([GH, "api", path], capture_output=True, text=text, timeout=GH_CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise GhError(f"gh api {path}: no answer in {GH_CALL_TIMEOUT_S}s")
+
+
+def gh(path, missing=None):
+    """gh api <path> as JSON. A 404 returns `missing` when one is given, else it is an error."""
+    p = gh_run(path)
+    try:
+        body = json.loads(p.stdout)
+    except ValueError:
+        body = None
+    if p.returncode == 0 and body is not None:
+        return body
+    if missing is not None and isinstance(body, dict) and str(body.get("status")) == "404":
+        return missing
+    raise gh_fail(path, p.stderr or p.stdout, p.returncode)
+
+
+def gh_page(path, etag=None, missing=None):
+    """gh api -i <path>, conditional on `etag` -> (body, etag); body is None on a 304. A 404
+    returns (`missing`, None) when one is given, else it is an error."""
+    cmd = [GH, "api", "-i"] + (["-H", f"If-None-Match: {etag}"] if etag else []) + [path]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise GhError(f"gh api {path}: no answer in {GH_CALL_TIMEOUT_S}s")
+    head, _, raw = p.stdout.replace("\r\n", "\n").partition("\n\n")
+    status = head.split("\n", 1)[0].split()
+    if len(status) > 1 and status[1] == "304":
+        return None, etag  # gh exits 1 on it, but it is the answer asked for
+    tag = next((h.split(":", 1)[1].strip() for h in head.split("\n") if h.lower().startswith("etag:")), None)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    if p.returncode == 0 and body is not None:
+        return body, tag
+    if missing is not None and isinstance(body, dict) and str(body.get("status")) == "404":
+        return missing, None
+    raise gh_fail(path, p.stderr or raw, p.returncode)
+
+
+def gh_bytes(path):
+    """gh api <path>'s raw body: an artifact's zip."""
+    p = gh_run(path, text=False)
+    if p.returncode:
+        raise gh_fail(path, (p.stderr or p.stdout).decode("utf-8", "replace"), p.returncode)
+    return p.stdout
+
+
+def blob_bytes(repo, sha):
+    return base64.b64decode(gh(f"repos/{repo}/git/blobs/{sha}").get("content", ""))
+FJ_TOKEN = []
+
+
+def fj_token():
+    """forgejo-token's answer (FORGEJO_TOKEN, a worker's token file, else the rbw entry), read once per pass;
+    "" when none answers, with forgejo-token's own reason in FJ_TOKEN[1]."""
+    if not FJ_TOKEN:
+        env = dict(os.environ, FORGEJO_TOKEN_RBW=RBW, FORGEJO_TOKEN_ENTRY=FORGEJO_ENTRY)
+        try:
+            p = subprocess.run([FORGEJO_TOKEN_BIN], capture_output=True, text=True, env=env,
+                               timeout=GH_CALL_TIMEOUT_S)
+            tok, why = p.stdout.strip(), p.stderr.strip()
+        except OSError as e:
+            tok, why = "", f"forgejo-token: {e}"
+        except subprocess.TimeoutExpired:
+            tok, why = "", f"forgejo-token: no answer in {GH_CALL_TIMEOUT_S}s"
+        FJ_TOKEN.extend([tok, why])
+    return FJ_TOKEN[0]
+
+
+def fj(host, path):
+    """GET https://<host>/api/v1/<path> as JSON; the token goes in on curl's stdin, never argv. A
+    refusal by the proxy in front (FJ_GATE_TRIES) is sent again."""
+    tok = fj_token()
+    conf = f'header = "Authorization: token {tok}"\n' if tok else ""
+    wait, tries = FJ_GATE_WAIT, 1 if FJ_GATED else FJ_GATE_TRIES
+    no_tok = "" if tok else f" ({FJ_TOKEN[1]})"
+    for t in range(1, tries + 1):
+        try:
+            p = subprocess.run([CURL, "-sS", "--fail-with-body", "-K", "-", "--max-time", "30",
+                                f"https://{host}/api/v1/{path}"],
+                               input=conf, capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise GhError(f"forgejo {path}: no answer in {GH_CALL_TIMEOUT_S}s")
+        if p.returncode != 22 or p.stdout.strip() != "Forbidden":
+            break
+        if t == tries:
+            FJ_GATED.append(path)
+            raise GhError(f"forgejo {path}: the proxy in front of Forgejo refused it {t} time(s) with a"
+                          ' plain-text 403 "Forbidden", not Forgejo\'s (the CrowdSec bouncer fails closed'
+                          " when its LAPI is slow)" + no_tok)
+        time.sleep(wait)
+        wait *= 2
+    if p.returncode == 0:
+        try:
+            return json.loads(p.stdout)
+        except ValueError:
+            pass
+    why = (p.stderr or p.stdout).strip()[:200]
+    raise GhError(f"forgejo {path}: {why}" + no_tok)
