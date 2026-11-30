@@ -88,7 +88,10 @@ event = ["pull_request", "pull_request_target", "push", "workflow_run"]
 # is an edit here: the next pass reprices every record on disk.
 
 # USD a minute. Hosted rates are GitHub's published pay-as-you-go prices for the standard runners
-# (Linux 2 core, Windows 2 core, macOS). Home and Forgejo runners are 0: no per-minute charge, and
+# (Linux 2 core, Windows 2 core, macOS), so a cost is a list-price upper bound: a public repo's hosted
+# minutes are free, and a larger runner (`-arm`, `-N-cores`) would need its own kind and rate before
+# these globs. Every kind here and every rate must match: a kind with no rate, or a rate for no kind,
+# stops the pass. Home and Forgejo runners are 0: no per-minute charge, and
 # what a home runner costs in power and hardware is not a per-minute price (an open ask, ar-6804).
 [rate]
 hosted-linux = 0.008

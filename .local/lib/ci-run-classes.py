@@ -12,7 +12,9 @@ A job takes a runner `kind` from the first `[[kind]]` rule whose keys match: `fo
 label of the job) and `runner` (the runner's name), globs as above; none matching is `unknown`. Its
 `billed_min` is the minutes GitHub bills (start to end, each job rounded up to a whole minute; 0 for a
 job that never started, none known for a job with no end time), and `cost_usd` is `billed_min` times the
-kind's `[rate]` (USD a minute), none when the kind has no rate or the minutes are unknown. A rate is
+kind's `[rate]` (USD a minute, list price: an upper bound, as a public repo's hosted minutes are free
+and a larger runner has its own rate), none when the minutes are unknown. A kind and its rate must be
+declared together, or the pass exits 2. A rate is
 the file's, so a price change is an edit there and the next pass reprices every record on disk.
 """
 import fnmatch
@@ -59,6 +61,9 @@ def read_kinds(doc, path):
         if extra:
             raise ClassRules(f"{where}: unknown key {sorted(extra)[0]} (match on {', '.join(KIND_KEYS)})")
         kinds.append((rule["kind"], globs(where, rule, KIND_KEYS)))
+    names = {k for k, _ in kinds}
+    for k in sorted(names ^ set(rates)):  # a typo in either leaves a kind unpriced, which must not pass quietly
+        raise ClassRules(f"{path}: {k} is in {'[rate]' if k in rates else '[[kind]]'} and not in {'[[kind]]' if k in rates else '[rate]'}")
     return kinds, rates
 
 
@@ -86,13 +91,18 @@ def read_class_rules(path):
 
 
 def seconds(job):
-    """-> the job's run time in seconds, None when it has no end, 0 when it never started."""
+    """-> the job's run time in seconds; 0 for a job skipped or cancelled before it started; None when
+    unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
+    as unknown, it never stops the pass)."""
     if not job.get("started_at"):
-        return 0
+        return 0 if job.get("conclusion") in ("skipped", "cancelled") else None
     if not job.get("completed_at"):
         return None
-    t0, t1 = (datetime.fromisoformat(job[k].replace("Z", "+00:00")) for k in ("started_at", "completed_at"))
-    return max(0, (t1 - t0).total_seconds())
+    try:
+        t0, t1 = (datetime.fromisoformat(job[k].replace("Z", "+00:00")) for k in ("started_at", "completed_at"))
+        return max(0, (t1 - t0).total_seconds())
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 class RunClasses:

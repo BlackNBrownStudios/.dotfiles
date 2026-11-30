@@ -2279,7 +2279,10 @@ cases = [
     ("github", job(["macos-14"]), ("hosted-macos", 2, 0.16)),
     ("github", job(["self-hosted", "linux", "light"]), ("home", 2, 0)),
     ("github", job(["unity", "unity-gate"]), ("home", 2, 0)),
-    ("github", job(["ubuntu-24.04"], start=None, end=None), ("hosted-linux", 0, 0)),
+    ("github", {**job(["ubuntu-24.04"], start=None, end=None), "conclusion": "skipped"}, ("hosted-linux", 0, 0)),
+    ("github", job(["ubuntu-24.04"], start=None, end=None), ("hosted-linux", None, None)),
+    ("github", job(["ubuntu-24.04"], start="garbage"), ("hosted-linux", None, None)),
+    ("github", job(["ubuntu-24.04"], start="2025-11-06T10:00:00"), ("hosted-linux", None, None)),
     ("github", job(["ubuntu-24.04"], end=None), ("hosted-linux", None, None)),
     ("forgejo", job([], end=None), ("forgejo", None, None)),
     ("github", job(["some-other"]), ("unknown", 2, None)),
@@ -2293,4 +2296,19 @@ print("ok")
 PY
   assert_success
   assert_output ok
+}
+
+@test "class: a kind with no rate, or a rate for no kind, is exit 2 naming it" {
+  for bad in "$KINDS
+[[kind]]
+kind = \"hosted-arm\"
+label = \"x\"" "${KINDS/hosted-linux = 0.008/hosted-linx = 0.008}"; do
+    rules "$RULES
+$bad"
+    class_pass
+    run "$SUBJECT"
+    assert_failure 2
+    assert_output --partial 'class rules'
+    [ ! -e "$LEDGER" ]
+  done
 }
