@@ -1408,9 +1408,8 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 #   bounds them), or a `requeued` stamp (agent-queue move running -> queued). Held, held_return sent hc-857
 #   back to its row and left home-config#1406 green and unmerged (2026-11-23), and sent a handed-off
 #   ar-5776, ar-5813 and ar-5605 back too (2026-11-25, ar-5880).
-# - `chain`, an urgent or high chain successor: an item with an `after:` key that is a plan phase or a
-#   validate item, agent-queue's stack_dependent test (a `plan:` line or a phase brief, PHASE_BRIEF_RE; the
-#   `validate` tag). The cap already let its chain start, and chain-lag bounds its handoff
+# - `chain`, an urgent or high chain successor (chain_high, CHAIN_JQ in lib/plan-phases.sh, which agent-queue's
+#   order also reads to rank it first in its tier). The cap already let its chain start, and chain-lag bounds its handoff
 #   (chain_handoff_p90_max); held, validate-ar-5194 waited 113m and tripped it (ar-4436, 2026-11-24). A phase
 #   whose `after:` is the previous phase of its own plan (`<plan>-pN` behind `<plan>-pM`) passes at any
 #   priority and from whoever queued the plan: a human ask deduped into a chain left its phases without
@@ -1435,10 +1434,7 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck disable=SC2016
-SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ"'def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
-  and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
-    or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));
-def share_exempt:
+SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ$CHAIN_JQ"'def share_exempt:
   if (.pr // "") != "" or (.handoff // "") != "" or (.requeued // "") != "" then "continuation"
   elif chain_high
     or (((.slug // "") | sub("-p[0-9]+$"; "")) as $pl | (.plan // "") != ""
