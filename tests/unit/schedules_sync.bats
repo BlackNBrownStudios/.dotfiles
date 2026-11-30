@@ -443,7 +443,7 @@ pnow() { TZ=America/Los_Angeles date -d "$1" +%s; }
   run jq -sc 'map([.forge, .repo, .id, .attempt, .event, .status, .conclusion, .ended_at])' "$LEDGER"
   assert_output '[["github","o/game",31,1,"pull_request","in_progress",null,null],["github","o/game",30,1,"schedule","completed","failure","2025-11-06T10:01:00Z"]]'
   run jq -sc '.[1] | keys_unsorted' "$LEDGER"
-  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class"]'
+  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class","cost_min","cost_usd"]'
   run jq -sc '.[1] | [.workflow, .path, .title, .branch, .sha, .created_at, .started_at, .queue_wait_s, .url]' "$LEDGER"
   assert_output '["T",".github/workflows/test.yml","t30","main","abc","2025-11-06T10:01:00Z","2025-11-06T10:01:00Z",0,"https://gh/r/30"]'
   run jq -c '.repos | map_values(.error)' "$XDG_STATE_HOME/ci/sync.json"
@@ -2292,6 +2292,63 @@ for forge, j, want in cases:
     c.price(r)
     got = (r["jobs"][0]["kind"], r["jobs"][0]["billed_min"], r["jobs"][0]["cost_usd"])
     assert got == want, (j, got, want)
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "cost: a run row carries the minutes and dollars of its complete job record, null while it is not; a rate edit reprices it (negative control)" {
+  rules "$RULES
+$KINDS"
+  class_pass
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,0.056],[31,null,null]]'
+  local rows; rows=$(wc -l < "$LEDGER")
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  [ "$(wc -l < "$LEDGER")" = "$rows" ]  # a second pass over the same facts appends no row
+  rules "${RULES}
+${KINDS/0.002/0.01}"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,0.28],[31,null,null]]'
+  rules "$RULES"  # no kind rule: the job is unpriced, so its run's minutes stay and its dollars go
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,null],[31,null,null]]'
+}
+
+@test "cost: a run sums its jobs, and is null unless it completed with a whole job record and every job priced" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+c = m.RunClasses(sys.argv[2])
+key = lambda r: (r["forge"], r["repo"], r["run_id"], r["attempt"])
+def job(labels, end="2025-11-06T10:02:30Z"):
+    return {"labels": labels, "started_at": "2025-11-06T10:00:00Z", "completed_at": end}
+def rec(*jobs, complete=True):
+    r = {"forge": "github", "repo": "o/r", "run_id": 1, "attempt": 1, "complete": complete, "jobs": list(jobs)}
+    c.price(r)
+    return r
+run = {"forge": "github", "repo": "o/r", "id": 1, "attempt": 1, "status": "completed"}
+two = rec(job(["ubuntu-24.04"]), job(["ubuntu-24.04"], end="2025-11-06T10:00:10Z"), job(["self-hosted"]))
+assert c.cost(run, two) == {"cost_min": 7, "cost_usd": 0.032}, c.cost(run, two)
+assert c.cost(run, rec(job(["ubuntu-24.04"], end=None))) == {"cost_min": None, "cost_usd": None}
+assert c.cost(run, rec(job(["some-other"]))) == {"cost_min": 3, "cost_usd": None}
+assert c.cost(run, rec(job(["ubuntu-24.04"]), complete=False)) == {"cost_min": None, "cost_usd": None}
+assert c.cost(run, None) == {"cost_min": None, "cost_usd": None}
+assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost_usd": None}
+assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
+# price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
+got = c.price_runs([run], {key(two): two}, key)
+assert got == [{**run, "cost_min": 7, "cost_usd": 0.032}], got
+assert c.price_runs(got, {key(two): two}, key) == []
+assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None}]
 print("ok")
 PY
   assert_success
