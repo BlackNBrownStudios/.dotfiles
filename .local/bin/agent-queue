@@ -54,6 +54,7 @@
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
+#       urgent also puts the PR label ci-front on the item's GitHub PR (open_pr:, pr:) until the item is not urgent or closes: that label sends the PR's CI run to GitHub-hosted runners (front_sync, the label's only writer)
 #   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no
 #       PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof.
 #       Exit 0 when it closed the row, 1 when it had nothing to close, 2 when the notes log could not be read.
@@ -3425,6 +3426,8 @@ cmd_cancel() {
   cancel_guard "$f" "$ask"
   why="$(cancel_why "$why" "$ask")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
+  unlock
+  front_sync "$slug"
 }
 
 # cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
@@ -3847,6 +3850,50 @@ record_active() {
     jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
 }
 
+# front_sync <slug> -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
+# GitHub-hosted runners, so urgent work never waits behind the pool's backlog; ci.md, Runners). The label is a
+# projection of priority: it is on the item's GitHub PR (open_pr:, pr:) exactly while the item is urgent and not
+# done, and `front:` on the item lists the PRs it was put on, so an item that never was urgent costs no gh call.
+# A failed gh call leaves `front:` as it was, so the next sync retries, and it never fails the caller. A Forgejo PR
+# is no GitHub PR (ci-front P2 teaches it). Runs unlocked: it asks gh, and fm_set takes the file's own lock.
+FRONT_LABEL=ci-front
+front_sync() {
+  local f ref refs="" kept="" want="" had had_refs
+  f="$(find_item "$1" any)" && [ -n "$f" ] || return 0
+  [ "$(fm_get "$f" priority)" = urgent ] && [ "$(state_of "$f")" != done ] && want=1
+  had_refs="$(fm_get "$f" front)"
+  [ -n "$want" ] || [ -n "$had_refs" ] || return 0
+  for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr) $had_refs; do
+    [[ "$ref" =~ ^[^/#]+/[^/#]+#[0-9]+$ ]] || continue
+    case " $refs " in *" $ref "*) continue ;; esac
+    refs+="$ref "
+    forge_canonical "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" && continue
+    had=''; case " $had_refs " in *" $ref "*) had=1 ;; esac
+    if [ -n "$want" ]; then
+      [ -n "$had" ] || front_label --add-label "$ref" || { echo "agent-queue: $FRONT_LABEL not put on $ref; the next set of priority, open_pr or pr retries it" >&2; continue; }
+      kept+="$ref "
+    else
+      front_label --remove-label "$ref" || { echo "agent-queue: $FRONT_LABEL not taken off $ref; the next set of priority, open_pr or pr retries it" >&2; kept+="$ref "; }
+    fi
+  done
+  kept="${kept% }"
+  [ "$kept" = "$had_refs" ] || { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
+  return 0
+}
+
+# front_label <--add-label|--remove-label> <owner/repo#N> -- one write of the label on a GitHub PR, through the
+# paced gh. The label is made in the repo on first use. Taking off one that is not there is done.
+front_label() {
+  local verb="$1" repo="${2%#*}" n="${2##*#}" out
+  out="$(gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" 2>&1)" && return 0
+  if [ "$verb" = --remove-label ]; then
+    [[ "$out" == *"not found"* ]] && return 0
+    return 1
+  fi
+  gh label create "$FRONT_LABEL" -R "$repo" --color FBCA04 --description "an urgent queue item's PR: its CI run goes to GitHub-hosted runners (agent-queue writes it)" --force >/dev/null 2>&1 &&
+    gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" >/dev/null 2>&1
+}
+
 cmd_bump() {
   local slug="${1:?usage: agent-queue bump <slug> <priority>}" prio="${2:?usage: agent-queue bump <slug> <priority>}" f
   prio_rank "$prio" >/dev/null || die "priority is urgent, high, normal or low, not $prio"
@@ -3858,6 +3905,7 @@ cmd_bump() {
   # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
   unlock
   row_prio_write "$f" "$prio"
+  front_sync "$slug"
   # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
   local after hold
   after="$(fm_get "$f" after)"
@@ -3979,6 +4027,8 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
+  # Urgent puts the item's PR at the front of CI (front_sync); a new PR on an urgent item takes the same path.
+  [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   [ -n "$gate" ] || return 0
   ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
@@ -4489,6 +4539,7 @@ cmd_move() {
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
   lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  [ "$to" != done ] || [ -n "${AQ_LOCKED-}" ] || front_sync "$slug"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac

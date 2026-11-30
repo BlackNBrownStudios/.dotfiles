@@ -136,6 +136,30 @@ allowed() { assert_success; assert_output ""; }
   denied
 }
 
+@test "a hand write of the ci-front label is denied, however it is spelled; agent-queue's own call, other labels and quoted mentions are allowed" {
+  run run_guard 'gh pr edit 12 --add-label ci-front'
+  denied
+  run run_guard 'gh pr edit 12 -R o/r --remove-label=ci-front'
+  denied
+  run run_guard 'gh -R o/r pr edit 12 --add-label bug,ci-front'
+  denied
+  run run_guard 'gh pr create --title t --label ci-front'
+  denied
+  run run_guard 'gh label create ci-front --color FBCA04'
+  denied
+  run run_guard 'gh api -X POST repos/o/r/issues/12/labels -f labels[]=ci-front'
+  denied
+  # Negative controls: another label, reading the PR, and a quoted mention.
+  run run_guard 'gh pr edit 12 --add-label bug'
+  allowed
+  run run_guard 'gh pr view 12 --json labels'
+  allowed
+  run run_guard 'gh label create gate-fix --color FBCA04'
+  allowed
+  run run_guard 'git commit -m "gh pr edit --add-label ci-front is agent-queue only"'
+  allowed
+}
+
 @test "the cancel denial carries its full why" {
   run run_guard 'gh run cancel 1'
   denied
