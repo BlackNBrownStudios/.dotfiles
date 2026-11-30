@@ -24,6 +24,13 @@ setup() {
 
 commit() { git add -A && git -c user.name=t -c user.email=t@t commit -qm "$1"; }
 check() { python3 "$GG" check --hold "$@" main HEAD; }
+# A bats file and a pytest file on main, for the test-content checks.
+base_tests() {
+  git checkout -q main
+  printf '%s\n' '@test "one" {' '  run true' '  assert_success' '}' '@test "two" {' '  [ 1 -eq 1 ]' '}' > tests/a.bats
+  printf '%s\n' 'def test_x():' '    assert 1' '    assert 2' > tests/test_b.py
+  commit tests && git checkout -q -B pr
+}
 
 @test "without --hold a gate change is reported as a warning and passes, label or not" {
   echo 'echo loosened' > tools/check.sh && commit loosen
@@ -107,6 +114,51 @@ check() { python3 "$GG" check --hold "$@" main HEAD; }
   run check --labels ''
   assert_failure 1
   assert_output --partial 'drops the job `build`'
+}
+
+@test "a removed or commented-out test is held by name; a renamed, moved or split one passes" {
+  base_tests
+  sed -i 's/"two"/"second"/' tests/a.bats && git mv tests/test_b.py tests/test_c.py && commit rename
+  run check --labels ''
+  assert_success
+  git reset -q --hard main && sed -n 5,7p tests/a.bats > tests/a2.bats && sed -i 5,7d tests/a.bats && commit split
+  run check --labels ''
+  assert_success
+  git reset -q --hard main && sed -i 5,7d tests/a.bats && commit drop
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'removes 1 test(s) from its test files (tests/a.bats 2 -> 1): `two` (tests/a.bats)'
+  git reset -q --hard main && sed -i '1s/^/# /' tests/a.bats && git rm -q tests/test_b.py && commit comment
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'removes 2 test(s)'
+  assert_output --partial '`one` (tests/a.bats)'
+  assert_output --partial '`test_x` (tests/test_b.py)'
+}
+
+@test "a skip or xfail added to an existing test file is held; a new test file's skip passes" {
+  base_tests
+  printf '%s\n' '@test "three" {' '  command -v nope || skip "no nope"' '  assert_success' '}' > tests/new.bats && commit new
+  run check --labels ''
+  assert_success
+  git reset -q --hard main && sed -i '2i\  [ -n "$X" ] || skip "no X"' tests/a.bats && sed -i '1i@pytest.mark.xfail' tests/test_b.py && commit skip
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'adds 2 skip marker(s) to its test files (tests/a.bats 0 -> 1, tests/test_b.py 0 -> 1)'
+}
+
+@test "fewer assertions in the test files is held; more pass" {
+  base_tests
+  echo '    assert 3' >> tests/test_b.py && commit more
+  run check --labels ''
+  assert_success
+  git reset -q --hard main && sed -i '/assert 2/d' tests/test_b.py && sed -i '/assert_success/d' tests/a.bats && commit fewer
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'has 2 fewer assertion(s) in its test files (tests/a.bats 2 -> 1, tests/test_b.py 2 -> 1)'
+  run python3 "$GG" check --labels '' main HEAD
+  assert_success
+  assert_output --partial '::warning::gate-guard: has 2 fewer assertion(s)'
 }
 
 @test "the list is read at the merge base: unlisting a file and editing it is still held, as is the list edit" {
