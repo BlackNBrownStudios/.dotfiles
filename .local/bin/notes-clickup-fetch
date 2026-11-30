@@ -20,6 +20,8 @@
 #   notes-clickup-fetch --list <list_id> --out <path> [--status "in progress"] [--assignee me|<id>]
 #   notes-clickup-fetch --patch-status <task_id> <status>     # write-back: PUT the task's status
 set -euo pipefail
+# shellcheck source=../lib/fmt.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
 
 BASE="https://api.clickup.com/api/v2"
 MAX_TIME=10          # per-request HTTP timeout guard (seconds); the only "timer", and a real one
@@ -87,7 +89,7 @@ tmp="$(mktemp "${OUT}.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 page=0
 while :; do
-  resp="$(cu_get "/list/${LIST}/task?page=${page}&include_closed=false&subtasks=true&assignees%5B%5D=${UID_}&statuses%5B%5D=$(jq -rn --arg s "$STATUS" '$s|@uri')")" \
+  resp="$(cu_get "/list/${LIST}/task?page=${page}&include_closed=false&subtasks=true&assignees%5B%5D=${UID_}&statuses%5B%5D=$(uri_enc "$STATUS")")" \
     || die "list query failed (page ${page})"
   printf '%s' "$resp" \
     | jq -r '.tasks[]? | [.id, (.priority.priority // ""), (.status.status // ""), .name] | @tsv' >> "$tmp"

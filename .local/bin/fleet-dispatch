@@ -144,7 +144,8 @@ esac
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
-: "${DISPATCH_TRAINEE_REPOS:=$HOME/.dotfiles}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+: "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
 # item), so it carries on without a nudge: on 2026-11-16 restored sessions sat idle until the human
@@ -253,7 +254,7 @@ LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdic
 unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
 NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could take; NO_ROOM, the account reason
 
-say() { printf 'fleet-dispatch: %s\n' "$*" >&2; }
+SAY_PREFIX='fleet-dispatch'; . "$HERE/../lib/say.sh"   # say
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
 # --- facts ---------------------------------------------------------------------------
@@ -1543,6 +1544,9 @@ share_door_of() {
   return 0
 }
 
+# shellcheck source=../src/fleet-dispatch/canary-return.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
+
 # held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
 # the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
 # return): the queue holds only work that can start, and the fill promotes the row again once the hold
@@ -1551,15 +1555,17 @@ share_door_of() {
 # against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19
 # unity-core-playground items 5h and more, and the p90 read 667m. A finding returns no item the share cap
 # would pass (share_passes: work held, red, the human's ask, urgent or plan phase) and no urgent one. A
-# canary has no row; canary_top_up skips a Claude lane's task of a full project (--off-claude <projects>,
-# ar-5406). A sprint row is left to its floor (sprint_floor_start). Unread findings return only what the
-# share cap holds. Run after the pass, so the floors and the let-go have started what they would.
+# canary has no row: one its pinned source holds goes back to its lane first (canary_return), and canary_top_up
+# skips a Claude lane's task of a full project (--off-claude <projects>, ar-5406). A sprint row is left to its
+# floor (sprint_floor_start). Unread findings return only what the share cap holds. Run after the pass, so the
+# floors and the let-go have started what they would.
 held_return() {
   local cut it slug why err share=0 found=0
+  cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
+  canary_return "$cut"
   share_full && share=1
   load_findings && [ -n "${FIRING}${DEEP_LANDING}" ] && found=1
   [ "$share$found" != 00 ] || return 0
-  cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     why=''
@@ -4111,20 +4117,21 @@ cmd_trainee_reject() {
   say "trainee-reject: $slug is back in the queue, on claude: $why"
 }
 
-# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text>: agent-land's hand-off of a
+# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>]: agent-land's hand-off of a
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
 # validate-<slug>-<head:0:8>, a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item, live with that open PR, so its worktree is cut from the PR's head (stack_base). From
 # auto:validate, so admission never holds it. One already filed for the head is left as it is.
 cmd_validate() {
-  local slug="${1:?validate: needs a slug}" ref='' head='' why='' vslug it out rc=0
+  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' vslug it out rc=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --pr) ref=${2:-} ;;
       --head) head=${2:-} ;;
       --why) why=${2:-} ;;
+      --forgejo) fj=${2:-} ;;
       *) say "validate: unknown argument: $1"; return 2 ;;
     esac
     shift 2 || { say "validate: $1 needs a value"; return 2; }
@@ -4135,7 +4142,7 @@ cmd_validate() {
   vslug="validate-$slug-${head:0:8}"
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
@@ -4162,27 +4169,8 @@ validate_self_why() {
   fi
 }
 
-# validate_task <validate slug> <author slug> <owner/repo#N> <head> <why>: a validate item's whole brief
-# (item_brief passes it as it stands).
-validate_task() {
-  local n=${3##*#} repo=${3%#*} a plan ph name land='' sq="'" q="'\\''"
-  # An author holding one open phase of a plan: the pass lands that phase, so agent-land ticks its box.
-  a=$(agent-queue show "$2" --json 2>/dev/null) || a=''
-  IFS=$'\x1f' read -r plan ph < <(jq -r '[.plan // "", .phases // ""] | join("\u001f")' <<<"${a:-null}")
-  if [ -n "$plan" ] && [[ "$ph" =~ ^[0-9]+$ ]]; then
-    name=$(plan_phase_list "$plan" | jq -r --arg n "$ph" '[.[] | select(.state == "open" and (.n | tostring) == $n)] | if length == 1 then .[0].name else empty end')
-    [ -z "$name" ] || land=" --plan $plan --phase '${name//$sq/$q}'"
-  fi
-  cat <<EOF
-This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. It needs one ($5), so agent-land merges it only on your pass, posted as the \`review\` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
-
-1. Work at the PR's head $4. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`gh pr checkout $n -R $repo --detach\`.
-2. Read what it was asked to do (\`agent-queue show $2\`) and the change (\`gh pr view $n -R $repo\`, \`gh pr diff $n -R $repo\`). Run /code-review high on it, and the tests that cover what it changed.
-3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.
-4. From this worktree, run \`agent-land $n --repo $repo --item $2$land --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
-5. Run \`agent-queue move $1 done --status ok\`, then wind down.
-EOF
-}
+# shellcheck source=../src/fleet-dispatch/validate.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-dispatch/validate.sh"   # validate_task: a validate item's brief
 
 # The rollup reads three inputs, each a TSV line per cause: the cause (its stamp key), the row title, the
 # count of its new events, the per-pair counts, the harnesses, one reason as written, and its kind
@@ -4999,7 +4987,7 @@ worker_pull_live() {
   [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
   [ -n "$refs" ] || return 0
   [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-  for dir in "${DOTFILES_DIR:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
+  for dir in "$PUB" "$PRIV"; do
     want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
     "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
       { ok=''; say "record: $name: dotfiles-autopull --now $dir failed to start; the next read tries again"; }
@@ -5043,7 +5031,6 @@ record_here() {
   done
   exec 8>&-
 }
-
 
 # wound_down <id> -- it asked to close: armed, or fired since its window last showed in a record.
 # wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
@@ -8405,14 +8392,7 @@ route() {
     elif [ "$pinned" = 0 ] && [ "$tier" -gt "$UNATTENDED_TIER_CEILING" ] && ! is_red "$it" &&
       ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
       why+=("$h: tier $tier is past the unattended ceiling")
-    elif pwhy=$(provider_hold_why "$src"); then why+=("$h: $pwhy")
-    elif ! jq -e --arg s "$src" 'any(.sources[]?; .name == $s and .room.ok == true)' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
-      why+=("$h: $(jq -r --arg s "$src" '[.sources[]? | select(.name == $s) | "\($s): \(.room.why)"][0] // "no source \($s) in claude-acct room --json"' <<<"$ACCT_ROWS")")
-    # The source has room, but the model's own route may not (its deployment budget or pace): every
-    # start but a claude-cloud one asks this same verdict (gateway_launch), so what would refuse the
-    # start is skipped here, never a failed start on every pass.
-    elif [ "$(harness_launcher "$h")" != claude-cloud ] && pwhy=$(harness_route "$h" "$m") && [ -n "$pwhy" ] &&
-      ! pwhy=$(claude-acct room --source "$src" --model "$pwhy" 2>&1); then why+=("$h: $pwhy")
+    elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0
     fi
   done < <(jq -r --argjson c "$cands" --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
@@ -9028,7 +9008,7 @@ headroom_last() {
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
-# the board's today, negative once overdue, null with no due day), left out with the totals; held_s, how long a
+# the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310).
@@ -9046,7 +9026,7 @@ cmd_stats() {
   hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
-  board=$(notes board --json 2>/dev/null | jq -c 'select(.totals.open != null)
+  board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
     | def day: strptime("%Y-%m-%d") | mktime;
       (try (.today | day) catch null) as $today
       | {board_agent: .totals.agent, board_backlog: .totals.backlog}
@@ -9055,7 +9035,7 @@ cmd_stats() {
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
                rows_out: $s.done, opened: $s.opened, due: $s.due,
                days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
-         else {} end)' 2>/dev/null)
+         else {} end) + board_projects' 2>/dev/null)
   load_focus
   read -r held_since _ < <(held_state)
   started=$(last_run_start); [ -z "$started" ] || started=$(date -d "$started" +%s 2>/dev/null)
@@ -9294,7 +9274,7 @@ reap_once() {
 reap_reconcile() {
   reap_replays; pass_mark "reap replays"
   unstart_orphans; pass_mark "reap orphans"
-  ask_failed_rows; pass_mark "reap failed rows"
+  ask_failed_rows; pass_mark "reap held rows"
   settle_answered_gates; pass_mark "reap answered gates"
   follow_moved_gates; pass_mark "reap moved gates"
   reconcile_plans; pass_mark "reap plans"

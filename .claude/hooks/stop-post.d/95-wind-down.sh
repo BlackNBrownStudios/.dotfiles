@@ -18,15 +18,13 @@ STDIN_JSON=""
 [ ! -t 0 ] && STDIN_JSON=$(cat 2>/dev/null || true)
 
 # --- project + sentinel ---
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "95-wind-down: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
 
 # THIS session's sentinel is keyed by the Stop payload's session_id alone, so concurrent
 # Claude windows never fire each other's teardown and a session that armed from a cwd outside
 # its project is still found. Only with no session id at all is the project-only name used.
-SID=""
-if [ -n "$STDIN_JSON" ] && command -v jq >/dev/null 2>&1; then
-  SID=$(echo "$STDIN_JSON" | jq -r '.session_id // empty' 2>/dev/null)
-fi
+hook_context "$STDIN_JSON"
 # A request is consumed by its own session's next Stop. One whose session ended first
 # (window closed by hand, process killed) is never consumed; 54 of 65 had piled up by
 # 2026-10-28, back to July. A day is long past any real deferral, so reap those here.
@@ -34,8 +32,8 @@ find "$HOME/.agent/spin-down" -maxdepth 1 \( -name '*.request' -o -name '*.fired
 if [ -n "$SID" ]; then
   SENTINEL="$HOME/.agent/spin-down/${SID}.request"
 else
-  . "$HOME/.config/shared-hooks/project-name.sh"
-  SENTINEL="$HOME/.agent/spin-down/$(resolve_project_name "$PROJECT_DIR").request"
+  hook_project_name
+  SENTINEL="$HOME/.agent/spin-down/$PROJECT_NAME.request"
 fi
 
 [ -f "$SENTINEL" ] || exit 0

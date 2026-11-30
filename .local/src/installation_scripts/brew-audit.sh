@@ -9,7 +9,9 @@
 
 set -uo pipefail
 
-BREWFILE="${BREWFILE:-$HOME/.dotfiles/.config/brewfile/Brewfile}"
+# shellcheck source=../../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/dotfiles-repos.sh"
+BREWFILE="${BREWFILE:-$PUB/.config/brewfile/Brewfile}"
 
 if ! command -v brew >/dev/null 2>&1; then
     echo "brew not found on PATH — nothing to audit." >&2

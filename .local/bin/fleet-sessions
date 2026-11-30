@@ -52,10 +52,12 @@
 # `status` and `nudge` verbs read this. Thresholds are the FLEET_* block below.
 
 set -uo pipefail
-
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
 # shellcheck source=/dev/null
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
+# shellcheck source=/dev/null
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fleet-state-doc.sh"   # state_stale_secs
 # The board counts a session's PRs the way the nightly outcomes do (so_transcript_metrics).
 # shellcheck source=/dev/null
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"
@@ -2281,7 +2283,7 @@ sync_facts() {
 # which is how a session's cwd reads.
 off_default_checkouts() {
   local d cur base rem
-  for d in "${DOTFILES:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
+  for d in "$PUB" "$PRIV"; do
     [ -e "$d/.git" ] || continue
     cur="$(git -C "$d" symbolic-ref -q --short HEAD)"
     rem="$(canonical_remote "$d")"
@@ -3597,17 +3599,6 @@ CLOSE_JQ='
   .pct = (if (.phases_total // 0) > 0 then (100 * (.phases_done // 0) / .phases_total | floor) else null end)
   | .close = (if .bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") then null
               else close_verdict($idle_close; $chat_close_h) end)'
-
-# state_stale_secs: FLEET_STATE_STALE_SECS from .config/fleet-sessions/state.conf, the one home of
-# how old the state document may be (hub-core home.rs includes the same file). No default here: a
-# conf without the number prints the fault and -1, which no age is under, so the document reads stale.
-state_stale_secs() {
-  local conf v
-  conf="${FLEET_STATE_CONF:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/fleet-sessions/state.conf}"
-  v="$(sed -n '/^FLEET_STATE_STALE_SECS=/{s///p;q;}' "$conf" 2>/dev/null)"
-  [[ "$v" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: FLEET_STATE_STALE_SECS is not set to a number in $conf" >&2; v=-1; }
-  printf '%s' "$v"
-}
 
 # close_view [--json]: every session in the state document by its close verdict, now first, then
 # after, then keep, each oldest-quiet first: where it is (bucket, phases, eta) and why. Reads the

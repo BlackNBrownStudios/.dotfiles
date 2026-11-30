@@ -326,7 +326,8 @@ cmd_set() {
   # Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the
   # fleet pacing itself, not something the human acts on. At high it was 10 of the phone's
   # 270 pages in 48h (2026-10-28). The hold still shows in the briefing and the preflight.
-  notify -p low -t "hold: $resource" "$(oneline "$reason") (by $(oneline "$by"))"
+  # -i hold:<resource>: one card per hold, so a re-set replaces it and release clears it.
+  notify -p low -i "hold:$resource" -t "hold: $resource" "$(oneline "$reason") (by $(oneline "$by"))"
   audit_append "$(oneline "$by")" hold.placed "$resource" ok "$(oneline "$reason")"
   echo "held: $resource"
 }
@@ -653,6 +654,7 @@ cmd_release() {
   hold_locked rm -f "$f"
   # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
   dispatch_wake "agent-hold release $resource"
+  notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
   audit_append "$(default_by)" hold.released "$resource" ok "was: $reason$note"
   echo "released: $resource"

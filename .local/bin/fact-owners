@@ -21,6 +21,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+
 HOME = os.path.expanduser("~")
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 DOC_REL = ".local/src/docs/fleet-states.md"
@@ -264,12 +267,15 @@ _TEST_START = {}
 
 
 def in_test_module(path, num):
-    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line: a test spells what it checks."""
+    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line, or the file is a test module
+    split out of its source: a test spells what it checks."""
     if not path.endswith(".rs") or not num.isdigit():
         return False
+    if is_rust_test_file(path):
+        return True
     if path not in _TEST_START:
         lines = read(path).splitlines()
-        _TEST_START[path] = next((i + 1 for i, ln in enumerate(lines) if ln.strip() == "#[cfg(test)]"), 1 << 30)
+        _TEST_START[path] = next((i + 1 for i in range(len(lines)) if heads_test_module(lines, i)), 1 << 30)
     return int(num) >= _TEST_START[path]
 
 
@@ -388,10 +394,10 @@ def line_vocab(ln, words):
 
 def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks."""
-    lines = [] if "/tests/" in f else read(f).splitlines()
+    lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
     if f.endswith(".rs") and not tests:
-        for i, ln in enumerate(lines):
-            if ln.strip() == "#[cfg(test)]":
+        for i in range(len(lines)):
+            if heads_test_module(lines, i):
                 return lines[:i]
     return lines
 

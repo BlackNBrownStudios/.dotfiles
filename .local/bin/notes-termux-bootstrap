@@ -2,5 +2,7 @@
 
 set -euo pipefail
 
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 export NOTES_BOOTSTRAP_MODE=termux
-exec "$HOME/.dotfiles/.local/bin/notes-bootstrap" "$@"
+exec "$PUB/.local/bin/notes-bootstrap" "$@"

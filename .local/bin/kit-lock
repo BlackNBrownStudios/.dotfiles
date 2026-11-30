@@ -14,11 +14,13 @@
 #       site cannot be read.
 #
 # The lock format and fetch-kit.py are .local/src/web-kit/README.md, "Who uses it".
-# Env: KIT_REPO the kit's git repo (default ~/.dotfiles), KIT_REF the tip (default origin/main),
+# Env: KIT_REPO the kit's git repo (default the public dotfiles checkout), KIT_REF the tip (default origin/main),
 # KIT_SITES the sites file (default ~/.config/web-kit/sites: `<repo dir> <lock path in it>` a line).
 set -euo pipefail
 
-KIT_REPO=${KIT_REPO:-$HOME/.dotfiles}
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+KIT_REPO=${KIT_REPO:-$PUB}
 KIT_REF=${KIT_REF:-origin/main}
 KIT_SITES=${KIT_SITES:-${XDG_CONFIG_HOME:-$HOME/.config}/web-kit/sites}
 
