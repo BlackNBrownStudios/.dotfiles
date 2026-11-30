@@ -182,7 +182,7 @@ jobs:
     env:
       FAST_SHARDS: unit=24 integ=6
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
-      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
+      SHARD_POOL_MAX: 0   # TEMP diagnostic, never merge
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
