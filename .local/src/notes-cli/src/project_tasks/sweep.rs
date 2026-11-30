@@ -345,10 +345,7 @@ pub(crate) const SHEET_DONE_ROWS: &str = "Sheet done rows";
 /// `editor` (the save hook's buffer), roll the old closed rows into the version note, and
 /// sweep the rest into sections. `None` when nothing would change. Writes the note only, and
 /// only when not `dry_run`; the caller writes the sheet, so a failure between the two leaves
-/// rows in both, never neither. On a human sheet it also closes the playtest checks of every
-/// play-build row closed done ([`crate::playtest::close_played`], which writes playtest.md);
-/// a failure there is reported and retried by the next sweep, never a reason to refuse the
-/// sheet's own write.
+/// rows in both, never neither.
 pub(crate) fn sweep_file(
     sheet: &Path,
     content: &str,
@@ -367,23 +364,8 @@ pub(crate) fn sweep_file(
     // The editor dates a box ticked in this edit, so a row already closed and undated in the
     // saved file (an old close from before `done:`) is no new tick.
     let saved = (pass == Pass::Editor).then(|| fs::read_to_string(sheet).unwrap_or_default());
-    let mut t = tidy(&dir, &name, lane, content, &ctx, saved.as_deref(), dry_run)?;
-    // A play-build row ticked done in this content closes the playtest checks it covered.
-    let played = match lane {
-        Lane::Human => {
-            crate::playtest::close_played(&dir, &name, content, dry_run).unwrap_or_else(|e| {
-                eprintln!(
-                    "{}: played checks not closed: {e:#}",
-                    crate::playtest::path(&dir).display()
-                );
-                Vec::new()
-            })
-        }
-        Lane::Agent => Vec::new(),
-    };
-    let closed = !played.is_empty();
-    t.report.extend(played);
-    Ok((closed || t.content != content).then_some(t))
+    let t = tidy(&dir, &name, lane, content, &ctx, saved.as_deref(), dry_run)?;
+    Ok((t.content != content).then_some(t))
 }
 
 /// What a sweep of `content`, a sheet under `dir`, is measured against: today, the `[sheet]`
