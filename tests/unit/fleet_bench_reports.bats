@@ -3674,6 +3674,35 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
+@test "chain: plans_unqueued past its bound names reconcile_plans switched off in the dispatch conf, and only then (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
+  printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/open.md"
+  jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  printf '# off while intake is held\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_line --partial 'plans_unqueued 1 (max 0)'
+  assert_line "plans_unqueued: reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in fleet-dispatch.conf), so nothing files these plans; turning it back on is the human's call"
+  run "$SUBJECT" chain
+  assert_line --partial 'plans_unqueued: reconcile_plans is off'
+  # NEGATIVE CONTROL: with reconcile_plans on, the trip is a link that broke and names no switch
+  printf 'DISPATCH_PLAN_RECONCILE=1\n' > "$BENCH_DISPATCH_CONF"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  refute_output --partial 'reconcile_plans is off'
+  # nothing past, nothing said, the switch off or not (the counts are a cached snapshot; the bound is graded live)
+  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  printf '%s\n' plans_unqueued_max=1 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  refute_output --partial 'reconcile_plans is off'
+}
+
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {
