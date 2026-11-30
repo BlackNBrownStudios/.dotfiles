@@ -181,6 +181,7 @@ State is in `~/.agent/bench/` (override with `FLEET_BENCH_DIR`).
 | File | One line per | Fields that matter |
 |---|---|---|
 | `progress.jsonl` | session per sample | `epoch`, `session_id`, `target`, `project`, `bucket`, `phases_done`, `phases_total`, `finished`, `idle_min`, `context_tokens`, `nudged` |
+| `progress.d/<epoch>.jsonl` | the same rows, sealed | `sample` moves `progress.jsonl` here once it passes `BENCH_PROGRESS_SEAL_BYTES` (4 MiB), named by its first sample's epoch, so a store sync carries only the live tail; every reader reads the segments in order, then the live file (ar-6914) |
 | `estimates.jsonl` | session per phase count | `made_epoch`, `eta_epoch` (raw), `per_phase_min`, `basis`; when calibrated also `factor`, `factor_n`, `cal_eta_epoch` |
 | `scores.jsonl` | estimate whose session finished | `error_min`, `ratio` (both against the raw ETA), `horizon_min`, `done_bound`; when calibrated also `factor`, `cal_error_min`, `cal_ratio` |
 | `pr-ci.jsonl` | merged PR | `repo`, `number`, `session_id`, `merged_epoch`, `additions`, `deletions`, `ci_runs`, `ci_red` |

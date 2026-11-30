@@ -654,7 +654,7 @@ fn the_ranked_sessions_are_read_only_when_their_inner_tab_opens() {
     a.handle(Msg::Ranked(Ok(vec![Ranked {
         session_id: "6f296b73-b7a5".into(),
         project: "dotfiles".into(),
-        title: "fix the gate".into(),
+        title: hub_core::display::Shown::name("fix the gate"),
         friction: 11,
         why: "9 nudges".into(),
         prs_merged: Some(1),
@@ -856,7 +856,7 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
         state,
         when: Some(when),
         project: "notes".into(),
-        what: what.into(),
+        what: hub_core::display::Shown::name(what),
         plan: None,
         kind: None,
         ci: None,

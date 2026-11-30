@@ -548,7 +548,7 @@ mod tests {
             attempt: 1,
             branch: "main".into(),
             sha: "abc1234".into(),
-            title: String::new(),
+            title: Default::default(),
             state: "green".into(),
             level: Default::default(),
             started: 0,

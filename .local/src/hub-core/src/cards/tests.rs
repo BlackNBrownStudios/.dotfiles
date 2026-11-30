@@ -163,7 +163,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         lane: "agent".into(),
         state: "open".into(),
         id: Some(id.into()),
-        title: format!("row {id}"),
+        title: crate::display::Shown::name(&format!("row {id}")),
         section: Some(section.into()),
         rank,
         ..Default::default()
@@ -343,7 +343,7 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
     let mut full = q();
     for i in &mut full.items {
         i.project = "dotfiles".into();
-        i.title = format!("work {}", i.slug);
+        i.title = crate::display::Shown::name(&format!("work {}", i.slug));
         i.priority = "high".into();
     }
     full.items[0].started = Some("1970-01-01T00:00:00Z".into());
@@ -576,7 +576,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 #[test]
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
-        what: what.into(),
+        what: crate::display::Shown::note(what),
         source: "sentinel".into(),
         owner: if by.is_empty() {
             "-".into()

@@ -67,7 +67,13 @@ pub(super) fn overview(
     let mut out = vec![sec_head("NEEDS YOU", &says, keys, p, w)];
     for g in &groups {
         let to = need_to(&g.kind);
-        out.extend(wrapped("  ", &format!("{}{to}", g.says), p.warn(), p, w));
+        out.extend(wrapped(
+            "  ",
+            &format!("{}{to}", g.says.full()),
+            p.warn(),
+            p,
+            w,
+        ));
         if pv.needs {
             for i in &g.items {
                 out.extend(wrapped("      ", i, Default::default(), p, w));
@@ -233,7 +239,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
     }
     if let Some(t) = &pg.timeline {
         out.push(Line::raw(""));
-        out.push(sec_head("TIMELINE", &t.says, "", p, w));
+        out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
         for n in &t.notes {
             out.extend(wrapped("  ", n, p.dim(), p, w));
         }
@@ -401,8 +407,8 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     ));
     out.push(Line::raw(""));
     out.push(sec_head("OPEN ASKS", &s.asks.len().to_string(), "", p, w));
-    for k in s.asks.iter().take(KNOWLEDGE_SHOWN) {
-        out.extend(wrapped(&format!("  {}  ", k.id), &k.title, p.dim(), p, w));
+    for hub_core::boards::Ask { id, title, .. } in s.asks.iter().take(KNOWLEDGE_SHOWN) {
+        out.extend(wrapped(&format!("  {id}  "), title.full(), p.dim(), p, w));
     }
     out.extend(crate::fmt::older(
         s.asks.len(),
@@ -416,7 +422,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         let state = format!("{:?}", i.state).to_lowercase();
         out.extend(wrapped(
             &format!("  {}  ", i.slug),
-            &format!("{state}  {}", i.title),
+            &format!("{state}  {}", i.title.full()),
             p.dim(),
             p,
             w,
