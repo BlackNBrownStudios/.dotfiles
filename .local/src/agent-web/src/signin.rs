@@ -127,7 +127,7 @@ fn signed_in_to(id: &str, next: &str) -> Response {
 }
 
 #[derive(Deserialize)]
-struct CallbackQuery {
+pub(crate) struct CallbackQuery {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
@@ -194,7 +194,7 @@ pub(crate) async fn callback(
 }
 
 #[derive(Deserialize)]
-struct KeyForm {
+pub(crate) struct KeyForm {
     key: String,
     /// The page to return to, from the form's hidden field; absent from an older page.
     #[serde(default)]
