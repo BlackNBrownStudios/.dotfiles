@@ -578,6 +578,39 @@ own_map() { printf '{"paths":{},"trackers":{"agent-runtime":{"systems":{"dispatc
   assert_output --partial 'system must be a system id or a list'
 }
 
+# -- --strict: a standing watch has its own triage route (ar-5748) --------------
+# The answer is fleet-triage triage --coverage over the manifest's directory, the triage-coverage
+# watch's own probe, so the lint and the watch agree. The rule was prose only, so each watch written
+# without its line tripped triage-coverage an hour later.
+
+routes() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/routes"; export TRIAGE_ROUTES="$BATS_TEST_TMPDIR/routes"; }
+
+@test "--strict refuses a standing watch no routes line names, and a catch-all does not count" {
+  legible
+  routes $'^check\\(watch\\): other tripped\tagent\t-\tfix it\t-'
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'watch w: a standing watch needs its own line'
+  run "$SM" validate "$M"
+  assert_success
+  routes $'^check\\(watch\\): ([a-z-]+) tripped\tagent\t-\tfix it\t-'
+  run "$SM" validate --strict "$M"
+  assert_failure
+  routes $'^check\\(watch\\): w tripped\tagent\tfix-red\tfix it\t-'
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict asks no route of a watch with an expiry, nor on a host with no routes file" {
+  legible; without expiry; echo 'expiry: 2026-12-31T00:00:00Z' >> "$M"
+  routes $'^check\\(watch\\): other tripped\tagent\t-\tfix it\t-'
+  run "$SM" validate --strict "$M"
+  assert_success
+  legible
+  TRIAGE_ROUTES="$BATS_TEST_TMPDIR/none" run "$SM" validate --strict "$M"
+  assert_success
+}
+
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
 
 @test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
