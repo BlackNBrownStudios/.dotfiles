@@ -216,6 +216,9 @@ _test_pick_bare() {
     }'
 }
 
+# The hop reads a top-level tests/<name>.sh too: fleet_agent.bats runs fleet-agent-smoke.sh, which greps
+# probe_hosts out of fleet-dispatch, and the assertion words that once picked it are text now (item
+# ci-pr-shard-demand).
 # _test_pick_hop_readable <path>: whether the one-level script hop may read <path> through
 # uncomment, whose awk runs per character. Only a small text file: session_send.bats names the
 # git-ignored 28 MB .local/src/agent-panel/target/debug/agent-panel, and pick.sh ui spun on it for
@@ -358,9 +361,7 @@ test_picked() {
   # names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
   # by path, so #2127's worktree.sh change was not picked and went red on main (ar-4309). Only a
   # changed path with a directory in it counts there, never a bare name, so a script that runs
-  # fifty commands by name picks no more tests than before. A top-level tests/<name>.sh is read too:
-  # fleet_agent.bats runs fleet-agent-smoke.sh, which greps probe_hosts out of fleet-dispatch, and the
-  # assertion's words that picked it by luck are text now (item ci-pr-shard-demand).
+  # fifty commands by name picks no more tests than before. A top-level tests/<name>.sh counts too.
   _test_pick_names "$1"
   if [ -n "$_TEST_PICK_HOP" ]; then
     while read -r ref; do
