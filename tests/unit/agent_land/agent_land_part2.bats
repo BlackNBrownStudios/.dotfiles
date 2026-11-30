@@ -2122,11 +2122,11 @@ EOF
 
 # The human merges a PR that changes .github/workflows (capabilities.md workflow-merge, row ar-6313):
 # agent-land stops before the checks and parks the item in review for them (ar-6896).
-@test "a PR that changes .github/workflows stops before the checks: the item waits in review with pr_owner human, exit 6 (ar-6896)" {
+@test "a PR that changes .github/workflows stops before the checks: the item waits in review with pr_owner human, exit 7 (ar-6896)" {
   item ship
   printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
-  assert_failure 6
+  assert_failure 7
   assert_output --partial 'agent-land: #42 changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: ship waits in review on it, and reap closes it on the merge'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
@@ -2134,7 +2134,7 @@ EOF
   assert_equal "$(jq -r '"\(.state) \(.pr) \(.pr_owner)"' <<<"$output")" 'review o/r#42 human'
   # Run again from review (a fix-ci session's landing): it stops the same way and lists the PR once.
   run "$LAND" 42 --item ship
-  assert_failure 6
+  assert_failure 7
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'review o/r#42'
 }
@@ -2143,13 +2143,13 @@ EOF
   item ship
   printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship --partial
-  assert_failure 6
+  assert_failure 7
   assert_output --partial 'ship is left as it is: once #42 is merged, agent-land 42 --item ship --partial records it'
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr // "") \(.pr_owner // "")"' <<<"$output")" 'running  '
   agent-queue set ship pr=o/other#7 merged=1111111111111111111111111111111111111111 >/dev/null
   run "$LAND" 42 --item ship
-  assert_failure 6
+  assert_failure 7
   assert_output --partial 'ship is left as it is'
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'running o/other#7'
@@ -2201,4 +2201,82 @@ EOF
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
+}
+
+# --- the wait handoff: a dispatched session's checks wait ends before the prompt cache TTL (ar-6496) ---
+
+# handoff_stub <rc>: the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
+handoff_stub() {
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = handoff ]; then
+  echo "\$*" >>"$SANDBOX/handoff.log"
+  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
+  echo "ship: handed off (1 of 2) to wait on \$6 in review"
+  exit 0
+fi
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
+pending_checks() {
+  printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+}
+
+@test "a dispatched session whose checks wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, with the landing command in the note (ar-6496)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial 'is handed off, end this session now (/wind-down, not auto)'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+  run grep -o -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output '--await o/r#42'
+  note="$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  run cat "$note"
+  assert_output --partial 'agent-land 42 --item ship --plan'
+  assert_output --partial "--phase the\\ phase"
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "NEGATIVE CONTROL: a hand session and a short wait are left alone: the checks wait runs to its own bound with no handoff (ar-6496)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  # a hand session: no AGENT_QUEUE_ITEM, however long it waits
+  AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: timed out waiting for checks after 2s'
+  # a dispatched session whose wait ends before HANDOFF_AFTER
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_CHECKS_WAIT_TIMEOUT=1 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: timed out waiting for checks after 1s'
+  # another session's item: this session's launch item is not the one landing
+  AGENT_QUEUE_ITEM=other AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  # HANDOFF_AFTER=0 turns it off
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=0 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  [ ! -e "$SANDBOX/handoff.log" ]
+}
+
+@test "a handoff agent-queue refuses (AGENT_HANDOFF_MAX spent) is asked once and the wait goes on to its bound (ar-6496)" {
+  item ship
+  handoff_stub 2
+  pending_checks
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=3 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_output --partial 'checks failed: timed out waiting for checks after 3s'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
 }

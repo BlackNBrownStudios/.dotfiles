@@ -472,6 +472,30 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
+@test "reap names the daily cap's reason once a pass for the verify adds it held, not 'the reason is above' (ar-6520)" {
+  project game beta "$SANDBOX/repos/game"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3},
+      {"id": "gm-9", "title": "shared login", "open": 0, "done": 2}]}]'
+  # agent-queue's story_refused output: the cap's reason, then a last line that only points above
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: no story row filed on game: game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: x is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2
+exit 6'
+  run reconcile_epics
+  assert_success
+  assert_output --partial 'held the verify of 2 landed epic(s) (gm-5 gm-9): game has taken its 10 new agent rows for today'
+  assert_equal "$(grep -c 'held the verify' <<<"$output")" 1
+  refute_output --partial 'the reason is above'
+  # NEGATIVE CONTROL: any other refusal still names its epic on its own line
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "agent-queue: something else broke" >&2; exit 1'
+  run reconcile_epics
+  assert_output --partial 'could not queue the verify of epic gm-5 on game: agent-queue: something else broke'
+  refute_output --partial 'held the verify'
+}
+
 # real_epic_board -- the built notes, and a game project whose epic gm-1 has one landed leaf (gm-2):
 # sets $board. Skips with no NOTES_BIN, as agent_land.bats's end-to-end cases do.
 real_epic_board() {
