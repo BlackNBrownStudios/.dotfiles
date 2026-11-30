@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
-use crate::Shared;
+use crate::{phone, Shared};
 
 /// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
 /// note save is up to 1 MB of text.
@@ -222,6 +222,42 @@ pub const ROUTES: &[Route] = &[
         &[],
         &[],
     ),
+    // `phone::gate` takes a session or the HA token; `layer` names either one as the actor.
+    route(
+        "POST",
+        "/api/phone/add",
+        |_| "phone.added".into(),
+        &["text"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/phone/done",
+        |_| "phone.done".into(),
+        &["line"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/phone/undo",
+        |_| "phone.undone".into(),
+        &["line"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/phone/rm",
+        |_| "phone.removed".into(),
+        &["line"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/phone/edit",
+        |_| "phone.edited".into(),
+        &["line"],
+        &["new"],
+    ),
 ];
 
 /// The path parameters of `pattern` (`{name}` segments) when `path` matches it.
@@ -315,7 +351,13 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     // A signed-out request changes nothing: require_auth refuses it, and /logout has no session.
-    let Some(actor) = crate::signed_in(&s, req.headers()) else {
+    // The HA token is no session, but a request naming it is recorded, refused or not.
+    let keyed = || {
+        s.phone
+            .keyed(req.headers())
+            .then(|| phone::TOKEN_ACTOR.to_string())
+    };
+    let Some(actor) = crate::signed_in(&s, req.headers()).or_else(keyed) else {
         return next.run(req).await;
     };
     let (parts, body) = req.into_parts();

@@ -355,7 +355,6 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         }
         PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a, lane),
         PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
-        PtaskCmd::Pass { .. } => bail!("pass applies only with --playtest"),
         PtaskCmd::Promote { query } => {
             project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
         }

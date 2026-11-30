@@ -1,0 +1,339 @@
+"""schedules-sync, the run ledger and job archive: read, write, feed import, attempts, jobs, and the `jobs` and `job-log` commands.
+
+A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+from .base import GhError, iso, job_record, older, parse_iso, read_sync, when
+from .config import (
+    ATTEMPT_READS,
+    FEED,
+    FEED_LIMIT,
+    FEED_PAGES,
+    GH_BUDGET,
+    GH_CALL_TIMEOUT_S,
+    JOBS_LEDGER,
+    KEEP,
+    KUBECTL,
+    LEDGER,
+    LIST_PAGES,
+    PROJECT_MAP,
+    STALE,
+)
+from .forge import gh
+from .forgejo import FjGone, fj_public, fj_web
+from .workflows import read_map
+
+
+def run_key(r):
+    return (r["forge"], r["repo"], r["id"], r["attempt"])
+
+
+def job_key(r):
+    return (r["forge"], r["repo"].lower(), r["run_id"], r["attempt"])  # GitHub names are case-blind
+
+
+def read_ledger(repo=None, path=None, key=run_key, stale=None):
+    """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
+    <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest.
+    The run ledger by default; the job archive with path=JOBS_LEDGER, key=job_key. With a list in
+    <stale> (the PR store), a key keeps its newest row by updated_at (`older`) and the key of each
+    older row that follows it is added to the list: store-sync merges *.jsonl as a union, which puts a
+    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949)."""
+    try:
+        f = open(path or LEDGER)
+    except OSError:
+        return None, 0, False
+    last, n, line = {}, 0, ""
+    with f:
+        for line in f:
+            if repo and repo not in line.lower():
+                continue
+            try:
+                r = json.loads(line)
+                k = key(r)
+                n += 1
+                if stale is not None and k in last and older(r, last[k]):
+                    stale.append(k)
+                    continue
+                last[k] = r
+            except (ValueError, KeyError, TypeError):
+                continue  # a torn last line, or not a row
+    return last, n, bool(line) and not line.endswith("\n")
+
+
+def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewrite=False):
+    """Append the rows that changed since their key's last row. Rewrite instead, through a tmp
+    file, when a run has aged past `keep` (None keeps every key), superseded rows outnumber live ones,
+    or `rewrite` (a key's last line is not the row `last` holds). -> the rows the
+    file now holds; `last` is left holding only the live runs."""
+    path = path or LEDGER
+    changed = []
+    for r in rows:
+        if last.get(key(r)) != r:
+            last[key(r)] = r
+            changed.append(r)
+    live = dict(last) if keep is None else {k: r for k, r in last.items() if (when(r.get("created_at")) or t) >= t - keep}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    line = lambda r: json.dumps(r, separators=(",", ":")) + "\n"
+    if rewrite or len(live) < len(last) or n + len(changed) - len(live) > len(live):
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w") as f:
+            f.writelines(line(r) for r in sorted(live.values(), key=lambda r: (r.get("created_at") or "", key(r))))
+        os.replace(tmp, path)
+        for k in set(last) - set(live):
+            del last[k]
+        return len(live)
+    else:  # opened even with nothing to add: an ETag in sync.json is only trusted beside a ledger
+        with open(path, "a") as f:
+            f.write(("\n" if torn else "") + "".join(line(r) for r in changed))
+    return n + len(changed)
+
+
+def feed_get(cursor):
+    path = f"{FEED}?cursor={cursor}&limit={FEED_LIMIT}"
+    try:
+        p = subprocess.run([KUBECTL, "get", "--raw", path], capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise GhError(f"exporter feed: {e}")
+    try:
+        if p.returncode == 0:
+            return json.loads(p.stdout)
+    except ValueError:
+        pass
+    raise GhError(f"exporter feed: {(p.stderr or p.stdout).strip()[:160] or 'no answer'}")
+
+
+def import_feed(entry, t):
+    """The exporter's records since entry's cursor -> (job records, {lowered repo: [GitHub run]}). `entry` (sync.json "exporter")
+    keeps the cursor, the epoch it belongs to and the repos the exporter collects for; a new
+    epoch (the exporter restarted) reads its window from 0. A failure keeps the last cursor and
+    repos and sets error: those repos' runs then wait as pending, never read from GitHub here."""
+    cursor = entry.get("cursor", 0) if entry.get("epoch") else 0
+    out, runs = [], {}
+    try:
+        for _ in range(FEED_PAGES):
+            d = feed_get(cursor)
+            if d.get("epoch") != entry.get("epoch") and cursor:
+                entry["epoch"], cursor = d.get("epoch"), 0
+                continue
+            for r in d.get("records", []):
+                run = r.get("run") or {}
+                out.append(job_record(r["forge"], r["repo"], r["run_id"], r["attempt"], run.get("created_at"),
+                                      "exporter", bool(r.get("complete")), r.get("jobs", []), t))
+            for r in d.get("runs", []):
+                if r.get("repo") and r.get("run"):
+                    runs.setdefault(r["repo"].lower(), []).append(r["run"])
+            cursor = d.get("next", cursor)
+            entry.update(epoch=d.get("epoch"), cursor=cursor, repos=d.get("repos", []),
+                         forgejo_repos=d.get("forgejo_repos", entry.get("forgejo_repos", [])), window_secs=d.get("window_secs", 86400))
+            if not d.get("more"):
+                break
+        entry.update(synced_at=iso(t), error=None)
+    except GhError as e:
+        print(f"schedules-sync: {e.detail}", file=sys.stderr)
+        entry["error"] = str(e)
+    return out, runs
+
+
+def stale_open(repo, last, fed, exporter, t):
+    """An exporter repo's runs the ledger holds open since before the feed's window: the feed only
+    serves a run whose state moved in its window, so this is how such a run closes. Only each run's
+    newest attempt counts (a rerun's older one is history), and the reads are batched per repo: one
+    actions/runs?status=<s> listing per status those runs hold, paged until it has them all. A run
+    still listed costs nothing more; only one that left its status (or holds none) is read by id.
+    A rerun's older attempt held open has ended (GitHub reruns only a finished run), but no listing
+    or feed serves it again, so it is read once from its attempt, newest first, at most
+    ATTEMPT_READS a pass, and closes (ar-4126); one GitHub no longer has closes as gone_attempt. A run
+    GitHub no longer has is otherwise left as it is.
+    `fed` is the (id, attempt) of each run the feed served this pass."""
+    edge = t - timedelta(seconds=exporter.get("window_secs") or 86400)
+    mine = [r for r in last.values() if r["forge"] == "github" and r["repo"].lower() == repo.lower()]
+    newest = newest_attempts(mine)
+    fed_ids = {i for i, _ in fed}
+    old = [r for r in newest.values() if r.get("status") != "completed" and r["id"] not in fed_ids
+           and (when(r.get("created_at")) or t) < edge]
+    superseded = sorted((r for r in mine if r.get("status") != "completed" and r is not newest[r["id"]]
+                         and (r["id"], r["attempt"]) not in fed), key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True)
+    listed = {}
+    for status in sorted({r["status"] for r in old if r.get("status")}):
+        want = {r["id"] for r in old if r.get("status") == status}
+        for page in range(1, LIST_PAGES + 1):
+            got = gh(f"repos/{repo}/actions/runs?status={status}&per_page=100&page={page}")
+            batch = (got.get("workflow_runs") if isinstance(got, dict) else None) or []
+            listed.update((r["id"], r) for r in batch)
+            if len(batch) < 100 or want <= listed.keys():
+                break
+    ended = [gh(f"repos/{repo}/actions/runs/{r['id']}/attempts/{r['attempt']}", missing={}) or gone_attempt(r)
+             for r in superseded[:ATTEMPT_READS]]
+    return [got for r in old if (got := listed.get(r["id"]) or gh(f"repos/{repo}/actions/runs/{r['id']}", missing={}))] + ended
+
+
+def gone_attempt(r):
+    """A rerun's older attempt GitHub no longer has (a 404): it ended, since GitHub reruns only a
+    finished run, so it closes with its conclusion unknown and `gone` set. Left open, the same gone
+    attempts would take every one of a repo's ATTEMPT_READS each pass, and the rest would never close;
+    `gone` keeps direct_jobs from asking for jobs GitHub cannot serve."""
+    return {"id": r["id"], "run_attempt": r["attempt"], "status": "completed", "conclusion": None, "gone": True,
+            "name": r.get("workflow"), "path": r.get("path"), "display_title": r.get("title"),
+            "head_branch": r.get("branch"), "event": r.get("event"), "head_sha": r.get("sha"),
+            "created_at": r.get("created_at"), "run_started_at": r.get("started_at"), "html_url": r.get("url")}
+
+
+def fetch_jobs(repo, run, budget):
+    """Every job of one GitHub run's attempt, paged -> (jobs, complete), or None when the first
+    page fails or the budget ([calls spent, limit]) is spent."""
+    base = f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs?per_page=100"
+    jobs, page = [], 1
+    while True:
+        if budget[0] >= budget[1]:
+            return (jobs, False) if page > 1 else None
+        budget[0] += 1
+        try:
+            got = gh(base if page == 1 else f"{base}&page={page}")
+        except GhError:
+            return (jobs, False) if page > 1 else None
+        batch = got.get("jobs", []) if isinstance(got, dict) else []
+        jobs += batch
+        if not batch or len(jobs) >= (got.get("total_count") or 0):
+            return jobs, True
+        page += 1
+
+
+def direct_jobs(repo, runs_last, jobs_last, exporter, budget, t):
+    """Job records this pass reads from GitHub for one repo: every finished run older than the
+    exporter's window (inside it the feed has them), within `budget` [spent, cap], shared by the
+    pass. Nothing while the exporter's repo list is unknown, so a dead feed is never papered over."""
+    if exporter.get("repos") is None:
+        return []
+    edge = t - timedelta(seconds=exporter.get("window_secs") or 86400)
+    todo = [r for r in runs_last.values()
+            if r["forge"] == "github" and r["repo"] == repo and r.get("status") == "completed" and not r.get("gone")
+            and not (jobs_last.get(("github", repo.lower(), r["id"], r["attempt"])) or {}).get("complete")
+            and (when(r.get("created_at")) or t) < edge]
+    out = []
+    for r in sorted(todo, key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True):
+        if budget[0] >= budget[1]:
+            break
+        got = fetch_jobs(repo, r, budget)
+        if got is not None:
+            out.append(job_record("github", repo, r["id"], r["attempt"], r.get("created_at"), "github", got[1], got[0], t))
+    return out
+
+
+def newest_attempts(rows, key=lambda r: r["id"]):
+    """{key(row): the row of the newest attempt}: the ledger keeps a row per attempt."""
+    out = {}
+    for r in rows:
+        k = key(r)
+        if k not in out or (r.get("attempt") or 1) >= (out[k].get("attempt") or 1):
+            out[k] = r
+    return out
+
+
+def stale_why(label, entry):
+    """The reason a reader gets for a repo last synced longer ago than STALE."""
+    why = f": {entry['error']}" if entry.get("error") else ""
+    return f"{label} last synced {entry.get('synced_at')}, older than {int(STALE.total_seconds() // 60)}m{why}"
+
+
+def ledger_down(entry, t):
+    """The cause a stale repo shares with every repo of the pass, as `ledger down: <cause>`, or None
+    when its staleness is its own: a sync file no pass has written in STALE (the timer or the pass is
+    down), or the entry's shared error (GhShared). A REST budget cause names the reset the pass
+    recorded with it: `, resets <ISO>`."""
+    gen = when(read_sync("generated_at") or None)
+    if gen and gen < t - STALE:
+        return f"ledger down: no sync pass since {iso(gen)} (schedules-sync.timer)"
+    if not entry.get("error_shared") or not entry.get("error"):
+        return None
+    reset = entry.get("error_reset")
+    return f"ledger down: {entry['error']}" + (f", resets {reset}" if reset else "")
+
+
+def budget_reset():
+    """The reset of the gh wrapper's shared REST budget reading, ISO, or None when it has none. A pass
+    keeps it on the entry its budget error stopped (`error_reset`), so the reset `runs` names stays
+    put once it passes, until the next good read: the wrapper renews its reading to the next hour's."""
+    try:
+        with open(GH_BUDGET) as f:
+            return iso(datetime.fromtimestamp(int(f.read().split()[1]), timezone.utc))
+    except (OSError, ValueError, IndexError, OverflowError):
+        return None
+
+
+def new_jobs(jlast, rows):
+    """Rows whose content differs from the archive's, fetched_at aside: a feed re-read after an
+    exporter restart appends nothing it already has."""
+    bare = lambda r: {k: v for k, v in (r or {}).items() if k != "fetched_at"}
+    return [r for r in rows if bare(jlast.get(job_key(r))) != bare(r)]
+
+
+def jobs(argv):
+    """`jobs <repo> [--run ID] [--since T]` -> (exit code, JSON or a reason)."""
+    if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
+        return 2, "jobs <repo> [--run ID] [--since T]"
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if set(opts) - {"--run", "--since"} or len(opts) * 2 != len(argv) - 1:
+        return 2, "jobs: --run ID and --since T, each once"
+    try:
+        run = int(opts["--run"]) if "--run" in opts else None
+        since = parse_iso(opts["--since"]) if "--since" in opts else None
+    except ValueError:
+        return 2, "jobs: --run is a run id, --since is YYYY-MM-DDTHH:MM:SSZ"
+    name = argv[0].rpartition(":")[2].lower()
+    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key)
+    if last is None:
+        return 1, f"no job archive at {JOBS_LEDGER}"
+    rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
+            and not (since and (when(r.get("created_at")) or since) < since)]
+    rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
+    return 0, json.dumps(rows, separators=(",", ":"))
+
+
+def fj_log_text(steps, got):
+    """The log of the steps `got` answered, one `== step (result, took) ==` block each."""
+    out = []
+    for blk in (got.get("logs") or {}).get("stepsLog") or []:
+        lines = [ln.get("message", "") for ln in blk.get("lines") or []]
+        s = steps[blk["step"]] if isinstance(blk.get("step"), int) and 0 <= blk["step"] < len(steps) else {}
+        if lines:
+            out.append(f"== {s.get('summary') or 'step ' + str(blk.get('step'))} ({s.get('status')}, {s.get('duration')}) ==")
+            out += lines
+    return "\n".join(out) + "\n" if out else ""
+
+
+def job_log(argv):
+    """`job-log <owner/repo> --run N --job K` -> (exit code, the job's log): the failed steps' lines,
+    else every step's, of job index K of run index N, read from Forgejo's run page. Exit 0 with a
+    sentence when there is no log to give (a private repo, a run or log Forgejo no longer holds), 1 when
+    Forgejo could not be asked."""
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if len(argv) != 5 or argv[0].startswith("-") or set(opts) != {"--run", "--job"} or not all(v.isdigit() for v in opts.values()):
+        return 2, "job-log <owner/repo> --run N --job K"
+    repo, run, job = argv[0], int(opts["--run"]), int(opts["--job"])
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9._][A-Za-z0-9._-]*", repo) or {".", ".."} & set(repo.split("/")):
+        return 2, f"job-log: {repo} is not owner/name"
+    try:
+        host = (read_map().get("forges") or {}).get("forgejo")
+    except OSError as e:
+        return 1, f"no Forgejo host: {e}"
+    if not host:
+        return 1, f"no Forgejo host (forges.forgejo in {PROJECT_MAP})"
+    try:
+        if not fj_public(host, repo):
+            return 0, f"{repo} is private: Forgejo serves its run pages to a logged-in browser only, so the hub holds no steps or log for it.\n"
+        steps = (fj_web(host, repo, run, job)["state"].get("currentJob") or {}).get("steps") or []
+        failed = [i for i, s in enumerate(steps) if s.get("status") == "failure"]
+        text = fj_log_text(steps, fj_web(host, repo, run, job, failed or range(len(steps)))) if steps else ""
+    except FjGone:
+        return 0, f"Forgejo no longer holds run {run} of {repo}.\n"
+    except GhError as e:
+        return 1, str(e)
+    return 0, text or "Forgejo holds no log for this job: its retention passed, or the runner wrote none.\n"

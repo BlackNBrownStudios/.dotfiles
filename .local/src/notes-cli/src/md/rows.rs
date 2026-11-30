@@ -369,7 +369,7 @@ pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// `line` with every `<key>value` token taken out of its trailing marker (a `key` ending in `:`;
-/// any other `key` is one whole token, so `tier:backlog` never takes `tier:backlog-x`), and the
+/// any other `key` is one whole token, so `ask` never takes `ask-x`), and the
 /// comment itself gone when nothing is left in it. A line without the token comes back as it is.
 pub fn remove_marker_token(line: &str, key: &str) -> String {
     let hit = |t: &&str| {

@@ -185,7 +185,7 @@ enum Cmd {
         #[arg(long, global = true)]
         agent: bool,
         /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `add` (with `--game`, `--pr`), `done`, `drop` and `pass` only
+        /// Takes `list`, `add` (with `--game`, `--pr`), `done` and `drop` only
         #[arg(long, conflicts_with = "agent")]
         playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
@@ -860,17 +860,6 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
-    /// With --playtest: a build is cut, so file one `check(playtest): play build <build>, N
-    /// checks` row on the human sheet, N the open checks, each stamped with the row's id so
-    /// closing the row done closes them. The same build again is exit 3
-    Pass {
-        /// The build to play: a Steam build id, a branch, a tag
-        #[arg(long)]
-        build: String,
-        /// Count only this `## <game>`'s checks, and name it in the row
-        #[arg(long)]
-        game: Option<String>,
-    },
     /// Change the first matching open task's text in place: its place on the sheet,
     /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
     /// stay as they were, and a #c or #of/ tag typed in --text is dropped when the row has one;
@@ -1409,7 +1398,7 @@ mod tests {
     }
 
     #[test]
-    fn playtest_takes_five_verbs_and_refuses_the_rest() {
+    fn playtest_takes_four_verbs_and_refuses_the_rest() {
         assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
         assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
         assert!(matches!(
@@ -1424,10 +1413,6 @@ mod tests {
             ptask(&["drop", "--why", "cut", "arena"]),
             Ok(playtest::Op::Drop { .. })
         ));
-        assert!(matches!(
-            ptask(&["pass", "--build", "b7", "--game", "Dodgeball"]),
-            Ok(playtest::Op::Pass { game: Some(_), .. })
-        ));
         for bad in [
             &["start", "arena"][..],
             &["sweep"],
@@ -1439,7 +1424,7 @@ mod tests {
         ] {
             let e = ptask(bad).err().expect("refused").to_string();
             assert!(
-                e.contains("--playtest takes list, add, done, drop and pass only"),
+                e.contains("--playtest takes list, add, done and drop only"),
                 "{bad:?}: {e}"
             );
         }
