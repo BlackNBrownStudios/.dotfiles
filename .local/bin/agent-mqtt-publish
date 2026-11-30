@@ -423,7 +423,7 @@ snapshot() {
         # shepherd: the fleet-shepherd pass's pane (label shepherd), which is not an agent session.
         buckets="$(jq -c '{at: .generated_at, by: (.sessions | map({key: .target, value: .bucket}) | from_entries),
                            shepherd: [.sessions[] | select((.labels // []) | index("shepherd")) | .target],
-                           main_red: [.main[]?.repo], zero: (.counts // {} | map_values(0))}' \
+                           main_red: [.main[]?.repo], counts: (.counts // {}), zero: (.counts // {} | map_values(0))}' \
             "$fleet" 2>/dev/null)" || buckets='{"at":null,"by":{},"shepherd":[],"main_red":[]}'
         sessions="$(agent-panel list 2>/dev/null | jq -cR -s --argjson f "$buckets" '
             [split("\n")[] | select(length > 0) | split("\t")
