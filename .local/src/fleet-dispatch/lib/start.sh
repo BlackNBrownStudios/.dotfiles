@@ -90,6 +90,14 @@ dispatch_tag() {
   on_host "$1" tmux -L "$2" set-option "${scope[@]}" -t "$tgt" @dispatch "$6" || say "could not tag $3${4:+:$4} with @dispatch"
 }
 
+# new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. Under
+# systemd the tmux server this may create starts in a scope of its own: a server left in the dispatch unit's
+# cgroup would make every human shell in it a machine caller (agent-panel caller).
+new_session() {
+  local wrap=(); [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
+  "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
+}
+
 # start_harness <item json> -> the harness a start with no --harness runs (a hand start, or a run pass that
 # routed the item to claude): its `agent:` only when that is a pin (item_pinned), else claude. One a routed
 # start recorded is no pin (ar-5957 failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
@@ -282,14 +290,11 @@ cmd_start() {
       lane_sandbox "$cwd" || return 1
       cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
     fi
-    local scope=(); [ -z "${INVOCATION_ID:-}" ] || scope=(systemd-run --user --scope --quiet --collect)
     if [ -n "$joined" ]; then
       target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
         { say "could not open window $window in $session on $server"; return 1; }
     else
-      # Under systemd the tmux server this may create starts in a scope of its own: a server left in the
-      # dispatch unit's cgroup would make every human shell in it a machine caller (agent-panel caller).
-      START_PANE=$("${scope[@]}" tmux -L "$server" new-session -d -P -F '#{pane_id}' -s "$session" ${window:+-n "$window"} -c "$cwd" "$cmd") ||
+      START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
         { say "could not create session $session on $server"; return 1; }
     fi
     # A window joined into a live session is one Claude among others there, so the item does not
