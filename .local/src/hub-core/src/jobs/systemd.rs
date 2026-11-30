@@ -1,6 +1,6 @@
 //! agentctl runners (their run ledger) and the other timer-started user units (journald).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
 use serde::Deserialize;
@@ -246,14 +246,6 @@ pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
         }
         Err(e) => errors.push(e),
     }
-    if let Ok(next) = timers_next() {
-        for j in &mut jobs {
-            j.next = next
-                .get(&format!("{AGENTCTL_PREFIX}{}.service", j.name))
-                .copied()
-                .filter(|&n| n > 0);
-        }
-    }
     (jobs, errors)
 }
 
@@ -268,7 +260,7 @@ struct Inv {
 }
 
 /// Runs of the timer-started `units` from journald's JSON records, keyed by invocation.
-pub(super) fn parse_journal(text: &str, units: &HashMap<String, i64>) -> Vec<Job> {
+pub(super) fn parse_journal(text: &str, units: &HashSet<String>) -> Vec<Job> {
     let mut invs: HashMap<String, Inv> = HashMap::new();
     for l in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(l) else {
@@ -276,7 +268,7 @@ pub(super) fn parse_journal(text: &str, units: &HashMap<String, i64>) -> Vec<Job
         };
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let (unit, id) = (s("USER_UNIT"), s("USER_INVOCATION_ID"));
-        if id.is_empty() || !units.contains_key(&unit) {
+        if id.is_empty() || !units.contains(&unit) {
             continue;
         }
         let ts = v["__REALTIME_TIMESTAMP"]
@@ -321,7 +313,6 @@ pub(super) fn parse_journal(text: &str, units: &HashMap<String, i64>) -> Vec<Job
             j.started = i.started;
             j.finished = Some(fin);
             j.secs = i.started.map(|s| fin - s);
-            j.next = units.get(&i.unit).copied().filter(|&n| n > 0);
             j.log = Some(LogRef::Journal { invocation: id });
             Some(j)
         })
@@ -334,9 +325,9 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
         Err(e) => return (vec![], vec![e]),
     };
     // agentctl@ runs come from their own ledger, which outlives the journal.
-    let units: HashMap<String, i64> = next
-        .into_iter()
-        .filter(|(u, _)| !u.starts_with(AGENTCTL_PREFIX))
+    let units: HashSet<String> = next
+        .into_keys()
+        .filter(|u| !u.starts_with(AGENTCTL_PREFIX))
         .collect();
     let mut errors = vec![];
     let since_arg = format!("@{since}");
@@ -362,7 +353,7 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
             vec![]
         }
     };
-    let patterns: Vec<&str> = units.keys().map(String::as_str).collect();
+    let patterns: Vec<&str> = units.iter().map(String::as_str).collect();
     if !patterns.is_empty() {
         match live(&patterns) {
             Ok(ls) => jobs.extend(ls.into_iter().map(|l| {
@@ -429,9 +420,7 @@ not json at all
 
     #[test]
     fn journal_records_fold_by_invocation() {
-        let units: HashMap<String, i64> = [("git-sync-notes.service".to_string(), 2_000)]
-            .into_iter()
-            .collect();
+        let units: HashSet<String> = ["git-sync-notes.service".to_string()].into_iter().collect();
         let rec = |mid: &str, inv: &str, t: i64, extra: &str| {
             format!(
                 r#"{{"MESSAGE_ID":"{mid}","USER_UNIT":"git-sync-notes.service","USER_INVOCATION_ID":"{inv}","__REALTIME_TIMESTAMP":"{}"{extra}}}"#,
@@ -460,7 +449,6 @@ not json at all
             (Some(false), "timeout")
         );
         assert_eq!(jobs[1].name, "git-sync-notes");
-        assert_eq!(jobs[1].next, Some(2_000));
     }
 
     #[test]

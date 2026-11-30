@@ -24,6 +24,13 @@
 # runs in all, when it fails with HTTP 5xx on stderr, waiting GH_RETRY_BASE_S seconds and doubling up to
 # GH_RETRY_CAP_S (api-clients.md). A write is never retried: a 5xx does not say whether it landed.
 # gh does not print the response headers on an error, so a Retry-After cannot be honored here.
+# Rate limit: the same read that fails on a rate limit (GH_RATE_ERR) waits instead, up to GH_RATE_TRIES runs
+# in all (ar-6683: split_gate's `gh search prs` failed 20 land runs on a spent GraphQL budget, 2026-11-27).
+# A secondary limit or a 429 waits GH_RATE_PAUSE_S, doubling up to GH_RATE_WAIT_CAP_S, as GitHub asks
+# when it sends no Retry-After. A human at a terminal (stdin) never waits.
+# A spent primary bucket waits until the reset the free rate_limit probe reads for that token, plus up to
+# GH_RATE_JITTER_S so the waiters do not all fire at once, but only under a GH_RESERVE_CALLERS program and
+# only when that reset is at most GH_RATE_WAIT_CAP_S away: any other read fails as before, and says why.
 # Run logs: a `run view --log` or `--log-failed` gets a private XDG_CACHE_HOME, so gh's run-log zip
 # cache, which one interrupted write poisons, is never shared (ar-3387).
 # Docs: docs/operations/github-app.md.
@@ -37,6 +44,11 @@ stdout_tty=0
 : "${GH_RETRY_ERR:=HTTP 5[0-9][0-9]|unexpected end of JSON input}" # gh's stderr on a 5xx, or on an empty or cut-off reply
 : "${GH_RETRY_BASE_S:=2}"       # seconds before the first rerun, whole seconds
 : "${GH_RETRY_CAP_S:=10}"       # the longest single wait
+: "${GH_RATE_ERR:=API rate limit (already )?exceeded|secondary rate limit|HTTP 429}" # gh's stderr on a rate limit
+: "${GH_RATE_TRIES:=3}"         # runs of a read that keeps hitting a rate limit; 1 turns the wait off
+: "${GH_RATE_PAUSE_S:=60}"      # the first wait on a secondary limit or a 429 (GitHub: at least a minute)
+: "${GH_RATE_WAIT_CAP_S:=3600}" # the furthest reset of a spent primary bucket a reserve caller waits for
+: "${GH_RATE_JITTER_S:=20}"     # up to this many seconds past that reset, so the waiters spread out
 # The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 # anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 # of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
@@ -217,7 +229,7 @@ is_read() {
   case "$grp $sub" in
     'run list' | 'run view' | 'run download' | 'pr list' | 'pr view' | 'pr checks' | 'pr diff' | 'issue list' | \
       'issue view' | 'workflow list' | 'workflow view' | 'release list' | 'release view' | 'release download' | \
-      'repo view') return 0 ;;
+      'repo view' | 'search '*) return 0 ;;
     'api '*) ;;
     *) return 1 ;;
   esac
@@ -265,6 +277,7 @@ defer_read() {
   local who a rem reset now="${EPOCHSECONDS:-$(date +%s)}"
   is_read "$@" || return 1
   for a in "$@"; do [ "$a" != rate_limit ] || return 1; done # the free probe that shows the reset
+  [ "${1:-}" != search ] || return 1 # spends the search and GraphQL buckets, never the core one this guards
   if [ -t 0 ] && [ -t 1 ]; then return 1; fi # the human never waits, so never pays for the reading either
   read -r rem reset <<<"$(budget_left)"
   [[ "$rem" =~ ^[0-9]+$ && "$reset" =~ ^[0-9]+$ ]] || return 1
@@ -279,7 +292,7 @@ defer_read() {
 # writes files a second run would trip on.
 retryable() {
   local a
-  { [ "$GH_RETRY_TRIES" -gt 1 ] 2>/dev/null && [ "$stdout_tty" = 0 ] && is_read "$@"; } || return 1
+  { { [ "$GH_RETRY_TRIES" -gt 1 ] || [ "$GH_RATE_TRIES" -gt 1 ]; } 2>/dev/null && [ "$stdout_tty" = 0 ] && is_read "$@"; } || return 1
   [ "${2:-}" != download ] || return 1
   for a in "$@"; do case "$a" in --watch | --web | -w | --log | --log-failed) return 1 ;; esac; done
 }
@@ -291,19 +304,59 @@ exec_once() {
   if [ -n "$t" ]; then GH_TOKEN="$t" "$real" "$@"; else "$real" "$@"; fi
 }
 
+# rate_wait <err file>: sets rate_s, how long the user's read that failed with that rate-limit
+# error waits before its next run (rpause: the secondary pause, doubled each time), or returns 1 with
+# the reason in rate_why. Globals, not a $(...) answer: a subshell would lose the doubling. A REST
+# error names no bucket, so it waits for the earliest reset of one the free rate_limit probe reads at 0;
+# if that was another bucket, the next run fails again and waits for the next one. A human at a
+# terminal (stdin; stdout is never one here) never waits, as in defer_read: a `gh ... | jq` shows the limit.
+rpause="$GH_RATE_PAUSE_S" rate_s=0 rate_why=""
+rate_wait() {
+  local reset now keep="$reserve_by" q='[.resources[] | select(.remaining == 0) | .reset] | min // 0'
+  [ ! -t 0 ] || { rate_why="a human at a terminal does not wait"; return 1; }
+  if ! grep -qE 'API rate limit (already )?exceeded' "$1"; then
+    rate_s="$rpause"
+    rpause=$((rpause * 2 > GH_RATE_WAIT_CAP_S ? GH_RATE_WAIT_CAP_S : rpause * 2))
+    return 0
+  fi
+  reserve_caller || { reserve_by="$keep"; rate_why="its budget is spent, and only GH_RESERVE_CALLERS wait for the reset"; return 1; }
+  reserve_by="$keep" # the log column names who spent the reserve, not who waited
+  # GraphQL counts points, so a costly query is refused with a few left: its own bucket's reset, then.
+  ! grep -q 'GraphQL:' "$1" || q='.resources.graphql.reset // 0'
+  reset=$(timeout 5 "$real" api rate_limit --jq "$q" 2>/dev/null)
+  [[ "$reset" =~ ^[0-9]+$ ]] || { rate_why="its budget is spent and rate_limit gave no reset to wait for"; return 1; }
+  now="${EPOCHSECONDS:-$(date +%s)}"
+  # A reset already past: the bucket refilled between the failure and the probe, so the next run goes now.
+  [ "$reset" -gt "$now" ] || { rate_s=0; return 0; }
+  [ $((reset - now)) -le "$GH_RATE_WAIT_CAP_S" ] ||
+    { rate_why="its budget is spent until $(date -d "@$reset" +%H:%M), past the ${GH_RATE_WAIT_CAP_S}s GH_RATE_WAIT_CAP_S"; return 1; }
+  rate_s=$((reset - now + RANDOM % (GH_RATE_JITTER_S + 1)))
+}
+
 # exec_retry <token or ""> <gh args>: exec_once, and for a retryable read, again after a 5xx or an
-# unparseable reply (ar-4283: an annotations read answered "unexpected end of JSON input"). The failed
-# run's output is dropped, so a caller sees one answer, never a failure body followed by the retry's.
+# unparseable reply (ar-4283: an annotations read answered "unexpected end of JSON input"), or after a
+# rate limit's wait (rate_wait). The failed run's output is dropped, so a caller sees one answer, never
+# a failure body followed by the retry's.
 rtmp=""
 exec_retry() {
-  local t="$1" n=1 pause="$GH_RETRY_BASE_S" r
+  local t="$1" n=1 rn=1 pause="$GH_RETRY_BASE_S" r why=""
   shift
   retryable "$@" || { exec_once "$t" "$@"; return; }
   [ -n "$rtmp" ] || rtmp=$(mktemp -d "${TMPDIR:-/tmp}/gh-retry.XXXXXX") || { exec_once "$t" "$@"; return; }
+  rpause="$GH_RATE_PAUSE_S"
   while :; do
     exec_once "$t" "$@" >"$rtmp/out" 2>"$rtmp/err"
     r=$?
-    [ "$r" -ne 0 ] && [ "$n" -lt "$GH_RETRY_TRIES" ] && grep -qE "$GH_RETRY_ERR" "$rtmp/err" || break
+    [ "$r" -ne 0 ] || break
+    if grep -qE "$GH_RATE_ERR" "$rtmp/err"; then
+      [ -z "$t" ] || break # the App's own budget: the caller reruns it on the user's at once
+      [ "$rn" -lt "$GH_RATE_TRIES" ] || { why="still rate limited after $rn runs"; break; }
+      rate_wait "$rtmp/err" || { why="rate limited, not waited: $rate_why"; break; }
+      sleep "$rate_s"
+      rn=$((rn + 1))
+      continue
+    fi
+    [ "$n" -lt "$GH_RETRY_TRIES" ] && grep -qE "$GH_RETRY_ERR" "$rtmp/err" || break
     sleep "$pause"
     pause=$((pause * 2 > GH_RETRY_CAP_S ? GH_RETRY_CAP_S : pause * 2))
     n=$((n + 1))
@@ -311,7 +364,11 @@ exec_retry() {
   cat "$rtmp/out"
   cat "$rtmp/err" >&2
   # said only when it still failed: a notice on a recovered read would break `gh api ... 2>&1 | jq`
-  [ "$n" -eq 1 ] || [ "$r" -eq 0 ] || echo "gh: a read still failing after $n runs (a 5xx or an unparseable reply)" >&2
+  if [ -n "$why" ]; then
+    [ "$GH_RATE_TRIES" -le 1 ] 2>/dev/null || echo "gh: a read $why" >&2
+  elif [ "$n" -gt 1 ] && [ "$r" -ne 0 ]; then
+    echo "gh: a read still failing after $n runs (a 5xx or an unparseable reply)" >&2
+  fi
   return "$r"
 }
 
@@ -364,7 +421,7 @@ if [ -n "$tok" ]; then
     exec_retry "$tok" "$@" 2>"$err"
   fi
   rc=$?
-  if [ "$rc" -ne 0 ] && grep -qE 'HTTP 40[13]|Bad credentials|not accessible by integration' "$err"; then
+  if [ "$rc" -ne 0 ] && grep -qE "HTTP 40[13]|Bad credentials|not accessible by integration|$GH_RATE_ERR" "$err"; then
     bucket="user:app-denied"
     exec_retry "" "$@"
     rc=$?

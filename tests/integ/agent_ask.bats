@@ -2587,6 +2587,33 @@ ASK-JUDGE-END'
   assert_line 'judge_rule: ci_capacity_ops'
 }
 
+@test "judge: the hour-gate rule is in the policy; a repo-level ci_capacity_ops ask is answered, a fleet-level one is not" {
+  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
+  unset AGENT_ASK_NO_JUDGE
+  local policy="$REPO_ROOT/.config/agent-ask/policy.md"
+  # the model reads this text, so the test pins only its anchors: the hour, the cause fix, the doc, the young and unstated gate
+  run grep -E '^- A merge gate the ask states has queued or run past about an hour' "$policy"
+  assert_success
+  assert_output --partial 'investigate and fix its cause'
+  assert_output --partial '~/.local/src/docs/ci.md'
+  assert_output --partial 'only minutes old, or one with no age stated, is not this rule'
+  refute_output --regexp '[^ -~]'
+  # a gate past an hour, grounded and reversible at repo level: the judge answers the recommendation
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=repo score ci_capacity_ops)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the gate queued over an hour' --recommend investigate 'PR 12 gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+  assert_line 'answer: investigate'
+  assert_line 'judge_type: ci_capacity_ops'
+  # negative control: the same gate scored fleet-wide is not answered, since only repo is live
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
+  id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the pool queued over an hour' --recommend investigate 'every gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge_type: ci_capacity_ops'
+}
+
 @test "judge: other is never live, even when DELAY_RULES names it" {
   export AGENT_ASK_DELAY_RULES='other@self=0 ship_deploy@repo=0'
   unset AGENT_ASK_NO_JUDGE
@@ -2705,6 +2732,8 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
 
 @test "post: a credential for a service we run is refused with its admin path; an outside account is asked" {
   unset AGENT_ASK_NO_JUDGE
+  # The capability gate after this check has its own test below.
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   printf '%s\n' '# Credentials' '' '| Service | Admin path | Steps |' '|---|---|---|' \
     '| mem0 API keys | `POST /api-keys` with the admin JWT | x |' '' '## Other accounts' '| Steam | the human | x |' \
     > "$BATS_TEST_TMPDIR/credentials.md"
@@ -2757,6 +2786,7 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
 
 @test "post: a credential held in rbw is refused with its rbw get; a locked vault or a bare word is asked" {
   unset AGENT_ASK_NO_JUDGE
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   printf '%s\n' github github-runner-exporter-pat > "$NOTES_FIXTURE/rbw.list"
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
@@ -2787,7 +2817,8 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   chmod +x "$BATS_TEST_TMPDIR/hold"
   export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
-  run --separate-stderr "$AGENT_ASK" post --project demo 'plug in the drive?'
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
   assert_failure 2
   local f; f="$(the_ask)"
   local id; id="$(basename "$f" .md)"
@@ -2804,12 +2835,12 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   : > "$NOTES_FIXTURE/calls.log"
   # negative controls: a resume runs on the answer and a gate is the asker's to read, so each
   # stays an ask
-  run "$AGENT_ASK" post --project demo --resume 'echo go' 'plug in the drive?'
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
   rm -rf "$HOME/.agent/asks/demo"
-  run "$AGENT_ASK" post --project demo --kind gate 'plug in the drive?'
+  run "$AGENT_ASK" post --project demo --context "$ctx" --kind gate 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
@@ -2818,7 +2849,7 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: a row that cannot be added takes the hold back and leaves the ask
   echo 1 > "$NOTES_FIXTURE/ptask.add.rc"
-  run "$AGENT_ASK" post --project demo 'plug in the drive?'
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
@@ -2828,7 +2859,7 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   # negative control: a hold that cannot be set adds no row and leaves the ask
   printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/hold"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AGENT_ASK" post --project demo 'plug in the drive?'
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
@@ -2838,11 +2869,65 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold-unused"
   : > "$NOTES_FIXTURE/calls.log"
   fake_judge "$(SCORE_TYPE=ci_capacity_ops score knowledge)"
-  run "$AGENT_ASK" post --project demo 'plug in the drive?'
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
+  unset AGENT_ASK_NO_JUDGE
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  touch "$NOTES_FIXTURE/locked"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click.'* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line 'closed_reason: refused at post: an action ask with no capability: line'
+  refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
+  rm -rf "$HOME/.agent/asks/demo"
+  # a word that is no key of the human-only table is refused
+  for key in forgejo none; do
+    run --separate-stderr "$AGENT_ASK" post --project demo --context $'the run is red on a flake\ncapability: '"$key" 're-run forgejo run 65?'
+    assert_failure 2
+    [[ "$stderr" == *"capability $key is no key of the human-only table"* ]]
+    rm -rf "$HOME/.agent/asks/demo"
+  done
+  # a credential ask is held to the same key
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  run "$AGENT_ASK" post --project demo 'a Steam partner login?'
+  assert_failure 2
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a human-only key posts
+  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  # a prose mention of capability: before the key line does not hide the key
+  run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: another type needs no key
+  fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
+  run "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_success
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a doc that cannot be read refuses nothing and says so; the ask routes as before
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
+  printf '%s\n' '- [ ] chore(demo): re-run forgejo run 65 <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_failure 2
+  [[ "$stderr" == *"no human-only keys read from $BATS_TEST_TMPDIR/absent.md"* ]]
+  [[ "$stderr" == *"Filed sheet row sh-9"* ]]
 }
 
 @test "judge: a human_fact verdict is judged once more with what the human already said; no hits, one call" {
@@ -3728,7 +3813,7 @@ delay_setup() {
   local rows; for rows in 'gate@self=0' 'reversible@self=0' 'credential_or_account@repo=0' 'ship_deploy' 'ship_deploy=soon' 'ship_deploy=0' 'ship_deploy@critical=0'; do
     case "$rows" in ship_deploy*) fake_judge "$(score ship_deploy)" ;; *) fake_judge "$(score "${rows%%[@=]*}")" ;; esac
     run --separate-stderr env AGENT_ASK_DELAY_RULES="$rows" CLAUDE_CODE_SESSION_ID="sid-$rows" "$AGENT_ASK" post \
-      --project demo --options 'yes=do it|no=leave it' --recommend yes --context "$rows is the row under test" "row $rows?"
+      --project demo --options 'yes=do it|no=leave it' --recommend yes --context "$rows is the row under test"$'\ncapability: outside-credential' "row $rows?"
     assert_success
     assert_regex "$stderr" 'refuses'
     run "$AGENT_ASK" show "${output##*$'\n'}"

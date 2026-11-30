@@ -791,18 +791,13 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     let mut lines = vec![innertabs::strip(
         releases::tab(),
         on,
-        &releases::flagged(&s, Some(&b)),
+        &releases::flagged(&s),
         a.p,
         w,
     )];
-    // Each inner tab's exit code is its own reads' errors: Release runs the ledger, Flow both,
+    // Each inner tab's exit code is its own reads' errors: Flow reads both, the Apps page
     // Apps the snapshot.
     let errors = match on {
-        "runs" => {
-            lines.extend(a.rv.runs.status("Release runs", &b, a.p, now));
-            lines.extend(a.rv.runs.table(&b, a.p, w, false, now));
-            b.errors.clone()
-        }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
             lines.extend(releases::flow_lines(&flow, a.p, now, w));
@@ -811,6 +806,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
         _ => {
             lines.extend(a.rv.status(&s, a.p, now));
             lines.extend(a.rv.table(&s, a.p, w, false));
+            lines.push(releases::footer(Some(&b), a.p));
             s.errors.clone()
         }
     };

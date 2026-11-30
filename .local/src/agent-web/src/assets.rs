@@ -624,6 +624,25 @@ mod tests {
     }
 
     #[test]
+    fn every_old_hash_alias_is_in_apps_moved() {
+        // Rule 8 for an old address: each layout::ALIASES row is a MOVED entry in app.js, opening
+        // its new tab and section, with the search it carries (layout::MOVED_QUERIES) under the
+        // table's prefix, so the web router and the hub's `--tab` read one contract.
+        for (old, new) in hub_core::layout::ALIASES {
+            let key = old.trim_start_matches('#').to_ascii_lowercase();
+            let (path, query) = new
+                .split_once('?')
+                .map_or((*new, None), |(p, q)| (p, Some(q)));
+            let (tab, sec) = path.trim_start_matches('#').split_once('/').unwrap();
+            let want = match query {
+                Some(q) => format!(r#""{key}": ["{tab}", "{sec}", "{q}"]"#),
+                None => format!(r#""{key}": ["{tab}", "{sec}"]"#),
+            };
+            assert!(APP_JS.contains(&want), "app.js MOVED lacks {want}");
+        }
+    }
+
+    #[test]
     fn project_page_is_the_layout() {
         // Rule 8 for an opened project: app.js's PROJECT_PAGE is hub_core::layout::PROJECT_PAGE.
         let want: Vec<serde_json::Value> = hub_core::layout::PROJECT_PAGE
