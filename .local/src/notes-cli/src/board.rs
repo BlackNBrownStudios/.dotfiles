@@ -1763,58 +1763,73 @@ fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<Fe
     rows
 }
 
-/// The most dup closes [`work_dropped`] follows, as `agent-queue gate` does (AQ_GATE_DUP_HOPS).
+/// The most dup closes [`dead_work`] follows, as `agent-queue gate` does (AQ_GATE_DUP_HOPS).
 const DUP_HOPS: usize = 4;
 
-/// Whether the work of row `id` is gone, as `agent-queue gate` reads an `#after/<id>`: the row,
-/// followed through each dup close to the row it was folded into, was dropped, or no row has that
-/// id. Each id is looked for in `p` first, then in every profile (a row id is unique across them).
-/// Open anywhere, or closed done, is not gone; nor is a chain longer than [`DUP_HOPS`], which the
-/// gate names on its own. Why: on 2026-11-29 four sheet copies were dropped `--dup` into their own
-/// dropped agent rows, and the rows gated on the copies waited for good (ar-5747).
-pub(crate) fn work_dropped(p: &Profile, id: &str) -> Result<bool> {
+/// Why the work of row `id` can never close done, as `agent-queue gate` reads an `#after/<id>`
+/// dead: the row, followed through each dup close to the row it was folded into, was dropped, no
+/// row has the id, or the chain is longer than [`DUP_HOPS`]. `None` when it is open anywhere or
+/// closed done. Each id is looked for in `p` first, then in every profile (a row id is unique
+/// across them). Why: on 2026-11-29 a cleanup dup-closed 120 sheet copies into their own dropped
+/// agent rows, and the rows gated on the copies waited for good (ar-5747).
+pub(crate) fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
     let today = Local::now().date_naive();
-    let mut id = id.trim().to_lowercase();
+    let first = id.trim().to_lowercase();
+    let mut id = first.clone();
+    let mut via = String::new();
     for _ in 0..=DUP_HOPS {
         let ids = std::slice::from_ref(&id);
         let mut rows = profile_rows(p, ids, today);
         if rows.is_empty() {
             rows = rows_with_ids(ids, today)?;
         }
-        match dropped_or_dup(&rows) {
-            Gone::Kept => return Ok(false),
-            Gone::Dropped => return Ok(true),
-            Gone::Dup(d) => id = d,
-        }
+        let dead = match row_work(&rows) {
+            Work::Kept => return Ok(None),
+            Work::Dropped => "was dropped, and its work never delivered",
+            Work::Missing => "has no row",
+            Work::Dup(d) => {
+                via.push_str(&format!(" (folded into {d})"));
+                id = d;
+                continue;
+            }
+        };
+        return Ok(Some(match via.is_empty() {
+            true => format!("{first} {dead}"),
+            false => format!("{first}{via}: {id} {dead}"),
+        }));
     }
-    Ok(false)
+    Ok(Some(format!(
+        "{first}{via} is folded more than {DUP_HOPS} times"
+    )))
 }
 
-/// What one id's rows say of its work: kept, dropped, or folded into another row.
-enum Gone {
+/// What one id's rows say of its work, read as `agent-queue gate` reads them (rows_state).
+enum Work {
     Kept,
     Dropped,
+    Missing,
     Dup(String),
 }
 
-/// One id's rows read as `agent-queue gate` reads them (rows_state): open, then done, then the
-/// first dup, then dropped; no rows is dropped.
-fn dropped_or_dup(rows: &[FeedRow]) -> Gone {
-    let is_dropped = |r: &FeedRow| {
-        r.marker
+/// Each row is open (open or doing), else dropped by its `dropped:` stamp, else a dup, else done;
+/// the id is kept when any row is open or done, else the first dup, else dropped. No rows: missing.
+fn row_work(rows: &[FeedRow]) -> Work {
+    if rows.is_empty() {
+        return Work::Missing;
+    }
+    let mut dup = None;
+    for r in rows {
+        let dropped = r
+            .marker
             .as_deref()
-            .is_some_and(|m| m.split_whitespace().any(|t| t == "dropped:"))
-    };
-    if rows.iter().any(|r| r.state != "done") {
-        return Gone::Kept;
+            .is_some_and(|m| m.split_whitespace().any(|t| t == "dropped:"));
+        match (r.state, dropped, &r.dup) {
+            ("open" | "doing", _, _) | (_, false, None) => return Work::Kept,
+            (_, false, Some(d)) => dup = dup.or_else(|| Some(d.to_lowercase())),
+            (_, true, _) => {}
+        }
     }
-    if rows.iter().any(|r| !is_dropped(r) && r.dup.is_none()) {
-        return Gone::Kept;
-    }
-    match rows.iter().find_map(|r| r.dup.clone()) {
-        Some(d) => Gone::Dup(d.to_lowercase()),
-        None => Gone::Dropped,
-    }
+    dup.map_or(Work::Dropped, Work::Dup)
 }
 
 /// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only

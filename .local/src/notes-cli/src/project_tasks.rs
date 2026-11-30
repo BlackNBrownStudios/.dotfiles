@@ -3149,21 +3149,21 @@ fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String, Lane)>> {
     Ok(out)
 }
 
-/// Refuse `drop --dup <d>` when `d`'s work is gone ([`crate::board::work_dropped`]): `d` was
-/// dropped, or folded on into a dropped row. A dup says this row's work lives on in `d`, so one
-/// into a dropped row closes the work as if delivered, and names none of the rows gated on it.
+/// Refuse `drop --dup <d>` when `d`'s work can never close done ([`crate::board::dead_work`]): `d`
+/// was dropped, folded on into a dropped row, or names no row. A dup says this row's work lives on
+/// in `d`, so one into dead work closes it as if delivered, and names none of the rows gated on it.
 /// Why: on 2026-11-29 a cleanup read `notes board --json`'s `state: done` on 119 dropped agent rows
 /// as finished and closed the open human-sheet copy each one's needs-person work had moved to as
 /// its dup, and the rows gated on those copies were left on gates that never clear (ar-5747).
 fn refuse_dup_of_dropped(p: &Profile, dup: Option<&str>) -> Result<()> {
-    let Some(d) = dup.map(str::trim) else {
+    let Some(d) = dup else {
         return Ok(());
     };
-    if crate::board::work_dropped(p, d)? {
+    if let Some(dead) = crate::board::dead_work(p, d)? {
         bail!(
-            "{d} was dropped and its work never delivered, so a dup of it would close this row's \
-             work too: if that work is gone, drop it with --why \"<why>\" (which names the rows \
-             waiting on it); if it moved, --dup the row it moved to"
+            "{dead}, so a dup of it would close this row's work undelivered: if that work is \
+             gone, drop it with --why \"<why>\" (which names the rows waiting on it); if it moved, \
+             --dup the row it moved to"
         );
     }
     Ok(())
@@ -8377,6 +8377,40 @@ mod inbox_tests {
         );
     }
 
+    // ar-5747: a chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
+    // dup into its far end is refused; one hop shorter is followed to the open row and closes.
+    #[test]
+    fn a_dup_past_the_gates_hop_limit_is_refused() {
+        let sheet: String = (1..=7)
+            .map(|n| format!("- [ ] feat(ui): the menu, copy {n} #high <!-- id:hc-{n} -->\n"))
+            .collect();
+        let v = vault("dup-hops", "", &sheet);
+        let close = |id: &str, dup: &str| {
+            let pick = Pick::Id(id.into());
+            drop(
+                &v.p,
+                &v.log,
+                "scratch",
+                &pick,
+                None,
+                Some(dup),
+                Lane::Human,
+                None,
+            )
+        };
+        for n in (2..=5).rev() {
+            assert_eq!(
+                close(&format!("hc-{n}"), &format!("hc-{}", n + 1)).unwrap(),
+                0
+            );
+        }
+        // hc-2 -> hc-6 is four hops to the open row: the gate reads it, so the dup closes
+        assert_eq!(close("hc-1", "hc-2").unwrap(), 0);
+        // hc-1 -> hc-6 is five
+        let err = close("hc-7", "hc-1").unwrap_err().to_string();
+        assert!(err.contains("folded more than 4 times"), "{err}");
+    }
+
     // ar-5747: a dup into a dropped row is refused and writes nothing, since it would close the
     // row's work as if delivered (2026-11-29: 119 sheet copies dup-closed into their own dropped
     // agent rows). The target is followed as `agent-queue gate` follows it.
@@ -8405,15 +8439,19 @@ mod inbox_tests {
             row_of(&v, "sc-2").starts_with("- [ ]"),
             "a refusal writes nothing"
         );
-        // negative control: a dup into an open row closes, and so does one into a row folded into it
+        let err = close("sc-2", None, Some("sc-9")).unwrap_err().to_string();
+        assert!(err.contains("sc-9 has no row"), "{err}");
+        // negative control: a dup into an open row closes, and the row folded into it keeps its work
         assert_eq!(close("sc-4", None, Some("sc-3")).unwrap(), 0);
         assert!(row_of(&v, "sc-4").contains("dup:sc-3"));
-        assert!(!crate::board::work_dropped(&v.p, "sc-4").unwrap());
-        // once sc-3 is dropped, a row folded into it has dropped work too, and a dup of it is refused
+        assert_eq!(crate::board::dead_work(&v.p, "sc-4").unwrap(), None);
+        // once sc-3 is dropped, a row folded into it has dead work too, and a dup of it is refused
         assert_eq!(close("sc-3", Some("stale"), None).unwrap(), 0);
-        assert!(crate::board::work_dropped(&v.p, "sc-4").unwrap());
         let err = close("sc-5", None, Some("sc-4")).unwrap_err().to_string();
-        assert!(err.contains("sc-4 was dropped"), "{err}");
+        assert!(
+            err.contains("sc-4 (folded into sc-3): sc-3 was dropped"),
+            "{err}"
+        );
     }
 
     // NEGATIVE CONTROL: a bare close over open children is refused, naming both ways out.
