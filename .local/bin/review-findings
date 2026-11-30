@@ -25,6 +25,7 @@ its truth: ~/.local/src/docs/judges.md, "Ground truth per lane", review-fixed.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -39,8 +40,9 @@ LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
 CTX_LINES = 3
 # Seconds one git, lib or PR-store call may take: the hook's own timeout (settings.json) is 30.
 CALL_TIMEOUT = 8
-# The transcript tail read for the review command: a review's turn is far smaller than this.
-TAIL_BYTES = 2_000_000
+# The transcript is read backwards this many bytes at a time, up to the review command or the
+# ReportFindings call before it, however far back that is.
+CHUNK_BYTES = 1_000_000
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
 # A review command's name: each reviewer that reports through ReportFindings is its own lane.
 REVIEW_SKILL = re.compile(r"[a-z-]*review")
@@ -61,6 +63,15 @@ def git_out(root, *args):
     return out("git", "-C", root, *args)
 
 
+def git_show(root, sha, path):
+    """The file at sha:path as text, or None when it is not there, git fails or runs past CALL_TIMEOUT."""
+    try:
+        r = subprocess.run(["git", "-C", root, "show", f"{sha}:{path}"], capture_output=True, timeout=CALL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
 def lib(func, arg):
     """One call of a shell lib's function: origin_repo and main_checkout (origin-repo.sh) are the one
     parse of a checkout's repo and main checkout (fleet-states.md Owners)."""
@@ -77,7 +88,7 @@ def as_line(v):
     """A finding's line as an int: kb-reviewer's hand-written JSON may give "10" or 10.0; a bool is none."""
     if isinstance(v, bool):
         return None
-    if isinstance(v, (int, float)) and v == int(v):
+    if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v) and v == int(v)):
         return int(v)
     return int(v) if isinstance(v, str) and v.strip().isdigit() else None
 
@@ -93,37 +104,56 @@ def neighbourhood(text, line):
     return ctx_hash(win), len(win)
 
 
+def lines_backwards(path):
+    """The lines of a file, newest first, read CHUNK_BYTES at a time from its end."""
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        pos, rest = f.tell(), b""
+        while pos > 0:
+            n = min(CHUNK_BYTES, pos)
+            pos -= n
+            f.seek(pos)
+            rows = (f.read(n) + rest).split(b"\n")
+            # The first piece may be the tail of a line that starts in the chunk before.
+            rest = rows.pop(0) if pos > 0 else b""
+            for raw in reversed(rows):
+                yield raw.decode("utf-8", "replace")
+        if rest:
+            yield rest.decode("utf-8", "replace")
+
+
 def review_command(transcript, this_call=""):
     """(reviewer, args) of the review that made this ReportFindings call: the newest review slash
     command or Skill call in the transcript, or (None, "") when an earlier ReportFindings call
-    comes first, since that one closed the review before it."""
+    comes first, since that one closed the review before it. With no call id the newest
+    ReportFindings call is taken for this one."""
+    own = not this_call
     try:
-        with open(transcript, "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - TAIL_BYTES))
-            tail = f.read().decode("utf-8", "replace").splitlines()
+        for raw in lines_backwards(transcript):
+            if "review" not in raw and "ReportFindings" not in raw:
+                continue
+            try:
+                msg = (json.loads(raw).get("message") or {}).get("content")
+            except (ValueError, AttributeError):
+                continue
+            parts = [{"type": "text", "text": msg}] if isinstance(msg, str) else [c for c in msg or [] if isinstance(c, dict)]
+            for c in reversed(parts):
+                if c.get("type") == "tool_use" and c.get("name") == "ReportFindings":
+                    if own:
+                        own = False
+                    elif c.get("id") != this_call:
+                        return None, ""
+                if c.get("type") == "tool_use" and c.get("name") == "Skill":
+                    i = c.get("input") or {}
+                    name = (i.get("skill") or "").split(":")[-1]
+                    if REVIEW_SKILL.fullmatch(name):
+                        return name, (i.get("args") or "").strip()
+                m = REVIEW_CMD.search(c.get("text") or "") if c.get("type") == "text" else None
+                if m:
+                    a = ARGS.search(c["text"])
+                    return m.group(1), (a.group(1).strip() if a else "")
     except OSError:
-        return None, ""
-    for raw in reversed(tail):
-        if "review" not in raw and "ReportFindings" not in raw:
-            continue
-        try:
-            msg = (json.loads(raw).get("message") or {}).get("content")
-        except (ValueError, AttributeError):
-            continue
-        parts = [{"type": "text", "text": msg}] if isinstance(msg, str) else [c for c in msg or [] if isinstance(c, dict)]
-        for c in reversed(parts):
-            if c.get("type") == "tool_use" and c.get("name") == "ReportFindings" and c.get("id") != this_call:
-                return None, ""
-            if c.get("type") == "tool_use" and c.get("name") == "Skill":
-                i = c.get("input") or {}
-                name = (i.get("skill") or "").split(":")[-1]
-                if REVIEW_SKILL.fullmatch(name):
-                    return name, (i.get("args") or "").strip()
-            m = REVIEW_CMD.search(c.get("text") or "") if c.get("type") == "text" else None
-            if m:
-                a = ARGS.search(c["text"])
-                return m.group(1), (a.group(1).strip() if a else "")
+        pass
     return None, ""
 
 
@@ -181,7 +211,8 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     base = {"at": at, "reviewer": reviewer, "repo": repo, "root": root, "branch": branch,
             "head": head, "pr": pr, "level": level}
-    rid = hashlib.sha1(json.dumps(base, sort_keys=True).encode()).hexdigest()[:12]
+    # The clock in ns and the pid keep two reviews of one head in one second apart.
+    rid = hashlib.sha1(f"{json.dumps(base, sort_keys=True)} {time.time_ns()} {os.getpid()}".encode()).hexdigest()[:12]
     lines = [{"kind": "review", "rid": rid, **base, "findings": len(findings)}]
     for f in findings:
         path, line = f.get("file") or "", as_line(f.get("line"))
@@ -193,8 +224,7 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
             except OSError:
                 pass
         elif path and head:
-            r = subprocess.run(["git", "-C", top, "show", f"{head}:{path}"], capture_output=True)
-            text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+            text = git_show(top, head, path)
         ctx, n = neighbourhood(text, line) if text is not None else (None, 0)
         lines.append({"kind": "finding", "rid": rid, **base, "file": path, "line": line,
                       "category": f.get("category") or "", "severity": f.get("severity") or "",
@@ -222,7 +252,7 @@ def cmd_record(argv):
             reviewer, pr, level = (v, pr, level) if a == "--reviewer" else \
                 (reviewer, int(v.lstrip("#")), level) if a == "--pr" else (reviewer, pr, v)
         else:
-            raise SystemExit(f"review-findings: unknown argument {a}")
+            raise SystemExit(f"unknown argument {a}")
     data = json.load(sys.stdin)
     ref, cwd, other = None, os.getcwd(), False
     if hook:
@@ -234,7 +264,7 @@ def cmd_record(argv):
         data = data.get("tool_input") or {}
     findings = data.get("findings", []) if isinstance(data, dict) else data
     if not isinstance(findings, list):
-        raise SystemExit("review-findings: stdin holds no findings list")
+        raise SystemExit("stdin holds no findings list")
     if any(isinstance(f, dict) and f.get("outcome") for f in findings):
         return
     append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other)

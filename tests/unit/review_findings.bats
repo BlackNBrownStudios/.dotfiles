@@ -79,6 +79,16 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr, .branch]' "$REVIEW_FINDINGS")" '["code-review",null,null,"main"]'
 }
 
+@test "hook: a review command more than one read chunk back is still found, and a call with no id is taken as the newest" {
+  transcript "high 42"
+  # About 1.7 MB of turns after the command: past one CHUNK_BYTES read from the end.
+  yes '{"type":"user","message":{"role":"user","content":"filler turn, nothing to see"}}' | head -n 22000 >> "$HOME/t.jsonl"
+  jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "r9", name: "ReportFindings", input: {}}]}}' >> "$HOME/t.jsonl"
+  # No tool_use_id in the payload: the newest ReportFindings call is this one, not an earlier review's.
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+  assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr]' "$REVIEW_FINDINGS")" '["code-review","high",42]'
+}
+
 @test "hook: a PR store that cannot be read still records the review, with no neighbourhood" {
   rm "$SANDBOX/bin/schedules-sync"
   transcript "high 42"
@@ -100,14 +110,18 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   [ ! -s "$REVIEW_FINDINGS" ]
   # Outside the hook the same error fails, so a caller sees it.
   run -1 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer <<<'not json'"
+  run -1 "$RF" record --bogus
+  assert_output 'review-findings: unknown argument --bogus'
 }
 
 @test "kb-reviewer: a findings list on stdin, a line given as text is read, one with no line keeps no neighbourhood" {
   cd "$REPO"
-  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":\"1\",\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"}]}'"
+  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":\"1\",\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"},{\"file\":\"a.sh\",\"line\":1e999}]}'"
   run -0 jq -c '[.kind, .reviewer, .pr, .line, .ctx_n]' "$REVIEW_FINDINGS"
   assert_line --index 0 '["review","kb-reviewer",7,null,null]'
   # Line 1 has no lines above it: its neighbourhood is lines 1..4.
   assert_line --index 1 '["finding","kb-reviewer",7,1,4]'
   assert_line --index 2 '["finding","kb-reviewer",7,null,0]'
+  # A line JSON reads as infinity is no line.
+  assert_line --index 3 '["finding","kb-reviewer",7,null,0]'
 }
