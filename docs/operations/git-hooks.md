@@ -10,7 +10,7 @@ One `core.hooksPath` for the whole machine, so a repo's committed hook runs in e
   2. the repo's own `.git/hooks/<hook>` (git-lfs, husky);
   3. `git lfs <hook>`, for pre-push and the post-* lfs hooks, when the repo's `.gitattributes` use lfs;
   4. nothing.
-- A repo with its own local `core.hooksPath` (dotfiles, dotfiles-private, platform) overrides the global one and the dispatcher never runs there.
+- A repo with its own local `core.hooksPath` (dotfiles, dotfiles-private) overrides the global one and the dispatcher never runs there. Platform sets none: it runs through the dispatcher, by `owners.private`.
 - A new hook name goes in as one more stub; a new owner is one line in `owners` (public name) or the private repo's `owners.private`.
 - Scripts that must skip hooks keep passing `-c core.hooksPath=/dev/null`, which beats the global value.
 
@@ -22,7 +22,8 @@ One `core.hooksPath` for the whole machine, so a repo's committed hook runs in e
 | A clone of someone else's repo runs nothing from `.githooks/` | By design. Add the owner to the list only for a repo we own. |
 | `git lfs install --local` exits 2, "Hook already exists: pre-push" | With a global `core.hooksPath` git-lfs writes into the dispatcher dir, where the stubs already are, and refuses to overwrite them. An existing clone's lfs hooks in `.git/hooks` keep running through the dispatcher's fallback, and a fresh clone gets `git lfs pre-push` from step 3, with no install. Use `git lfs install --skip-repo`; never `git lfs update --force`, which would write through the stow links into this repo. |
 | A hook in `.git/hooks` outside the ten stubs does not run | Git runs only `$core.hooksPath/<name>`. Add a stub for that name. |
-| A fresh machine or the mac-mini runs no hooks | The dispatcher arrives with the next pull and stow of dotfiles. Check `git config --global core.hooksPath` and `ls ~/.config/git/hooks`. |
+| A fresh machine or the mac-mini runs no hooks | The dispatcher arrives with the next pull and stow of dotfiles. Check `git config --global core.hooksPath` and `ls ~/.config/git/hooks`. When they are missing, check that `git -C ~/.dotfiles fetch origin` succeeds: a failed fetch leaves `origin/main` as old as `HEAD`, so the checkout does not read as behind. The mac-mini has no GitHub ssh key, so its origin is `https://github.com/Kblack0610/.dotfiles.git`, the URL `bootstrap.sh` clones. |
+| A studio repo (platform) runs no hooks on one machine | Its owner is only in `owners.private`, so a machine without the private overlay runs none of its `.githooks/`. Check `ls ~/.config/git/hooks/owners.private`; the fix is the overlay clone `fleet-node signin` names. |
 
 ## Tests
 
