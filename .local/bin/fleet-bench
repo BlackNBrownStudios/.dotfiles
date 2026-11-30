@@ -2323,7 +2323,7 @@ ledger_systems() {
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held); a daily cap's plans are left out (chain_capped).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -2452,6 +2452,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
+# shellcheck source=../src/fleet-bench/chain-plans.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-plans.sh"   # chain_plans, chain_capped: the plan KPIs
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -2472,7 +2474,7 @@ chain_notes() {
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
     (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few)),
     (.playtest // [] | select(. != []) | "playtest_waiting_d: oldest open check per game: " + (map("\(.project) \(.game) \(.days)d") | few))' 2>/dev/null
-  chain_held "$2"
+  chain_held "$2"; chain_capped
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
   prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
@@ -2659,25 +2661,6 @@ chain_local() {
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
   if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
-}
-
-# chain_plans -> plans_unqueued: the orphans with an open phase that no open row or filing record carries
-# (plan_carried), so the count is what reconcile_plans could not file, not the plans it already put on the
-# board (ar-6523). An orphan returned for its loose rows alone (a `loose` field, no open phase) is not one:
-# plan_rows_loose counts those rows until reconcile_plans gives each a phase. plan_rows_loose: the rows
-# plans_loose finds, over every approved plan, a plan with a session too
-chain_plans() {
-  local orphans rows c n=0 loose
-  # no orphan needs no board: 0 stands even when the board cannot be read
-  if orphans=$(plans_orphaned) && orphans=$(jq -c 'select(has("loose") | not)' <<<"$orphans") \
-    && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
-    while IFS= read -r c; do
-      [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
-    done <<<"$orphans"
-    echo "plans_unqueued=$n"
-  else echo "plans_unqueued=?"; fi
-  if loose=$(plans_loose 2>/dev/null); then echo "plan_rows_loose=$(jq -s 'map(.row) | unique | length' <<<"$loose")"
-  else echo "plan_rows_loose=?"; fi
 }
 
 # chain_routes -> routes_unresolved

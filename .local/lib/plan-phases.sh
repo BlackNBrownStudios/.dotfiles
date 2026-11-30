@@ -677,6 +677,15 @@ plans_orphaned() {
   rm -f "$items"
 }
 
+# plans_capped_today [<day>] -> each project whose board's daily cap refused a plan's phases on <day> (default
+# today), one a line, from reconcile_plans' record (plan_cap_mark): reconcile_plans tries none of its plans again
+# that day, and fleet-bench's plans_unqueued leaves them out, since the cap holding them is the human's (ar-6523,
+# ask bUy5KI). Nothing when the record cannot be read.
+plans_capped_today() {
+  awk -F'\t' -v d="${1:-$(date +%F)}" '$2 == d && !s[$1]++ { print $1 }' \
+    "${PLANS_CAPPED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-capped}" 2>/dev/null
+}
+
 # plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines
 # joined, for plan_carried; fails when the feed is empty or has no rows array, since a board that cannot be
 # read would show every plan as carried by nothing.
