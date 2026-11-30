@@ -1059,6 +1059,7 @@ fleet-dispatch	dead_holds	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	low_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_idle_cap	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
