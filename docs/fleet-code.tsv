@@ -602,6 +602,7 @@ fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	load_kinds	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	load_tier3_policy	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind_set	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	workers	.local/src/fleet-dispatch/lib/core.sh

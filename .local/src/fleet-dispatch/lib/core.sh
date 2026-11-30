@@ -91,6 +91,26 @@ load_kinds() {
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' "$DISPATCH_KINDS")
 }
 
+# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`
+# (skip, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so
+# a registry that lacks one stops the run (78) instead of skipping or ranking every row.
+#  - skip: the human-merge list fill never promotes, whatever the judge says. Release cuts, secrets and auth,
+#    production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or the human's own
+#    machine, and wishes. Case-insensitive ERE.
+#  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
+#    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
+#  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
+#    whatever its kind (review of #1222, 2026-11-06). Matched case-blind.
+load_tier3_policy() {
+  local s o c
+  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ]; then
+    IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES" 2>/dev/null)
+    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
+  fi
+  [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
+    { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit 78; }
+}
+
 row_kind_set() {
   KIND=''
   [ -n "$1" ] || return 0

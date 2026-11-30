@@ -457,8 +457,11 @@ item_brief() {
   # So does a measure-only item: a `measure` tag, or a headline that opens with measure or re-measure
   # after its type. Why: perf and chore exit on a PR, so ar-793's re-measure got a tier-3 PR brief
   # with no diff to merge (ar-1079).
+  # The headline is read by `notes row parse`, the one row grammar, not by a regex of ours.
+  local _t _a head_title head_ok
+  IFS=$'\t' read -r _t _a head_title head_ok < <(jq -r '(.title // .task // "") | split("\n")[0]' <<<"$it" | notes row parse 2>/dev/null)
   if [ "${exit_:-pr}" = pr ] && { [[ "$tags" == *" measure "* ]] ||
-    jq -e '(.title // .task // "") | split("\n")[0] | test("^[a-z]+\\([^)]*\\): *(re-?)?measure\\b"; "i")' <<<"$it" >/dev/null; }; then
+    { [ "${head_ok:-0}" = 1 ] && [[ "${head_title,,}" =~ ^(re-?)?measure([^a-z0-9_]|$) ]]; }; }; then
     entry='' exit_=proof kind=measure
   fi
   # A kind that opens no PR has no PR to stop at, and no tier-3 merge gate to name.
