@@ -594,8 +594,8 @@ so_forgejo_statuses() {
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
 # prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
 # The one forge rule for reading a recorded PR
-# (fleet-dispatch item_pr_state, agent-queue pr_state). A checkout that lands on Forgejo (so_forgejo_repo:
-# home-config, or personal-sites before it committed the marker) is read from that forge's API in gh's shape (so_forgejo_pr,
+# (fleet-dispatch item_pr_state, agent-queue pr_state). A checkout that lands on Forgejo (so_forgejo_repo,
+# home-config) is read from that forge's API in gh's shape (so_forgejo_pr,
 # so_forgejo_checks): gh sees only its GitHub mirror, which has no PRs, so fix-traefik's reap logged
 # "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
 # holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
@@ -696,11 +696,10 @@ so_pr_dir() {
 so_ledger_repo() { [[ "$1" == */*/* ]] || return 1; printf 'forgejo:%s\n' "${1#*/}"; }
 
 # so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote,
-# the rule agent-land opens and lands PRs by (home-config's remote is `forgejo`, its origin the GitHub
-# mirror). rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on a
-# listed host. The PR readers once asked forge_canonical alone, the marker: personal-sites, whose origin was
-# Forgejo before it committed one, had its PRs read on GitHub, which holds only #1-#3, so open_pr #15 read
-# empty and agent-land's validate item was held as gated (2026-11-30, ar-6900).
+# the rule agent-land opens and lands PRs by: the mirror marker, or an origin on a listed host (home-config's
+# remote is `forgejo`, its origin the GitHub mirror). The PR readers use it, so a PR is read on the forge it
+# landed on. rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on
+# a listed host.
 so_forgejo_repo() {
   local r
   [ -n "$1" ] || return 1

@@ -26,3 +26,16 @@ load 'common'
   "$AQ" list --json >/dev/null
   grep -q '^gh pr view 5' "$SANDBOX/gh.log" || fail "gh not asked for a GitHub origin: $(cat "$SANDBOX/gh.log" 2>/dev/null)"
 }
+
+@test "an urgent item's PR on an unmarked repo whose origin is on Forgejo gets no ci-front: gh is never called (negative control: origin on GitHub is labelled)" {
+  : > "$SANDBOX/gh.log"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\""
+  export SO_FORGEJO_HOSTS=git.example.test
+  git -C "$REPO" remote add origin https://git.example.test/Org/game.git
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null
+  assert_equal "$(cat "$SANDBOX/gh.log")" ""
+  git -C "$REPO" remote set-url origin https://github.com/Org/game.git
+  "$AQ" bump own urgent >/dev/null
+  assert_equal "$(cat "$SANDBOX/gh.log")" "gh pr edit 8 -R Org/game --add-label ci-front"
+}
