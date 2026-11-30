@@ -224,15 +224,16 @@ impl Pool {
         Val::word(&m.join(", "))
     }
 
-    /// No runner of it can exist (`slots` 0) and none of its jobs run: its pool is switched off, so
+    /// No runner of it can exist (`slots` 0) and none of its jobs run (read, not unread): its pool is switched off, so
     /// a job asking for it waits for ever, not for a runner to free.
     pub fn off(&self) -> bool {
-        self.slots == Some(0.0) && self.running.unwrap_or(0.0) == 0.0
+        self.slots == Some(0.0) && self.running == Some(0.0)
     }
 
     /// `off`, or `off, its 19 waiting jobs never start`: what the row says of a pool switched off.
     pub fn off_line(&self) -> Option<String> {
         self.off().then(|| match self.waiting.filter(|w| *w > 0.0) {
+            Some(w) if w <= 1.0 => "off, its waiting job never starts".into(),
             Some(w) => format!("off, its {w:.0} waiting jobs never start"),
             None => OFF.into(),
         })
