@@ -3511,7 +3511,8 @@ front_log() { cat "$SANDBOX/gh.log"; }
   mkdir -p "$REPO/.forgejo/workflows"; : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
   "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
   bash -x "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null 2>"$SANDBOX/x.log"
-  grep -E "forge_|so_pr_dir|project_repo|failover|compgen|HOME=|FORGE" "$SANDBOX/x.log" | cut -c1-200 | head -40 | sed 's/^/# DBG /' >&3
+  grep -A14 "project_repo_path game" "$SANDBOX/x.log" | cut -c1-260 | head -30 | sed 's/^/# DBG /' >&3
+  { echo "REPO=$REPO"; echo "MAP=$AGENT_QUEUE_PROJECT_MAP"; cat "$AGENT_QUEUE_PROJECT_MAP"; jq --version; } 2>&1 | cut -c1-300 | sed 's/^/# DBG /' >&3
   assert_equal "$(front_log)" ""
   [ -z "$(field "$(item running own)" front)" ]
   # Negative control: the same item on a GitHub repo is labelled.
