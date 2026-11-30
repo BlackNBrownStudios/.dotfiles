@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_holds.bash.
+# The setup and fixtures both use are in fleet_dispatch_run_holds.bash beside it.
 # shard-seconds: 182 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/fleet_dispatch_run_holds'
+load 'fleet_dispatch_run_holds'
 
 # 2026-11-19: red ar-3613 (vaultwarden-backup-fresh) went to razer-laptop, which has no NAS mount,
 # no home-k3s kubeconfig and none of the watch state, so the session could not run its probe.

@@ -401,7 +401,7 @@ modes_map() {
   jq '.use_cases.liveness.modes.headless[0].test = "no such test" | .use_cases.liveness.modes.interactive[0].file = "tests/unit/nope.bats" | .use_cases.liveness.modes.voice = []
       | del(.use_cases.liveness.modes.cloud)' "$UC" > "$SANDBOX/uc.json"
   run uc_catalog_problems "$SANDBOX/uc.json"
-  assert_line --partial 'liveness: no test "no such test" in tests/unit/fleet_dispatch_reap.bats'
+  assert_line --partial 'liveness: no test "no such test" in tests/unit/fleet_dispatch/fleet_dispatch_reap.bats'
   assert_line --partial 'liveness: no test "reap leaves a live session'
   assert_line 'liveness: mode voice is not in the vocabulary'
   assert_line --partial 'liveness: mode cloud is not listed'

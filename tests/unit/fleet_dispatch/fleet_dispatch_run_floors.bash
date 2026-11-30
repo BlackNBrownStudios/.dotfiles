@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch_run_floors.bats and fleet_dispatch_run_floors_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_floors.bats and fleet_dispatch_run_floors_part2.bats both load, so CI shards can spread the two halves.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 # plan_queued <name> <checklist> [agent-queue add flags] -- the plan's open phases queued as the human
 # queues an approved plan (agent-queue add --plan), slugs <name>-p<n>.
