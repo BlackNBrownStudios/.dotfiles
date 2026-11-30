@@ -64,7 +64,7 @@ fi
 snap dups --dups --check --json
 # The copy stock of each repo in copy-stock-repos (default: the two dotfiles checkouts) against
 # copy-stock-baseline: `over` lines are the copy_stock_over KPI, not drift a pass fixes. A scan that cannot
-# run (exit 2: a baseline not deployed yet, a missing checkout, the timeout) is no reason to skip the pass:
+# run (exit 2: a baseline not deployed yet, a missing checkout; 124: the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, as dup_pairs does, and the error stays in stock.err.
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
 stock_dirs=
