@@ -21,7 +21,7 @@ setup() {
 @test "a pull request runs the files its change can affect plus the broad set" {
   PICK_CHANGED=.local/bin/fleet-dispatch run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   assert_line unit/smoke.bats
   refute_line unit/shard.bats
   [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
@@ -54,7 +54,7 @@ setup() {
   chmod +x "$BATS_TEST_TMPDIR/bin/git"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   run grep -c -- ' diff --no-renames --name-only HEAD HEAD$' "$BATS_TEST_TMPDIR/git_args"
   assert_output 1
 }
@@ -75,7 +75,7 @@ setup() {
   assert_line unit/agent_queue/agent_queue_admission.bats
   # A test that names neither the lib nor a script that sources it stays out.
   PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
-  refute_line unit/fleet_dispatch/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
   # names that directory and no store script.
   refute_line unit/fleet_lease.bats
