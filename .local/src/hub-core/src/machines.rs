@@ -178,6 +178,9 @@ pub struct Pool {
     /// Its jobs running now: its job pods and busy fixed slots (`running_by_kind`). None with no
     /// pod or runner read.
     pub running: Option<f64>,
+    /// The runners that could take its jobs (`cc:pool_slots`): a scale set counts its most pods,
+    /// so 0 is a pool switched off (Unity at `maxRunners` 0). None with no series.
+    pub slots: Option<f64>,
     pub waiting: Option<f64>,
     /// Seconds the oldest waiting job has waited.
     pub oldest: Option<f64>,
@@ -219,6 +222,21 @@ impl Pool {
             .map(|s| format!("{} {}", s.host, s.running))
             .collect();
         Val::word(&m.join(", "))
+    }
+
+    /// No runner of it can exist (`slots` 0) and none of its jobs run (read, not unread): its pool is switched off, so
+    /// a job asking for it waits for ever, not for a runner to free.
+    pub fn off(&self) -> bool {
+        self.slots == Some(0.0) && self.running == Some(0.0)
+    }
+
+    /// `off`, or `off, its 19 waiting jobs never start`: what the row says of a pool switched off.
+    pub fn off_line(&self) -> Option<String> {
+        self.off().then(|| match self.waiting.filter(|w| *w > 0.0) {
+            Some(w) if w <= 1.0 => "off, its waiting job never starts".into(),
+            Some(w) => format!("off, its {w:.0} waiting jobs never start"),
+            None => OFF.into(),
+        })
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {
@@ -306,6 +324,7 @@ impl Row for Pool {
     fn val(&self, col: &str) -> Val {
         match col {
             "pool" => Val::word(&self.pool),
+            "running" if self.off() => Val::word(OFF),
             "running" => self.running.into(),
             "waiting" => self.waiting.into(),
             "oldest" => self.oldest.into(),
@@ -314,7 +333,10 @@ impl Row for Pool {
             "done" => self.done.into(),
             "usual" => self.usual.into(),
             "pass" => self.pass.into(),
-            "machines" => self.machines_cell(),
+            "machines" => match self.off_line() {
+                Some(l) => Val::word(&l),
+                None => self.machines_cell(),
+            },
             _ => Val::None,
         }
     }
@@ -550,13 +572,15 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
     by
 }
 
+/// What a pool's row says of a kind whose pool is switched off (`Pool::off`).
+const OFF: &str = "off";
+
 /// The exporter's bucket for a job no kind's label names (`cc:pool_*{pool="other"}`).
 const OTHER_POOL: &str = "other";
 
-/// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
-/// that run them; the longest queue first.
-fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
+/// The pools the slots, waiting and done series name.
+fn pool_names(cc: &HashMap<String, f64>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     for rule in ["cc:pool_slots", "cc:pool_waiting", "cc:pool_done_24h"] {
         let pre = format!("{rule}/");
         names.extend(
@@ -564,6 +588,13 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                 .filter_map(|k| k.strip_prefix(&pre).map(String::from)),
         );
     }
+    names
+}
+
+/// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
+/// that run them; the longest queue first.
+fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
+    let mut names = pool_names(cc);
     // A kind with a job running is a row, named by the series or not (`other`).
     let running = running_by_kind(infra);
     names.extend(running.keys().cloned());
@@ -592,6 +623,7 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                         .map_or(0, |by| by.values().sum::<u32>()) as f64
                 }),
             },
+            slots: get("cc:pool_slots", &p),
             waiting: get("cc:pool_waiting", &p),
             oldest: get("cc:pool_oldest_wait_seconds", &p),
             done_1h: get("cc:pool_done_1h", &p),
@@ -1050,6 +1082,45 @@ pub(crate) mod tests {
         let (rows, s) = View::new::<Pool>("", "waiting", "", "").summary(&ps);
         assert_eq!(rows.len(), 1);
         assert_eq!(s.links[0]["pool"], "#infra/pools/unity");
+    }
+
+    /// ar-7062: Unity builds at `maxRunners` 0 read `other 19` with no word that none could start.
+    /// The exporter names the set by its kind and gives it 0 slots, so its row says it is off.
+    #[test]
+    fn a_kind_with_no_slots_says_off_and_its_waiting_jobs_never_start() {
+        let mut i = fleet();
+        let cc = |name: &str, pool: &str, v: &str| json!({"__name__": name, "pool": pool, "v": v});
+        i.instant.get_mut("cc").unwrap().extend(series(vec![
+            cc("cc:pool_slots", "unity-build", "0"),
+            cc("cc:pool_waiting", "unity-build", "19"),
+        ]));
+        let (_, ps) = build(&i);
+        let names: Vec<&str> = ps.iter().map(|p| p.pool.as_str()).collect();
+        assert_eq!(names, ["unity-build", "unity", LOCAL_POOL, "macos"]);
+        let off = &ps[0];
+        assert!(off.off());
+        assert_eq!(off.val("running"), Val::word("off"));
+        assert_eq!(off.val("waiting"), Val::Num(19.0));
+        assert_eq!(
+            off.val("machines"),
+            Val::word("off, its 19 waiting jobs never start")
+        );
+        // A kind with slots, or one that still runs a job, is not off; nor is one with no series.
+        assert!(ps[1..].iter().all(|p| !p.off()));
+        assert_eq!(ps[1].val("running"), Val::Num(1.0));
+        let busy = Pool {
+            slots: Some(0.0),
+            running: Some(2.0),
+            ..Default::default()
+        };
+        assert!(!busy.off());
+        assert!(!Pool::default().off());
+        let idle = Pool {
+            slots: Some(0.0),
+            running: Some(0.0),
+            ..Default::default()
+        };
+        assert_eq!(idle.off_line().as_deref(), Some("off"));
     }
 
     /// A kind's running and machines are its own jobs now: job pods by the kind their runner
