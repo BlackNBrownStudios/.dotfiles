@@ -2574,16 +2574,16 @@ ASK-JUDGE-END'
   assert_line 'judge_rule: ci_capacity_ops'
 }
 
-@test "judge: a gate past an hour is answered investigate at repo level; the same ask at fleet level, and the policy's hour rule, are pinned" {
+@test "judge: the hour-gate rule is in the policy; a repo-level ci_capacity_ops ask is answered, a fleet-level one is not" {
   export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
   unset AGENT_ASK_NO_JUDGE
   local policy="$REPO_ROOT/.config/agent-ask/policy.md"
-  # the rule names the hour, the cause fix and the doc, and leaves a young gate alone
-  run grep -E '^- A merge gate that has queued or run past about an hour' "$policy"
+  # the model reads this text, so the test pins only its anchors: the hour, the cause fix, the doc, the young and unstated gate
+  run grep -E '^- A merge gate the ask states has queued or run past about an hour' "$policy"
   assert_success
   assert_output --partial 'investigate and fix its cause'
   assert_output --partial '~/.local/src/docs/ci.md'
-  assert_output --partial 'A gate only minutes old is not this rule.'
+  assert_output --partial 'only minutes old, or one with no age stated, is not this rule'
   refute_output --regexp '[^ -~]'
   # a gate past an hour, grounded and reversible at repo level: the judge answers the recommendation
   fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=repo score ci_capacity_ops)"
