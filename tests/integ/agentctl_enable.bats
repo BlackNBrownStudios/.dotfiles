@@ -115,11 +115,11 @@ setup() {
   for a in --help -h; do
     run "$AGENTCTL_BIN" pause "$a"
     assert_success
-    assert_output --partial 'usage: agentctl pause [reason]'
+    assert_output --partial 'usage: agentctl pause [--] [reason]'
   done
   run "$AGENTCTL_BIN" pause --status
   assert_failure 2
-  assert_output --partial 'a reason cannot start with "-" (--status), so PAUSED is left as it was'
+  assert_output --partial 'a reason cannot start with "-" (--status; put -- before it), so PAUSED is left as it was'
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/PAUSED")" "$before"
   # Not paused: a refused flag pauses nothing.
   "$AGENTCTL_BIN" resume >/dev/null
@@ -130,6 +130,30 @@ setup() {
   run "$AGENTCTL_BIN" pause hot-box --now
   assert_success
   grep -q ' hot-box --now$' "$AGENTCTL_STATE_DIR/PAUSED"
+}
+
+@test "pause: -- passes a reason that starts with -" {
+  run "$AGENTCTL_BIN" pause -- -3C over its thermal line
+  assert_success
+  grep -q ' -3C over its thermal line$' "$AGENTCTL_STATE_DIR/PAUSED"
+}
+
+@test "resume: --help prints the usage and an unknown option is refused, so neither lifts the pause" {
+  "$AGENTCTL_BIN" pause hot box >/dev/null
+  for a in --help -h; do
+    run "$AGENTCTL_BIN" resume "$a"
+    assert_success
+    assert_output --partial 'usage: agentctl resume'
+    [ -e "$AGENTCTL_STATE_DIR/PAUSED" ] || fail "resume $a lifted the pause"
+  done
+  run "$AGENTCTL_BIN" resume --status
+  assert_failure 2
+  assert_output --partial 'unknown option --status, so the pause stands'
+  [ -e "$AGENTCTL_STATE_DIR/PAUSED" ] || fail "a refused option lifted the pause"
+  # Positive control: a bare resume lifts it.
+  run "$AGENTCTL_BIN" resume
+  assert_success
+  [ ! -e "$AGENTCTL_STATE_DIR/PAUSED" ]
 }
 
 @test "a start skipped by the pause reports idle, not an error" {
