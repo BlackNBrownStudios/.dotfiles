@@ -4,8 +4,8 @@
   fleet-split <tool> [--source FILE] [--map TSV] [--unmapped LIB] [--root DIR]
   fleet-split --prove <tool> --source FILE [--root DIR]
 
-Reads the concern map (docs/fleet-code.tsv: tool, function, target lib file; the concerns are
-docs/architecture.md "Fleet code") and writes, under .local/src/<tool>/:
+Reads the concern map (docs/fleet-code.tsv: tool, function, target lib file; a lib that exists
+keeps the description on its header line) and writes, under .local/src/<tool>/:
 
   <tool>          the entry point: every top-level line of the monolith in its order, plus one
                   generated block that sources the libs
@@ -164,12 +164,13 @@ def read_concern_map(path, tool):
     return dict(rows)
 
 
-def concern_text(root, tool, dest, lib):
-    doc = os.path.join(root, "docs", "architecture.md")
-    pat = re.compile(r"^\| " + re.escape(tool) + r" \| [a-z-]+ \| `\.local/src/" + re.escape(dest) + "/lib/" + re.escape(lib) + r"` \|.*\| ([^|]+) \|$")
+def concern_text(root, dest, lib):
+    """The description on an existing lib's header line (`# <dest> lib/<lib>: <text>`), so a
+    re-split keeps it; a new lib has none."""
+    pat = re.compile(r"^# " + re.escape(dest) + " lib/" + re.escape(lib) + r": (.+)$")
     try:
-        with open(doc) as f:
-            for ln in f:
+        with open(os.path.join(root, ".local", "src", dest, "lib", lib)) as f:
+            for _, ln in zip(range(3), f):
                 m = pat.match(ln.rstrip("\n"))
                 if m:
                     return m.group(1).strip()
@@ -247,7 +248,7 @@ def write_split(tool, source, mapfile, unmapped, root):
         f.write("\n".join(entry) + "\n")
     os.chmod(epath, mode | 0o111)
     for dest, lib in libs:
-        what = concern_text(root, tool, dest, lib)
+        what = concern_text(root, dest, lib)
         head = ["# shellcheck shell=bash", f"# {dest} lib/{lib}" + (f": {what}" if what else "")]
         head.append("# Function definitions only; the entry point sources it (docs/architecture.md \"Fleet code\").")
         os.makedirs(os.path.join(root, ".local", "src", dest, "lib"), exist_ok=True)

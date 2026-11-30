@@ -536,6 +536,7 @@ fn a_reservation_pod_is_reserved_cpu_on_its_row_and_a_down_node_says_so() {
         vec![
             crate::jobpods::tests::node_state("tuf-b550", "NotReady"),
             crate::jobpods::tests::node_state("tuf-b550", "cordoned"),
+            crate::jobpods::tests::node_state("tuf-b550", "off for CI"),
         ],
     );
     i.derive();
@@ -550,7 +551,7 @@ fn a_reservation_pod_is_reserved_cpu_on_its_row_and_a_down_node_says_so() {
     assert_eq!(ms.booked.unwrap().cell(), "11.7/32 23G/92G");
     assert_eq!((tuf.busy, tuf.work.len()), (0, 0));
     assert_eq!(tuf.booked.unwrap().cell(), "7.4/32 21G/63G");
-    assert_eq!(tuf.state, "NotReady, cordoned");
+    assert_eq!(tuf.state, "NotReady, off for CI, cordoned");
     assert!(!ms.state.contains("NotReady"), "{}", ms.state);
     assert_eq!(
         g.busy, 2,

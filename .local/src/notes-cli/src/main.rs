@@ -525,6 +525,11 @@ struct ProjectsArgs {
     /// With --family: the checkout the tags are in
     #[arg(long, value_name = "PATH", requires = "family")]
     checkout: Option<std::path::PathBuf>,
+    /// With --family: the repo's merged PRs, one `<number><TAB><merge SHA>` a line, so a closed
+    /// row with no `commit:` freezes under the first tag containing its PRs' merges
+    /// (`notes-roll` passes the PR store's)
+    #[arg(long, value_name = "FILE", requires = "family")]
+    merges: Option<std::path::PathBuf>,
     /// Print a project's current version
     #[arg(long, value_name = "NAME")]
     version_of: Option<String>,
