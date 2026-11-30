@@ -52,9 +52,9 @@ in_force() {
 can_patch() {
     local out err
     command -v kubectl >/dev/null 2>&1 || return 1
-    # can-i exits 1 for a "no" and says so; any other failure has no yes/no on stdout. The answer is
-    # read from stdout alone: a context that sets a namespace adds "Warning: resource 'nodes' is not
-    # namespace scoped" on stderr to a plain yes. CAN_I_ERR is global so the EXIT trap still sees it.
+    # can-i prints its yes or no on stdout (exit 1 for a no); any other failure has no answer there. Stderr
+    # is kept apart, for the error text only: kubectl warns on it (a context with a namespace warns that
+    # nodes have none), and a warning is never the answer. CAN_I_ERR is global so the EXIT trap sees it.
     CAN_I_ERR=$(mktemp) || die "cannot make a temp file for kubectl's stderr"
     trap 'rm -f "$CAN_I_ERR"' EXIT
     out=$(kube auth can-i patch nodes 2>"$CAN_I_ERR") || true
