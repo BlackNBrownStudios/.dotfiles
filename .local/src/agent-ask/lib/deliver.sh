@@ -57,7 +57,8 @@ released_by() {
 # requeue_waiting <file>: each waiting queue item the answer names goes back to the queue with an
 # `ask:<id>` tag, so its next brief carries the decision (fleet-dispatch ask_decisions); prints its slug.
 # The ask names an item by its `task:`, or, with none, by the item's latest session (the last of its
-# `sessions:`, the one that left it waiting) being a session on the ask: earlier ones are history.
+# `sessions:`, the one that left it waiting) being a session on the ask: earlier ones are history. An
+# ask with a task names its asker's item by it, and a session a shared blocker attached by that rule.
 # Left as it is: an item with a live session (the answer was typed into it, and reap moves it on), and
 # one another pending ask names, which still waits on that one. Any answer requeues, as any answer
 # releases a held item (agent-queue ask_pending). Why (ar-6242): VZtnyM's answer went to its resume,
@@ -93,9 +94,9 @@ requeue_waiting() {
     [ "$want" = "$tags" ] || $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$tags" >/dev/null 2>&1 ||
       echo "agent-ask: $slug keeps a stray ask:$id tag: agent-queue set $slug tags=$tags" >&2
     echo "agent-ask: $id names waiting item $slug, which did not go back to the queue: agent-queue move $slug queued" >&2
-  done < <(jq -r --arg t "$task" --arg s "$sids" '
-    select(if $t != "" then .slug == $t
-      else ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x | $x != null and ($s | contains(" " + $x + " ")) end)
+  done < <(jq -r --arg t "$task" --arg s "$sids" --arg a "$(field "$f" claude_session)" '
+    ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x
+    | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a)))
     | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
 }
 
