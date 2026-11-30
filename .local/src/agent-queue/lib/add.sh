@@ -113,7 +113,7 @@ row_brief() {
 # project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
 # through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic of this
 # project (--epic, or its plan's `epic:` line), else the standing epic of its area's system, which
-# `notes ptask` links, at the item's priority, on the board project_board names, with no size: the
+# `notes ptask` links, at the item's priority, on the board aq_project_board names, with no size: the
 # machine load the item runs at was no estimate, so the nightly `agentctl-inbox-triage --backlog --size`
 # scores the row. The row is started, so dispatch never promotes it a second time. An open
 # row with the same text is linked instead of written twice, and a --repeat add brings its brief,
@@ -158,7 +158,7 @@ file_story() {
   elif [ -n "${AQ_ITEM_PLAN:-}" ]; then origin=(--origin plan)
   elif [ -z "$keep" ] && [ -n "${AQ_STORY_OWED:-}" ]; then origin=(--origin agent-queue); fi
   [ -f "$AQ_MAP" ] || return 0
-  IFS=$'\t' read -r project lab code < <(project_board "$1")
+  IFS=$'\t' read -r project lab code < <(aq_project_board "$1")
   [ -n "$lab" ] && [ -n "$code" ] || return 0
   command -v notes >/dev/null || { echo "agent-queue: no story row filed: no notes on PATH" >&2; return 0; }
   # A plan phase runs on the rows it takes and files no stand-in (ar-6672): a `#takes/<id>` row beside the
@@ -176,7 +176,7 @@ file_story() {
       | select(test("^[a-z0-9]+-[0-9]+$")) | first($b.rows[]? | select(.id == $id and .state == "open")) | "\(.id)\t\(.project)"' "${tk[@]}" 2>/dev/null)" || tb=""
     while IFS=$'\t' read -r r tp; do
       [ -n "$r" ] || continue
-      IFS=$'\t' read -r rp rl rc2 < <(project_board "$tp")
+      IFS=$'\t' read -r rp rl rc2 < <(aq_project_board "$tp")
       [ -n "$rl" ] && [ -z "$(live_owner row "$rp:$r" 2>/dev/null)" ] || continue
       if [ -z "$take" ]; then take=$r tproj=$rp tlab=$rl; else rest+=("$rl:$rp:$r"); fi
     done <<<"$tb"
@@ -384,7 +384,7 @@ add_owners() {
 # the item's origin: a board origin also means dispatch's presence gate and the judge's picks.
 link_row() {
   local id="$1" project lab code taken out
-  IFS=$'\t' read -r project lab code < <(project_board "$2")
+  IFS=$'\t' read -r project lab code < <(aq_project_board "$2")
   [ -n "$lab" ] && [ -n "$code" ] || die "--row $id: $2 has no agent board (no lab or code in $AQ_MAP, nor a board key naming one)"
   taken="$(live_owner row "$project:$id")" || die "--row $id: could not check the queue for an item on that row"
   taken="${taken%%$'\t'*}"
@@ -441,7 +441,7 @@ prior_story() {
   local f row prof board
   f="$(latest_done "$1")"; [ -n "$f" ] || return 0
   row="$(item_row "$f")"; prof="$(fm_get "$f" profile)"
-  board="$(project_board "$2" | cut -f1)"
+  board="$(aq_project_board "$2" | cut -f1)"
   [ "${row%%:*}" = "$board" ] && [ -n "$prof" ] && command -v notes >/dev/null || return 0
   notes --profile "$prof" ptask "$board" --agent start "${row#*:}" >/dev/null 2>&1 || return 0
   printf '%s\t%s\t%s\n' "$board" "$prof" "${row#*:}"
@@ -919,7 +919,7 @@ cmd_backfill_briefs() {
       fi ;;
     new)
       f="$(find_item "$slug")"; [ -n "$f" ] || continue
-      IFS=$'\t' read -r _ lab code < <(project_board "$proj")
+      IFS=$'\t' read -r _ lab code < <(aq_project_board "$proj")
       if [ -z "$lab" ] || [ -z "$code" ]; then nob=$((nob + 1)); continue; fi
       title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(head -1 <<<"$brief")"
       if [ -n "$dry" ]; then echo "$slug: no row; would file one on the $proj board with its brief"; filed=$((filed + 1)); continue; fi

@@ -205,7 +205,7 @@ add_board_hold() {
     :*) overflow_row "$project" "$hold_title" "$priority" "$epic" "${want:-$(requested_tag "$tags" && echo human)}" "$text" "$GATES" "$slug" "$tags" || exit $? ;;
     *) if [ -n "$GATES" ]; then
          local rboard rlab
-         IFS=$'\t' read -r rboard rlab _ < <(project_board "$project")
+         IFS=$'\t' read -r rboard rlab _ < <(aq_project_board "$project")
          # shellcheck disable=SC2086 # GATES is a space-separated list of tags
          gate_row "$rboard:$row" "$rlab" agent $GATES || die "row $row did not take its gates, so nothing was held: $GATE_HINT"
          echo "agent-queue: row $row waits on #${GATES// / #}: dispatch promotes it once that clears" >&2
@@ -227,7 +227,7 @@ add_cap_hold() {
   case "$row:$from" in
     :board:?*:?*) held_row="${from#board:}" ;;
     :*) ;;
-    *) IFS=$'\t' read -r held_row _ < <(project_board "$project"); held_row="${held_row:-$project}:$row" ;;
+    *) IFS=$'\t' read -r held_row _ < <(aq_project_board "$project"); held_row="${held_row:-$project}:$row" ;;
   esac
   if [ -n "$held_row" ]; then
     echo "agent-queue: row $held_row is left un-started where it is: dispatch promotes it as the queue drains" >&2

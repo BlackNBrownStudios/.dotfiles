@@ -378,7 +378,7 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # An item with no weight line gets weight_of's answer, so every reader sees a weight, and one with
 # no priority line reads high, add's default: a missing key there broke every read of the queue (ar-1399).
 # `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the item's
-# project or the one its `board` key names (project_board): its `row:` (file_story, link_row), else
+# project or the one its `board` key names (aq_project_board): its `row:` (file_story, link_row), else
 # the board row it was promoted from (`from: board:`), else no key: an item whose story row was never
 # filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The one definition agent-land,
 # fleet-dispatch and judge-eval read, whatever the item's origin.
@@ -648,6 +648,6 @@ case "${1:-}" in
   settle-after) shift; cmd_settle_after "$@" ;;
   backfill-briefs) shift; cmd_backfill_briefs "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
-  -h | --help | '') sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;
 esac

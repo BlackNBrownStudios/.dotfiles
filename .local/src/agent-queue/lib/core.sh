@@ -182,11 +182,11 @@ project_of_cwd() {
   [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
 }
 
-# project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
+# aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
-# (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses.
+# (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
 # Profile and code are empty when that board has no sheet.
-project_board() {
+aq_project_board() {
   jq -r --arg p "$1" '((.trackers[$p] | objects | (.owner // .board)) // $p) as $b
     | (.trackers[$b] | objects) // {} | [$b, .lab // "", .code // ""] | @tsv' "$AQ_MAP" 2>/dev/null
 }

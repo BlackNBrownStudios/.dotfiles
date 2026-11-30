@@ -85,7 +85,7 @@ done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "obje
 [ "$n" -gt 0 ] && pass "all $n repo relations resolve" || skip "no repo relations to check"
 
 # --- 3b. every `board` names a project with a sheet ---------------------------------
-# A no-sheet repo files its queue rows on the board it names (agent-queue project_board). One
+# A no-sheet repo files its queue rows on the board it names (agent-queue aq_project_board). One
 # naming a project with no lab or code files nothing, as silently as having no board at all.
 n=0
 while IFS=$'\t' read -r name board ok; do
