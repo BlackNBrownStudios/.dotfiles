@@ -3503,9 +3503,9 @@ EOS
   "$AQ" backfill-outcome > "$SANDBOX/bf.out" &
   backfill=$!
   timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
-    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\noutcome: no-pr\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
-  wait "$backfill"
-  [ "$(cat "$SANDBOX/lock-state")" = free ] || fail "the queue lock was held while backfill-outcome read the done files (or it never reached them)"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\noutcome: no-pr\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state" || kill "$backfill"
+  wait "$backfill" || true
+  [ "$(cat "$SANDBOX/lock-state" 2>/dev/null)" = free ] || fail "the queue lock was held while backfill-outcome read the done files (or it never reached them)"
   assert_equal "$(cat "$SANDBOX/bf.out")" "$(sed -n 1p "$SANDBOX/bf.out")"
   grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
 }
