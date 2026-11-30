@@ -1167,11 +1167,10 @@ fn feed_for_dir(
         };
         for r in w.rows {
             let mut row = feed_row(&o, (r.line, &r.text), r.details, today);
-            row.parked |= name == "agent"
-                && row.state == "open"
-                && row.id.as_ref().is_some_and(|id| {
-                    crate::dispatch_hold::held().contains(&(project.to_string(), id.clone()))
-                });
+            if name == "agent" {
+                let at = (project, row.id.as_deref(), row.state == "open");
+                crate::dispatch_hold::park_row(&mut row.parked, at, crate::dispatch_hold::held());
+            }
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
                 continue;

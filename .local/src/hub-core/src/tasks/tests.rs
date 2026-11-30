@@ -1229,3 +1229,11 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
     }
     assert!(n >= 8, "the fixture lost its rows");
 }
+
+// notes-cli writes `parked` on each feed row; this crate reads it by that name.
+#[test]
+fn a_feed_rows_parked_field_is_read_and_defaults_off() {
+    let on: Row = serde_json::from_str(r#"{"parked":true}"#).unwrap();
+    let off: Row = serde_json::from_str("{}").unwrap();
+    assert!(on.parked && !off.parked);
+}
