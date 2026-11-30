@@ -671,7 +671,7 @@ pub fn verdicts(
             Some((
                 app.clone(),
                 Badge {
-                    says,
+                    says: crate::display::Shown::note(&says),
                     level,
                     link: None,
                 },
@@ -954,7 +954,10 @@ mod tests {
         assert_eq!(b["binks"].level, Level::Bad);
         // No result in a week is no check: absent, so the surface says `no check`, never up.
         assert!(!b.contains_key("shop"));
-        assert!(b["quiet"].says.starts_with("Monitor stopped reporting at "));
+        assert!(b["quiet"]
+            .says
+            .text()
+            .starts_with("Monitor stopped reporting at "));
     }
 
     /// One live read as the page's JSON, for a screenshot of the page through the phone harness's

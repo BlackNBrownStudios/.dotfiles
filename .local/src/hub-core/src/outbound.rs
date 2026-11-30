@@ -32,7 +32,7 @@ pub struct Item {
     pub project: String,
     pub channel: String,
     pub kind: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub draft: String,
     pub utm: String,
     /// The review ask's id, its verdict (post, hand, skip, revise) and who gave it.
@@ -57,7 +57,6 @@ impl Item {
             ("project", &mut self.project),
             ("channel", &mut self.channel),
             ("kind", &mut self.kind),
-            ("title", &mut self.title),
             ("draft", &mut self.draft),
             ("utm", &mut self.utm),
             ("ask", &mut self.ask),
@@ -68,6 +67,9 @@ impl Item {
             if let Some(v) = s(k) {
                 *f = v.to_string();
             }
+        }
+        if let Some(v) = s("title") {
+            self.title = crate::display::Shown::name(v);
         }
         let at = s("ts").and_then(crate::fleet::ts);
         match s("event") {

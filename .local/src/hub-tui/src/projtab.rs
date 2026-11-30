@@ -778,7 +778,7 @@ fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
         }
     };
     let wave = s.wave.as_ref().map_or("-".to_string(), |v| {
-        let mut t = v.title.clone();
+        let mut t = v.title.text().to_string();
         if let Some(pc) = v.percent {
             t += &format!(" {pc}%");
         }
@@ -916,7 +916,7 @@ pub fn open_lines(
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
                 "  releases ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -925,7 +925,7 @@ pub fn open_lines(
         if let Some(b) = &pg.checks {
             out.extend(wrapped(
                 "  checks   ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -934,7 +934,7 @@ pub fn open_lines(
         if let Some(b) = &pg.alerts {
             out.extend(wrapped(
                 "  alerts   ",
-                &format!("{} (A opens)", b.says),
+                &format!("{} (A opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,

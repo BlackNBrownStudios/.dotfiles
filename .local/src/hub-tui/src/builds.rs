@@ -208,7 +208,7 @@ const JOB_HEADER: [&str; 6] = ["JOB", "CLASS", "WAIT", "TOOK", "COST", "RUNNER"]
 /// The opened run as the pane draws it: its title, header, then one line per job, every job
 /// (none capped), with its steps under a job that failed or took longest.
 pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![Line::styled(d.title.clone(), p.head())];
+    let mut out = vec![Line::styled(d.title.text().to_string(), p.head())];
     // The header breaks between its parts rather than run past the pane.
     let mut line = String::new();
     for part in d.header.split(" | ") {
@@ -355,7 +355,12 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         row(out, format!("and {} more commits", c.more), p.dim(), w);
     }
     for pr in c.prs.iter().filter(|pr| !pr.title.is_empty()) {
-        row(out, format!("PR #{} {}", pr.number, pr.title), p.dim(), w);
+        row(
+            out,
+            format!("PR #{} {}", pr.number, pr.title.full()),
+            p.dim(),
+            w,
+        );
     }
     let t = &page.tests;
     out.push(Line::styled("Tests", p.head()));
@@ -929,7 +934,7 @@ pub mod tests {
 
     fn opened(jobs: Vec<hub_core::run_detail::JobRow>) -> RunDetail {
         RunDetail {
-            title: "#42871773354 Tests (affected)  red  46m".into(),
+            title: hub_core::display::Shown::name("#42871773354 Tests (affected)  red  46m"),
             header:
                 "end to end 46m | before first job 2m | runner time 1h42 | tested a1b2c3 | complete"
                     .into(),

@@ -237,7 +237,8 @@ pub struct Ask {
     /// The question's first sentence, and the question after it (`text::headline`). A first
     /// sentence too long for headline's cap makes the whole question the title (a TSV row is one
     /// line): a card wraps, so it never shows a cut title over the same question again.
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub body: String,
     /// What each option does, in `options` order ("" for a bare option), from `--options a=...`.
     pub notes: Vec<String>,
@@ -361,7 +362,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 claude_session: col(15),
                 judge: col(16),
                 answered_by: col(17),
-                title,
+                title: crate::display::Shown::name(&title),
                 body,
                 notes: at(18).split('|').map(String::from).collect(),
                 context: col(19),
@@ -1266,7 +1267,7 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
 pub struct Rundown {
     /// The file name, `<YYYY-MM-DD>T<HHMM>Z[-N].md`.
     pub file: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     /// `YYYY-MM-DD HH:MM UTC`, as written.
     pub stamp: String,
     pub body: String,
@@ -1293,14 +1294,14 @@ pub fn parse_rundown(file: &str, text: &str) -> Rundown {
         {
             Rundown {
                 file: file.into(),
-                title: title.into(),
+                title: crate::display::Shown::name(title),
                 stamp: stamp.into(),
                 body: body.trim_end().into(),
             }
         }
         _ => Rundown {
             file: file.into(),
-            title: file.into(),
+            title: crate::display::Shown::name(file),
             stamp: String::new(),
             body: text.trim_end().into(),
         },

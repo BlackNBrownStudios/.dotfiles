@@ -161,7 +161,8 @@ pub struct Pr {
     pub branch: Option<String>,
     /// `OPEN`, `MERGED` or `CLOSED`.
     pub state: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub created_at: Option<String>,
     /// UTC `YYYY-MM-DDTHH:MM:SSZ`, as schedules-sync writes every time, so it orders as text.
     pub updated_at: Option<String>,

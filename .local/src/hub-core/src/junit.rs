@@ -61,7 +61,7 @@ pub struct PickRun {
     pub attempt: u32,
     pub branch: String,
     pub sha: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub state: String,
     pub level: Level,
     pub started: i64,

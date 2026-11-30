@@ -246,7 +246,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                         .unwrap_or_default()
                         .into(),
                     i.channel.clone().into(),
-                    i.title.clone().into(),
+                    i.title.text().into(),
                     dash(&review).into(),
                     cell(i.state, style),
                     dash(&i.results).into(),
@@ -406,7 +406,7 @@ pub(crate) mod tests {
                 Department {
                     id: id.to_string(),
                     question: format!("Is {title} in hand?"),
-                    title,
+                    title: hub_core::display::Shown::name(&title),
                     owns: String::new(),
                 }
             })
@@ -417,7 +417,7 @@ pub(crate) mod tests {
         let d = departments().into_iter().find(|d| d.id == id).unwrap();
         Dept {
             id: d.id,
-            title: Shown::title(&d.title),
+            title: Shown::title(d.title.full()),
             question: d.question,
             cell,
             ..Default::default()
@@ -483,7 +483,7 @@ pub(crate) mod tests {
             Item {
                 id: "261115-aaaaaa".into(),
                 channel: "reddit".into(),
-                title: "devlog".into(),
+                title: hub_core::display::Shown::name("devlog"),
                 state: "review",
                 created: Some(1_794_700_000),
                 ..Default::default()
@@ -491,7 +491,7 @@ pub(crate) mod tests {
             Item {
                 id: "261114-bbbbbb".into(),
                 channel: "bluesky".into(),
-                title: "clip".into(),
+                title: hub_core::display::Shown::name("clip"),
                 verdict: "hand".into(),
                 reviewed_by: "human".into(),
                 url: "https://bsky.app/x".into(),
