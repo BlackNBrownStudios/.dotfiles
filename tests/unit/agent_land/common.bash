@@ -23,8 +23,6 @@ printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 case "$1 $2" in
 'pr view')
   case "$*" in
-  # labelled: whether the PR carries the gate-change label (false when absent)
-  *'"gate-change"'*) cat "$NOTES_FIXTURE/labelled" 2>/dev/null || echo false ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)
@@ -107,9 +105,6 @@ case "$1 $2" in
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
-  # checks.held: gate_label_ask's read of the checks other than gate guard still red or pending, a JSON
-  # list ([] when absent); it exits 1 as gh does while a check (gate guard) fails
-  *'gate guard'*) cat "$NOTES_FIXTURE/checks.held" 2>/dev/null || echo '[]'; exit 1 ;;
   # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
   *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
   # checks.cancelled: the checks as JSON after a green watch (agent-land picks the cancelled ones), one
