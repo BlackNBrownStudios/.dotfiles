@@ -3735,6 +3735,39 @@ epics_fixture() {
   refute_output --partial 'reconcile_plans is off'
 }
 
+@test "chain: plans_unqueued past its bound names each board whose daily cap refused plan phases today, and only today's (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
+  printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/open.md"
+  jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  printf 'DISPATCH_PLAN_RECONCILE=1\n' > "$BENCH_DISPATCH_CONF"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf 'game\t%s\nold\t2020-01-01\ngame\t%s\nother\t%s\n' "$(date +%F)" "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_line --partial 'plans_unqueued 1 (max 0)'
+  assert_line "plans_unqueued: the daily cap (intake_daily_cap) of game, other refused their plans' phases today, so reconcile_plans files them tomorrow; the cap is the human's"
+  refute_output --partial 'reconcile_plans is off'
+  run "$SUBJECT" chain
+  assert_line --partial 'plans_unqueued: the daily cap (intake_daily_cap) of game, other'
+  # NEGATIVE CONTROL: an earlier day's cap holds nothing now (plan_cap_mark keeps only its day), so the trip
+  # names no cap and reads as a link that broke
+  printf 'game\t2020-01-01\n' > "$FLEET_DISPATCH_DIR/plans-capped"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  refute_output --partial 'daily cap'
+  # nothing past, nothing said, a cap spent today or not
+  printf 'game\t%s\n' "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
+  printf '%s\n' plans_unqueued_max=1 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  refute_output --partial 'daily cap'
+}
+
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {

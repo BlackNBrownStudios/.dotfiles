@@ -382,7 +382,7 @@ repose_ask() {
 
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose today p d
+  local orphans c plan project out rc board rows open loose today p
   local -A capped=()
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
@@ -390,9 +390,7 @@ reconcile_plans() {
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
   today=$(date +%F)
-  if [ -s "$PLANS_CAPPED" ]; then
-    while IFS=$'\t' read -r p d; do [ "$d" != "$today" ] || capped[$p]=1; done <"$PLANS_CAPPED"
-  fi
+  while IFS= read -r p; do capped[$p]=1; done < <(plans_capped_today "$today")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
     [ -z "${capped[$project]-}" ] || continue
