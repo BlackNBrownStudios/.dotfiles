@@ -80,7 +80,8 @@ function board(u) {
   const mine = rows.filter((r) => !scope || r.profile + "/" + r.project === scope);
   const kept = mine.filter((r) => (q.startsWith("id:") ? (r.id || "").startsWith(q.slice(3)) : r.text.includes(q)));
   // totals is the whole board's, whatever the view: agent 3, never the table's 2; tiers is the scope's agent board and epics.
-  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, playtest: 0, epic_open: 2, epic_backlog: 5 }, tiers: scope ? "Today 1 | Epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
+  // count is the server's heading sentence (hub-core tasks::count::words), drawn as sent.
+  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, playtest: 0, epic_open: 2, epic_backlog: 5 }, count: `${kept.length} row${kept.length === 1 ? "" : "s"} on open`, tiers: scope ? "Today 1 | Epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
 }
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
@@ -314,7 +315,7 @@ test("opening a card asks for its rows alone and draws them as the shared table"
   const { head, rows: shown } = await drawn(list(), "bnb/demo");
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"), "the server scopes the rows");
   assert.match(head, /^<nav class="crumb"[^>]*><a href="#projects" id="p-back">Projects<\/a> <span class="muted">&gt;<\/span> <b>demo<\/b><\/nav>.*v0\.1\.0 window 1\/4/s, "the breadcrumb, then the card");
-  assert.match(shown, /1 of 1 rows; Today 1 \| Epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words");
+  assert.match(shown, /1 row on open; Today 1 \| Epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words");
   assert.match(shown, /data-tsort="section".*data-tsort="type".*data-tsort="area".*data-tsort="title".*data-tsort="epic".*data-tsort="priority".*data-tsort="when".*data-tsort="id".*data-tsort="pts"/s);
   assert.doesNotMatch(shown, /data-tsort="(profile|tag|text|version|since)"/, "a query key or a field the opened row holds is not a column");
   // The row leads with its type and area, each its own column, then its title, the whole line
@@ -336,7 +337,7 @@ test("a row opens under itself with its actions, and a second click shuts it", a
 
 test("a row action after the server filtered names the row on screen, not its place in the sheet", async () => {
   await onBoard("q=water");
-  assert.match(read().rows, /1 of 2 rows; Sprint 2\/5 \| Today 3 \| Epics 2 \| Epic backlog 5/);
+  assert.match(read().rows, /1 row on open; Sprint 2\/5 \| Today 3 \| Epics 2 \| Epic backlog 5/);
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: null }; bst.render();`, ctx);
   assert.doesNotMatch(read().rows, /; (Sprint|Today)/, "an older notes sends no tiers: no line, never a 0");
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: "Today 3 | Epics 2" }; bst.render();`, ctx);
@@ -459,7 +460,7 @@ test("a click into a project or Back clears the query; a deep link keeps its own
 
 test("Board reads every project's rows under its own view, and leaves them behind", async () => {
   ctx.sent = [];
-  assert.match((await onBoard("q=water")).rows, /1 of 2 rows/);
+  assert.match((await onBoard("q=water")).rows, /1 row on open/);
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "no scope, the Board's own query");
   ctx.sent = [];
   vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; TABS.projects.show();`, ctx);
@@ -568,7 +569,7 @@ test("a link to Board (`#board`) leaves an opened project", async () => {
   await settle(); await settle();
   assert.equal(vm.runInContext(`pst.open`, ctx), null);
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the link's search is read, with no scope");
-  assert.match(read().rows, /1 of 2 rows/);
+  assert.match(read().rows, /1 row on open/);
 });
 
 test("a repaint with the same counts flips the strip's marks in place, so its focus stays", async () => {
@@ -603,7 +604,7 @@ test("each inner tab keeps its own view: the Board search is back after a look a
   await settle(); await settle();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=water");
   assert.deepEqual(ctx.sent.map((s) => s.u), ["/api/board?q=water"]);
-  assert.match(read().rows, /1 of 2 rows/);
+  assert.match(read().rows, /1 row on open/);
   vm.runInContext(`setQuery(""); innerGo("projects", "list");`, ctx);
   await settle(); await settle();
 });
