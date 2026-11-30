@@ -1884,6 +1884,21 @@ tok_fixture() {
   assert_output NOOP
 }
 
+@test "triage: off the lease holder a singleton runner's stale verdict files no row, an every-node one does (ar-6922)" {
+  triage_setup
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  printf "NAME=beta\nSCHEDULE='*-*-* 04:00'\nSCOPE=every-node\n" > "$LEDGER_CONF_DIR/beta.conf"
+  for n in alpha beta; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; printf STALLED > "$AGENTCTL_STATE_DIR/$n/last-outcome"; done
+  FLEET_LEASE_STUB_RC=1 run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_line --partial 'fix(runner): alpha'
+  assert_line 'fix(runner): beta is STALLED: no detail #low'
+  # negative control: on the holder the same singleton verdict is a row
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is STALLED: no detail #low'
+}
+
 @test "triage: a gone unit whose reset-failed fails is still filed" {
   triage_setup
   echo 'stuck.service exit-code not-found' > "$SANDBOX/failed"

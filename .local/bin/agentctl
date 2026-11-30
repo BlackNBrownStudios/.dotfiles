@@ -415,6 +415,11 @@ _outcome_promote() {
     [ -r "$f" ] || return 0
     [ "$(cat "$f" 2>/dev/null)" = PENDING ] || return 0
     printf 'STALLED' > "$f" 2>/dev/null || true
+    # The line proof_report would have written, so a reader of activity.log (fleet-bench triage's
+    # row, fleet-runners step 3) has a reason, not "no detail" (ar-6922).
+    printf '[%s] outcome=STALLED why: exited without reporting an outcome (result=%s exit=%s)\n' \
+        "$(date -Is)" "${SERVICE_RESULT:-unknown}" "${EXIT_STATUS:-?}" \
+        >> "$(dirname "$f")/activity.log" 2>/dev/null || true
 }
 
 # The run ledger: one JSON line per finished run in $STATE_DIR/runs.jsonl, read by hub-core's
