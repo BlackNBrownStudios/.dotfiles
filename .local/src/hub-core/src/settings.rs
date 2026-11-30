@@ -170,7 +170,8 @@ fn plain(v: &str, whole: bool) -> bool {
     let d = v.strip_prefix('-').unwrap_or(v);
     let (int, frac) = d.split_once('.').map_or((d, None), |(a, b)| (a, Some(b)));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    digits(int) && frac.is_none_or(|f| !whole && digits(f))
+    // no leading zero, as settings_type_ok: bash arithmetic reads 08 as a bad octal
+    digits(int) && (int == "0" || !int.starts_with('0')) && frac.is_none_or(|f| !whole && digits(f))
 }
 
 /// What `k`'s type takes, in the words `settings` uses (`settings_type_words`).
@@ -201,7 +202,9 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
         "bool" => matches!(value, "true" | "false"),
         "enum" => in_values(value),
         "list" => {
-            !value.contains(['|', '\n']) && (k.values.is_none() || value.split(',').all(in_values))
+            !value.is_empty()
+                && !value.contains(['|', '\n'])
+                && (k.values.is_none() || value.split(',').all(in_values))
         }
         _ => false,
     };
@@ -609,6 +612,7 @@ mod tests {
             (set_of(B, "-1", "", ""), "under pace.BURN_OVER_PCT's min"),
             (set_of(B, "1.5", "", ""), "takes a whole number"),
             (set_of(B, "1e3", "", ""), "takes a whole number"),
+            (set_of(B, "010", "", ""), "takes a whole number"),
             (set_of(B, "", "", ""), "takes a whole number"),
             (
                 set_of("pace.SESSION_RATE", "1.2.3", "", ""),

@@ -103,12 +103,15 @@ settings_type_ok() {
     settings_has "$1" || return 1
     local v=$2 item
     case "${_ST_TYPE[$1]}" in
-        int) [[ "$v" =~ ^-?[0-9]+$ ]] ;;
-        float) [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] ;;
+        # no leading zero: bash arithmetic reads 08 as a bad octal and 010 as 8
+        int) [[ "$v" =~ ^-?(0|[1-9][0-9]*)$ ]] ;;
+        float) [[ "$v" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] ;;
         bool) [[ "$v" == true || "$v" == false ]] ;;
         enum) [[ -n "$v" && ",${_ST_VALUES[$1]}," == *",$v,"* ]] ;;
         list)
-            [[ "$v" != *'|'* && "$v" != *$'\n'* ]] || return 1
+            # an empty list is refused as every other type's empty value is: empty is what
+            # settings_get prints when a value cannot be read
+            [[ -n "$v" && "$v" != *'|'* && "$v" != *$'\n'* ]] || return 1
             [[ -n "${_ST_VALUES[$1]}" ]] || return 0
             local -a items
             IFS=, read -ra items <<< "$v"

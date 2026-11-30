@@ -44,6 +44,7 @@ jobs:
       # The settings registry is private too, and the public fixture CI reads must stay its copy:
       # settings_registry.bats skips that case without the private checkout, so a skip fails here.
       - name: settings registry against its public fixture
+        if: ${{ !cancelled() }}   # its own check: a red queue doc step must not hide a fixture drift
         run: |
           rc=0; SETTINGS_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/settings_registry.bats > "$RUNNER_TEMP/settings-tap" || rc=$?
           cat "$RUNNER_TEMP/settings-tap"

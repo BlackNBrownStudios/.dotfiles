@@ -62,6 +62,10 @@ K=pace.BURN_OVER_PCT
   run "$ST" set $K 3e2
   assert_failure 1
   assert_output --partial "$K takes a whole number, not '3e2'"
+  # a leading zero is refused: a reader's bash arithmetic would take 08 as a bad octal, 010 as 8
+  run "$ST" set $K 010
+  assert_failure 1
+  assert_output --partial "$K takes a whole number, not '010'"
   run "$ST" set $K -5
   assert_failure 1
   assert_output --partial "-5 is under $K's min of 0"
@@ -266,6 +270,10 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   run "$ST" set t.TAGS x,z
   assert_failure 1
   assert_output --partial "t.TAGS takes a comma-separated list of x, y, not 'x,z'"
+  # an empty list is refused, as an empty value of any type is: empty is what an unreadable read prints
+  run "$ST" set t.TAGS ''
+  assert_failure 1
+  assert_output --partial "t.TAGS takes a comma-separated list of x, y, not ''"
   "$ST" set t.FLAG true
   "$ST" set t.MODE slow
   "$ST" set t.TAGS x,y

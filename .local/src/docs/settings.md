@@ -40,7 +40,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
 
-Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs, and the `queue-doc` workflow fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs, and the private repo's CI (the `queue-doc` workflow) fails when they differ; the public CI alone cannot see a drift. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
 
 ## Where the overrides live
 

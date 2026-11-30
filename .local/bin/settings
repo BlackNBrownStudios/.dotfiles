@@ -56,8 +56,8 @@ live_rows() {
 # runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand
 actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else echo hand; fi; }
 
-# record OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
-record() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
+# log_or_warn OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
+log_or_warn() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
 # known KEY -> die unless the registry has KEY
 known() {
@@ -233,7 +233,7 @@ cmd_set() {
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
         settings_write put_standing "$key" "$value" "$by" || exit 1
-        record set "$key" "$value" "$NOW" "" "$by"
+        log_or_warn set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"
         return
     fi
@@ -247,7 +247,7 @@ cmd_set() {
     span=$((until - from))
     ((span <= days * 86400)) || die "the window is longer than window_max_days ($days days, $SETTINGS_REGISTRY): a forgotten one must end by itself"
     settings_write put_window "$key" "$value" "$from" "$until" "$by" || exit 1
-    record set "$key" "$value" "$from" "$until" "$by"
+    log_or_warn set "$key" "$value" "$from" "$until" "$by"
     echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(settings_get "$key") ($(source_text "$(settings_source "$key")"))"
 }
 
@@ -258,7 +258,7 @@ cmd_end() {
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     by=$(actor)
     settings_write drop_row "$key" "$from" || exit 1
-    record end "$key" "" "$from" "" "$by"
+    log_or_warn end "$key" "" "$from" "" "$by"
     echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
 }
 
