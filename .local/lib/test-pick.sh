@@ -50,16 +50,19 @@ _test_pick_aliases() {
 }
 
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed
-# .local/lib/*.sh added, to any depth (a lib that sources a lib): a test names release-state, not
-# store-auth.sh, so a change to .local/lib/store-auth.sh picked none of store_sales, release_state
-# or store_reviews (ar-2508). A source line is an uncommented `. <path>` or `source <path>` that
+# .local/lib/*.sh or tool-folder .local/src/<tool>/lib/*.sh added, to any depth (a lib that sources
+# a lib), plus each .local/bin link to a tool's entry point among them: a test names release-state,
+# not store-auth.sh, so a change to .local/lib/store-auth.sh picked none of store_sales,
+# release_state or store_reviews (ar-2508), and a change to .local/src/agent-run/lib/role.sh picked
+# no agent_run test (ar-6689). A source line is an uncommented `. <path>` or `source <path>` that
 # names the lib's basename; the result is _TEST_PICK_EXT, built once per change list. Limits: it
 # reads the working tree, and a lib sourced through a variable or a glob is not seen.
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "$1" ] && return 0
   _TEST_PICK_EXT_FOR="$1" _TEST_PICK_EXT="$1"
   local libs seen="" new f
-  new="$(grep -E '^\.local/lib/[^/]+\.sh$' <<<"$1" | sed 's#.*/##')" || true
+  local _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+/lib)/[^/]+\.sh$'
+  new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" | sed 's#.*/##')" || true
   while [ -n "$new" ]; do
     seen+="$new"$'\n'
     local -a args=()
@@ -79,9 +82,20 @@ _test_pick_expand() {
               off = k
             }
           } }' | sort -u)" || true
-    _TEST_PICK_EXT="$(printf '%s\n%s\n' "$_TEST_PICK_EXT" "$libs" | grep -v '^$' | sort -u)"
+    _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$libs" "$(_test_pick_links "$libs")" | grep -v '^$' | sort -u)"
     # The next round: dependents that are libs themselves and were not looked up yet.
-    new="$(grep -E '^\.local/lib/[^/]+\.sh$' <<<"$libs" | sed 's#.*/##' | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
+    new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$libs" | sed 's#.*/##' | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
+  done
+}
+
+# _test_pick_links <paths>: each .local/bin symlink whose target is one of the .local/src paths
+# given, since a test may name the command on PATH and not the tool folder's entry point.
+_test_pick_links() {
+  grep -q '^\.local/src/' <<<"$1" || return 0
+  local l
+  for l in "$_TEST_PICK_REPO"/.local/bin/*; do
+    [ -L "$l" ] || continue
+    grep -qxF "$(realpath -m --relative-to="$_TEST_PICK_REPO" "$l")" <<<"$1" && echo ".local/bin/${l##*/}"
   done
 }
 
