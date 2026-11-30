@@ -1060,6 +1060,37 @@ lost_host_item() {
   assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
 }
 
+# fleet-home-resilience P7, end to end (ar-6908): the killed worker's item is picked up by a node that
+# answers. The two reaps above and the brief are each proven alone; this runs the pass that follows them.
+@test "a killed worker's item is started again by the next pass on a node that answers, from its pushed branch, never on the lost host" {
+  lost_host_item
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
+  echo $(( $(date +%s) - 700 )) > "$MISS"
+  touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
+  [ -n "$(qitem queued fix-crash)" ] || fail "the lost host's item is not back in the queue"
+  : > "$NOTES_FIXTURE/calls.log"
+  # The start's brief is the last shell word of the command wt opens the pane with (printf %q'd there).
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; eval "set -- $WT_NEW_CMD"; printf "%s\n" "${@: -1}" > "$NOTES_FIXTURE/brief.txt"; echo "game-agent-1"'
+  # The worker still does not answer (ssh 255), so no probe lists it: the pass has only this machine.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item fix-crash'
+  assert_not_called 'wt new --host razer-laptop'
+  f=$(qitem running fix-crash)
+  [ -n "$f" ] || fail "fix-crash did not start again"
+  [ "$(qfield "$f" host)" != razer-laptop ] || fail "the item went back to the lost host"
+  # The new session is told to start from the pushed branch and what the lost run last said.
+  run cat "$NOTES_FIXTURE/brief.txt"
+  assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
+  assert_output --partial 'Its last note: patched the parser, tests next'
+  # The lost run's session stays named on the item: the Stop hook's fence for a host that wakes up.
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .lost)" 'razer-laptop sid-a'
+}
+
 @test "reap: a host that answers between misses clears its mark, and a gap longer than DISPATCH_HOST_DEAD starts the count again" {
   lost_host_item
   run cmd_reap
