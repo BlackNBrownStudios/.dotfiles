@@ -1253,6 +1253,43 @@ OUT
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
 }
 
+# 2026-11-29: a headless run parked its item in review on a red PR, its pane the replay viewer, and
+# reap read that live pane as the owner, so no fix-ci came for 4 days (ar-4101, ar-4026, #3557).
+@test "reap: a headless run's red PR parked in review on its replay gets a fix-ci owner and the replay closes; a live pane with no replay mark, or a report with no PR, keeps it" {
+  pr_item OPEN
+  printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
+  HARNESSES="$SANDBOX/harnesses.json"
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub agent-panel 'exit 0'
+  sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # NEGATIVE CONTROL: the same live pane with no replay record or mark is a session that may still own it.
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  mkdir -p "$FLEET_DISPATCH_DIR/replay"
+  printf 'lab\tgame-agent-1\t\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
+  echo fix-crash > "$NOTES_FIXTURE/tmux.option.game-agent-1.@headless"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_called "tmux-close -L lab session game-agent-1"
+  [ ! -e "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1" ] || fail "the replay's record outlived its close"
+  # NEGATIVE CONTROL: a report-only run parked in review (no PR) on its replay waits for its review, never closed ok.
+  started_item rep lab:game-agent-rep '' '' human review
+  sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/review/*-rep.md
+  agent-queue set rep report=/tmp/rep.md >/dev/null
+  printf 'lab\tgame-agent-rep\t\n' > "$FLEET_DISPATCH_DIR/replay/rep@game-agent-rep"
+  echo rep > "$NOTES_FIXTURE/tmux.option.game-agent-rep.@headless"
+  echo game-agent-rep >> "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show rep --json | jq -r .state)" review
+  assert_not_called "tmux-close -L lab session game-agent-rep"
+}
+
 # 2026-11-09: 16 of 20 PRs parked in review were red and nothing restarted them.
 @test "reap: a red PR parked in review gets a fix-ci owner twice per head, then one agent row, no page (ar-4765); a new head starts again" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222

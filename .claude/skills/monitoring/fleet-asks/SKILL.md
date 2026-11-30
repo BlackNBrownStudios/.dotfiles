@@ -72,6 +72,9 @@ A proposal is a decision an analysis stream or dream filed with `agent-propose`:
 4. The judge answered wrongly: tell the human, who overrides with `agent-ask answer <id> ...`. A policy or `DELAY_RULES` change is re-applied to the pending queue by `agent-ask sweep --all`.
 5. `ask-judge` or `ask-resume` calls failing on a cap: `fleet-runners`, "budget".
 6. An agent answered an ask only the human answers (an approval, a human-only ask, `judge: human`), so its session reads STALLED instead of NEEDS: `agent-ask return --refused --dry-run` lists them, and `agent-ask return <id>` puts one back to pending, the agent's answer kept as `agent_answer`. `answer` refuses such an answer since ar-5156.
+## Settle an ask by a fact
+
+A fact settles a pending ask (the tool is installed, the PR merged, the run rebuilt), or an agent can do an option that needs no human: `agent-ask recommend <id> <option> '<the fact>'` (it replaces the asker's recommendation and drops its assume deadline), then `agent-ask judge <id>`. Answer with `agent-ask answer --by agent <id> <option> '<the fact>'` only when `agent-ask show <id>` reads `judge: take-recommend`; on `human` the ask stays the human's, and on `error` or a budget stop judge it again on the next pass (8zcL4L, 2026-11-29). Never cancel a decided ask: a cancel says nothing was decided, so the queue items it gates stay held and fleet-dispatch posts it again for its board row (`repose_ask`). Cancel only an ask whose question is dead.
 
 ## The Stop check
 
