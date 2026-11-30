@@ -2286,9 +2286,9 @@ resume_prompt() {
         [[ "$1" == pr ]] && cause="waiting on ${5:-its PR}: its claude exited while that PR's checks or merge were pending"
         p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree."
         # The event that woke it (unpark --event, fleet-dispatch unpark_pr_waits) is its next step.
-        if [[ "$1" == pr && "${6:-}" == merged ]]; then p+=" Your PR ${5:-} merged: settle what the landing leaves (its record, the plan's Results) and wind down."
-        elif [[ "$1" == pr && "${6:-}" == red ]]; then p+=" Your PR ${5:-} is red: fix-ci on it."
-        elif [[ "$1" == pr && "${6:-}" == closed ]]; then p+=" Your PR ${5:-} was closed without a merge: find out why before you carry on."
+        if [[ "$1" == pr && "${6:-}" == merged ]]; then p+=" Your PR${5:+ $5} merged: settle what the landing leaves (its record, the plan's Results) and wind down."
+        elif [[ "$1" == pr && "${6:-}" == red ]]; then p+=" Your PR${5:+ $5} is red: fix-ci on it."
+        elif [[ "$1" == pr && "${6:-}" == closed ]]; then p+=" Your PR${5:+ $5} was closed without a merge: find out why before you carry on."
         elif [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
         else p+=" Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."; fi
         [[ "$4" == shell ]] && p+=" Parking stopped your background waits: check what they watched directly instead of restarting them."
@@ -2682,6 +2682,7 @@ window_ledgers() {
 # pane is in now), or a pane id, which matches the ledger that holds that pane
 cmd_unpark() {
     local verb=unpark session="" what="" f rc=0 n=0 srv win pane_t
+    UNPARK_EVENT=""   # only --event sets it, never the caller's environment
     case "${1:-}" in
         "") echo "claude-acct: unpark: name the tmux session, or --all" >&2; return 2 ;;
         --all)

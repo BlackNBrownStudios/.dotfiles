@@ -1833,6 +1833,15 @@ prs_page() { local r="$1" IFS=,; shift; printf '[%s]' "$*" | serve "$(pulls "$r"
   [ ! -e "$wake" ] || fail "a green rerun woke dispatch: $(cat "$wake")"
 }
 
+@test "PR store: a red head the run ledger never saw running (a cold or rebuilt ledger) wakes nothing (ar-5872)" {
+  local wake="$HOME/.agent/dispatch/.wake"
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" | page1
+  run "$SUBJECT"
+  [ ! -e "$wake" ] || fail "a red the ledger never saw running woke dispatch: $(cat "$wake")"
+}
+
 @test "sync-prs: refreshes the named repo now; 3 for one the list does not sync; a failed read keeps the last rows" {
   prs_page o/game "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x)"
   run "$SUBJECT" sync-prs o/game

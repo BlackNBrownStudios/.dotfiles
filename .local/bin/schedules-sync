@@ -2172,9 +2172,10 @@ def main(argv):
                 kept["error"] = str(e)
                 out.append(kept)
         sync[key] = entry
-        # The heads of the runs that finished this pass, for the PR store's red-head wake (sync_prs).
+        # The heads of the runs seen running before that finished this pass, for the PR store's red-head wake (sync_prs).
+        # A run the ledger did not hold yet (a cold or rebuilt ledger) finished before this pass saw it: no wake.
         finished = {r.get("sha") for r in rows if r.get("status") == "completed"
-                    and (last.get(run_key(r)) or {}).get("status") != "completed"} - {None}
+                    and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
         n, torn = write_ledger(last, n, torn, rows, t), False

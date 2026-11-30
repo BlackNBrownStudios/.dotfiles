@@ -94,6 +94,23 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   [ -e "$HOME/.agent/parked/s1" ] || fail "the ledger went past the hold or the budget"
 }
 
+@test "unpark_pr_waits: a resume that failed is not tried again for the same park and event, so it spends no wake on every kick" {
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct '[ "$1" = unpark ] || exec claude-acct-room "$@"
+echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; echo "its pane is gone" >&2; exit 1'
+  pr_ledger s1 pr o/r#7
+  pr_store MERGED
+  DRY=0 run unpark_pr_waits
+  assert_output --partial 'unpark s1 (PR o/r#7 merged) failed: its pane is gone'
+  : > "$NOTES_FIXTURE/calls.log"
+  DRY=0 run unpark_pr_waits
+  assert_not_called 'claude-acct unpark'
+  # A new event on the same park is tried again.
+  pr_store OPEN FAIL
+  DRY=0 run unpark_pr_waits
+  assert_called 'claude-acct unpark s1 --event red'
+}
+
 @test "run --dry-run says it would unpark a merged PR's ledger and resumes nothing" {
   acct_unpark
   pr_ledger s1 pr o/r#7
