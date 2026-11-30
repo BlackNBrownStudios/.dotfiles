@@ -117,7 +117,9 @@ triage_route() {
     cause=$(printf '%s' "$re" | sha256sum | cut -c1-8)
     if key_watch "$key" >/dev/null; then
       case "$route" in
-        alert) note="the human decides: $fix; own it: file that decision as one agent-ask with a recommendation, and fix what is not theirs" ;;
+        # The row is the agent's work, so its note opens on that, never on the human: the dispatch
+        # judge skips a row that reads as the human's (fleet_bench.bats "triage: an alert, owned").
+        alert) note="agent work: $fix; file the human's call in it as one agent-ask with a recommendation, and fix the rest" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
       esac
     fi

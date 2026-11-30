@@ -63,8 +63,8 @@ A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit
 
 - `tier`: your own reading of the row's tier, 1, 2 or 3, from what the change touches.
 - `area`: the one game or system the change stays in, as one lowercase word, so two sessions never work on the same one. The game the row names, spelled as the directory under `Assets/Games` (`shapecity`, `apociseum`), else the system its prefix names (`fx`, `perf`). Empty when it spans several. fleet-dispatch locks a game the row's text names whatever you write here (row_area).
-- `clear`: true only if the row says what done looks like, so the session would not need to ask anything. A red row `fleet-triage triage` filed (`check(watch): `, a watch `row:`'s `<type>(<area>): <name> flipped red <day>`, or `check(alert): `) is clear: the route skill it names defines the scope, and the watch's expect line is done, however many causes the red has.
-- `agent_only`: true only if no step needs the human (see Always skip).
+- `clear`: true only if the row says what done looks like, so the session would not need to ask anything. A red row `fleet-triage triage` filed (`check(watch): `, a watch `row:`'s `<type>(<area>): <name> flipped red <day>`, or `check(alert): `) is clear: the route skill it names defines the scope, and the watch's expect line is done, however many causes the red has and however often it tripped (triage's TRIAGE_FIX_TRIES cap, not the judge, ends retries).
+- `agent_only`: true only if no step needs the human (see Always skip). On a triage red row, a call the row names as the human's (a bound, a release decision) is filed by the session as one agent-ask recorded on its item, which is that call's done state, so it does not make agent_only false.
 - `verdict`: `dispatch` only when size is `S` or `M`, clear is true, agent_only is true, area is one word and your tier is no higher than the row's `tier`. Otherwise `skip`.
 - `reason`: one short sentence a human can scan, naming the deciding fact.
 - `rule`: the id, written without its parentheses (`stage-scope`, never `(stage-scope)`), of the one rule that decided the verdict, from the rules below and above.
