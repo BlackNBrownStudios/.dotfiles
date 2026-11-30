@@ -226,6 +226,7 @@ DIR="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
 VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
+AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row; a --plan meets only the cap
 LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
@@ -705,12 +706,16 @@ REPOSED="$DIR/reposed"
 # that old skip (ar-4900). PLANS_FILED records each filing with the phases open then ("<plan><TAB><n,n>"),
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
-# waits), so that plan is tried again next pass. One still open after that shows in plans_unqueued.
+# waits), so that plan is tried again next pass. A board whose daily cap refused a plan takes none of that project's
+# plans before the next local day (PLANS_CAPPED, plan_cap_mark). One still open after that shows in plans_unqueued.
 # `- [-]` is how a human drops a phase. A plan whose orphan line has loose rows (plans_orphaned: an open row one of its
 # items filed that no phase takes; a finished plan claims no row of its epic, one with an open phase is an ordinary orphan)
 # gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
 # (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
+# The projects whose board's daily cap refused a plan's phases today, "<project><TAB><YYYY-MM-DD>" (plan_cap_mark).
+# After raising a board's intake_daily_cap mid-day, delete its line to have the next pass try its plans again.
+PLANS_CAPPED="$DIR/plans-capped"
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
