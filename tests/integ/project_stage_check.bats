@@ -255,7 +255,7 @@ EOF2
   git -C "$REPO" remote set-head origin -d
   git -C "$REPO" update-ref -d refs/remotes/origin/main
   run "$CHECK" shooter
-  assert_output --partial 'has an origin but no default branch fetched'
+  assert_output --partial 'its origin remote has no default branch fetched'
   assert_line --regexp '^FAIL +dev +A doc on origin$'
   git -C "$REPO" remote remove origin
   docs_tree
@@ -269,6 +269,56 @@ EOF2
   # NEGATIVE CONTROL: the working tree reads lose neither rule; `find .` saw the ignored file.
   assert_line --regexp '^FAIL +dev +A word only outside the docs$'
   assert_line --regexp '^FAIL +dev +An ignored file$'
+}
+
+@test "doc helpers read the Forgejo remote a Forgejo-canonical checkout lands on, not only origin (home-config's is forgejo)" {
+  origin_repo
+  git -C "$REPO" remote rename origin forgejo
+  git -C "$REPO" remote set-url forgejo https://forge.test/o/games.git
+  export SO_FORGEJO_HOSTS=forge.test
+  mkdir -p "$REPO/.forgejo/workflows" && : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  run "$CHECK" shooter
+  refute_output --partial 'no default branch fetched'
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its text on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+  # An unfetched forgejo remote says so and reads the working tree, which lacks the docs.
+  git -C "$REPO" update-ref -d refs/remotes/forgejo/main
+  git -C "$REPO" remote set-head forgejo -d
+  run "$CHECK" shooter
+  assert_output --partial 'its forgejo remote has no default branch fetched'
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+  # Marked, but no remote on a listed host: it says so and reads origin, the mirror.
+  git -C "$REPO" remote add origin "$HOME/origin.git" && git -C "$REPO" fetch -q origin
+  export SO_FORGEJO_HOSTS=other.test
+  run "$CHECK" shooter
+  assert_output --partial 'none of its remotes is on a host SO_FORGEJO_HOSTS lists'
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin; with no origin, the
+  # docs only on the forgejo remote are not read.
+  git -C "$REPO" remote remove origin
+  git -C "$REPO" remote set-url forgejo "$HOME/origin.git" && git -C "$REPO" fetch -q forgejo
+  export SO_FORGEJO_HOSTS=forge.test
+  rm "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  run "$CHECK" shooter
+  refute_output --partial 'none of its remotes'
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+}
+
+@test "systems.md: a secret scan in a Forgejo workflow gates PRs, as one in a GitHub workflow does" {
+  write_systems_doc
+  { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
+    grep -F '| security | base | A secret scan gates' "$REPO_ROOT/.local/src/docs/systems.md"; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
+  mkdir -p "$REPO/.forgejo/workflows"
+  printf 'on: push
+' > "$REPO/.forgejo/workflows/checks.yaml"
+  run "$CHECK" shooter --system security
+  # NEGATIVE CONTROL: a workflow that runs no scan does not pass.
+  assert_line --regexp '^FAIL +security +A secret scan gates'
+  printf 'jobs:\n  scan:\n    steps:\n      - run: gitleaks git\n' > "$REPO/.forgejo/workflows/checks.yaml"
+  run "$CHECK" shooter --system security
+  assert_line --regexp '^PASS +security +A secret scan gates'
 }
 
 @test "systems.md: the docs index passes only when it names each doc and each subdirectory of the docs tree" {

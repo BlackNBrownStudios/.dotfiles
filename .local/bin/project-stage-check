@@ -596,6 +596,8 @@ DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
 . "${LAB_FEED_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/lab-feed.sh}"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # so_forge_remote
 # lab_roots lives in the private overlay; without it there is no lab dir and no declared stage.
 # shellcheck source=/dev/null
 [ -r "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}" ] && . "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}"
@@ -645,12 +647,23 @@ REPO="${REPO/#\~/$HOME}"
 # README, docs and CHANGELOG there; the predicates run from that root.
 sub="$(project_field "$NAME" path)"
 ROOT="${REPO:+$REPO${sub:+/$sub}}"
-# DOC_REF: the tree the doc helpers read, the remote default branch as last fetched, since a clone can be
-# weeks behind it. A repo with no origin has no other copy, so it reads its working tree.
-DOC_REF="" DOC_SUB="$sub"
-if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url origin >/dev/null 2>&1; then
-  DOC_REF="$(merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \
-    || { DOC_REF=""; echo "project-stage-check: $REPO has an origin but no default branch fetched (merge_proof_ref), so docs are read from its working tree (git -C $REPO fetch origin)" >&2; }
+# DOC_REF: the tree the doc helpers read, the default branch of the remote the checkout lands on
+# (so_forge_remote, the rule agent-land shares: home-config's is `forgejo`, else origin) as last
+# fetched, since a clone can be weeks behind it. A repo without that remote has no other copy, so it
+# reads its working tree.
+DOC_REF="" DOC_SUB="$sub" DOC_REMOTE=origin
+if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
+  DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
+  case "$?" in
+    0) DOC_REMOTE="${DOC_REMOTE%% *}" ;;
+    2) DOC_REMOTE=origin
+       echo "project-stage-check: $REPO lands on Forgejo, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)), so docs are read from origin, which can lag it" >&2 ;;
+    *) DOC_REMOTE=origin ;;
+  esac
+fi
+if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then
+  DOC_REF="$(MERGE_PROOF_REMOTE="$DOC_REMOTE" merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \
+    || { DOC_REF=""; echo "project-stage-check: $REPO: its $DOC_REMOTE remote has no default branch fetched (merge_proof_ref), so docs are read from its working tree (git -C $REPO fetch $DOC_REMOTE)" >&2; }
 fi
 [ -n "$LIST" ] || [ -z "$REPO" ] || [ -d "$REPO" ] || { echo "project-stage-check: $REPO is not checked out here" >&2; exit 2; }
 [ -n "$LAB" ] || [ -n "$TYPE" ] || { echo "project-stage-check: no lab dir and no project-map type for \"$NAME\"" >&2; exit 2; }
