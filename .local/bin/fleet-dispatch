@@ -5867,7 +5867,7 @@ row_done_items() {
 # (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
 # with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
-# did not sync (ar-6517). A row seen orphaned on every pass for DISPATCH_ORPHAN_HOURS is un-started and given a failed verdict, as
+# did not sync (ar-6517); a parent with open children is un-started instead, to close with them. A row seen orphaned on every pass for DISPATCH_ORPHAN_HOURS is un-started and given a failed verdict, as
 # settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
 # failures, ask_failed_rows); the grace keeps a
 # session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv
@@ -5911,9 +5911,15 @@ unstart_orphans() {
     # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while
     # its item is filed.
     if [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && out=$(agent-queue reclose "$name:$key" 2>/dev/null); then
-      logline "closed orphan $name agent row $key: its item closed ok with no PR, the row close was lost (${out%%$'\n'*})"
-      dispatch_event settled "$name" "orphan row closed: its item closed ok with no PR" --id "$key"
-      echo "closed $name: $key (its item closed ok, the row close was lost)"
+      if [[ "$out" == *" un-started, "* ]]; then
+        logline "un-started orphan $name agent row $key: its item closed ok with no PR, and it waits on its open children (${out%%$'\n'*})"
+        dispatch_event settled "$name" "orphan parent row un-started: it closes with its open children" --id "$key"
+        echo "un-started $name: $key (its item closed ok, a parent waiting on its children)"
+      else
+        logline "closed orphan $name agent row $key: its item closed ok with no PR, the row close was lost (${out%%$'\n'*})"
+        dispatch_event settled "$name" "orphan row closed: its item closed ok with no PR" --id "$key"
+        echo "closed $name: $key (its item closed ok, the row close was lost)"
+      fi
       continue
     fi
     if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_HOURS * 3600 )) ]; then
