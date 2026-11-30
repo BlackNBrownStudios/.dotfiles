@@ -32,9 +32,6 @@
 
 set -uo pipefail
 
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
-  { echo "85-sync-plans: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
-
 PLANS_ROOT="$HOME/.agent/plans"
 SRC_DIR="$PLANS_ROOT/_live"
 [ -d "$SRC_DIR" ] || exit 0
@@ -61,6 +58,9 @@ else
 fi
 
 # --- project ---
+# After the early exits above: this also runs on every Write|Edit|MultiEdit.
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "85-sync-plans: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
 hook_context "$STDIN_JSON"
 hook_project_name
 [ -n "$PROJECT_NAME" ] || exit 0
