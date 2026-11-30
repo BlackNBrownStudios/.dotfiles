@@ -85,6 +85,7 @@ pub mod session_actions;
 pub mod session_page;
 pub mod session_table;
 pub mod settings;
+pub mod settings_live;
 pub mod settings_page;
 pub mod sheet_view;
 pub mod shepherd;

@@ -7,6 +7,7 @@
 #   machine-mode hours      print the day's parts, the mode each runs in, and which one is now
 #   machine-mode clock      the timer's tick: a new part's mode applies once (machine-clock.timer, at each part's start)
 #   machine-mode auto       give the mode back to the clock: apply this part's mode now
+#   machine-mode --json     the same as one JSON document: the mode, its level, who set it, the part now and every mode (the Settings tab's read)
 #
 # The clock hours, .config/machine-mode/hours, name the day's parts. When a part begins, `clock`
 # switches to its mode, except that a mode set by hand holds while the human is here
@@ -77,6 +78,19 @@ clock_line() {
   echo "clock: $part ($window) runs $want; this mode was set $by"
 }
 
+# json -> one document for the Settings tab: what status words, as fields.
+json() {
+  local part window want by
+  IFS='|' read -r part window want _ <<< "$(clock_part)"
+  by="$(state_value MODE_BY)"
+  [ -z "$by" ] && [ -n "$(state_value MACHINE_MODE)" ] && by=hand
+  jq -n --arg mode "$(current_mode)" --arg level "$(machine_level)" --arg by "${by:-clock}" \
+    --arg part "$part" --arg window "$window" --arg want "$want" --arg dispatch "$(dispatch_holder)" \
+    --argjson modes "$(mode_rows | jq -R 'split("|") | {name: .[0], level: .[1]}' | jq -s .)" \
+    '{mode: $mode, level: $level, by: $by, part: $part, window: $window, clock_mode: $want,
+      dispatch_held_by: $dispatch, modes: $modes}'
+}
+
 # hours -> one line per part, now marked.
 hours() {
   local now part window mode why mark
@@ -128,6 +142,7 @@ switch() {
 case "${1:-}" in
   '') status ;;
   hours) hours ;;
+  --json) json ;;
   -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' ;;
   next) switch "$(next_mode)" ;;
   clock) clock ;;

@@ -83,6 +83,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         by: by.into(),
         since: Some(NOW - age),
         ends: false,
+        until: None,
         reason: format!("why {resource}"),
     };
     let mut ws = ok_watches();

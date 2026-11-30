@@ -23,7 +23,8 @@ let asked = [];
 const done = { ok: true, status: 204, headers: { get: () => "" } };
 // Every write is followed by a read of the page, which answers with the page as it stands.
 let now = null;
-const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : write(url, init));
+let nowLive = null;
+const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : write(url, init));
 let answer = () => done;
 const ctx = vm.createContext({
   console,
@@ -212,4 +213,114 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   await tick(); await tick();
   assert.deepEqual(asked, []);
   run("st.tab = 'settings'");
+});
+
+const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
+const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, ...o });
+const live = (o = {}) => ({
+  holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: false, rows: [] },
+  pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
+  mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
+  watches: { error: null, tripped: 0, paused: 0, rows: [watchRow()] },
+  ...o,
+});
+const showLive = (l) => {
+  nowLive = l; now = page([item()]);
+  run("st.tab = 'settings'; st.arg = ''");
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "" } });
+  run("settingsRender()");
+  asked = [];
+  answer = () => done;
+  return box.innerHTML;
+};
+const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
+const posted = () => asked.filter(([u, b]) => b !== undefined);
+
+test("the strip has Fleet, Switches and Watches, each section in its own inner group", () => {
+  const h = showLive(live());
+  for (const id of ["fleet", "switches", "watches"]) assert.match(h, new RegExp(`data-itab="${id}"`));
+  assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
+  assert.match(h, /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
+});
+
+test("a running fleet offers Pause, which asks a second click and posts its reason", async () => {
+  let h = showLive(live());
+  assert.match(h, /<span class="ok">Running<\/span>/);
+  assert.doesNotMatch(h, /Sure\?/);
+  fire("input", { target: { dataset: { lf: "pauseReason" }, value: "  rebooting " } });
+  lclick("pause");
+  assert.deepEqual(posted(), [], "the first click only asks");
+  assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-lk="pause" data-la="" data-yes>Yes/);
+  click({ keep: "" });
+  assert.doesNotMatch(box.innerHTML, /Sure\?/, "Keep it drops the ask");
+  lclick("pause"); lclick("pause", "", true);
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
+  assert.ok(asked.some(([u]) => u === "/api/settings/live"), "the switches are read again");
+});
+
+test("a paused fleet says since when and why, and Resume posts at once", async () => {
+  const h = showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
+  assert.match(h, /Paused since Mon 07:00: rebooting/);
+  lclick("resume");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/resume", "{}"]);
+});
+
+test("a hold asks for a span and posts dispatch with it; a held dispatch offers Release, which asks first", async () => {
+  let h = showLive(live());
+  assert.match(h, /Nothing is held\./);
+  fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
+  fire("input", { target: { dataset: { lf: "holdReason" }, value: "deploy" } });
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/hold", JSON.stringify({ resource: "dispatch", hours: 12, reason: "deploy" })]);
+  h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
+  assert.match(h, /Dispatch is held: release it above/);
+  assert.match(h, /its holder releases it/, "a claim has no Release");
+  assert.equal(h.match(/data-lk="release"/g).length, 1);
+  lclick("release", "dispatch");
+  assert.deepEqual(posted(), []);
+  lclick("release", "dispatch", true);
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+});
+
+test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
+  let h = showLive(live());
+  assert.match(h, /<button class="on" data-lk="mode" data-la="full"/);
+  assert.match(h, /<button class="on" data-lk="mode" data-la="auto"/);
+  h = showLive(live({ mode: { ...live().mode, mode: "quiet", level: "low", by: "hand", off_clock: true } }));
+  assert.match(h, /Set by hand: the clock wants full in the day \(08:00-22:00\)\. Auto gives it back\./);
+  assert.doesNotMatch(h, /<button class="on" data-lk="mode" data-la="auto"/);
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+});
+
+test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
+  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
+  assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
+  assert.match(h, /paused \(was OK\)/);
+  lclick("watch-pause", "disk");
+  assert.deepEqual(posted(), []);
+  lclick("watch-pause", "disk", true);
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "disk", paused: true })]);
+  asked = [];
+  lclick("watch-resume", "lag");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "lag", paused: false })]);
+});
+
+test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {
+  showLive(live());
+  answer = () => refuse("agent-hold: dispatch is not held");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /id="live-msg-hold">Could not send to settings \(HTTP 400\): agent-hold: dispatch is not held/);
+  const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], dispatch_held: false, rows: [] } }));
+  assert.match(h, /Could not read the pause flag: agentctl\/PAUSED: permission denied/);
+  assert.match(h, /Could not read the holds: holds: permission denied/);
+  assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");
 });

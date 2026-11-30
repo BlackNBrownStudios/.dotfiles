@@ -1,0 +1,503 @@
+//! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
+//! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`), the
+//! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
+//! pause (`watch-companion-loop pause|resume`). Each section is read on its own and carries its own
+//! error, so one unreadable store never hides the rest; a write is checked here against what was just
+//! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
+//! before an argv is built. The page is drawn once for agent-web and the hub TUI.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::display::Shown;
+use crate::holds::{self, Hold};
+use crate::session_actions::{argv as argv_of, Runner};
+use crate::settings::at;
+use crate::vocab::Level;
+
+/// The one resource the page holds: the full stop of new sessions (`agent-hold set dispatch`).
+pub const HOLDABLE: &str = "dispatch";
+/// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
+pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
+/// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
+pub const PAUSE_OLD_SECS: i64 = 86_400;
+/// The longest a reason runs, in characters.
+const REASON_MAX: usize = 200;
+/// Who the page signs a reason as when none is typed.
+const DEFAULT_REASON: &str = "set from agent-web Settings";
+
+/// Where each store is.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub holds: PathBuf,
+    /// agentctl's `PAUSED` flag.
+    pub pause: PathBuf,
+    /// Sentinel's manifests, and the state its loop writes.
+    pub watches: PathBuf,
+    pub state: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env() -> Paths {
+        let (watches, state) = crate::alerts::watch_dirs();
+        Paths {
+            holds: holds::dir(),
+            pause: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl")
+                .join("PAUSED"),
+            watches,
+            state,
+        }
+    }
+}
+
+/// One hold in force.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct HoldRow {
+    pub resource: String,
+    /// `load`, `resource` or `claim`.
+    pub kind: String,
+    pub by: String,
+    pub since: String,
+    /// When it ends on its own, `-` for a hold only a release ends.
+    pub until: String,
+    pub reason: Shown,
+    /// A claim is one session's, released only by its holder.
+    pub can_release: bool,
+    /// `warn` for a hold that has stood past `holds::STANDING_SECS` with no until.
+    pub level: &'static str,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Holds {
+    pub error: Option<String>,
+    pub rows: Vec<HoldRow>,
+    /// Whether `dispatch` is held now, which decides Hold or Release on its row.
+    pub dispatch_held: bool,
+    /// What a hold lasts, in hours, for the picker.
+    pub hours: Vec<u32>,
+}
+
+/// agentctl's pause flag.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Pause {
+    pub error: Option<String>,
+    pub paused: bool,
+    pub since: String,
+    pub reason: Shown,
+    /// `warn` once it has stood past `PAUSE_OLD_SECS`: no runner has started since.
+    pub level: &'static str,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModeRow {
+    pub name: String,
+    pub level: String,
+}
+
+/// `machine-mode --json`, worded.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mode {
+    #[serde(skip_deserializing)]
+    pub error: Option<String>,
+    pub mode: String,
+    pub level: String,
+    /// `hand` or `clock`: who set the mode in force.
+    pub by: String,
+    pub part: String,
+    pub window: String,
+    /// The mode the clock runs in this part.
+    pub clock_mode: String,
+    /// Who holds `dispatch`, empty when nobody does.
+    pub dispatch_held_by: String,
+    pub modes: Vec<ModeRow>,
+    /// The mode in force is not the one the clock wants: a hand switch, which `auto` gives back.
+    #[serde(skip_deserializing)]
+    pub off_clock: bool,
+}
+
+/// One Sentinel watch.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct WatchRow {
+    pub name: String,
+    /// `TRIP`, `OK`, `ERROR`, or `new`; the state a paused watch froze at.
+    pub state: String,
+    pub level: Level,
+    pub severity: String,
+    pub system: String,
+    pub what: Shown,
+    pub paused: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Watches {
+    pub error: Option<String>,
+    /// Red watches first, then the rest by name, the paused last.
+    pub rows: Vec<WatchRow>,
+    pub tripped: usize,
+    pub paused: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Live {
+    pub holds: Holds,
+    pub pause: Pause,
+    pub mode: Mode,
+    pub watches: Watches,
+}
+
+fn holds_of(paths: &Paths, now: i64) -> Holds {
+    let rows = match holds::read(&paths.holds) {
+        Ok(h) => h,
+        Err(error) => {
+            return Holds {
+                error: Some(error),
+                hours: HOLD_HOURS.to_vec(),
+                ..Holds::default()
+            }
+        }
+    };
+    let rows: Vec<HoldRow> = rows
+        .iter()
+        .filter(|h| !h.over(now))
+        .map(|h: &Hold| HoldRow {
+            resource: h.resource.clone(),
+            kind: h.kind.clone(),
+            by: h.by.clone(),
+            since: h.since.map_or("-".into(), at),
+            until: h.until.map_or("-".into(), at),
+            reason: Shown::note(&h.reason),
+            can_release: h.kind != "claim",
+            level: if h.standing(now) { "warn" } else { "ok" },
+        })
+        .collect();
+    Holds {
+        error: None,
+        dispatch_held: rows.iter().any(|r| r.resource == HOLDABLE),
+        rows,
+        hours: HOLD_HOURS.to_vec(),
+    }
+}
+
+/// `agentctl pause` writes `<date -Is> <reason>` to the flag; no file is no pause.
+fn pause_of(paths: &Paths, now: i64) -> Pause {
+    let text = match std::fs::read_to_string(&paths.pause) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Pause::default(),
+        Err(e) => {
+            return Pause {
+                error: Some(format!("{}: {e}", paths.pause.display())),
+                ..Pause::default()
+            }
+        }
+    };
+    let line = text.lines().next().unwrap_or("").trim();
+    let (stamp, reason) = line.split_once(' ').unwrap_or((line, ""));
+    let since = crate::fleet::ts(stamp);
+    Pause {
+        error: None,
+        paused: true,
+        since: since.map_or("an unreadable time".into(), at),
+        reason: Shown::note(reason.trim()),
+        level: if since.is_none_or(|s| now - s >= PAUSE_OLD_SECS) {
+            "warn"
+        } else {
+            "ok"
+        },
+    }
+}
+
+fn mode_of(runner: &dyn Runner) -> Mode {
+    let err = |error: String| Mode {
+        error: Some(error),
+        ..Mode::default()
+    };
+    let out = match runner.run(&argv_of(&["machine-mode", "--json"])) {
+        Ok(o) => o,
+        Err(e) => return err(e),
+    };
+    match serde_json::from_str::<Mode>(out.trim()) {
+        Ok(mut m) if !m.mode.is_empty() => {
+            m.off_clock = !m.clock_mode.is_empty() && m.mode != m.clock_mode;
+            m
+        }
+        Ok(_) => err("machine-mode --json named no mode".into()),
+        Err(e) => err(format!("machine-mode --json: {e}")),
+    }
+}
+
+/// The names of `<dir>/*<ext>` with `ext` taken off, sorted.
+fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(ext)?.to_string()))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+fn watches_of(paths: &Paths) -> Watches {
+    let live = match crate::fleet::runner::watches(&paths.watches, &paths.state) {
+        Ok(w) => w,
+        Err(error) => {
+            return Watches {
+                error: Some(error),
+                ..Watches::default()
+            }
+        }
+    };
+    let paused = match names(&paths.watches, ".yaml.paused") {
+        Ok(n) => n,
+        Err(error) => {
+            return Watches {
+                error: Some(error),
+                ..Watches::default()
+            }
+        }
+    };
+    let tripped = live
+        .iter()
+        .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
+        .count();
+    let mut rows: Vec<WatchRow> = live
+        .into_iter()
+        .map(|w| WatchRow {
+            name: w.name,
+            state: w.state,
+            level: w.level,
+            severity: w.severity,
+            system: w.system,
+            what: w.what,
+            paused: false,
+        })
+        .collect();
+    let frozen = |n: &str| {
+        std::fs::read_to_string(paths.state.join(format!("{n}.state")))
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "new".into())
+    };
+    let n_paused = paused.len();
+    for name in paused {
+        let yaml = std::fs::read_to_string(paths.watches.join(format!("{name}.yaml.paused")))
+            .unwrap_or_default();
+        rows.push(WatchRow {
+            state: frozen(&name),
+            level: Level::Neutral,
+            severity: crate::fleet::runner::field(&yaml, "severity"),
+            system: crate::fleet::runner::field(&yaml, "system"),
+            what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
+            name,
+            paused: true,
+        });
+    }
+    Watches {
+        error: None,
+        rows,
+        tripped,
+        paused: n_paused,
+    }
+}
+
+/// Read every switch: each section is its own store, so a failure is that section's error.
+pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
+    Live {
+        holds: holds_of(paths, now),
+        pause: pause_of(paths, now),
+        mode: mode_of(runner),
+        watches: watches_of(paths),
+    }
+}
+
+pub fn read(runner: &dyn Runner) -> Live {
+    read_at(runner, &Paths::from_env(), chrono::Utc::now().timestamp())
+}
+
+fn reason_of(raw: &str) -> Result<String, String> {
+    let r = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if r.chars().count() > REASON_MAX {
+        return Err(format!("the reason is at most {REASON_MAX} characters"));
+    }
+    Ok(if r.is_empty() {
+        DEFAULT_REASON.into()
+    } else {
+        r
+    })
+}
+
+/// A request to hold dispatch for a span.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoldReq {
+    pub resource: String,
+    pub hours: u32,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// `agent-hold set dispatch --by human --until @<epoch> <reason>`: the human's hold ends on its own
+/// within a day, as `agent-hold` demands of one set by the human (agent-web is no agent session, so
+/// it needs no quote).
+pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
+    if req.resource != HOLDABLE {
+        return Err(format!(
+            "only {HOLDABLE} is held from here; other holds are set with agent-hold"
+        ));
+    }
+    if !HOLD_HOURS.contains(&req.hours) {
+        return Err(format!(
+            "a hold lasts {} hours",
+            HOLD_HOURS.map(|h| h.to_string()).join(", ")
+        ));
+    }
+    let reason = reason_of(&req.reason)?;
+    let until = format!("@{}", now + i64::from(req.hours) * 3600);
+    let mut a = argv_of(&["agent-hold", "set", HOLDABLE, "--by", "human", "--kind"]);
+    a.extend(["resource".into(), "--until".into(), until, reason]);
+    Ok(a)
+}
+
+/// A request to release a hold.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseReq {
+    pub resource: String,
+}
+
+/// `agent-hold release R` for a hold in force that is not a claim.
+pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> {
+    let row = h
+        .rows
+        .iter()
+        .find(|r| r.resource == req.resource)
+        .ok_or_else(|| format!("{} is not held", req.resource))?;
+    if !row.can_release {
+        return Err(format!(
+            "{} is a claim: only the session that holds it releases it",
+            req.resource
+        ));
+    }
+    Ok(argv_of(&["agent-hold", "release", &req.resource]))
+}
+
+/// A request to stop every oneshot runner from starting.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PauseReq {
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// `agentctl pause -- <reason>`: after `--`, so a reason that starts with a dash is still a reason.
+pub fn pause_argv(req: &PauseReq) -> Result<Vec<String>, String> {
+    let mut a = argv_of(&["agentctl", "pause", "--"]);
+    a.push(reason_of(&req.reason)?);
+    Ok(a)
+}
+
+pub fn resume_argv() -> Vec<String> {
+    argv_of(&["agentctl", "resume"])
+}
+
+/// A request to switch the machine mode; `auto` gives it back to the clock.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeReq {
+    pub mode: String,
+}
+
+/// The verbs `machine-mode` reads before a mode name, which a mode may not be called.
+const MODE_VERBS: [&str; 5] = ["auto", "next", "hours", "clock", "--json"];
+
+/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto`.
+pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
+    if req.mode == "auto" {
+        return Ok(argv_of(&["machine-mode", "auto"]));
+    }
+    if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
+        return Err(format!(
+            "no mode '{}' (modes: {})",
+            req.mode,
+            m.modes
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok(argv_of(&["machine-mode", &req.mode]))
+}
+
+/// A request to pause or resume one Sentinel watch.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchReq {
+    pub name: String,
+    pub paused: bool,
+}
+
+/// `watch-companion-loop pause|resume NAME` for a watch that is in the asked state's opposite.
+pub fn watch_argv(w: &Watches, req: &WatchReq) -> Result<Vec<String>, String> {
+    let row = w
+        .rows
+        .iter()
+        .find(|r| r.name == req.name)
+        .ok_or_else(|| format!("{} is not a watch", req.name))?;
+    if row.paused == req.paused {
+        return Err(format!(
+            "{} is already {}",
+            req.name,
+            if req.paused { "paused" } else { "watching" }
+        ));
+    }
+    Ok(argv_of(&[
+        "watch-companion-loop",
+        if req.paused { "pause" } else { "resume" },
+        &req.name,
+    ]))
+}
+
+/// Set a hold on dispatch.
+pub fn hold(runner: &dyn Runner, req: &HoldReq) -> Result<String, String> {
+    runner.run(&hold_argv(req, chrono::Utc::now().timestamp())?)
+}
+
+/// Release a hold in force.
+pub fn release(runner: &dyn Runner, req: &ReleaseReq) -> Result<String, String> {
+    let h = holds_of(&Paths::from_env(), chrono::Utc::now().timestamp());
+    if let Some(e) = h.error {
+        return Err(e);
+    }
+    runner.run(&release_argv(&h, req)?)
+}
+
+pub fn pause(runner: &dyn Runner, req: &PauseReq) -> Result<String, String> {
+    runner.run(&pause_argv(req)?)
+}
+
+pub fn resume(runner: &dyn Runner) -> Result<String, String> {
+    runner.run(&resume_argv())
+}
+
+pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {
+    let m = mode_of(runner);
+    if let Some(e) = m.error {
+        return Err(e);
+    }
+    runner.run(&mode_argv(&m, req)?)
+}
+
+pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {
+    let w = watches_of(&Paths::from_env());
+    if let Some(e) = w.error {
+        return Err(e);
+    }
+    runner.run(&watch_argv(&w, req)?)
+}
+
+#[cfg(test)]
+mod tests;

@@ -75,6 +75,19 @@ The Settings tab, Fleet group (agent-web and the hub) lists every registry key b
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
 
+### Switches and Watches
+
+The Settings tab's Switches and Watches groups are the live state that has a writer of its own. The registry page is event-driven; these are read by `hub_core::settings_live` (one error per section, so an unread store is never drawn as an empty one) and cached for 15 seconds in agent-web, and each write goes through the existing CLI, never a second copy of its rule:
+
+| Switch | Reads | Writes (agent-web only) |
+| --- | --- | --- |
+| Holds | the hold files (`agent-hold`) | `agent-hold set dispatch --by human --kind resource --until @<epoch>` for 1, 4, 12 or 24 hours; Release is `agent-hold release`. Only `dispatch` can be held from the page, and a claim (one session's) is released only by its holder, so the page lists it with no button |
+| Fleet pause | `$STATE_DIR/PAUSED` | `agentctl pause -- <reason>`, `agentctl resume` |
+| Machine mode | `machine-mode --json` | `machine-mode <mode>` or `machine-mode auto`, never a hold |
+| Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused) |
+
+Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
+
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
 ## Troubleshooting
@@ -92,4 +105,6 @@ A burn passing the allowed rate is red (dispatch holds there), over sustainable 
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |
+| The Switches or Watches group says "Could not read the holds/pause flag/machine mode/watches: ..." | that store failed to read (permissions, a missing `machine-mode`, a malformed `--json`); the other groups still draw | run the tool it names by hand: `agent-hold list`, `machine-mode --json`, `agentctl status`, `watch-companion-loop status` |
+| A hold from the page is refused with "--until is at most 24h ahead" | `agent-hold` ends a human hold on its own within 24h; the page offers 1, 4, 12 and 24 hours only | pick a listed span |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |
