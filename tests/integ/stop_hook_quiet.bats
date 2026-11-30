@@ -287,7 +287,7 @@ run_session() {
 @test "95-wind-down reaps spin-down requests a day old and defers on its own session's FAIL" {
   local spin="$HOME/.agent/spin-down"
   mkdir -p "$spin" "$HOOK_DIR/stop-post.d"
-  cp "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"
+  ln -s "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"  # a link, as stowed: the hook finds .local/lib through it
   echo 'target=%1' > "$spin/alpha__old.request"
   touch -d '2 days ago' "$spin/alpha__old.request"
   echo 'target=%2' > "$spin/aaa.request"
@@ -307,7 +307,7 @@ run_session() {
   # request kept the FAIL and never fired.
   local spin="$HOME/.agent/spin-down"
   mkdir -p "$spin" "$HOOK_DIR/stop-post.d"
-  cp "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"
+  ln -s "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"  # a link, as stowed: the hook finds .local/lib through it
   post 50-seen
   echo 'target=%2' > "$spin/aaa.request"
   dirty
@@ -337,7 +337,7 @@ run_session() {
   # window while the model was filing it. It blocks once a turn, so the next Stop fires.
   local spin="$HOME/.agent/spin-down"
   mkdir -p "$spin" "$HOOK_DIR/stop-post.d"
-  cp "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"
+  ln -s "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" "$HOOK_DIR/stop-post.d/"  # a link, as stowed: the hook finds .local/lib through it
   printf '#!/bin/bash\njq -n %s\n' "'{decision: \"block\", reason: \"file the ask\"}'" >"$HOOK_DIR/stop-post.d/88-block.sh"
   chmod +x "$HOOK_DIR/stop-post.d/88-block.sh"
   echo 'target=%2' > "$spin/aaa.request"

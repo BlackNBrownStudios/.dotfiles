@@ -636,7 +636,8 @@ EOS
   assert_line "after-merge: .agent-land/after-merge line 'lonely/' names no step, skipped"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): $step (left by o/r#42)"
+  # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): $step (left by o/r#42)"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
@@ -668,7 +669,7 @@ EOS
   assert_success
   assert_line "after-merge: added $s: apply ansible to the hosts that run roles: ci-host time-sync"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
   run grep -cx 'Roles: ci-host time-sync' "$SANDBOX/aq.task"
   assert_output 1
   # a queued item naming both roles carries the next merge of either
@@ -755,6 +756,48 @@ EOS
   run agent-queue show ship --json
   assert_equal "$(jq -r '[.state, .partial, .pr, .merged] | join("|")' <<<"$output")" \
     'running|yes|o/p#1794 o/r#42|abcdef0123456789abcdef0123456789abcdef01 fedcba9876543210fedcba9876543210fedcba98'
+}
+
+@test "an earlier PR on Forgejo takes its merge commit from Forgejo, not gh, so a GitHub PR's final landing closes the item" {
+  # NEGATIVE CONTROL: before ar-6805 this failed "gh pr view o/hc#1641: Could not resolve to a PullRequest",
+  # since gh asked the GitHub mirror for a Forgejo PR (ar-4011's home-config #1641 and #1422, 2026-11-30).
+  forgejo
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n --arg hc "$SANDBOX/hc" '{paths: {($hc): "hc"}}' >"$PROJECT_MAP_FILE"
+  printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
+  printf 'https://forgejo.example/o/hc.git\n' >"$NOTES_FIXTURE/forgejo.url"
+  echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
+  agent-queue set ship pr=o/hc#1641 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep -c '^gh pr view 1641' "$LOG"
+  assert_output 0
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .pr, .merged] | join("|")' <<<"$output")" \
+    'done|o/hc#1641 o/r#42|abcdef0123456789abcdef0123456789abcdef01 fedcba9876543210fedcba9876543210fedcba98'
+}
+
+@test "an earlier PR mapped to a checkout of another repo is read from the repo it names, never that checkout's forge" {
+  # The map sends o/hc to a Forgejo checkout whose remote is o/r: so_pr_dir maps a ref through its
+  # project, so a sibling repo's ref could read a same-numbered PR on the wrong forge (ar-6805 review).
+  forgejo
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n --arg hc "$SANDBOX/hc" '{paths: {($hc): "hc"}}' >"$PROJECT_MAP_FILE"
+  printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/forgejo.url"
+  echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
+  agent-queue set ship pr=o/hc#1641 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'queue item ship records o/hc#1641, which is OPEN'
+  run grep -c '^gh pr view 1641 -R o/hc ' "$LOG"
+  assert_output 1
+  run grep -c 'pulls/1641' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
 }
 
 @test "an earlier PR that is not merged refuses a final landing before the merge, leaving the PR and item untouched" {
@@ -845,7 +888,7 @@ EOS
   echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial 'queue item ship records o/p#1794, closed unmerged: drop it from'
+  assert_output --partial 'queue item ship records o/p#1794, closed unmerged or not found: drop it from'
   agent-queue set ship 'pr=o/p#1794 o/q#7' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$LAND" 42 --item ship
   assert_failure 2

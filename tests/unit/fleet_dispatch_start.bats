@@ -2103,6 +2103,7 @@ stacked_pair() {
   # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
   git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
+  git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
   agent-queue set base open_pr=Org/tools#7
   legacy validate-base "after: base\ntags: validate" --project game "check(validate): base, Org/tools#7"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "tools-agent-1"'

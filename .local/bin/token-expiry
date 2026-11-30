@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# token-expiry - the one reader of `expires: YYYY-MM-DD` notes in rbw. The Sentinel watch
+# claude-acct-tokens runs it hourly (through `claude-acct check tokens`, which adds the Claude accounts).
+#
+#   token-expiry [--require <entry>...]
+#
+# Walks every rbw entry and reads the `expires:` line of its notes. A date names a token this check
+# tracks; `expires: never` is skipped (cloudflare-api-token); any other value trips, because a note
+# nobody can read is a token nobody watches. One line per token that is expired or inside
+# TOKEN_WARN_DAYS (pace.conf, read by pace_get), naming the token, its date and the renew command;
+# `N tokens good` when none is. A --require entry must exist and carry a date: a missing one prints
+# `no token: <entry>` (a Claude account with no token has no other sign-in).
+# Exit 0 clean, 1 something to renew, 2 rbw missing or locked (printed as `unreadable:`, which the
+# watch reads as UNKNOWN, not a token fault: the 2026-11-24 reboot locked rbw, ar-3611).
+#
+# Renew commands are data: ~/.dotfiles/.config/token-expiry/renew, one `<name-prefix> <command>` row
+# a line; the command gets the rest of the entry name appended. A name no row matches reads
+# `renew it at its vendor and update the rbw entry`.
+#
+# Scope today (ar-3936, 2026-11-30): the tokens whose rbw entry carries a date are the four Claude
+# setup tokens (claude-oauth-<account>). The gh PATs and the Forgejo token carry no `expires:` note
+# and no vendor read gives their date, so they are not tracked until an expiry source exists; adding
+# a token is one `expires: YYYY-MM-DD` line in its notes (and a renew row).
+# Usage and troubleshooting: docs/operations/claude-acct-tokens.md.
+set -uo pipefail
+
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../lib/pace-conf.sh
+. "$here/../lib/pace-conf.sh"
+RENEW_FILE="${TOKEN_EXPIRY_RENEW:-$here/../../.config/token-expiry/renew}"
+now="${TOKEN_EXPIRY_NOW:-$(date +%s)}"
+
+req=()
+while (($#)); do
+    case "$1" in
+        --require) [[ -n "${2:-}" ]] || { echo "usage: token-expiry [--require <entry>...]" >&2; exit 2; }; req+=("$2"); shift 2 ;;
+        *) echo "usage: token-expiry [--require <entry>...]" >&2; exit 2 ;;
+    esac
+done
+
+warn=$(pace_get TOKEN_WARN_DAYS) || warn=''
+[[ -n "$warn" ]] || { echo "unreadable: TOKEN_WARN_DAYS is not set"; exit 2; }
+if ! command -v rbw >/dev/null 2>&1 || ! rbw unlocked >/dev/null 2>&1; then
+    echo "unreadable: rbw is missing or locked, so no token was checked (rbw unlock)"; exit 2
+fi
+
+# renew_cmd <name> -> the command that renews it
+renew_cmd() {
+    local prefix cmd
+    while read -r prefix cmd; do
+        [[ -z "$prefix" || "$prefix" == \#* ]] && continue
+        [[ "$1" == "$prefix"* ]] && { printf '%s %s' "$cmd" "${1#"$prefix"}"; return; }
+    done 2>/dev/null < "$RENEW_FILE"
+    printf 'renew it at its vendor and update the rbw entry %s' "$1"
+}
+
+ok=0
+declare -A seen have
+lines=()
+list=$(rbw list --fields id,name 2>&1) || { echo "unreadable: rbw list failed: $(head -n1 <<< "$list")"; exit 2; }
+while IFS=$'\t' read -r id name; do
+    [[ -n "$id" ]] || continue
+    if ! raw=$(rbw get --raw "$id" 2>/dev/null </dev/null); then
+        rbw unlocked >/dev/null 2>&1 || { echo "unreadable: rbw locked while tokens were read (rbw unlock)"; exit 2; }
+        echo "unreadable: rbw could not read the entry $name"; exit 2
+    fi
+    have[$name]=1
+    val=$(jq -r '(.notes // "") | capture("(?m)^expires: *(?<v>[^\n]*)").v // empty' <<< "$raw" 2>/dev/null)
+    [[ -n "$val" && ! "$val" =~ ^never($|[^[:alnum:]]) ]] || continue
+    seen[$name]=1
+    if [[ "$val" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}) ]] && end=$(date -d "${BASH_REMATCH[1]}" +%s 2>/dev/null); then
+        exp="${BASH_REMATCH[1]}"
+        days=$(( (end - now) / 86400 ))
+        if (( end < now )); then lines+=("token: $name expired $exp: $(renew_cmd "$name")")
+        elif (( days <= ${warn%.*} )); then lines+=("token: $name expires $exp, in ${days}d: $(renew_cmd "$name")")
+        else ok=$((ok + 1)); fi
+    else
+        lines+=("token: $name has an unreadable expiry (expires: $val): write it as YYYY-MM-DD")
+    fi
+done <<< "$list"
+
+rbw unlocked >/dev/null 2>&1 || { echo "unreadable: rbw locked while tokens were read (rbw unlock)"; exit 2; }
+for r in "${req[@]}"; do
+    [[ -n "${seen[$r]:-}" ]] && continue
+    if [[ -n "${have[$r]:-}" ]]; then lines+=("token: $r carries no expires date: add expires: YYYY-MM-DD to its notes")
+    else lines+=("no token: $r ($(renew_cmd "$r"))"); fi
+done
+if ((${#lines[@]})); then printf '%s\n' "${lines[@]}"; exit 1; fi
+echo "$ok tokens good"
