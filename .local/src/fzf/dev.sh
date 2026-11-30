@@ -1,4 +1,5 @@
 #!/usr/bin/env zsh 
+# zsh, not bash, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # Specify additional directories to search for
 dirs=(
   "$HOME/.dotfiles"

@@ -20,7 +20,9 @@ set -euo pipefail
 _lib="$(dirname "$(readlink -f "$0")")/../lib"
 # shellcheck source=/dev/null
 . "$_lib/fleet-hosts.sh"
-REPOS="${KNOWLEDGE_RETIRED_REPOS:-$HOME/.dotfiles $HOME/.dotfiles-private}"
+# shellcheck source=/dev/null
+. "$_lib/dotfiles-repos.sh"
+REPOS="${KNOWLEDGE_RETIRED_REPOS:-$PUB $PRIV}"
 INV=ansible/inventory.yml
 
 hc=$(fleet_inventory_repo) || { echo "knowledge-retired: no home-config checkout in the project map" >&2; exit 1; }

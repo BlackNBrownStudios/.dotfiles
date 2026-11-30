@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dotfiles-autopull - keep the stowed checkouts current: ~/.dotfiles and the private overlay
-# ~/.dotfiles-private (DOTFILES_DIR, DOTFILES_PRIVATE).
+# ~/.dotfiles-private (DOTFILES, DOTFILES_PRIVATE).
 #
 #   dotfiles-autopull               the shell-start pass (~/.zshrc): every checkout, at most once
 #                                   per DOTFILES_AUTOPULL_INTERVAL (6h), silent unless it moves one
@@ -35,7 +35,9 @@
 
 set -uo pipefail
 
-REPOS=("${DOTFILES_DIR:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}")
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+REPOS=("$PUB" "$PRIV")
 THROTTLE_SECS="${DOTFILES_AUTOPULL_INTERVAL:-21600}" # 6h
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull"
 STAMP="$CACHE_DIR/last-pull"
@@ -215,7 +217,7 @@ attach_notes() {
   cmp -s "$crate/target/release/notes" "$live" && return 0
   left=$(($1 - $(date +%s)))
   [ "$left" -gt 0 ] || left=1
-  out=$(DOTFILES_ROOT="${REPOS[0]}" capped "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
+  out=$(DOTFILES="${REPOS[0]}" capped "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
   if cmp -s "$crate/target/release/notes" "$live"; then
