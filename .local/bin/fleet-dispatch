@@ -9026,9 +9026,7 @@ cmd_stats() {
   hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
-  flow=$(notes log --steps --json 2>/dev/null | jq -c '(.steps | INDEX(.step)) as $s
-    | [1, 6, 24] | map(. as $h | {("added_\($h)h"): $s.queued["in_\($h)h"], ("started_\($h)h"): $s.running["in_\($h)h"],
-        ("done_\($h)h"): $s.done["in_\($h)h"]}) | add + {failed_24h: $s.done.done_failed}' 2>/dev/null) && [ -n "$flow" ] || flow=null
+  flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow=null
   board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
     | def day: strptime("%Y-%m-%d") | mktime;
       (try (.today | day) catch null) as $today
