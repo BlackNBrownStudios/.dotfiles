@@ -884,7 +884,9 @@ cloud_run_ready() {
   agent-queue add --project game --slug cloud-fix --priority high --tags cloud-ok "Fix the menu text" >/dev/null
   agent-queue move cloud-fix running >/dev/null
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"; echo "Session: https://claude.ai/code/session_01AbC"'
-  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/prs.json"'
+  # The PRs come from the PR store (schedules-sync prs, ar-1703); gh is never asked.
+  ss_answer prs.out '[]'
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   export CLOUD_POLL_SEC=0 CLAUDE_BIN=claude
 }
 
