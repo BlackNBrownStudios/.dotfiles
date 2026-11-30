@@ -388,8 +388,9 @@ jobs:
   # A hosted runner or a fork has no registry, so there it only checks out.
   # job-image is the lean stage's registry ref when the job-pod pool is on (the repo variable
   # LINUX_RUNNER_JOB_POD) and the registry holds the image, else empty: the jobs on &job-pod run in it.
-  # editors-image is the same for the editors stage, which the fast shards of the editors tier run in; the seed
-  # steps fail the job when either is missing, so the two are empty together and job-image alone gates the loads.
+  # editors-image is the same for the editors stage, which the fast shards of the editors tier run in, and
+  # rust-image for the rust stage, the notes job's; the seed steps fail the job when any is missing, so
+  # they are empty together and job-image alone gates the loads.
   # job-pod is that variable when job-image is set, else empty, so &job-pod reads its pool and its
   # image from this one job and a --failed rerun, which reuses these outputs, cannot put the image on
   # a &pool runner.
@@ -402,6 +403,7 @@ jobs:
     outputs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
+      rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -425,6 +427,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the rust stage
+        id: rust
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: rust
@@ -487,8 +490,9 @@ jobs:
   # (ar-6016): the job-pod pool (home-config arc-repo-dotfiles-pods) starts each as a job pod whose
   # image the node's containerd pulls once, where a dind pod docker-loaded its own 1 GB copy and ~60
   # at once held deskslim-1/2 at 31-54% iowait. tests/docker.sh then runs in place. With no job-image
-  # (the variable unset, a fork, a registry miss) they run on the pool as before. ui, rust and notes
-  # stay on the pool: the ui tier needs a docker container (tests/Makefile test-ui-inner).
+  # (the variable unset, a fork, a registry miss) they run on the pool as before. The notes job runs
+  # in the rust stage the same way (rust-image). ui and rust stay on the pool: the ui tier needs a
+  # docker container (tests/Makefile test-ui-inner).
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image]
@@ -829,11 +833,23 @@ jobs:
   # (tests/unit/ci_gate.bats), and the built binary has a cache of its own keyed on the sources it is
   # built from: a run whose notes-cli and project-map match main's restores that one file and skips
   # the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
+  # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
+  # because on a dind pod every step's `docker run` waited on the node's disk before its command
+  # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
+  # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
+  # (ar-6999). With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
+  # and tests/Makefile resolves it against the checkout.
   notes:
     name: notes bats (real notes binary)
     needs: image
     if: ${{ !cancelled() && needs.image.result == 'success' }}
-    runs-on: *pool
+    runs-on: *job-pod
+    container:
+      image: ${{ needs.image.outputs.rust-image }}
+      credentials:
+        username: ci
+        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # the notes build needs the toolchain, nothing else heavy
@@ -852,7 +868,7 @@ jobs:
           files=$(tests/pick.sh notes $BASE 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -z "$files" ] || echo run=true >>"$GITHUB_OUTPUT"
-      - if: steps.pick.outputs.run == 'true'
+      - if: steps.pick.outputs.run == 'true' && needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -877,7 +893,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - if: steps.pick.outputs.run == 'true'
         uses: ./.github/actions/bats-vendor
-      # The build and every run in the image; NOTES_BIN is the binary's path in there (/work).
+      # The build and every run in the image; NOTES_BIN is the binary's path from the checkout's root.
       - name: Build notes
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
         env:
@@ -892,10 +908,10 @@ jobs:
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
@@ -903,13 +919,13 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
