@@ -46,7 +46,7 @@ pub type RowId = (String, String, String);
 
 /// Source, what and where: one Alertmanager rule fires once per place, under one summary.
 pub fn row_id(a: &Alert) -> RowId {
-    (a.source.clone(), a.what.clone(), a.place.clone())
+    (a.source.clone(), a.what.full().to_string(), a.place.clone())
 }
 
 /// Alerts' layout entry: its sections and inner tabs.
@@ -301,9 +301,9 @@ fn row(r: &Alert, p: Palette, now: i64) -> Vec<Cell> {
     vec![
         cell(r.sev.clone(), sev),
         match r.pages.as_slice() {
-            [] => r.what.clone().into(),
+            [] => r.what.text().into(),
             [one] if one.what != r.what => format!("{}: {}", r.what, one.what).into(),
-            [_] => r.what.clone().into(),
+            [_] => r.what.text().into(),
             many => format!("{} ({} alerts)", r.what, many.len()).into(),
         },
         cell(dash(&r.project), p.dim()),
@@ -388,7 +388,7 @@ fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 Span::styled(format!("      {:<8} {:>4}  ", x.sev, since), p.dim()),
-                Span::raw(format!("{}  ", x.what)),
+                Span::raw(format!("{}  ", x.what.full())),
                 Span::styled(x.place.clone(), p.dim()),
             ]),
             w,
@@ -711,7 +711,7 @@ pub(crate) mod tests {
         let mut a = sample();
         let am = |place: &str, sev: &str| Alert {
             sev: sev.into(),
-            what: format!("CVEs in {place}"),
+            what: hub_core::display::Shown::note(&format!("CVEs in {place}")),
             source: "alertmanager".into(),
             place: format!("image={place}"),
             since: Some(NOW - 7200),
@@ -720,7 +720,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let rule = |pages: Vec<Alert>, about: &str| Alert {
-            what: "HomelabCriticalVulnerability".into(),
+            what: hub_core::display::Shown::note("HomelabCriticalVulnerability"),
             about: about.into(),
             place: String::new(),
             pages,
@@ -854,7 +854,7 @@ pub(crate) mod tests {
         let mut v = AlertsView::default();
         let dream = a.firing.iter().find(|r| r.what == "dream").map(row_id);
         v.reselect(&a, dream);
-        assert_eq!(v.selected(&a).map(|r| r.what.as_str()), Some("dream"));
+        assert_eq!(v.selected(&a).map(|r| r.what.text()), Some("dream"));
         v.table.sel = 99;
         v.reselect(&a, Some(("sentinel".into(), "gone".into(), String::new())));
         assert_eq!(v.table.sel, v.shown(&a).len() - 1);
