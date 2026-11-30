@@ -1045,29 +1045,31 @@ J
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
 }
 
-@test "stats: board_projects is each project's open agent rows, filed and closed today and days left; the keys sum to board_agent, a short done feed or no closes leave days_left null, no today leaves the key out" {
+@test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() {
-    echo '{"today":"2026-11-30","totals":{"open":5,"agent":3,"backlog":1},
+    echo '{"today":"2026-11-30","totals":{"open":6,"agent":4,"backlog":1},
       "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
               {"lane":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
               {"lane":"agent","project":"ops","state":"open","backlog":true,"filed":"2026-11-30"},
               {"lane":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+              {"lane":"agent","project":null,"state":"open"},
               {"lane":"human","project":"ops","state":"open","filed":"2026-11-30"}],
-      "done":[{"lane":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30"},
-              {"lane":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24"},
-              {"lane":"human","project":"game","state":"done","closed":"2026-11-30"}]}'
+      "done":[{"lane":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+              {"lane":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+              {"lane":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+              {"lane":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
   }
   run cmd_stats
   assert_success
-  assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
+  assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
   assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
-  # The done feed reaching back under 7 days says nothing about a rate: days_left is null, the counts stay.
-  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28"}]}'; }
+  # No row shipped in the window: days_left is null, the counts stay.
+  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
   run cmd_stats
   assert_success
-  assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":1,"days_left":null}'
+  assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
   # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
   notes() { echo '{"totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
   run cmd_stats
