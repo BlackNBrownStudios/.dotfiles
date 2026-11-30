@@ -761,6 +761,10 @@ pub struct Releases {
     pub apps: Vec<App>,
     /// Every channel, flat, for the readers that join one (the briefing).
     pub rows: Vec<Release>,
+    /// The release runs of the last 30 days as a linked count to Infra's Runs under `release:*`,
+    /// where they have their one full home; None until the builds read ([`Releases::with_builds`]
+    /// or the surface's own `Builds::release_line`) has been asked for.
+    pub release_runs: Option<crate::count_line::CountLine>,
     /// Each lab project's versions but the open one, each with its provenance mark: what a
     /// project's Releases tab lists (`project_releases`).
     #[serde(skip)]
@@ -1219,6 +1223,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 coverage,
                 apps,
                 rows,
+                release_runs: None,
                 versions,
                 errors: s
                     .stages_error

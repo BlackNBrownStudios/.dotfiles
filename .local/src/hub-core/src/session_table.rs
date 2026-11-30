@@ -165,8 +165,8 @@ pub struct SessionRow {
 
 impl Row for SessionRow {
     const COLUMNS: &'static [&'static str] = &[
-        "bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "cost",
-        "acct", "harness", "close", "item", "source", "session", "machine",
+        "bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct",
+        "harness", "close", "item", "source", "session", "machine",
     ];
     /// `live` first, the view the table opens on: every row not done (`in_default`). The ended
     /// rows are one chip away, and `all` last keeps every row. Spend is Costs', not this table's.
@@ -197,7 +197,6 @@ impl Row for SessionRow {
             "pr" => Val::word(&self.pr_state),
             "phases" => self.phases_done.map_or(Val::None, |n| Val::Num(n as f64)),
             "idle" => self.idle_min.map_or(Val::None, |n| Val::Num(n as f64)),
-            "cost" => self.cost_usd.map_or(Val::None, Val::Num),
             "acct" => Val::word(&self.account),
             "harness" => Val::word(&self.harness),
             "close" => Val::word(&self.close),

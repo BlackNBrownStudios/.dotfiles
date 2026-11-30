@@ -1,6 +1,5 @@
 //! The CI runs table: Infra's CI runs (every run of the last 30 days from
-//! `hub_core::builds::read`) and Releases' Release runs (the same rows scoped by
-//! `Scope::Release`), on the shared data table (`datatable`), with the selected run's detail
+//! `hub_core::builds::read`), on the shared data table (`datatable`), with the selected run's detail
 //! (header, jobs and their cost, from `hub_core::builds::detail`) and failed-job log under it,
 //! both read when the row is opened. Each workflow's usual time is Infra's Pipelines
 //! (`pipetab`); money is Costs', not this table's. The

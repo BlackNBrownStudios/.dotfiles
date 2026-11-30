@@ -130,8 +130,17 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
         r.errors.extend(queue_error);
         r.with_checks(&tab_checks(&r.check_groups()));
         match runs {
-            Ok(b) => r.with_builds(&b.rows),
-            Err(e) => r.errors.push(format!("build runs: {e}")),
+            Ok(b) => {
+                r.with_builds(&b.rows);
+                r.release_runs = Some(b.release_line());
+            }
+            Err(e) => {
+                r.errors.push(format!("build runs: {e}"));
+                r.release_runs = Some(hub_core::count_line::CountLine::unread(
+                    "Release runs",
+                    hub_core::links::Link::to(hub_core::links::Kind::ReleaseRuns, ""),
+                ));
+            }
         }
         r
     };

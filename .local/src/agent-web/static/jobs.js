@@ -32,13 +32,12 @@ function resultCell(j) {
 function jobRow(j, n) {
   const k = jobKey(j), L = tblLinks(jst.data.table, n);
   const dur = j.state === "queued" ? `wait ${secs(j.secs)}` : secs(j.secs);
-  const runs = j.runs > 1 && L.name ? ` <a href="${esc(L.name)}" class="muted" title="every run of this job">${j.runs} runs</a>` : "";
-  const next = j.next ? ` <span class="muted">next ${when(j.next)}</span>` : "";
+  const runs = j.runs > 1 && L.history ? ` <a href="${esc(L.history)}" class="muted" title="every run of this job">${j.runs} runs</a>` : "";
   const link = j.url ? ` <a href="${esc(j.url)}" target="_blank" rel="noopener">Open run</a>` : "";
   return `<tr class="jr${k === jst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-key="${esc(k)}">` +
-    `<td>${j.state === "queued" ? "waiting" : esc(j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${esc(j.name)}${runs}${link}</td>` +
+    `<td>${j.state === "queued" ? "waiting" : esc(j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${runs}${link}</td>` +
     `<td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
-    `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(j.detail || "")}${next}</td></tr>`;
+    `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(j.detail || "")}</td></tr>`;
 }
 
 const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], started: ["started", "n"], took: ["took", "n"], result: ["result"], host: ["host"], detail: ["detail"] };

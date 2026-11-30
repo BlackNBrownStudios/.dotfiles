@@ -1,6 +1,6 @@
 //! The Infra tab: the hub board's infra pages (`hub`, Prefix i) for the browser. The questions
 //! and the judging of the answer are hub-core's `infra::gather`, shared with the TUI, and so are
-//! its tables (machines, pools, CI slots, queued jobs, local Unity failures); this module caches the
+//! its tables (machines, pools, CI slots, queued jobs) and the local Unity count line; this module caches the
 //! answer and applies each table's view from the page's URL.
 
 use std::collections::HashMap;
@@ -24,12 +24,11 @@ const CACHE_SECS: u64 = 30;
 
 /// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
 /// `mdir` for Machines); infra.js `INFRA_TABLES` names the same. Jobs keeps the plain keys.
-pub const TABLES: [(&str, &str); 5] = [
+pub const TABLES: [(&str, &str); 4] = [
     ("machines", "m"),
     ("pools", "p"),
     ("runners", "r"),
     ("queued", "w"),
-    ("local", "u"),
 ];
 
 /// The page's URL query: every table's view keys, by their prefix.
@@ -63,7 +62,7 @@ fn with_base(infra: Infra) -> (Infra, Map<String, Value>) {
             .unwrap_or_default(),
     };
     if let Some(ci) = base.get_mut("ci").and_then(Value::as_object_mut) {
-        for k in ["rows", "queue", "local"] {
+        for k in ["rows", "queue"] {
             ci.remove(k);
         }
     }
@@ -86,8 +85,7 @@ pub fn render(infra: &Infra, base: &Map<String, Value>, q: &ViewQuery) -> String
             "machines" => shown(&infra.machines, q, pre),
             "pools" => shown(&infra.pools, q, pre),
             "runners" => shown(&infra.ci.rows, q, pre),
-            "queued" => shown(&infra.ci.queue, q, pre),
-            _ => shown(&infra.ci.local, q, pre),
+            _ => shown(&infra.ci.queue, q, pre),
         };
         tables.insert(name.into(), t);
     }

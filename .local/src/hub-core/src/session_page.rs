@@ -424,7 +424,13 @@ fn spend_part(r: &SessionRow, budget: Option<&(String, f64)>) -> Part {
         (None, None) => "none recorded yet".to_string(),
     };
     let over = matches!((spent, budget), (Some(c), Some((_, b))) if c > *b);
-    Part::new("Spend", text).warn(over)
+    let part = Part::new("Spend", text).warn(over);
+    // The per-session cost lives in Costs' Spend table, by session; this is the row's way there.
+    if r.session_id.is_empty() {
+        part
+    } else {
+        part.link(Link::to(Kind::SessionCost, &r.session_id))
+    }
 }
 
 /// The transcript's counts, `Ok(None)` when the registry names no transcript for the session or

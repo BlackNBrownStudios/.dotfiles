@@ -1110,14 +1110,18 @@ pub fn running_areas(c: &Card) -> Vec<(String, usize)> {
     v
 }
 
-/// The card's In flight as the Running table draws it, scoped to the project: the same
-/// [`Running`] row type, so the same columns and each cell's links. It is a fixed list on the
-/// project page (no query, sort or filter to give), so it sends no facets or state chips.
-pub fn running_table(c: &Card) -> crate::table::Summary {
-    let (_, mut t) = crate::table::View::default().summary(&c.running);
-    t.facets.clear();
-    t.states.clear();
-    t
+/// The card's In flight as a linked count: how many items run, and the Queue tab filtered to
+/// this project, where the Running table is the one full home of them (docs/dashboards.md
+/// rule 2). The page's own counts line (`counts`) stays beside it.
+pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
+    use crate::links::{Kind, Link};
+    let n = c.running.len();
+    crate::count_line::CountLine::new(
+        format!("In flight: {n} running -> Queue (project:{})", c.name),
+        n,
+        crate::vocab::Level::Neutral,
+        Link::to(Kind::ProjectQueue, &c.name),
+    )
 }
 
 /// The opened card's In flight counts: the queue, then rows #requested and the inbox, then its
@@ -1271,9 +1275,7 @@ pub fn to_json(p: &Projects) -> Value {
             j["growing"] = c.growing().into();
             j["pace"] = c.pace().into();
             j["oldest"] = wait_word(c.oldest_ready_min).into();
-            if !c.running.is_empty() {
-                j["running_table"] = serde_json::to_value(running_table(c)).unwrap_or_default();
-            }
+            j["flight"] = serde_json::to_value(flight_line(c)).unwrap_or_default();
             j["running_areas"] = running_areas(c)
                 .into_iter()
                 .map(|(area, n)| serde_json::json!({"area": area, "n": n}))
@@ -1488,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_sends_its_in_flight_as_homes_running_table_in_the_rows_order() {
+    fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
         let run = |slug: &str| Running {
             slug: slug.into(),
             title: format!("work {slug}"),
@@ -1501,30 +1503,24 @@ mod tests {
             running: vec![run("b"), run("a")],
             ..Default::default()
         };
-        let t = running_table(&c);
-        assert_eq!((t.total, t.shown), (2, 2));
-        assert!(
-            t.facets.is_empty() && t.states.is_empty(),
-            "a fixed list has no controls"
-        );
-        assert_eq!(
-            t.links.len(),
-            2,
-            "one links map per row, in the rows' order"
-        );
-        assert_eq!(t.links[0]["item"], "#queue/b");
+        let l = flight_line(&c);
+        assert_eq!(l.says, "In flight: 2 running -> Queue (project:focus)");
+        assert_eq!(l.n, Some(2));
+        assert_eq!(l.href, "#queue?q=project:focus");
         let wire = to_json(&Projects {
             cards: vec![c.clone()],
             ..Default::default()
         });
-        assert_eq!(wire["cards"][0]["running_table"]["shown"], 2);
+        assert_eq!(wire["cards"][0]["flight"]["n"], 2);
+        assert_eq!(wire["cards"][0]["flight"]["href"], "#queue?q=project:focus");
+        assert!(wire["cards"][0].get("running_table").is_none());
         assert_eq!(wire["cards"][0]["running"][0]["slug"], "b");
         c.running.clear();
         let none = to_json(&Projects {
             cards: vec![c],
             ..Default::default()
         });
-        assert!(none["cards"][0].get("running_table").is_none());
+        assert_eq!(none["cards"][0]["flight"]["n"], 0);
     }
 
     #[test]

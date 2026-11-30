@@ -35,7 +35,7 @@ const ALLOW = {
   "log.js": { n: 1, by: "P7" },
   "md.js": { n: 2, by: "keeps: a note's own wikilinks and #p: tags are text the note holds, not a record link" },
   "outbox.js": { n: 1, by: "P7" },
-  "projects.js": { n: 5, by: "P7" },
+  "projects.js": { n: 4, by: "P7" },
   "releases.js": { n: 2, by: "P7" },
   "sessions.js": { n: 1, by: "P7" },
   "stack.js": { n: 4, by: "P7" },

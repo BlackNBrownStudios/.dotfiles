@@ -6,12 +6,13 @@
 // headline env's channels, the other envs in a
 // fold under them, its releases, builds and changelog. A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the head, the
-// table or an app's page), Release runs and Flow (swimlanes, hub_core::lanes), the strip above them.
+// table or an app's page) and Flow (swimlanes, hub_core::lanes), the strip above them. Release runs
+// are Infra's Runs with the release facet: the Apps footer counts them and links there.
 // CI runs and Tests are Infra's.
 
 // Only the "2m ago" changes between snapshots, so this redraws without reading.
 const RELEASES_AGE_MS = 60e3;
-// Which folds on the tab are open (an app's other envs, Release runs' folds), so a repaint keeps them as they were.
+// Which folds on the tab are open (an app's other envs), so a repaint keeps them as they were.
 const REL_OPEN = {};
 // What the URL has open after `apps/`: an app, or an app and a version (`dodginballs/0.5.3`, a
 // release's page, hub_core::release_page), or "" on the table.
@@ -37,12 +38,15 @@ const relst = tblTab({
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
   body: (t) => releasesBody(t.data), tiles: (t) => releasesTiles(t.data),
-  wrap: (html) => innerWrap("releases", "table", html),
-  tail: () => innerWrap("releases", "runs", relRuns.block()) + innerWrap("releases", "swimlanes", relFlowBlock()),
+  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data)),
+  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()),
 });
-// The sections needing a look, the strip's counts: each read says its own (Releases::needs_look,
-// Builds::needs_look on the release runs).
-const relFlagged = () => [relst.data?.look && "table", relRuns.data?.look && "runs"].filter(Boolean);
+// The apps table's footer: the Release runs count, served (Releases::release_runs, hub_core::builds
+// release_line) and linking to Infra's Runs with the release facet, which owns the runs. A failed
+// builds read comes as an unread line, never a zero.
+const relRunsLine = (d) => (d?.release_runs ? countLine(d.release_runs) : "");
+// The sections needing a look, the strip's counts: Releases::needs_look on the apps table.
+const relFlagged = () => [relst.data?.look && "table"].filter(Boolean);
 
 const relKey = (a) => a.project;
 // A cell whose words say the fact is absent (releases::BLANKS, sent as `blanks`) is dimmed.
@@ -293,13 +297,6 @@ async function relBuildQueue() {
   b.busy = false;
   relst.render();
 }
-// The Release runs inner tab: the CI runs the release graph tied to a release (Scope::Release,
-// scope=release), drawn by ci.js's run table under this tab's own view keys (bq, bs, bsort, bdir).
-// It draws inside this tab's page, so its render is the tab's. Every run is Infra's CI runs.
-const relRuns = runsTable({
-  tab: "releases", id: "relrun", el: "releases", scope: "release", title: "Release runs", folds: REL_OPEN,
-  none: "No run tied to a release in 30 days.", render: () => relst.render(),
-});
 // The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
 // and Release lanes (each app's tags, build runs and the channels a tag reached) over 24h, 7d, 30d
 // or a from-to day pair (`2026-11-10..2026-11-15`, clipped to the runs ledger's 30 days, the read
@@ -345,9 +342,6 @@ function relFlowBlock() {
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(empty)}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
 }
-// A refresh must not take the focus from either search box: the section repaints when it holds it.
-const relRepaint = relst.repaint;
-relst.repaint = () => relRepaint() || relRuns.repaint();
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
 // through Prometheus, which has no push, so the open page re-reads on this cadence.
@@ -568,7 +562,6 @@ $("releases").addEventListener("change", (e) => {
 
 // A ledger write also refreshes the apps: their Builds and the RELEASED cell's `building`.
 const relFeed = pushed("releases", ["releases", "builds"], relst.refresh);
-const relRunsFeed = pushed("releases", ["builds"], relRuns.refresh);
 // Flow re-reads on a ledger write or a new snapshot only while it shows; one that came while it
 // did not is read the next time it opens.
 const relFlowFeed = pushed("releases", ["releases", "builds"], relFlowRefresh, relFlowOn);
@@ -580,9 +573,9 @@ TABS.releases = {
     if (page !== apst.page) Object.assign(apst, { page, data: null, err: null });
     if (page !== rlst.page) { Object.assign(rlst, { page, data: null, err: null }); if (relVer()) refreshRelease(); }
     if (page !== vrst.page) { Object.assign(vrst, { page, data: null, err: null }); if (relVersion()) refreshVersion(); }
-    relFeed.show(true); relRunsFeed.show(true); ageReleases(); pollAppPage();
+    relFeed.show(true); ageReleases(); pollAppPage();
     if (relFlowOn()) relFlowFeed.show(!relFlow.data);
   },
   inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); },
-  onEvent(ev) { relFeed.onEvent(ev); relRunsFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
+  onEvent(ev) { relFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
 };

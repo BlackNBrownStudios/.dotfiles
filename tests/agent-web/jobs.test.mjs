@@ -156,7 +156,7 @@ test("a failed collection says why instead of drawing an empty table", () => {
 
 test("a job's page is its URL: every run of it is read by name, and its host cell opens the machine", async () => {
   asked = [];
-  body = { ...data, table: { ...table, links: [{ name: "#infra/jobs/gate", host: "#infra/machines/workstation" }] }, jobs: [job("gate", { source: "unity", runs: 4, host: "workstation" })] };
+  body = { ...data, table: { ...table, links: [{ name: "#infra/jobs/gate", history: "#infra/jobs/gate", host: "#infra/machines/workstation" }] }, jobs: [job("gate", { source: "unity", runs: 4, host: "workstation" })] };
   run('st.tab = "infra"; st.views.infra = ""; st.page = "jobs/gate"; showJobs()');
   await new Promise((r) => setImmediate(r));
   assert.equal(asked.at(-1), "/api/jobs?name=gate");

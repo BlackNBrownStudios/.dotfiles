@@ -269,7 +269,7 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
         out.extend(
             Table {
                 header: vec![
-                    "SESSION", "PLAN", "PHASE", "WORK h", "WAIT h", "PRS", "REDS", "COST",
+                    "SESSION", "PLAN", "PHASE", "WORK h", "WAIT h", "PRS", "REDS",
                 ],
                 rows: ss
                     .iter()
@@ -284,12 +284,11 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
                             num(&x["waiting_h"]).into(),
                             num(&x["prs_merged"]).into(),
                             num(&x["ci_reds"]).into(),
-                            hub_core::display::fmt::usd_opt(x["cost_usd"].as_f64()).into(),
                         ]
                     })
                     .collect(),
-                keep: vec![0, 2, 3, 4, 5, 7, 6, 1],
-                right: vec![3, 4, 5, 6, 7],
+                keep: vec![0, 2, 3, 4, 5, 6, 1],
+                right: vec![3, 4, 5, 6],
                 cap: vec![(0, 32), (1, 28)],
                 ..Default::default()
             }
@@ -472,7 +471,10 @@ pub mod tests {
             t.contains("fleet working 27 need you 8 stalled 0 ready ? unity runs 3"),
             "{t}"
         );
-        assert!(t.contains("$211"), "{t}");
+        assert!(
+            !t.contains("$211") && !t.contains("COST"),
+            "a session's cost is its row on Costs Spend, not a column here: {t}"
+        );
         // Newest timeline line first.
         assert!(at("stage NEEDS -> WORKING") < at("new: NEEDS"));
     }
