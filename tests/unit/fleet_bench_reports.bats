@@ -1491,6 +1491,14 @@ live_samples() {
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # The matching-slots wording prints the fleet total too: 5 of 6, never the gates' 4 on top.
+  { cat "$SANDBOX/prom.tsv"
+    printf 'cc:pool_match_slots\tunity\t%s\t2\ncc:pool_match_busy\tunity\t%s\t2\ncc:pool_match_runners\tunity\t%s\t2\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/match.tsv"
+  BENCH_PROM_TSV="$SANDBOX/match.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.fleet_taken)/\(.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "5/6"
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {
