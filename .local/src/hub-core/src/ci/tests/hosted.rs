@@ -108,6 +108,60 @@ fn hosted_jobs_running_count_in_their_kind_on_the_github_hosted_seat() {
         .all(|m| m.host != HOSTED));
 }
 
+/// GitHub's own runners are one machine row, `HOSTED`, with its jobs by kind and repo and no
+/// readings that would paint it amber; the head, falling back to the machine rows with a kind
+/// unread, counts those jobs once.
+#[test]
+fn github_hosted_is_a_machine_row_counted_once() {
+    let hosted = |i: &mut Infra| {
+        i.instant.insert(
+            "hosted",
+            series(vec![
+                (json!({"repo": ".dotfiles", "pool": "personal"}), "32"),
+                (json!({"repo": "web", "pool": ""}), "8"),
+            ]),
+        );
+    };
+    let mut i = crate::machines::tests::fleet();
+    hosted(&mut i);
+    i.derive();
+    let m = i
+        .machines
+        .iter()
+        .find(|m| m.host == HOSTED)
+        .expect("github-hosted row");
+    assert_eq!(
+        (m.place.as_str(), m.state.as_str(), m.busy),
+        ("cloud", "github", 40)
+    );
+    assert_eq!(m.running, ["[personal] .dotfiles x32", "[other] web x8"]);
+    assert_eq!(m.level.disk, crate::vocab::Level::Neutral);
+    let row =
+        i.ci.glance
+            .machines
+            .iter()
+            .find(|h| h.host == HOSTED)
+            .expect("glance row");
+    assert_eq!(row.busy, 40);
+    // With a kind unread the head is the machine rows' count: the hosted row once, not twice.
+    let mut u = crate::machines::tests::fleet();
+    hosted(&mut u);
+    forgejo_pods(&mut u, 2);
+    u.instant.remove("job_kind");
+    u.derive();
+    let rows: u32 = u.ci.glance.machines.iter().map(|h| h.busy).sum();
+    assert_eq!((u.ci.glance.busy, rows), (41, 41));
+    // Negative control: none running, or the query unread, and no row is GitHub's.
+    let mut n = crate::machines::tests::fleet();
+    n.derive();
+    assert!(n.machines.iter().all(|m| m.host != HOSTED));
+    let mut r = crate::machines::tests::fleet();
+    hosted(&mut r);
+    r.unread.push(("hosted", "timeout".into()));
+    r.derive();
+    assert!(r.machines.iter().all(|m| m.host != HOSTED));
+}
+
 #[test]
 fn github_hosted_jobs_running_are_by_repo_the_most_first() {
     let mut i = Infra {

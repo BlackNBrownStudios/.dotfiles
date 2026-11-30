@@ -739,8 +739,8 @@ fn unread_rows(infra: &Infra, g: &mut Glance) {
 }
 
 /// The glance, from the board `infra` has built (`Infra::derive`): its machines and pools.
-/// Jobs running by the machine rows, the local gates and GitHub's own runners (which no machine
-/// row holds): the head's count when a kind cannot read its own.
+/// Jobs running by the machine rows (GitHub's own runners are one, `HOSTED`) and the local
+/// gates: the head's count when a kind cannot read its own.
 fn machine_busy(infra: &Infra) -> u32 {
     let gates = infra
         .pools
@@ -748,8 +748,7 @@ fn machine_busy(infra: &Infra) -> u32 {
         .find(|p| p.pool == crate::machines::LOCAL_POOL)
         .and_then(|p| p.running)
         .unwrap_or(0.0) as u32;
-    let hosted = hosted_running(infra).unwrap_or(0);
-    infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates + hosted
+    infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates
 }
 
 pub fn glance(infra: &Infra) -> Glance {
@@ -933,9 +932,9 @@ pub fn hosted_unread(infra: &Infra) -> bool {
     infra.unread.iter().any(|(q, _)| *q == "hosted")
 }
 
-/// The jobs GitHub's own runners run now, every repo's (`hosted`), which no machine row holds, so
-/// the head adds them. None while Prometheus or that query is unread: the query keeps only repos
-/// above 0, so an empty answer is 0 only once it was read.
+/// The jobs GitHub's own runners run now, every repo's (`hosted`): the busy of their machine row
+/// (`machines::hosted_machine`). None while Prometheus or that query is unread: the query keeps
+/// only repos above 0, so an empty answer is 0 only once it was read.
 pub fn hosted_running(infra: &Infra) -> Option<u32> {
     (infra.ok && !hosted_unread(infra)).then(|| hosted(infra).iter().map(|h| h.n).sum())
 }
@@ -1093,6 +1092,15 @@ pub fn slots_by_host(infra: &Infra) -> BTreeMap<String, (u32, u32)> {
     by
 }
 
+/// Jobs by what they are, `[kind] repo`, as lines the most first: `[unity] playground x2`.
+pub fn job_lines(jobs: BTreeMap<String, u32>) -> Vec<String> {
+    let mut jobs: Vec<(String, u32)> = jobs.into_iter().collect();
+    jobs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    jobs.into_iter()
+        .map(|(w, n)| if n > 1 { format!("{w} x{n}") } else { w })
+        .collect()
+}
+
 /// The jobs running on each machine, each by kind and repo, the most of a kind first:
 /// `[arc-org-light] x3, [unity] unity-core-playground`. A job pod is its scale set
 /// (`jobpods::running_by_node`, by the kind of job it runs); a running fixed slot says the kind
@@ -1113,16 +1121,7 @@ pub fn running_by_host(infra: &Infra) -> BTreeMap<String, Vec<String>> {
             .or_default() += 1;
     }
     by.into_iter()
-        .map(|(h, jobs)| {
-            let mut jobs: Vec<(String, u32)> = jobs.into_iter().collect();
-            jobs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            (
-                h,
-                jobs.into_iter()
-                    .map(|(w, n)| if n > 1 { format!("{w} x{n}") } else { w })
-                    .collect(),
-            )
-        })
+        .map(|(h, jobs)| (h, job_lines(jobs)))
         .collect()
 }
 

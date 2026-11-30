@@ -3472,6 +3472,27 @@ EOS
   [ -f "$(item running red-busy)" ]
 }
 
+@test "a listing that reads done/ lets the shared lock go before it reads the done index, so a writer is not held off by done/'s size (ar-5532)" {
+  "$AQ" add --project game --slug live "one item"
+  # A done file that is a fifo: the index (queue_index done) blocks at it until this test writes, so the test knows
+  # where the reader is and never sleeps. --date lists one other day's done file, which makes the listing read the index.
+  d="$AGENT_QUEUE_DIR/done/2026-11-07"
+  mkdir -p "$d" "$AGENT_QUEUE_DIR/done/2026-11-05"
+  printf 'slug: shown\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
+  mkfifo "$d/20261107-000000-old.md"
+  "$AQ" list --json --state all --date 2026-11-05 > "$SANDBOX/all.json" &
+  lister=$!
+  # The writer is its own bounded process, so a listing that never reaches the fifo fails the test at the timeout, not the CI job.
+  # Its open returns once the reader has the fifo, so the reader is past the lock it takes for the active states: an exclusive
+  # taker gets in. It feeds the reader after the check, so a failed check still lets the reader exit.
+  timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
+  wait "$lister"
+  [ "$(cat "$SANDBOX/lock-state")" = free ] || fail "the shared lock was held while the done index was read (or the listing never reached it)"
+  run jq -rs 'map(.slug) | sort | join(",")' "$SANDBOX/all.json"
+  assert_output live,shown
+}
+
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
   # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
