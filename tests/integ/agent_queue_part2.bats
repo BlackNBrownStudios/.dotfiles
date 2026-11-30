@@ -1623,6 +1623,37 @@ notes --profile work ptask level run lv-8'
   assert_output 0
 }
 
+# ar-6517: ar-5639's item closed ok while its child ar-5867 ran; notes refused the close and the row stayed
+# [/] with run: on it, an orphan that close_spent_parents never closes.
+@test "an item closed ok on a parent with open children un-starts its row, to close with them; reclose does the same (ar-6517)" {
+  story_notes
+  echo 'error: gm-5 has 1 open child row(s) (gm-6); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/done.out"
+  "$AQ" add --project game --from board:game:gm-5 --running --slug parent "fix(x): parent" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move parent done --status ok
+  assert_success
+  assert_line 'parent: board row gm-5 un-started, it closes with its open children (gm-6)'
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-5 --proof item:parent
+notes ptask game --agent unstart gm-5'
+  # reclose, the orphan pass's path, takes the un-start as its answer
+  rm -f "$NOTES_FIXTURE/reopened.jsonl"
+  run "$AQ" reclose game:gm-5
+  assert_success
+  assert_output 'parent: board row gm-5 un-started, it closes with its open children (gm-6)'
+  # NEGATIVE CONTROL: any other refusal un-starts nothing and warns
+  echo 'error: no open task matches' > "$NOTES_FIXTURE/done.out"
+  "$AQ" add --project game --from board:game:gm-7 --running --slug other "fix(x): other" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move other done --status ok
+  assert_success
+  assert_output --partial 'its board row gm-7 on game may still be open'
+  run grep -c ' unstart ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" reclose game:gm-7
+  assert_failure 1
+}
+
 @test "a row two active items name closes with the last of them, not under the other (ar-6417)" {
   story_notes
   "$AQ" add --project game --from board:game:gm-8 --running --slug first-apply "chore(x): apply one" >/dev/null
