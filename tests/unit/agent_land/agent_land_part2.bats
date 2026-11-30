@@ -2046,11 +2046,11 @@ EOF
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
-@test "validate: files that cannot be read on an open PR refuse the merge" {
+@test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "validate failed: could not read #42's changed files"
+  assert_output --partial "workflow failed: could not read #42's changed files"
   assert_equal "$(merges)" 0
 }
 
@@ -2098,6 +2098,22 @@ EOF
   assert_failure 6
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'review o/r#42'
+}
+
+@test "a --partial workflow PR, or one on an item recording another PR, stops with the record left as it is (ar-6896)" {
+  item ship
+  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship --partial
+  assert_failure 6
+  assert_output --partial 'ship is left as it is: once #42 is merged, agent-land 42 --item ship --partial records it'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr // "") \(.pr_owner // "")"' <<<"$output")" 'running  '
+  agent-queue set ship pr=o/other#7 merged=1111111111111111111111111111111111111111 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is left as it is'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'running o/other#7'
 }
 
 @test "a workflow PR the human merged is recorded and closes the item (ar-6896)" {

@@ -11,30 +11,31 @@
 admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
 
 # workflow_gate: the human merges a GitHub PR that changes .github/workflows (capabilities.md,
-# `workflow-merge`). Before the checks, so no session waits on them, the item records the PR (beside an
-# earlier one, merged: then waits empty as a --partial landing leaves it), takes pr_owner: human
-# (own_parked_pr starts no lander on it, and fix-ci's own landing stops here again) and parks in review,
-# and the landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A file list that
-# cannot be read passes here, as validate_gate refuses it before any merge. Forgejo runs no
+# `workflow-merge`). Before the checks, so no session waits on them, an open item whose only PR this is
+# records it, takes pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in
+# review, and the landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial
+# landing, a done item or one recording other PRs is left as it is, and the stop names the agent-land
+# run that records the merge. A file list that cannot be read refuses. Forgejo runs no
 # .github/workflows. Why: the human, 2026-11-30 (row ar-6313), over keeping a workflow-scoped token
 # for agents (ar-5191).
 workflow_gate() {
   [ -z "$fj" ] || return 0
-  local files refs out rec=()
-  files=$(pr_files 2>/dev/null) || return 0
+  local files refs out flag=''
+  files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")), so whether the human merges it is unknown; re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
   # gate: al-workflow-gate
   refs=$(jq -r '.pr // ""' <<<"$it")
-  case " $refs " in
-  "  ") rec=("pr=$pr_ref") ;;
-  *" $pr_ref "*) ;;
-  *) rec=("pr=$refs $pr_ref" merged=) ;;
-  esac
-  out=$(aq_retry set "$item" "${rec[@]}" pr_owner=human "note=PR $pr_ref changes .github/workflows: the human merges it" 2>&1) ||
+  [ "$partial" -eq 0 ] || flag=' --partial'
+  if [ "$partial" -eq 1 ] || [ -n "$done_as" ] || { [ -n "$refs" ] && [ "$refs" != "$pr_ref" ] && [ "$refs" != "$pr" ]; }; then
+    printf 'agent-land: #%s changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged; %s is left as it is: once #%s is merged, agent-land %s%s --item %s%s records it\n' \
+      "$pr" "$item" "$pr" "$pr" "${repo:+ --repo $repo}" "$item" "$flag" >&2
+    exit "$HUMAN_MERGE"
+  fi
+  out=$(aq_retry set "$item" "pr=$pr_ref" pr_owner=human "note=PR $pr_ref changes .github/workflows: the human merges it once its checks are green" 2>&1) ||
     fail workflow "#$pr changes .github/workflows, which the human merges, and recording it on $item failed: $(lastline "$out")"
   [ "$(jq -r .state <<<"$it")" = review ] || out=$(aq_retry move "$item" review 2>&1) ||
     fail workflow "#$pr changes .github/workflows, which the human merges, and parking $item in review failed: $(lastline "$out")"
-  printf 'agent-land: #%s changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$item" >&2
+  printf 'agent-land: #%s changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$item" >&2
   exit "$HUMAN_MERGE"
 }
 
