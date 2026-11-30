@@ -3735,7 +3735,7 @@ epics_fixture() {
   refute_output --partial 'reconcile_plans is off'
 }
 
-@test "chain: plans_unqueued leaves out a plan whose board's daily cap refused its phases today and names that board under the table (ar-6523)" {
+@test "chain: plans_unqueued counts every orphaned plan, since no daily cap holds a plan's phases" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
@@ -3746,26 +3746,10 @@ epics_fixture() {
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  # the plans-capped record the old next-day hold wrote, still on disk with today's date for both boards:
+  # it holds nothing now, so both plans count and no board is named
   mkdir -p "$FLEET_DISPATCH_DIR"
-  # game's cap refused it today (twice, as two passes would mark it), old's on an earlier day
-  printf 'game\t%s\nold\t2020-01-01\ngame\t%s\n' "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_failure 1
-  assert_line --partial 'plans_unqueued 1 (max 0)'
-  run "$SUBJECT" chain
-  assert_line "plans_unqueued: leaves out the plans of game: the board's daily cap (intake_daily_cap) refused their phases today, so reconcile_plans files them tomorrow"
-  refute_output --partial 'plans of game, '
-  # both boards capped today: nothing is left to count, and the probe passes
   printf 'game\t%s\nsite\t%s\n' "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts   # the probe reuses its hour's count; this one is after the record changed
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_success
-  run "$SUBJECT" chain
-  assert_line --partial 'leaves out the plans of game, site:'
-  # NEGATIVE CONTROL: a cap spent on an earlier day holds nothing now (plan_cap_mark keeps only its day), so
-  # both plans count and no board is named
-  printf 'game\t2020-01-01\nsite\t2020-01-01\n' > "$FLEET_DISPATCH_DIR/plans-capped"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1
   assert_line --partial 'plans_unqueued 2 (max 0)'

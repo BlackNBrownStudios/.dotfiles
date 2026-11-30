@@ -232,10 +232,15 @@ impl Writer {
     }
 
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every
-    /// writer but a person at a terminal (the human's own words) and agent-queue's story row, which
-    /// records an item already started (`ingest::ORIGIN_STORY`), not new work.
+    /// writer of new work. Work already on the board passes: the person's own words, agent-queue's
+    /// story row of an item already started (`ingest::ORIGIN_STORY`), and a plan's phase
+    /// ([`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
     pub(super) fn capped(&self) -> bool {
-        !self.person && self.name.as_deref() != Some(crate::ingest::ORIGIN_STORY)
+        !self.person
+            && !matches!(
+                self.name.as_deref(),
+                Some(ORIGIN_PLAN | crate::ingest::ORIGIN_STORY)
+            )
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -331,8 +336,8 @@ pub(super) fn session_line(text: &str) -> bool {
 /// The intake gate's verdict on the one agent row `add_via` is about to write: Some(exit code) when
 /// it refuses (printing why), None when the row goes on to the shortlist check. The evidence gate
 /// comes first, for the writers that self-check (a row it refuses needs no shortlist review). The
-/// daily cap holds every writer that files a new row on any agent board, a plan's phases and the
-/// machine filers too; a twin was refused earlier, so only a row that would be new counts.
+/// daily cap holds every writer that files new work on any agent board, the machine filers too
+/// ([`Writer::capped`]); a twin was refused earlier, so only a row that would be new counts.
 pub(super) fn intake_refusal(
     p: &Profile,
     canon: &str,
