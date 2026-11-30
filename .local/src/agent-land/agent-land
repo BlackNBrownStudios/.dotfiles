@@ -97,6 +97,8 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh
 . "$LAND_BIN/../lib/moved-misses-pick.sh"
+# shellcheck source=../lib/pr-slug.sh
+. "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
 # re-run on the merged PR finishes it: the line says so, or the item stays in running/ with its PR merged.
 pr_landed=''
@@ -344,7 +346,7 @@ tier='' body=''
 # judge's levels in judge.sh and the policy's floor lists), a PR the human labelled with gate-guard's
 # label (it passes a loosened gate), and one tier-3 item in REVIEW_SHARE (review_why). Checked once
 # the checks are green and the head caught up, on the head that would merge. The author item's
-# `validate:` names its validate item, validate-<item>-<head>, which `fleet-dispatch validate` files
+# `validate:` names its validate item, validate-<item>-<head> (validate_item_slug), which `fleet-dispatch validate` files
 # for the head; that session reviews the PR and runs this landing again with --verdict (review_verdict),
 # which posts the verdict as the REVIEW_CONTEXT commit status on that head. A success status on this
 # head, or on one this head only merged <base> into, naming the validate item, from an item none of
@@ -544,7 +546,7 @@ after_merge_steps
 case "$done_as" in
 '')
   # The validate session that landed it (validate_gate) is in landed_by, never in the author's sessions.
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "validate-$item-"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "item: could not record this session on $item (agent-queue claim)" >&2
   fi
   # Re-read so earlier partial landings survive, including a re-run of this PR.
