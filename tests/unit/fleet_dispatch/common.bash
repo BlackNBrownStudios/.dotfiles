@@ -76,10 +76,14 @@ srcs() {
 READY_TUI='{"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on", "plan": "plan mode on"}}'
 READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}'
 
+# The tests dir, from this file's own place: queue_job_item.bats in tests/unit loads these fixtures too, so a path
+# relative to BATS_TEST_DIRNAME would differ per loader.
+FD_TESTS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
+
 setup() {
-  load '../../vendor/bats-support/load'
-  load '../../vendor/bats-assert/load'
-  load '../../helpers/sandbox'
+  load "$FD_TESTS_DIR/vendor/bats-support/load"
+  load "$FD_TESTS_DIR/vendor/bats-assert/load"
+  load "$FD_TESTS_DIR/helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
