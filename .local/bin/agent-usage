@@ -60,6 +60,8 @@ PROJECTS_ROOT="$HOME/.claude/projects"
 # transcript, which is the correct behaviour on a machine that has no metrics stack.
 # shellcheck source=../lib/prom.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/prom.sh"
+# shellcheck source=../lib/live-sessions.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh"   # live_session_files: export check
 # Kept short on purpose: every caller has a working fallback, and no one should wait on
 # a Prometheus that is unreachable because we are off-LAN.
 PROM_TIMEOUT="${PROM_TIMEOUT:-3}"
@@ -664,7 +666,7 @@ cmd_spend() {
 
 # export check [<age>]: every live queue session that has run <age> (default 1h) is exporting telemetry.
 # A queue session is a claude whose environment has AGENT_QUEUE_ITEM (fleet-dispatch's launch line),
-# found by its ~/.claude*/sessions/<pid>.json and checked live in /proc as claude_pid_live does. Each
+# found by its ~/.claude*/sessions/<pid>.json and checked live by live-sessions.sh (the account dirs may be links to one sessions/). Each
 # must have a claude_code_cost_usage_USD_total sample under its session_id in the last <age>: once a
 # cumulative counter has a point it re-exports every interval while the process lives, idle or not.
 # The cost counter gets its first point at the process's first API call, so a session resumed and left
@@ -684,32 +686,23 @@ cmd_spend() {
 # none that long, or a rule with other runners but no fleet-dispatch, trips.
 AU_PROC="${AGENT_USAGE_PROC:-/proc}"
 cmd_export() {
-  local verb="${1:-}" age="${2:-1h}" secs now d f pid sid pstart started item sids got have beat runner turn rc=0 idle=0
-  local -a live=() st=()
-  local -A seen=()  # the account dirs may be symlinks to one sessions/
+  local verb="${1:-}" age="${2:-1h}" secs now d f pid sid started item sids got have beat runner turn rc=0 idle=0
+  local -a live=()
   local PROM_TIMEOUT=20 vec='.data.result | if type != "array" then error("not a vector") else . end'
   if [ "$verb" != check ] || ! [[ "$age" =~ ^([0-9]+)([mhd])$ ]]; then
     echo "usage: agent-usage export check [<age e.g. 1h>]" >&2; return 64
   fi
   case "${BASH_REMATCH[2]}" in m) secs=60 ;; h) secs=3600 ;; d) secs=86400 ;; esac
   secs=$(( BASH_REMATCH[1] * secs )); now=$(date +%s)
-  for d in "$HOME"/.claude*/sessions; do
-    d=$(readlink -f "$d") || continue
-    [ -z "${seen[$d]:-}" ] || continue
-    seen[$d]=1
-    for f in "$d"/*.json; do
-      pid=${f##*/}; [ -d "$AU_PROC/${pid%.json}" ] || continue  # most files are dead pids': skip the jq
-      # Tab is IFS whitespace, so an empty field collapses into the next: the optional one goes last.
-      IFS="$TAB" read -r pid sid started pstart < <(jq -r '[.pid, (.sessionId // ""),
-        ((.startedAt // 0) / 1000 | floor), (.procStart // "")] | @tsv' "$f" 2>/dev/null) || continue
-      [[ "$pid" =~ ^[0-9]+$ && "$sid" =~ ^[0-9a-f-]+$ ]] && (( started > 0 && now - started >= secs )) || continue
-      read -ra st < <(sed 's/.*) //' "$AU_PROC/$pid/stat" 2>/dev/null) || continue
-      [ "${st[0]:-Z}" != Z ] || continue  # stat after "comm) ": [0] state, [19] starttime
-      [ -z "$pstart" ] || [ "${st[19]:-}" = "$pstart" ] || continue
-      item=$(tr '\0' '\n' 2>/dev/null < "$AU_PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
-      [ -n "$item" ] && live+=("$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}")
-    done
-  done
+  while IFS= read -r f; do   # live_session_files: a running pid, not a zombie, its procStart matching
+    # Tab is IFS whitespace, so an empty field collapses into the next: the optional one goes last.
+    IFS="$TAB" read -r pid sid started < <(jq -r '[.pid, (.sessionId // ""),
+      ((.startedAt // 0) / 1000 | floor)] | @tsv' "$f" 2>/dev/null) || continue
+    [[ "$pid" =~ ^[0-9]+$ && "$sid" =~ ^[0-9a-f-]+$ ]] && (( started > 0 && now - started >= secs )) || continue
+    d="${f%/*}"
+    item=$(tr '\0' '\n' 2>/dev/null < "$AU_PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
+    [ -n "$item" ] && live+=("$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}")
+  done < <(LIVE_SESSIONS_PROC="$AU_PROC" live_session_files)
   [ "${#live[@]}" -gt 0 ] || { echo "no queue session has run $age"; return 0; }
   [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
   sids=$(printf '%s\n' "${live[@]}" | cut -f1 | paste -sd'|' -)
