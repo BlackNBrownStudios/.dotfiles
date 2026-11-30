@@ -223,11 +223,12 @@ pub fn gather() -> Infra {
 }
 
 fn prometheus() -> Infra {
+    let now = crate::jobs::now();
     let mut out = Infra {
-        at: crate::jobs::now().max(0) as u64,
+        at: now.max(0) as u64,
         grafana: grafana(),
         // Read before `derive` below, which judges the SESSIONS tile from it.
-        sessions: crate::session_table::read_count(&crate::boards::fleet_state()),
+        sessions: crate::session_table::read_count(&crate::boards::fleet_state(), now),
         ..Default::default()
     };
     let base = match prom::base() {

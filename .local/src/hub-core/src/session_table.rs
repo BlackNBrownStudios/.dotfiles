@@ -275,11 +275,17 @@ pub fn read_state(path: &Path) -> (Vec<Value>, Vocab, Vec<String>) {
     )
 }
 
-/// `count` of the state document at `path`; none when it is missing, not JSON or has no `sessions`
-/// array, so a reader draws `?`, never a made-up 0.
-pub fn read_count(path: &Path) -> Option<Count> {
+/// `count` of the state document at `path`; none when it is missing, not JSON, has no `sessions`
+/// array or is older than `FLEET_STATE_STALE_SECS` (a stopped fleet-state.timer), so a reader
+/// draws `?`, never a made-up 0 or a frozen figure shown as live.
+pub fn read_count(path: &Path, now: i64) -> Option<Count> {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    doc["sessions"].is_array().then(|| count(&doc))
+    let live = crate::reading::State::of_age(
+        doc["generated_epoch"].as_i64(),
+        now,
+        crate::home::FLEET_STATE_STALE_SECS,
+    ) == crate::reading::State::Live;
+    (live && doc["sessions"].is_array()).then(|| count(&doc))
 }
 
 /// One line per fleet worker that did not answer the pass (the state document's `silent`): its
@@ -1084,6 +1090,20 @@ mod tests {
         assert_eq!(ended, ["h1"]);
         assert!(keys("source:outcome").is_empty());
         assert_eq!(keys("item:own"), ["lab/d:1"]);
+    }
+
+    #[test]
+    fn a_stale_state_document_counts_none() {
+        let dir = std::env::temp_dir().join(format!("hub-count-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let doc = json!({"generated_epoch": 1000, "sessions": [{"target": "a/b:1", "bucket": "WORKING"}]});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let fresh = read_count(&path, 1000 + crate::home::FLEET_STATE_STALE_SECS);
+        let stale = read_count(&path, 1001 + crate::home::FLEET_STATE_STALE_SECS);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fresh.map(|c| c.total), Some(1));
+        assert_eq!(stale, None);
     }
 
     #[test]
