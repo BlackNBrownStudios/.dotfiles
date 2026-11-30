@@ -2,7 +2,7 @@
 Description=Start a fleet-dispatch kick when work is queued, a slot frees or a hold lifts
 
 # Every writer rewrites ~/.agent/dispatch/.wake through dispatch_wake (.local/lib/dispatch-wake.sh);
-# the writers are listed in .local/src/docs/fleet-dispatch.md (kick). Each write starts one
+# the writers are listed in .local/src/fleet-dispatch/docs/contract.md (kick). Each write starts one
 # `fleet-dispatch kick`, the fast start-only path. PathChanged= is an edge: systemd stops watching while the
 # kick runs and does not look again when it stops, so a write that lands mid-run is dropped here and the kick
 # runs another round while the wake file moved (cmd_kick, KICK_ROUNDS). PathExists= would look again, but it

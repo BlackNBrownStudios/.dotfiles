@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch_run_harness.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_harness.bash.
+# The setup and fixtures both use are in fleet_dispatch_run_harness.bash beside it.
 # shard-seconds: 165 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/fleet_dispatch_run_harness'
+load 'fleet_dispatch_run_harness'
 
 @test "direct: a pair model-lane promoted for the class runs a tier-1 row of any #pts in its sandbox and lands it, logged under lane trainee; the trainee offer leaves it out" {
   trainee_ready

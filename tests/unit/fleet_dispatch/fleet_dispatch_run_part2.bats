@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch_run.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch/run.bash.
+# The setup and fixtures both use are in run.bash beside it.
 # shard-seconds: 141 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/run'
+load 'run'
 
 # Plan ar-3741-takeover P5: a session waiting on the human holds no slot; one carrying on past its ask is busy.
 @test "NEEDS sessions waiting on the human do not count toward the pace target, a STALLED or carrying-on one does" {

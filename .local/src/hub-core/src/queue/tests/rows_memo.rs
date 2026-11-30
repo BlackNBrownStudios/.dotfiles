@@ -290,7 +290,7 @@ fn the_state_cell_says_a_run_is_stalled_or_sessionless_and_a_pr_is_handed_back()
 }
 
 /// Every row of the case table fleet-dispatch's fix_human_escalated reads too
-/// (tests/unit/fleet_dispatch_reap.bats), so dispatch and the hub cannot diverge.
+/// (tests/unit/fleet_dispatch/fleet_dispatch_reap.bats), so dispatch and the hub cannot diverge.
 #[test]
 fn a_fix_human_stamp_quiets_the_owners_it_names_at_its_head_as_dispatch_reads_it() {
     let table = include_str!("../../../../../../tests/fixtures/fix-human-stamp.tsv");

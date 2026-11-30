@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass against its gates and pacing: presence, committed rows, the gate read before each start, canaries in queue order and the canary top-up.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 @test "room gone by the start: BLOCKED names the closest account and how far past its pace, from room's own line" {
   game_ready

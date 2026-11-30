@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch_run_floors.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_floors.bash.
+# The setup and fixtures both use are in fleet_dispatch_run_floors.bash beside it.
 # shard-seconds: 151 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/fleet_dispatch_run_floors'
+load 'fleet_dispatch_run_floors'
 
 @test "sprint floor: DISPATCH_SPRINT_FLOOR live urgent sprint items fill it, and 0 turns it off" {
   full_fleet
