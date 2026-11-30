@@ -254,7 +254,7 @@ cmd_backfill_end() {
   while IFS= read -r it; do
     slug=$(jq -r .slug <<<"$it")
     mode=$(run_type_item_mode "$it") || return
-    [ -z "$mode" ] || [ "$(run_type_get "$mode" judged_by)" != fleet-bench ] || continue
+    [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
     [ -n "$why" ] || continue
     agent-queue set "$slug" "end_reason=$why" >/dev/null || continue

@@ -105,6 +105,10 @@ run_type_by_judge() {
     { echo "run-types: no run type is judged by '$1'" >&2; return 1; }
 }
 
+# run_type_bench_scored <run type> -> rc 0 when fleet-bench judges that type's runs, so a backfill of end_reason leaves
+# them to its scorer (the item's end_reason is written when it is scored).
+run_type_bench_scored() { run_types_ok && [ "$(run_type_get "$1" judged_by)" = fleet-bench ]; }
+
 # run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
 # unscored: the end says nothing about the model for that type (its `outside_ends`).
 run_type_outside_end() {

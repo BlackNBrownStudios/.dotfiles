@@ -7910,10 +7910,8 @@ canary_keep() {
     git -C "$1" reset -q || { say "canary score: could not save the run's diff, so $1 stays as the run left it"; return 1; }
 }
 
-# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate:
-# UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the
-# lane's minutes already show a slow model. 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19
-# were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
+# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate: UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the lane's minutes already show a slow model.
+# 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19 were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
 
 # canary score <id>: run the oracle over the session's tree and append one score row, then put the tree
 # back where canary start found it (its branch, canary_mark), clean, so wt reaps it as landed (a dirty one was held forever: 23 of 134
