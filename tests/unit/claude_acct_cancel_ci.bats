@@ -10,17 +10,18 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  export CLAUDE_ACCT_PARKED_DIR="$SANDBOX/parked" GH_FIX="$SANDBOX/gh"
+  export CLAUDE_ACCT_PARKED_DIR="$SANDBOX/parked" GH_FIX="$SANDBOX/gh" WT_ROOT="$SANDBOX"
   mkdir -p "$CLAUDE_ACCT_PARKED_DIR" "$GH_FIX"
   WT="$SANDBOX/wt"
   git init -q -b agent-1-x "$WT"
   git -C "$WT" remote add origin git@github.com:acme/widget.git
   cat > "$SANDBOX/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# run list -> $GH_FIX/runs (ids, one per line, already filtered); api .../runs/<id>/jobs -> $GH_FIX/jobs.<id>
+# run list --status S -> $GH_FIX/runs for queued, nothing for the rest; api .../runs/<id>/jobs ->
+# $GH_FIX/jobs.<id> (the started-job count); run cancel fails when $GH_FIX/cancel-fails exists
 case "$1 $2" in
-  "run list") cat "$GH_FIX/runs" ;;
-  "run cancel") echo "$3" >> "$GH_FIX/cancelled" ;;
+  "run list") [[ " $* " == *" --status queued "* ]] && cat "$GH_FIX/runs"; exit 0 ;;
+  "run cancel") [[ -e "$GH_FIX/cancel-fails" ]] && exit 1; echo "$3" >> "$GH_FIX/cancelled" ;;
   api*) id=$(sed -n 's#.*/runs/\([0-9]*\)/jobs#\1#p' <<< "$2"); cat "$GH_FIX/jobs.$id" ;;
 esac
 EOF
@@ -66,12 +67,32 @@ ledger() { printf '%s\n' "session=$1" "cwd=$WT" "why=$2" > "$CLAUDE_ACCT_PARKED_
   [ ! -e "$GH_FIX/cancelled" ]
 }
 
-@test "--all skips the pr park and cancels the rest" {
-  ledger a human; ledger b pr
+@test "--all cancels only a human park's runs: pr, preempt and budget parks resume onto theirs" {
+  ledger a human; ledger b pr; ledger c preempt; ledger d budget
   echo 41 > "$GH_FIX/runs"; echo 0 > "$GH_FIX/jobs.41"
   run cmd_cancel_ci --all
   assert_success
   assert_equal "$(cat "$GH_FIX/cancelled")" 41
+  assert_output --partial "cancel-ci c: why=preempt resumes onto its runs; kept"
+}
+
+@test "a cancel GitHub refuses fails, and is never reported as nothing to cancel" {
+  ledger s5 human
+  echo 51 > "$GH_FIX/runs"; echo 0 > "$GH_FIX/jobs.51"; touch "$GH_FIX/cancel-fails"
+  run cmd_cancel_ci s5
+  assert_failure 1
+  assert_output --partial "gh run cancel 51 -R acme/widget failed; it is still queued"
+  refute_output --partial "no unstarted run"
+}
+
+@test "a checkout outside the worktree root is never read as the session's own branch" {
+  ledger s6 human
+  WT_ROOT="$SANDBOX/elsewhere"
+  echo 61 > "$GH_FIX/runs"; echo 0 > "$GH_FIX/jobs.61"
+  run cmd_cancel_ci s6
+  assert_success
+  assert_output --partial "is not a worktree under $SANDBOX/elsewhere"
+  [ ! -e "$GH_FIX/cancelled" ]
 }
 
 @test "park refuses --cancel-ci on a pr park" {
