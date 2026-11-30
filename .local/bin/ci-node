@@ -26,7 +26,7 @@ CI_NODE_CONTEXT="${CI_NODE_CONTEXT:-home-k3s}"
 
 die() { echo "ci-node: $*" >&2; exit 1; }
 usage() { sed -n '/^#   ci-node/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
-k() { kubectl --context "$CI_NODE_CONTEXT" --request-timeout=15s "$@"; }
+kube() { kubectl --context "$CI_NODE_CONTEXT" --request-timeout=15s "$@"; }
 
 # nodes -> each node that has a ci.<node>.ENABLED row, one per line
 nodes() { settings_keys ci | sed -n 's/^ci\.\(.*\)\.ENABLED$/\1/p'; }
@@ -53,7 +53,7 @@ can_patch() {
     local out
     command -v kubectl >/dev/null 2>&1 || return 1
     # can-i exits 1 for a "no" and says so; any other failure has no yes/no on stdout
-    out=$(k auth can-i patch nodes 2>&1) || true
+    out=$(kube auth can-i patch nodes 2>&1) || true
     case "$out" in
         yes) return 0 ;;
         no*) return 1 ;;
@@ -63,7 +63,7 @@ can_patch() {
 
 cmd_list() {
     local n k_ v taints="" nodejson="" domain="" off
-    if command -v kubectl >/dev/null 2>&1 && nodejson=$(k get nodes -o json 2>/dev/null); then
+    if command -v kubectl >/dev/null 2>&1 && nodejson=$(kube get nodes -o json 2>/dev/null); then
         domain=$(jq -r '[.items[].spec.taints[]?.key | select(endswith("/ci"))][0] // "" | sub("/ci$"; "")' <<<"$nodejson")
     fi
     printf '%-18s %-8s %-9s %s\n' NODE ENABLED SOURCE TAINT
@@ -82,7 +82,7 @@ cmd_list() {
 # lift NODE KEY -> the taint off; one another apply already lifted (a race with the timer) is lifted
 lift() {
     local err
-    err=$(k taint node "$1" "$2:NoSchedule-" 2>&1 >/dev/null) && return 0
+    err=$(kube taint node "$1" "$2:NoSchedule-" 2>&1 >/dev/null) && return 0
     [[ "$err" == *"not found"* ]] || die "could not lift the taint on $1: $err"
 }
 
@@ -92,7 +92,7 @@ cmd_apply() {
         echo "ci-node: skipped, this account cannot patch nodes on $CI_NODE_CONTEXT (the workstation applies)"
         return 0
     fi
-    nodejson=$(k get nodes -o json) || die "cannot read the nodes of $CI_NODE_CONTEXT"
+    nodejson=$(kube get nodes -o json) || die "cannot read the nodes of $CI_NODE_CONTEXT"
     domain=$(jq -r '[.items[].spec.taints[]?.key | select(endswith("/ci"))][0] // "" | sub("/ci$"; "")' <<<"$nodejson")
     [[ -n "$domain" ]] || die "no node carries a <domain>/ci taint, so there is no CI node to switch"
     while IFS= read -r n; do
@@ -105,7 +105,7 @@ cmd_apply() {
         fi
         have=$(jq -r --arg n "$n" --arg t "$domain/ci-off" '[.items[] | select(.metadata.name == $n) | .spec.taints[]? | select(.key == $t)] | length' <<<"$nodejson")
         if [[ "$want" == no && "$have" -eq 0 ]]; then
-            k taint node "$n" "$domain/ci-off=true:NoSchedule" --overwrite >/dev/null || die "could not taint $n"
+            kube taint node "$n" "$domain/ci-off=true:NoSchedule" --overwrite >/dev/null || die "could not taint $n"
             echo "ci-node: $n is off for CI (running jobs finish, no new one lands)"; changed=1
         elif [[ "$want" == yes && "$have" -gt 0 ]]; then
             lift "$n" "$domain/ci-off"
