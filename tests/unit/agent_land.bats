@@ -865,7 +865,7 @@ git fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
 git fetch -q origin
 git rev-list --count HEAD..origin/main
-git grep -qF shape-grow HEAD -- .github/workflows
+git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
 gh pr checks 42 --watch --fail-fast -i 30
