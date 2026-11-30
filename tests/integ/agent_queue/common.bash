@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/integ/agent_queue/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/integ/agent_queue/agent_queue_*.bats loads (the file was two halves, agent_queue.bats and agent_queue_part2.bats, before ar-6688 split them by concern).
 
 setup() {
   load '../../vendor/bats-support/load'
