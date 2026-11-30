@@ -596,8 +596,8 @@ DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
 . "${LAB_FEED_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/lab-feed.sh}"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
-# shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # so_forge_remote
 # lab_roots lives in the private overlay; without it there is no lab dir and no declared stage.
 # shellcheck source=/dev/null
 [ -r "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}" ] && . "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}"
@@ -653,7 +653,13 @@ ROOT="${REPO:+$REPO${sub:+/$sub}}"
 # reads its working tree.
 DOC_REF="" DOC_SUB="$sub" DOC_REMOTE=origin
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
-  DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)" && DOC_REMOTE="${DOC_REMOTE%% *}" || DOC_REMOTE=origin
+  DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
+  case "$?" in
+    0) DOC_REMOTE="${DOC_REMOTE%% *}" ;;
+    2) DOC_REMOTE=origin
+       echo "project-stage-check: $REPO lands on Forgejo, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)), so docs are read from origin, which can lag it" >&2 ;;
+    *) DOC_REMOTE=origin ;;
+  esac
 fi
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then
   DOC_REF="$(MERGE_PROOF_REMOTE="$DOC_REMOTE" merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \

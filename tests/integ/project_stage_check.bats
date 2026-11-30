@@ -283,10 +283,26 @@ EOF2
   assert_line --regexp '^PASS +dev +Its text on origin$'
   assert_line --regexp '^PASS +dev +A grep on origin$'
   assert_line --regexp '^FAIL +dev +A doc nowhere$'
-  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, which it lacks, so the
+  # An unfetched forgejo remote says so and reads the working tree, which lacks the docs.
+  git -C "$REPO" update-ref -d refs/remotes/forgejo/main
+  git -C "$REPO" remote set-head forgejo -d
+  run "$CHECK" shooter
+  assert_output --partial 'its forgejo remote has no default branch fetched'
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+  # Marked, but no remote on a listed host: it says so and reads origin, the mirror.
+  git -C "$REPO" remote add origin "$HOME/origin.git" && git -C "$REPO" fetch -q origin
+  export SO_FORGEJO_HOSTS=other.test
+  run "$CHECK" shooter
+  assert_output --partial 'none of its remotes is on a host SO_FORGEJO_HOSTS lists'
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin; with no origin, the
   # docs only on the forgejo remote are not read.
+  git -C "$REPO" remote remove origin
+  git -C "$REPO" remote set-url forgejo "$HOME/origin.git" && git -C "$REPO" fetch -q forgejo
+  export SO_FORGEJO_HOSTS=forge.test
   rm "$REPO/.forgejo/workflows/mirror-to-github.yaml"
   run "$CHECK" shooter
+  refute_output --partial 'none of its remotes'
   assert_line --regexp '^FAIL +dev +A doc on origin$'
 }
 
