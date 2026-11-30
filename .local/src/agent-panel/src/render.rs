@@ -134,8 +134,7 @@ pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) 
         sort.order(&mut all);
         groups.push((format!("all, {}", sort.label()), all));
     }
-    let flat = sort.key != Key::Project;
-    let vocab = Vocab::read();
+    let (flat, vocab) = (sort.key != Key::Project, Vocab::read());
 
     let mut rows = Vec::new();
     let mut map = Vec::new();
