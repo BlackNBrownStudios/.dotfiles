@@ -24,7 +24,7 @@ _admission_load() {
   _ADMISSION_LOADED=1
   local f
   f="$(admission_file)"
-  if ! _ADMISSION_IDS="$(jq -r '.exemptions[] | select(.active == true) | .id' "$f" 2>/dev/null | tr '\n' ' ')" || [ ! -r "$f" ]; then
+  if [ ! -r "$f" ] || ! _ADMISSION_IDS="$(jq -r '.exemptions | map(select(.active == true) | .id) | join(" ")' "$f" 2>/dev/null)"; then
     _ADMISSION_IDS=''
     echo "admission: $f is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)" >&2
   fi
