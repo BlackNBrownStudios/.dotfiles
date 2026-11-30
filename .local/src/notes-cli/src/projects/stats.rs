@@ -334,8 +334,8 @@ pub(crate) struct ReleaseDue {
     pub due_on: Option<String>,
     /// Past `due_on` with at least one closed row in the open version.
     pub due: bool,
-    /// Due and a whole cadence past the cadence's own day (a target day does not count: a
-    /// promised early cut is one window of work, not a backlog): the open version holds more than one window of
+    /// Due and a whole cadence past the cadence's own day, not `due_on`: a promised early cut is
+    /// one window of work, not a backlog. The open version holds more than one window of
     /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
     /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
     pub backlog: bool,
@@ -401,11 +401,12 @@ pub(super) fn release_due(
 ) -> ReleaseDue {
     let last = last_cut(dir);
     let by_cadence = last.map(|d| d + chrono::Duration::days(cadence_days));
-    // A project never cut has no due day, target or not: its history is rebuilt first.
-    let due_on = by_cadence.and(match cur {
-        Some(c) => crate::window::due_on(last, cadence_days, c, target),
-        None => by_cadence,
-    });
+    // `window::due_on` returns a target day alone for a project never cut; here that stays no
+    // due day, because its history is rebuilt first.
+    let due_on = cur
+        .and_then(|c| crate::window::due_on(last, cadence_days, c, target))
+        .filter(|_| by_cadence.is_some())
+        .or(by_cadence);
     let bump = match cur.map(|c| derived_bump(ix, c).0) {
         Some(Bump::Minor) => "minor",
         _ => "patch",

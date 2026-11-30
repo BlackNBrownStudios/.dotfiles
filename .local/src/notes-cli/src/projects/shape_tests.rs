@@ -1111,3 +1111,19 @@ fn a_gate_that_cannot_run_lets_the_move_through() {
     stage_via(&s.p, &s.log, "demo", Some("beta"), &missing).unwrap();
     assert!(fs::read_to_string(&sheet).unwrap().contains("#beta"));
 }
+
+/// A project never cut has no due day even with a Target day: its history is rebuilt first.
+#[test]
+fn a_target_does_not_make_a_never_cut_project_due() {
+    let s = sandbox("due-never");
+    let dir = s.root.join("demo");
+    fs::create_dir_all(dir.join("versions")).unwrap();
+    let ix = crate::epics::Index::default();
+    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let target = Some(((0, 2, 1), day("2026-11-04")));
+    for cur in [Some((0, 2, 1)), None] {
+        let r = release_due(&dir, 7, 4, &ix, cur, target, day("2026-11-09"));
+        assert_eq!((r.due_on, r.due, r.backlog), (None, false, false));
+    }
+    let _ = fs::remove_dir_all(&s.root);
+}
