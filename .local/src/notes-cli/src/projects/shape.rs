@@ -1,0 +1,923 @@
+//! lanes, scaffolding and shape findings
+
+use super::*;
+
+/// The `archived/` sibling of the current-projects dir.
+pub(super) fn archived_dir(p: &Profile) -> Option<PathBuf> {
+    p.projects.as_ref()?.parent().map(|d| d.join("archived"))
+}
+
+/// `- [[<vault-relative target>|<name>]]` — the index lane entry for a project note.
+pub(super) fn lane_line(p: &Profile, target: &Path, name: &str) -> String {
+    format!("- [[{}|{}]]", config::wikilink(&p.root, target), name)
+}
+
+/// The index-lane link target for a project dir: its working sheet if it has one, else
+/// `summary.md` — so the hub `## Current` lane (and thus the daily note) point at the
+/// editable sheet, not the machine cockpit.
+pub(super) fn lane_target(dir: &Path) -> PathBuf {
+    editable_sheet(dir).unwrap_or_else(|| dir.join("summary.md"))
+}
+
+/// Real (non-placeholder) entries in a lane.
+pub(super) fn lane_entries(content: &str, heading: &str) -> Vec<String> {
+    md::section_lines(content, heading)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| {
+            let t = l.trim();
+            !t.is_empty() && t != "-" && !(t.starts_with('_') && t.ends_with('_'))
+        })
+        .collect()
+}
+
+/// Drop a lane's `_(nothing yet)_` placeholder — called before inserting a real entry.
+pub(super) fn strip_lane_placeholder(content: &str, heading: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_lane = false;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            in_lane = rest.trim().eq_ignore_ascii_case(heading);
+            out.push(line.to_string());
+            continue;
+        }
+        let t = line.trim();
+        if in_lane && t.starts_with('_') && t.ends_with('_') && !t.is_empty() {
+            continue; // placeholder — drop
+        }
+        out.push(line.to_string());
+    }
+    let mut joined = out.join("\n");
+    if content.ends_with('\n') && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+/// Re-add `_(nothing yet)_` when a lane has been emptied, so the hub reads cleanly.
+pub(super) fn ensure_lane_placeholder(content: &str, heading: &str) -> String {
+    if !lane_entries(content, heading).is_empty() {
+        return content.to_string();
+    }
+    md::insert_under_heading(content, heading, &["_(nothing yet)_".to_string()])
+}
+
+/// Remove the first entry naming `name` from the `## heading` lane.
+/// `None` when the lane has no such entry.
+pub(super) fn remove_from_lane(content: &str, heading: &str, name: &str) -> Option<String> {
+    let want = name.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut in_lane = false;
+    let mut removed = false;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            in_lane = rest.trim().eq_ignore_ascii_case(heading);
+            out.push(line.to_string());
+            continue;
+        }
+        if in_lane && !removed {
+            if let Some((_, n)) = parse_wikilink(line) {
+                if n.to_lowercase() == want {
+                    removed = true;
+                    continue; // drop the entry
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    if !removed {
+        return None;
+    }
+    let mut joined = out.join("\n");
+    if content.ends_with('\n') && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    Some(joined)
+}
+
+/// Add `name`'s entry (linking `target`) to the `## heading` lane of index `content`.
+///
+/// `notes projects` reads the Current lane, else the dir scan, so a first entry written into
+/// a Current lane with none would flip it from every project to just this one (bnb,
+/// 2026-11-05). An empty Current lane is seeded from the dir scan first, so adding a project
+/// never drops the others.
+pub(super) fn add_to_lane(
+    p: &Profile,
+    content: &str,
+    heading: &str,
+    target: &Path,
+    name: &str,
+) -> String {
+    // The new entry goes first, where an insert into a listed lane puts it too.
+    let mut lines = vec![lane_line(p, target, name)];
+    if heading.eq_ignore_ascii_case("Current") && current_lane(p, content).is_empty() {
+        for (n, summary) in daily::discover_project_dirs(p) {
+            if !n.eq_ignore_ascii_case(name) {
+                let dir = summary.parent().unwrap_or(&summary);
+                lines.push(lane_line(p, &lane_target(dir), &n));
+            }
+        }
+    }
+    let content = strip_lane_placeholder(content, heading);
+    md::insert_under_heading(&content, heading, &lines)
+}
+
+/// Move a project's index entry from one lane to another (rewriting its link target).
+pub(super) fn move_lane(
+    p: &Profile,
+    from: &str,
+    to: &str,
+    name: &str,
+    new_summary: &Path,
+) -> Result<()> {
+    let Some(idx) = &p.project_index else {
+        return Ok(()); // no index configured — the dir move is the whole story
+    };
+    let content = fs::read_to_string(idx).unwrap_or_default();
+    let content = remove_from_lane(&content, from, name).unwrap_or(content);
+    let content = ensure_lane_placeholder(&content, from);
+    let content = add_to_lane(p, &content, to, new_summary, name);
+    fs::write(idx, content)?;
+    Ok(())
+}
+
+/// Reject names that would escape the projects dir or collide with the index.
+pub(super) fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') || name == "index" {
+        bail!("invalid project name '{name}' (no slashes / leading dot)");
+    }
+    Ok(())
+}
+
+/// Scaffold for a new `summary.md`: two generated blocks and nothing a person edits. The
+/// task list lives on the README sheet ([`sheet_body`]). The STATUS/AUTO markers are
+/// load-bearing (lab-status and lab-sync key on them), so they are verbatim. There is no
+/// wiring marker: that is the project's entry in project-map.json.
+///
+/// There is deliberately NO `## → For the agents` section. It was the human's channel TO
+/// the agent, and it was the wrong one in the most complete way available: the session
+/// preflight read it, and it sat as the untouched placeholder in all seven live projects,
+/// while the project BOARD held 41 open items — 21 of them `#ai` — that nothing read.
+/// Scaffolding it into every new project only widened the trap, because a section that
+/// invites you to "type a want" and is then read by nothing is worse than no section.
+/// The agent lane of the project board is the channel now, and the preflight reads that.
+///
+/// There is deliberately NO `<!-- canonical: -->` line. The directory name IS the
+/// project name: project-map.json is the sole registry and the sole minter, and
+/// project-map-doctor fails if a lab directory has no entry there. Scaffolding a marker
+/// here is what created the problem it was meant to solve -- every new project got a
+/// second, hand-editable place to declare its name, and four of them ended up naming
+/// projects the registry had never heard of.
+///
+/// The maturity tag is NOT here: it is `#draft` on the sheet's `Version:` line, where a
+/// person can see and change it. See the stage/group section above. This file keeps only
+/// generated blocks.
+pub(super) fn summary_template(name: &str) -> String {
+    include_str!("../../templates/summary.md").replace("{name}", name)
+}
+
+/// The core every project carries, relative to its dir, in the order they are scaffolded:
+/// the human sheet first, because the agent board takes its version and home link from it.
+///
+/// - `README.md`: the human's sheet (what only the human can do), `summary.md`: STATUS + AUTO.
+/// - `agent/README.md`: the agents' working board.
+/// - `ideas.md`: unshaped ideas, kept by hand.
+///
+/// Every other note doc (pitch, briefs, research) lives in `docs/`. A project's registry
+/// type adds root files on top of this core: [`Overlays`].
+pub(crate) const SHAPE: [&str; 4] = ["README.md", "summary.md", "agent/README.md", "ideas.md"];
+
+/// Root files a project may hold without the shape requiring them: the agents' own
+/// nice-to-haves, written only by `notes improve`.
+pub(super) const OPTIONAL_ROOT_MD: [&str; 1] = ["improvements.md"];
+
+/// A fresh `ideas.md`.
+pub(crate) fn ideas_template(name: &str) -> String {
+    include_str!("../../templates/ideas.md").replace("{name}", name)
+}
+
+/// What a project carries beyond [`SHAPE`]: its type in the project registry, and that
+/// type's `[project_type.<type>]` table from config. `reg` is None when there is no
+/// registry on this machine; then nothing is typed and `--new` checks no name.
+#[derive(Default)]
+pub(crate) struct Overlays {
+    pub reg: Option<Registry>,
+    pub(super) types: HashMap<String, ProjectType>,
+}
+
+/// The overlay of a type config has no table for.
+pub(super) static NO_EXTRAS: ProjectType = ProjectType {
+    files: Vec::new(),
+    requires: Vec::new(),
+};
+
+impl Overlays {
+    pub fn load() -> Result<Self> {
+        Ok(Overlays {
+            reg: Registry::load(),
+            types: config::project_types()?,
+        })
+    }
+
+    /// The registry, `name`'s type in it, and that type's table ([`NO_EXTRAS`] when config
+    /// has none). None when there is no registry or `name` has no type.
+    pub(super) fn of(&self, name: &str) -> Option<(&Registry, String, &ProjectType)> {
+        let reg = self.reg.as_ref()?;
+        let kind = reg.kind(name)?;
+        let t = self.types.get(&kind).unwrap_or(&NO_EXTRAS);
+        Some((reg, kind, t))
+    }
+
+    /// The files `name` carries: [`SHAPE`], then its type's `files`.
+    pub(super) fn shape_files<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
+        let extra = self
+            .of(name)
+            .map_or(&[][..], |(_, _, t)| t.files.as_slice());
+        SHAPE
+            .iter()
+            .copied()
+            .chain(extra.iter().map(String::as_str))
+    }
+
+    /// The root `*.md` files `name` may hold: the core root files plus its type's `files`.
+    /// An untyped project may hold any type's, so a missing registry never makes a file loose.
+    pub(super) fn root_md(&self, name: &str) -> Vec<&str> {
+        let extra: Vec<&str> = match self.of(name) {
+            Some((_, _, t)) => t.files.iter().map(String::as_str).collect(),
+            None => self
+                .types
+                .values()
+                .flat_map(|t| t.files.iter().map(String::as_str))
+                .collect(),
+        };
+        SHAPE
+            .iter()
+            .copied()
+            .chain(OPTIONAL_ROOT_MD)
+            .chain(extra)
+            .filter(|f| !f.contains('/'))
+            .collect()
+    }
+}
+
+/// Write every [`Overlays::shape_files`] file `dir` lacks, never touching one that exists.
+/// Returns the files written, in that order.
+pub(super) fn scaffold_missing(
+    p: &Profile,
+    dir: &Path,
+    name: &str,
+    o: &Overlays,
+) -> Result<Vec<PathBuf>> {
+    let mut wrote = Vec::new();
+    for rel in o.shape_files(name) {
+        let path = dir.join(rel);
+        if path.exists() {
+            continue;
+        }
+        let body = match rel {
+            "README.md" => sheet_body(&format!("# {name}"), "v0.0.1"),
+            "summary.md" => summary_template(name),
+            "agent/README.md" => {
+                crate::agent_sheet::ensure_for(p, dir, name)?;
+                wrote.push(path);
+                continue;
+            }
+            "ideas.md" => ideas_template(name),
+            "playtest.md" => crate::playtest::header(name),
+            other => {
+                let stem = Path::new(other).file_stem().unwrap_or_default();
+                format!("# {name} - {}\n", stem.to_string_lossy())
+            }
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, body)?;
+        wrote.push(path);
+    }
+    Ok(wrote)
+}
+
+/// `notes projects --new <name>`: scaffold the project [`SHAPE`], plus the overlay files
+/// of its registry type, under `current/<name>/` and add it to the index's `## Current`
+/// lane. Prints each file written. When a registry is present, a name it does not know is
+/// refused before anything is written: the registry is the one place a project is named.
+///
+/// On a project that already exists it writes only the files it is missing and leaves the
+/// index alone, so the same verb brings an old project up to the shape.
+pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Result<()> {
+    let name = name.trim();
+    check_name(name)?;
+    if o.reg.as_ref().is_some_and(|r| !r.known(name)) {
+        bail!("'{name}' is not a registered project: add its entry to project-map.json first");
+    }
+    let Some(dir_root) = p.projects.as_ref() else {
+        bail!("this profile has no `projects` dir configured");
+    };
+    let dir = dir_root.join(name);
+    let existed = dir.exists();
+    fs::create_dir_all(&dir)?;
+    let wrote = scaffold_missing(p, &dir, name, o)?;
+
+    if !existed {
+        if let Some(idx) = &p.project_index {
+            let content = fs::read_to_string(idx).unwrap_or_default();
+            let content = add_to_lane(p, &content, "Current", &lane_target(&dir), name);
+            fs::write(idx, content)?;
+        }
+    }
+    if existed && wrote.is_empty() {
+        println!("{name} already has every shape file");
+        return Ok(());
+    }
+    let verb = if existed { "filled in" } else { "created" };
+    log.info(
+        "projects",
+        &format!("{verb} {} ({} files)", dir.display(), wrote.len()),
+    );
+    for f in &wrote {
+        println!("{}", f.display());
+    }
+    Ok(())
+}
+
+/// The dirs a project root may hold besides its files: the agent board, frozen versions, the
+/// release windows (`sprints/`), and `docs/`, which takes everything else.
+pub(super) const ROOT_DIRS: [&str; 4] = ["agent", "versions", "sprints", "docs"];
+
+/// What a project's [`SHAPE`] check finds, one line per finding:
+///
+/// - a missing shape file or type overlay file (`notes projects --new <name>` writes it);
+/// - a registry fact its type requires and the registry lacks (only `repo` today);
+/// - a root entry outside the shape: a `*.md` outside [`Overlays::root_md`] or a dir outside
+///   [`ROOT_DIRS`] belongs in `docs/`, any other file in `docs/assets/` (dotfiles are not
+///   checked; a version note or a changelog is the layout check's finding, fixed by `--migrate`);
+/// - an agent board over [`AGENT_BOARD_BUDGET`] bytes, with how many done rows past the Done
+///   window `notes ptask <name> --agent sweep` would roll to `agent/versions/`;
+/// - an open row written twice on one sheet (same [`md::task_key`]).
+pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String> {
+    let mut out = Vec::new();
+    for rel in o.shape_files(name) {
+        if !dir.join(rel).exists() {
+            out.push(format!("missing {rel} (notes projects --new {name})"));
+        }
+    }
+    if let Some((reg, kind, t)) = o.of(name) {
+        for need in &t.requires {
+            match need.as_str() {
+                "repo" if !reg.has_repo(name) => out.push(format!(
+                    "type {kind} requires a repo: set trackers.{name}.repo or register its repo in paths"
+                )),
+                "repo" => {}
+                other => out.push(format!(
+                    "type {kind} requires \"{other}\", which notes cannot check (only \"repo\")"
+                )),
+            }
+        }
+    }
+
+    // The sheet `--target` writes, README.md or tasks.md, so a hand edit on either is seen.
+    let sheet = read_or_empty(sheet_path(dir));
+    if let Some(raw) = target_raw(&sheet).filter(|raw| parse_target(raw).is_err()) {
+        out.push(format!(
+            "malformed `{TARGET} {raw}` (notes projects --target {name} --set 'vX.Y.Z YYYY-MM-DD')"
+        ));
+    }
+
+    let root_md = o.root_md(name);
+    let mut loose: Vec<(String, bool)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path().is_dir())))
+        .filter(|(f, _)| !f.starts_with('.'))
+        .filter(|(f, is_dir)| {
+            if *is_dir {
+                !ROOT_DIRS.contains(&f.as_str())
+            } else {
+                !root_md.contains(&f.as_str())
+                    && !is_version_file(f)
+                    && !f.eq_ignore_ascii_case("changelog.md")
+            }
+        })
+        .collect();
+    loose.sort();
+    for (f, is_dir) in loose {
+        out.push(if is_dir {
+            format!("loose {f}/ (move it to docs/)")
+        } else if f.ends_with(".md") {
+            format!("loose {f} (move it to docs/)")
+        } else {
+            format!("loose {f} (move it to docs/assets/)")
+        });
+    }
+
+    if let Ok(content) = fs::read_to_string(dir.join("summary.md")) {
+        out.extend(summary_findings(&content));
+    }
+
+    let board = crate::agent_sheet::sheet_path(dir);
+    if let Ok(content) = fs::read_to_string(&board) {
+        if content.len() > AGENT_BOARD_BUDGET {
+            // Only the closed rows the sweep rolls off count: a row inside the Done window is
+            // what the board is meant to show, so the nightly sweep is the fix, never archive.
+            let ctx = crate::project_tasks::sweep_ctx(
+                dir,
+                crate::agent_sheet::Lane::Agent,
+                &content,
+                false,
+            );
+            let old = crate::project_sweep::old_done(&content, &ctx).len();
+            let fix = if old > 0 {
+                format!("{old} done rows past the Done window: notes ptask {name} --agent sweep")
+            } else {
+                "the open rows need triage".to_string()
+            };
+            out.push(format!(
+                "agent board is {} KiB, over the {} KiB budget ({fix})",
+                content.len() / 1024,
+                AGENT_BOARD_BUDGET / 1024
+            ));
+        }
+    }
+
+    let tree = crate::epics::Index::of(dir, open_version(dir));
+    for (label, path) in [("sheet", dir.join("README.md")), ("agent board", board)] {
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for (key, n) in duplicate_open_rows(&content) {
+            out.push(format!("{label} has \"{key}\" open {n} times"));
+        }
+        for f in row_findings(&content, label == "agent board") {
+            out.push(format!("{label} {f}"));
+        }
+        let today = chrono::Local::now().date_naive();
+        out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
+        out.extend(unreasoned_finding(&content).map(|f| format!("{label} {f}")));
+        let unlinked = if label == "agent board" {
+            tree.stories_without_feature(&content)
+        } else {
+            Vec::new()
+        };
+        if let Some(first) = unlinked.first() {
+            out.push(format!(
+                "agent board: {} open stories with no feature, file each under an epic with #of/<epic> (first: {first})",
+                unlinked.len()
+            ));
+        }
+    }
+    out.extend(tree.findings());
+    out
+}
+
+/// `summary.md` is generated: frontmatter, a title, the template's two pointer lines, and
+/// the STATUS and AUTO blocks. Any other line is hand text, or a retired marker
+/// (`cockpit:`, `nextup:auto`) that nothing reads any more; it belongs on the sheet or
+/// under `docs/`.
+pub(super) fn summary_findings(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in ["STATUS", "AUTO"] {
+        let has = |edge: &str| content.contains(&format!("<!-- {block}:{edge}"));
+        if !has("START") || !has("END") {
+            out.push(format!("summary.md has no {block} block"));
+        }
+    }
+    let mut front = content.starts_with("---\n");
+    let mut in_block = false;
+    let mut stray = Vec::new();
+    for (i, line) in content.lines().enumerate() {
+        if front {
+            front = i == 0 || line != "---";
+            continue;
+        }
+        if line.contains(":START") && (line.contains("STATUS") || line.contains("AUTO")) {
+            in_block = true;
+        }
+        if in_block {
+            in_block = !(line.contains("STATUS:END") || line.contains("AUTO:END"));
+            continue;
+        }
+        let t = line.trim();
+        let allowed = t.is_empty()
+            || t.starts_with("# ")
+            || t.starts_with("Working sheet:")
+            || t.starts_with("Wants for the agents");
+        if !allowed {
+            stray.push(i + 1);
+        }
+    }
+    if let Some(first) = stray.first() {
+        out.push(format!(
+            "summary.md line {first}: {} line(s) outside STATUS and AUTO (hand text goes on the sheet or under docs/)",
+            stray.len()
+        ));
+    }
+    out
+}
+
+/// Priority words no reader knows. A row carrying one sorts as untagged (normal), so the
+/// word looks meaningful and is not.
+pub(super) const RETIRED_PRIORITIES: &[&str] = &["medium", "p0", "p1", "p2", "p3"];
+
+/// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word,
+/// before its marker, that `old` did not. A row that already had one still takes an edit, so
+/// it can be fixed or closed.
+pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()> {
+    let retired = |line: &str| -> Vec<String> {
+        let head = line.find("<!--").map_or(line, |i| &line[..i]);
+        md::find_hashtags(head)
+            .into_iter()
+            .filter(|t| RETIRED_PRIORITIES.contains(&t.as_str()))
+            .collect()
+    };
+    let had = retired(old);
+    match retired(new).into_iter().find(|t| !had.contains(t)) {
+        Some(t) => anyhow::bail!(
+            "#{t} is not a priority (urgent, high, normal or low; quote it in backticks to mean the word), so nothing was written"
+        ),
+        None => Ok(()),
+    }
+}
+
+/// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
+/// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader.
+pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority"];
+
+/// The work and human-only types a row title starts with (README "The task row"), and
+/// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
+/// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
+pub(crate) const ROW_TYPES: &[&str] = &[
+    "feat", "fix", "perf", "refactor", "docs", "test", "chore", "ci", "release", "research",
+    "design", "market", "legal", "run", "decide", "check", "epic",
+];
+
+/// The channels a human's want enters by (`ptask add|file --want`), and THE list: the writer
+/// stamps `#requested` on a row that names one, and records it as the ingest event's `want`.
+pub(crate) const WANT_CHANNELS: &[&str] = &[
+    "outbox", "focus", "voice", "request", "ask", "meeting", "human",
+];
+
+/// The [`WANT_CHANNELS`] a machine writes by, not the human: `outbox` (a session's follow-up)
+/// and `ask` (an ask sweep's row).
+pub(crate) const MACHINE_WANTS: &[&str] = &["outbox", "ask"];
+
+/// Is `want` (`--want`'s channel) the human's own ask? `#requested` rides on every want, so it
+/// cannot be the signal. A human's want that joins an open twin marks that row (ar-6060).
+pub(crate) fn human_channel(want: &str) -> bool {
+    !MACHINE_WANTS.contains(&want)
+}
+
+/// `--want`'s value, or the channels there are.
+pub(crate) fn want_channel(s: &str) -> anyhow::Result<&'static str> {
+    WANT_CHANNELS
+        .iter()
+        .find(|c| **c == s.trim())
+        .copied()
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "--want takes one of {}, not '{s}'",
+                WANT_CHANNELS.join(", ")
+            )
+        })
+}
+
+/// The `by_kind` key of a row with no well-formed `type(area):` prefix.
+pub(crate) const UNTYPED: &str = "untyped";
+
+/// A title longer than this belongs on a detail line under the row.
+pub(crate) const TITLE_MAX: usize = 80;
+
+/// The `type(area): ` prefix of a row's text, when it has a well-formed one: a known type,
+/// then one lowercase kebab word in parentheses, a colon and a space. Returns the title
+/// behind it.
+pub(super) fn split_row_prefix(text: &str) -> Option<&str> {
+    row_prefix(text).map(|(_, _, title)| title)
+}
+
+/// Does `text` open with a well-formed `type(area): ` (README "The task row")?
+pub(crate) fn is_typed(text: &str) -> bool {
+    row_type_area(&format!("- [ ] {text}")).is_some()
+}
+
+/// A row line's `(type, area)`, when its text (hashtags aside) opens with a well-formed
+/// `type(area): `.
+pub(crate) fn row_type_area(line: &str) -> Option<(String, String)> {
+    let text = md::task_text(line);
+    let bare: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#'))
+        .collect();
+    row_prefix(&bare.join(" ")).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
+}
+
+/// `(type, area, title)` of a well-formed `type(area): title`.
+pub(crate) fn row_prefix(text: &str) -> Option<(&str, &str, &str)> {
+    let (ty, rest) = text.split_once('(')?;
+    let (area, title) = rest.split_once("): ")?;
+    (ROW_TYPES.contains(&ty) && is_area(area) && !title.trim().is_empty())
+        .then_some((ty, area, title))
+}
+
+/// Whether `word` is the grammar's area: one lowercase kebab word.
+pub(crate) fn is_area(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A row's title as the grammar counts it: its text with the stamps, the hashtags and the
+/// `type(area): ` prefix taken off.
+pub(crate) fn row_title(line: &str) -> String {
+    let text = md::task_text(line);
+    let bare: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#'))
+        .collect();
+    let bare = bare.join(" ");
+    split_row_prefix(&bare).unwrap_or(&bare).to_string()
+}
+
+/// One `notes row parse` line for a row or its bare text: `type area title ok`, tab-separated,
+/// `ok` 1 when the grammar parses it. An empty field prints as `-`, because a shell `read`
+/// with a tab IFS merges empty columns.
+pub(crate) fn row_parse_tsv(line: &str) -> String {
+    let title = row_title(line);
+    let title = if title.is_empty() {
+        "-".to_string()
+    } else {
+        title
+    };
+    match row_type_area(line) {
+        Some((ty, area)) => format!("{ty}\t{area}\t{title}\t1"),
+        None => format!("-\t-\t{title}\t0"),
+    }
+}
+
+/// The types a filer (a script, a prompt, `propose`) may give a row: every [`ROW_TYPES`]
+/// entry but `epic`: an epic is filed only through its own path (the triager's `epic_new`, the
+/// standing epic `notes ptask` files, or the human), never as a plain row. `notes row types` prints them.
+pub(crate) fn filer_types() -> impl Iterator<Item = &'static str> {
+    ROW_TYPES.iter().copied().filter(|t| *t != "epic")
+}
+
+/// The row grammar the board feed parses, per top-level row: a retired priority word, two
+/// priorities, two created stamps on an open row, a retired tag or `since:` stamp, a malformed tier, `#size/xl` on a row that
+/// is not an epic, an epic on the agent board or with a priority tag, and on the agent board a
+/// done row with no proof marker (`ptask done` refuses one, so it was closed by hand).
+/// Human sheet rows are closed by hand by design. On the agent board the open rows are also
+/// held to `type(area): title` with a title of [`TITLE_MAX`] or fewer and to carrying an id,
+/// rolled up to one line each, since a board written before the grammar fails it on most rows. The human sheet
+/// takes free text: triage rewrites it.
+pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut unprefixed, mut long, mut no_id) = (Vec::new(), Vec::new(), Vec::new());
+    let mut epic_tagged = Vec::new();
+    for (i, line) in content.lines().enumerate() {
+        if !line.starts_with("- [") {
+            continue;
+        }
+        let n = i + 1;
+        let (head, marker) = line.find("<!--").map_or((line, ""), |i| line.split_at(i));
+        let tags = md::find_hashtags(head);
+        for t in &tags {
+            if RETIRED_PRIORITIES.contains(&t.as_str()) {
+                out.push(format!(
+                    "line {n}: #{t} is not a priority (urgent, high, normal or low)"
+                ));
+            } else if RETIRED_TAGS.contains(&t.as_str()) {
+                out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
+            } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
+                out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
+            }
+        }
+        let prios: Vec<&String> = tags
+            .iter()
+            .filter(|t| md::PRIORITIES.iter().any(|(w, _, _)| w == t))
+            .collect();
+        if prios.len() > 1 {
+            let named: Vec<String> = prios.iter().map(|t| format!("#{t}")).collect();
+            out.push(format!(
+                "line {n}: {} priorities, keep one",
+                named.join(" ")
+            ));
+        }
+        let created: Vec<String> = tags
+            .iter()
+            .filter(|t| md::is_created_tag(t))
+            .map(|t| format!("#{t}"))
+            .collect();
+        // Open rows only: `ptask tag --remove` reaches an open row, so the finding can be cleared.
+        if created.len() > 1 && md::is_open_task(line) {
+            out.push(format!(
+                "line {n}: {} created stamps, keep the first",
+                created.join(" ")
+            ));
+        }
+        if marker.contains("since:") {
+            out.push(format!(
+                "line {n}: since: is retired, the created stamp is #cMMDD"
+            ));
+        }
+        if agent && md::is_checked(line) && !has_proof(line) {
+            out.push(format!(
+                "line {n}: done with no proof marker (<!-- pr:N -->)"
+            ));
+        }
+        if md::is_open_task(line) {
+            let epic = crate::epics::is_epic(line);
+            if epic && agent {
+                out.push(format!(
+                    "line {n}: an epic belongs on the human sheet, not the agent board"
+                ));
+            }
+            if epic && !prios.is_empty() {
+                epic_tagged.push(n);
+            }
+            if !epic && project_tasks::size_tag(line) == Some("#size/xl") {
+                out.push(format!(
+                    "line {n}: #size/xl is an epic's size; split the row or size it l"
+                ));
+            }
+        }
+        if agent && md::is_open_task(line) {
+            let text = md::task_text(line);
+            let bare: Vec<&str> = text
+                .split_whitespace()
+                .filter(|w| !w.starts_with('#'))
+                .collect();
+            if split_row_prefix(&bare.join(" ")).is_none() {
+                unprefixed.push(n);
+            }
+            if row_title(line).chars().count() > TITLE_MAX {
+                long.push(n);
+            }
+            if md::row_id(line).is_none() {
+                no_id.push(n);
+            }
+        }
+    }
+    if let Some(first) = unprefixed.first() {
+        out.push(format!(
+            "{} open row(s) not in `type(area): title` form (first: line {first}; `notes doctor --projects --untyped` proposes each)",
+            unprefixed.len()
+        ));
+    }
+    if let Some(first) = long.first() {
+        out.push(format!(
+            "{} open row(s) with a title over {TITLE_MAX} chars, detail goes on an indented line (first: line {first})",
+            long.len()
+        ));
+    }
+    if let Some(first) = no_id.first() {
+        out.push(format!(
+            "{} open row(s) with no id (<!-- id:<code>-<n> -->; `ptask add` stamps one) (first: line {first})",
+            no_id.len()
+        ));
+    }
+    if let Some(first) = epic_tagged.first() {
+        out.push(format!(
+            "{} open epic(s) with a priority tag, which nothing reads: {EPIC_RANKS} (first: line {first}; `notes ptask <p> sweep` drops it)",
+            epic_tagged.len()
+        ));
+    }
+    out
+}
+
+/// Why an epic takes no priority tag, in every refusal and finding that names one.
+pub(super) const EPIC_RANKS: &str =
+    "an epic ranks as its most urgent open row (`notes board --json` priority), never by a tag of its own";
+
+/// Why a write of `new` is refused: it is an epic with a priority tag ([`EPIC_RANKS`]). The
+/// edit writer runs [`unrank_epic`] first, so only a tag the edit added is left to refuse.
+pub(crate) fn refuse_epic_priority(new: &str) -> anyhow::Result<()> {
+    match md::task_priority(new) {
+        Some(tag) if crate::epics::is_epic(new) => {
+            anyhow::bail!("{tag} on an epic: {EPIC_RANKS}, so nothing was written")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `new`, the edit of `old`, with the priority tag dropped when it is an epic's and `old`
+/// already had it: a tag left from before epics ranked by their rows goes on the next write,
+/// and only a new one is refused ([`refuse_epic_priority`]).
+pub(crate) fn unrank_epic(old: &str, new: String) -> String {
+    match md::task_priority(&new) {
+        Some(tag) if crate::epics::is_epic(&new) && md::task_priority(old) == Some(tag) => {
+            md::strip_priority_tag(&new)
+        }
+        _ => new,
+    }
+}
+
+/// The sheet's open rows with no priority. No writer defaults one, so an untagged row is one
+/// nobody has ranked yet, and the nightly triage gives it one the same day (human, 2026-11-09).
+/// A doctor finding, never a write refusal: a row may be added untagged.
+pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Option<String> {
+    let (mut rows, mut old) = (Vec::new(), 0);
+    for (i, line) in content.lines().enumerate() {
+        // An epic is never untriaged: it ranks as its most urgent open row.
+        if line.starts_with("- [")
+            && md::is_open_task(line)
+            && md::task_priority(line).is_none()
+            && !crate::epics::is_epic(line)
+        {
+            rows.push(i + 1);
+            // A row with no created stamp predates the stamps, so it is old by definition.
+            if md::find_created(line, today).is_none_or(|c| c < today) {
+                old += 1;
+            }
+        }
+    }
+    let first = rows.first()?;
+    Some(format!(
+        "{} untriaged open row(s) with no #urgent, #high, #normal or #low, {old} older than a day (first: line {first}; `agentctl-inbox-triage --backlog --priority` ranks them)",
+        rows.len()
+    ))
+}
+
+/// The sheet's open rows that carry a priority and no `#why/<slug>`: a priority nobody has given
+/// a reason, which `ptask tag --why <slug>` writes and `priority-reasons.tsv` lists. An untagged
+/// row is [`untriaged_finding`]'s, not counted twice. A finding, never a write refusal.
+pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
+    let rows: Vec<usize> = content
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            l.starts_with("- [")
+                && md::is_open_task(l)
+                && md::task_priority(l).is_some()
+                && crate::reasons::slug_of(l).is_none()
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    let first = rows.first()?;
+    Some(format!(
+        "{} open row(s) with a priority and no #why/<reason> (first: line {first}; `notes ptask <p> tag --why <slug> <row>` gives one, the slugs are in priority-reasons.tsv)",
+        rows.len()
+    ))
+}
+
+/// A `<!-- ... -->` marker other than the bookkeeping ones (`carried:N`, `ask:<id>`): what
+/// `ptask done --proof`/`--unverified` stamps.
+pub(super) fn has_proof(line: &str) -> bool {
+    line.split("<!--").skip(1).any(|m| {
+        m.split("-->")
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .any(|t| !t.starts_with("carried") && !t.starts_with("ask:") && !t.starts_with("id:"))
+    })
+}
+
+/// The agent board's size budget. Past it the board is slow to scan and costly to load
+/// into a session; done rows are the first thing to go, because archiving moves them to
+/// `agent/versions/` with their proof stamps on.
+pub(crate) const AGENT_BOARD_BUDGET: usize = 32 * 1024;
+
+/// Open rows whose [`md::task_key`] appears more than once on a sheet, with the count, in
+/// first-seen order.
+pub(crate) fn duplicate_open_rows(content: &str) -> Vec<(String, usize)> {
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    for line in content.lines().filter(|l| md::is_open_task(l)) {
+        let key = md::task_key(line);
+        match seen.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((key, 1)),
+        }
+    }
+    seen.retain(|(_, n)| *n > 1);
+    seen
+}
+
+/// Every indexed project of `p` with its directory.
+pub(crate) fn indexed_dirs(p: &Profile) -> Vec<(String, PathBuf)> {
+    indexed(p)
+        .into_iter()
+        .filter_map(|(name, summary)| Some((name, summary.parent()?.to_path_buf())))
+        .collect()
+}
+
+/// `notes doctor --projects`: [`shape_findings`] for every indexed project in every
+/// profile, as `<profile>/<project>: <finding>` lines. A profile that does not resolve is
+/// skipped, like [`stats`].
+pub fn shape_report(o: &Overlays) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for profile in config::managed_profile_names()? {
+        let Ok(p) = config::resolve(Some(&profile)) else {
+            continue;
+        };
+        for (name, summary) in indexed(&p) {
+            let Some(dir) = summary.parent() else {
+                continue;
+            };
+            for f in shape_findings(dir, &name, o) {
+                out.push(format!("{profile}/{name}: {f}"));
+            }
+        }
+    }
+    Ok(out)
+}

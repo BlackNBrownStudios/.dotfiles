@@ -125,11 +125,12 @@
 #                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in
 #                                BENCH_CANARY_LANES whose source has room
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]] [--task id[,id]] [--pts n[,n]]]
-#                                | retire | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
+#                                | retire | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
 #                                | shepherd [--days N] [--json] | dream [--days N] [--json]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. queue adds one canary item per task
-#                                a week (retro runs it), retire cancels an earlier week's queued ones, start puts the session's worktree at the
+#                                a week (retro runs it), retire cancels an earlier week's queued ones, release sends a queued one its lane cannot
+#                                start back to the lane, which queues it again in its week (fleet-dispatch: its pinned source holds it), start puts the session's worktree at the
 #                                task's base, score lays the oracle over it, records pass or fail once
 #                                per run and puts the tree back where start found it, clean (its diff kept as <run>.patch); verdict prints a scored run's
 #                                pass, fail, not-run or instrument (fleet-dispatch canary-close closes the item by it); verify proves each oracle fails at base, passes at merge;
@@ -7739,16 +7740,19 @@ canary_title() { printf 'check(canary): %s %s%s' "$1" "$2" "${3:+ $3}"; }
 # A cancelled item never ran, so a session's cancel of one (cancelled_by set) leaves it unknown and its lane queues
 # it again in its week, up to BENCH_CANARY_RETRIES times (148 w47 items sat cancelled by a queue-cap plan, never
 # rerun). Kept known: a cancel by hand (no cancelled_by), canary_lane_queue's own (CANARY_SET_CANCEL, so a model
-# that cannot be set does not redo on every pass), and a slug already queued again that many times.
+# that cannot be set does not redo on every pass), and a slug already queued again that many times. A canary
+# release (CANARY_RELEASE_CANCEL) never ran and spends no retry: its lane takes it back whenever its source has room.
 CANARY_SET_CANCEL="canary: its model and canary id could not be set"
+CANARY_RELEASE_CANCEL="canary: back to its lane"
 canary_known_load() {
   [ -z "${CANARY_KNOWN_ON:-}" ] || return 0
   local out
   out=$($BENCH_CANARY_QUEUE_CMD list --json --state all --since 10d 2>/dev/null) || return 1
-  CANARY_KNOWN=$(jq -rs --argjson r "$BENCH_CANARY_RETRIES" --arg own "$CANARY_SET_CANCEL" '
-    def retryable: .status == "cancelled" and ((.cancelled_by // "") != "") and ((.cancel_why // "") | startswith($own) | not);
+  CANARY_KNOWN=$(jq -rs --argjson r "$BENCH_CANARY_RETRIES" --arg own "$CANARY_SET_CANCEL" --arg rel "$CANARY_RELEASE_CANCEL" '
+    def released: .status == "cancelled" and ((.cancel_why // "") | startswith($rel));
+    def retryable: .status == "cancelled" and (released | not) and ((.cancelled_by // "") != "") and ((.cancel_why // "") | startswith($own) | not);
     (map(select(retryable)) | group_by(.slug) | map(select(length > $r) | .[0].slug)) as $spent
-    | .[] | select((retryable | not) or (.slug | IN($spent[])))
+    | .[] | select(released | not) | select((retryable | not) or (.slug | IN($spent[])))
     | .title // empty, .slug // empty' <<<"$out" 2>/dev/null) || return 1
   CANARY_KNOWN_ON=1
 }
@@ -7816,34 +7820,18 @@ canary_lane_queue() {
   [ -n "${CANARY_QUIET:-}" ] || say "canary: $added queued, $had already queued$note for $week${label:+ ($label)}"
 }
 
-# canary_retire -- cancel the queued canary items of an earlier week than canary_week: a week's set
-# replays the same tasks, so a leftover only spends a slot on last week's lane beside this week's
-# (22 week-46 codex items still queued on 2026-11-17). A running one is left to finish. canary_top_up runs it
-# first. Returns 1 when one could not be cancelled.
-canary_retire() {
-  local week items slug out rc=0 n=0
-  week=$(canary_week)
-  items=$($BENCH_CANARY_QUEUE_CMD list --json --state queued 2>/dev/null) || { say "canary: the queue is unreadable, so no earlier week's run is retired"; return 1; }
-  while IFS= read -r slug; do
-    [ -n "$slug" ] || continue
-    if out=$($BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "canary: superseded by the $week set" 2>&1); then n=$((n + 1))
-    else say "canary: could not cancel $slug: ${out##*$'\n'}"; rc=1; fi
-  done < <(jq -r --arg w "$week" 'select(.from == "canary")
-    | ((.title // "") | capture("^check\\(canary\\): [^ ]+ (?<w>[0-9]{4}w[0-9]{2})( |$)").w) as $iw
-    | select($iw < $w) | .slug' <<<"$items" 2>/dev/null)
-  [ "$n" = 0 ] || say "canary: retired $n queued item(s) of an earlier week than $week"
-  return "$rc"
-}
+# shellcheck source=../src/fleet-bench/canary-lanes.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/canary-lanes.sh"   # canary_source_why, canary_retire, canary_release
 
 # canary_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
 # across the claude baseline lane and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, #
 # comments) that has room, so the few queued at once run across lanes together instead of one lane's whole
 # set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
-# BENCH_ROOM_CMD, as a claude lane does when any Claude account does; a lane with none, no source or a
+# BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
 # weekly retro queues none. Says one line a lane that queued, and returns 1 when a lane could not be queued.
 canary_top_up() {
-  local left=$1 h m e src route why label lane entry got rc=0 round
+  local left=$1 h m e why label lane entry got rc=0 round
   local -A lanes=() queued=() dead=()
   local -a active=("||")
   # An earlier week's queued items go first: they hold floor slots for lanes that no longer replay them.
@@ -7852,6 +7840,7 @@ canary_top_up() {
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   canary_known_load || { say "canary: the queue is unreadable, so no lane is topped up"; return 1; }
   if [ -r "$BENCH_CANARY_LANES" ]; then
+    CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
       [ -n "$h" ] && [ "${h:0:1}" != "#" ] || continue
       label="$h${m:+/$m}${e:+@$e}" lane=$(canary_lane_name "$h" "$m" "$e")
@@ -7860,13 +7849,7 @@ canary_top_up() {
       if ! why=$(canary_lane_why "$h" "$m" "$e"); then say "canary: $label not queued, $why"; rc=1; continue; fi
       if [ "$h" = claude ]; then
         if ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: $label not queued, no Claude account has room${why:+: $why}"; continue; fi
-      else
-        IFS=$'\x1f' read -r src route < <(jq -r --arg h "$h" --arg m "$m" '.harnesses[$h] as $x
-          | [$x.source // "", (($x.models // {})[$m] // "" | if ($x.launcher // $h) == "opencode" then sub("^[^/]*/"; "") else . end)] | join("\u001f")' "$BENCH_HARNESSES" 2>/dev/null)
-        if [ -z "$src" ]; then say "canary: $label not queued, $h has no source in $BENCH_HARNESSES"; continue; fi
-        # The model's own route as well as its source, as fleet-dispatch's start asks (harness_route): a
-        # source with room still refuses a route whose daily quota is spent (ar-4601: ocfree beam, 11-22).
-        if ! why=$($BENCH_ROOM_CMD --source "$src" ${route:+--model "$route"} 2>&1); then say "canary: $label not queued, ${why:-$src has no room}"; continue; fi
+      elif why=$(canary_source_why "$h" "$m"); then say "canary: $label not queued, $why"; continue
       fi
       active+=("$h|$m|$e")
     done 3<"$BENCH_CANARY_LANES"
@@ -8446,11 +8429,12 @@ cmd_canary() {
     verify) shift; canary_verify "$@" ;;
     queue) shift; canary_queue "$@" ;;
     retire) shift; canary_retire "$@" ;;
+    release) shift; canary_release "$@" ;;
     start) shift; canary_start "$@" ;;
     score) shift; canary_score "$@" ;;
     verdict) shift; canary_verdict "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
-    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] | retire | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json]"; return 2 ;;
+    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] | retire | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json]"; return 2 ;;
   esac
 }
 

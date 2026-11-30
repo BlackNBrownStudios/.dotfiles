@@ -1,0 +1,35 @@
+# shellcheck shell=bash
+# This file is SOURCED, never executed.
+#
+# stop-hook-context.sh - where a .claude/hooks/stop-post.d hook gets PROJECT_DIR, PROJECT_NAME and
+# SID, so no hook computes them inline.
+#
+#   hook_context <payload>   sets PROJECT_DIR (CLAUDE_PROJECT_DIR, else the cwd) and SID (the
+#                            payload's session_id, empty when there is none or no jq)
+#   hook_project_name        sets PROJECT_NAME from PROJECT_DIR: project-name.sh's
+#                            resolve_project_name, else the directory's basename, dot stripped
+#
+# The name is its own call because most hooks never use it and resolving it reads the project map.
+# project-name.sh is sourced only when readable: under stow --no-folding a hook can run from a
+# commit that lands before the symlink does, and the basename keeps the hook working until it does.
+
+hook_context() {
+  PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"
+  SID=""
+  if [ -n "${1:-}" ] && command -v jq >/dev/null 2>&1; then
+    SID=$(jq -r '.session_id // empty' <<<"$1" 2>/dev/null) || SID=""
+  fi
+}
+
+hook_project_name() {
+  if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$HOME/.config/shared-hooks/project-name.sh"
+  fi
+  if declare -F resolve_project_name >/dev/null 2>&1; then
+    PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
+  else
+    PROJECT_NAME=$(basename "$PROJECT_DIR")
+    PROJECT_NAME=${PROJECT_NAME#.}
+  fi
+}
