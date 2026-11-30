@@ -3562,6 +3562,60 @@ EOS
   grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
 }
 
+@test "a writer gets in within LOCK_WAIT under 16 overlapping shared readers, each stalled in its sizes read (ar-5532)" {
+  "$AQ" add --project game --slug one "one item" >/dev/null
+  "$AQ" add --project game --slug two "two item" >/dev/null
+  # Every reader stalls in `notes board` (sizing_join, the --points join hub and agent-web read), so all 16
+  # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
+  # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
+  # is a guard, so a reader the test never releases cannot outlive the run.
+  mkfifo "$SANDBOX/in.fifo"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
+  printf '#!/usr/bin/env bash\nif [ "$1" = board ]; then\n  echo in > "%s/in.fifo"; flock -s -w 60 "%s/go.lock" true\n  echo "{\\"rows\\": [], \\"done\\": []}"; exit 0\nfi\nexec "%s/bin/notes.stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  exec 5<> "$SANDBOX/in.fifo" 6> "$SANDBOX/go.lock"
+  flock 6
+  local i readers=()
+  for i in $(seq 8); do
+    "$AQ" show one --json --points > "$SANDBOX/show.$i" 3>&- 5>&- 6>&- &
+    readers+=($!)
+    "$AQ" list --json --points > "$SANDBOX/list.$i" 3>&- 5>&- 6>&- &
+    readers+=($!)
+  done
+  for i in $(seq 16); do read -t 60 -r -u 5 _ || { flock -u 6; fail "only $((i - 1)) of 16 readers reached their sizes read"; }; done
+  # All 16 are mid-read. A writer must not wait on any of them: one LOCK_WAIT of 2 s, under a guard.
+  AGENT_QUEUE_LOCK_WAIT=2 run timeout 20 "$AQ" set two note=written 3>&- 5>&- 6>&-
+  flock -u 6; exec 6>&-
+  for i in "${readers[@]}"; do wait "$i"; done
+  exec 5>&-
+  assert_success
+  [ "$(field "$(item queued two)" note)" = written ]
+  for i in $(seq 8); do
+    [ "$(jq -r .slug "$SANDBOX/show.$i")" = one ] || fail "show reader $i read: $(cat "$SANDBOX/show.$i")"
+    [ "$(jq -sr 'map(.slug) | sort | join(",")' "$SANDBOX/list.$i")" = one,two ] || fail "list reader $i read: $(cat "$SANDBOX/list.$i")"
+  done
+}
+
+@test "a child a lock holder starts does not keep .lock open: fuser on .lock lists only the holder (ar-5532)" {
+  command -v fuser >/dev/null || skip "no fuser"
+  # The add records its event (item_event's notes ingest record) under the exclusive lock. The stub asks fuser who
+  # has .lock open while the holder waits on it: the holder ($PPID) must be there, the stub itself never, since an
+  # inherited fd 8 would keep .lock held after its holder let go.
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
+  printf '#!/usr/bin/env bash\nif [ "$1 $2" = "ingest record" ]; then\n  printf "%%s %%s :%%s\\n" "$$" "$PPID" "$(fuser "$AGENT_QUEUE_DIR/.lock" 2>/dev/null | tr -s " " " ")" >> "%s/holders"\nfi\nexec "%s/bin/notes.stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$AQ" add --project game --slug held "one item"
+  assert_success
+  [ -s "$SANDBOX/holders" ] || fail "the add recorded no event under the lock"
+  local self parent pids
+  while read -r self parent pids; do
+    [[ " ${pids#:} " == *" $parent "* ]] || fail "the holder $parent did not have .lock open: ${pids#:}"
+    [[ " ${pids#:} " != *" $self "* ]] || fail "the child $self kept .lock open beside its holder: ${pids#:}"
+  done < "$SANDBOX/holders"
+}
+
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
   # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
