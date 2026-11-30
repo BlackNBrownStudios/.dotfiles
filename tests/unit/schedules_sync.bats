@@ -2218,3 +2218,18 @@ PY
   assert_success
   assert_output ok
 }
+
+@test "class: a job record whose run left the run ledger keeps the class the archive holds, else is unclassed" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+key = lambda r: (r["forge"], r["repo"].lower(), r["run_id"], r["attempt"])
+job = lambda i: {"forge": "github", "repo": "o/r", "run_id": i, "attempt": 1}
+kept = {key(job(1)): {"class": "release"}}
+got = m.RunClasses(sys.argv[2]).stamp_jobs([job(1), job(2), job(3)], [{**job(3), "id": 3, "class": "gate"}], key, kept)
+assert [r["class"] for r in got] == ["release", "unclassed", "gate"], got
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}

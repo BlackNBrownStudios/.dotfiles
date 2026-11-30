@@ -123,7 +123,7 @@ MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAI
 (dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
-`class` is the run's class (gate, landing, full, release, store, checks, perf, maintenance, or
+`class` is the run's class (gate, full, release, store, checks, perf, maintenance, or
 `unclassed`): the first rule of SCHEDULES_RUN_CLASSES (dotfiles .config/ci/run-classes.toml) that
 matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads the rules first and
 exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
@@ -223,13 +223,10 @@ RUN_TAGS = os.environ.get("SCHEDULES_RUN_TAGS", os.path.join(os.path.dirname(LED
 LOG_NAMES = re.compile(rb"^\S+Z\s+(TAG|tag|RUN_ID): (\S+)\s*$", re.M)
 JOBS_KEEP = timedelta(days=90)  # the job archive's window
 # The class rules (ar-6126, .local/lib/ci-run-classes.py): the only place a run's class is decided.
-# They sit beside the other ci config, so a worktree run points at its own copy with this variable.
-RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(
-    os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ci/run-classes.toml")
-_spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(
-    os.path.dirname(os.path.realpath(__file__)), "../lib/ci-run-classes.py"))
-ci_classes = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ci_classes)
+# The file is the checkout's own, found from this script's real path, so it deploys with the script
+# (a stowed copy under ~/.config would lag the merge); a test points at another with this variable.
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(HERE, "../../.config/ci/run-classes.toml")
 _CLASSES = None
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
@@ -663,9 +660,14 @@ def window(entry, open_since, t):
 
 
 def run_classes():
-    """The class rules, read once per process; a bad file raises ci_classes.ClassRules."""
+    """The class rules, read once per process, the helper loaded with them so only a pass that
+    classes a run needs it; a bad file raises ClassRules, a ValueError."""
     global _CLASSES
-    _CLASSES = _CLASSES or ci_classes.RunClasses(RUN_CLASSES)
+    if _CLASSES is None:
+        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(HERE, "../lib/ci-run-classes.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _CLASSES = mod.RunClasses(RUN_CLASSES)
     return _CLASSES
 
 
@@ -2142,7 +2144,7 @@ def main(argv):
         return 2
     try:
         classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
-    except ci_classes.ClassRules as e:
+    except ValueError as e:  # the helper's ClassRules
         print(f"schedules-sync: class rules: {e}", file=sys.stderr)
         return 2
     prev, t, out, bad = read_prev(), now(), [], 0
@@ -2155,7 +2157,7 @@ def main(argv):
     redo = classes.reclass(last, jlast, job_key)  # rows older than the rules, or than an edit of them: rewritten whole once
     fed_jobs, fed_runs = import_feed(exporter, t)
     fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
-    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key)), t,
+    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
                              JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
     try:
         repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
@@ -2191,13 +2193,13 @@ def main(argv):
                 seen = {**last, **{run_key(r): r for r in rows}}
                 recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
                                                          tasks, jlast, [0, fj_share], t)
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
             elif forge == "github":
                 got = fed_runs.get(repo.lower(), [])
                 got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
                 rows.extend(gh_row(repo, r) for r in got)
                 seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
-                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key)
+                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
                 jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
                 state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
                 if exporter.get("error"):

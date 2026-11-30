@@ -10,13 +10,16 @@
 #   workflow  the run's name (a run-name, so `Tests (affected, ...)` varies per run: end it with *)
 #   event     the trigger (pull_request, push, schedule, workflow_dispatch, ...)
 # An unknown class, an unknown key or a rule with no match key makes schedules-sync exit 2.
+# A rule that names a file and no event takes every run of that file, a PR's dry run of release.yml
+# included: the file wins over the event. A workflow_dispatch of a workflow no rule names stays
+# `unclassed` on purpose, as the gap that says a rule is missing.
 #
-# Classes: gate is the run a PR waits on to merge; landing a landing-train batch; full every class
+# Classes: gate is the run a PR waits on to merge; full every class
 # of a project's suite; release a build or deploy that ships; store a store or Steam listing push;
 # checks every other PR or push check; perf a measured performance round; maintenance a schedule,
 # a purge, a sync or an image build.
 
-classes = ["gate", "landing", "full", "release", "store", "checks", "perf", "maintenance"]
+classes = ["gate", "full", "release", "store", "checks", "perf", "maintenance"]
 
 # ---- ships a build ----
 [[rule]]

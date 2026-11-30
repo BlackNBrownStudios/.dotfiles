@@ -16,7 +16,7 @@ UNCLASSED = "unclassed"
 RULE_KEYS = ("repo", "file", "workflow", "event")  # what a rule may match on
 
 
-class ClassRules(Exception):
+class ClassRules(ValueError):
     """The class rule file cannot be used."""
 
 
@@ -67,13 +67,13 @@ class RunClasses:
                                   if all(any(fnmatch.fnmatchcase(low[k], g) for g in gs) for k, gs in m.items())), UNCLASSED)
         return self.memo[at]
 
-    def stamp_jobs(self, recs, runs, key):
-        """Give each job record its run's class, from `runs` (run rows, any repo spelling); a record
-        whose run is not among them is UNCLASSED until a pass that holds the run (reclass) says.
-        `key` is the ledger's job key."""
+    def stamp_jobs(self, recs, runs, key, kept):
+        """Give each job record its run's class, from `runs` (run rows, any repo spelling). A record
+        whose run is not among them (it left the 30-day run ledger) keeps the class `kept` (the job
+        archive, by `key`) holds for it, else is UNCLASSED. `key` is the ledger's job key."""
         by = {key({**r, "run_id": r["id"]}): r["class"] for r in runs}
         for rec in recs:
-            rec["class"] = by.get(key(rec), UNCLASSED)
+            rec["class"] = by.get(key(rec)) or kept.get(key(rec), {}).get("class") or UNCLASSED
         return recs
 
     def reclass(self, last, jlast, key):
