@@ -1276,11 +1276,12 @@ J
 
 @test "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it" {
   cloud_run_ready
-  printf '%s\n' '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}, {"number": 8, "createdAt": "2099-01-01T00:00:00Z", "body": "Item: cloud-fix-extra"}, {"number": 9, "createdAt": "2099-01-01T00:00:00Z", "body": "text\r\nItem: cloud-fix\r\nmore"}]' > "$NOTES_FIXTURE/prs.json"
+  ss_answer prs.out '[{"number": 7, "created_at": "2000-01-01T00:00:00Z", "items": ["cloud-fix"]}, {"number": 8, "created_at": "2099-01-01T00:00:00Z", "items": ["cloud-fix-extra"]}, {"number": 9, "created_at": "2099-01-01T00:00:00Z", "items": ["other", "cloud-fix"]}]'
   run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_success
   assert_called 'claude --cloud do the task'
-  assert_called 'gh pr list --repo acme/game --state all --search "Item: cloud-fix" in:body'
+  assert_called 'schedules-sync prs acme/game --state all --since '
+  assert_not_called 'gh '
   f=$(qitem review cloud-fix)
   [ -n "$f" ] || fail "the item is not in review"
   assert_equal "$(qfield "$f" pr)" 'acme/game#9'
@@ -1292,18 +1293,19 @@ J
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"; exit 3'
   CLOUD_TIMEOUT_MIN=60 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
-  assert_not_called 'gh pr list'
+  assert_not_called 'schedules-sync prs acme/game --state all'
   grep -q 'create failed (exit 3)' "$(qitem running cloud-fix)" || fail "the item is not flagged"
 }
 
-@test "claude-cloud-run names a gh failure instead of reading it as no PR yet, and never takes an older PR" {
+@test "claude-cloud-run names a PR store failure instead of reading it as no PR yet, and never takes an older PR" {
   cloud_run_ready
-  gh_script 'echo "gh auth: not logged in" >&2; exit 1'
+  ss_answer prs.rc 1
+  ss_answer prs.err 'the store is stale'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
-  assert_output --partial 'gh pr list failed: gh auth: not logged in'
-  gh_script 'cat "$NOTES_FIXTURE/prs.json"'
-  echo '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}]' > "$NOTES_FIXTURE/prs.json"
+  assert_output --partial 'the PR store cannot answer for acme/game: the store is stale'
+  rm -f "$SS_FIXTURE/ss.prs.rc" "$SS_FIXTURE/ss.prs.err"
+  ss_answer prs.out '[{"number": 7, "created_at": "2000-01-01T00:00:00Z", "items": ["cloud-fix"]}]'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
   [ -n "$(qitem running cloud-fix)" ] || fail "an older PR moved the item"
@@ -1311,7 +1313,7 @@ J
 
 @test "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running" {
   cloud_run_ready
-  echo '[{"number": 8, "body": "Item: other"}]' > "$NOTES_FIXTURE/prs.json"
+  ss_answer prs.out '[{"number": 8, "created_at": "2099-01-01T00:00:00Z", "items": ["other"]}]'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
   f=$(qitem running cloud-fix)

@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  ss_stub   # the PR store, never gh pr list: no answer file means no open PR
   RECALL="$REPO_ROOT/.local/bin/claude-recall"
   DRIFT="$REPO_ROOT/.local/bin/skill-drift"
   TOGGLE="$REPO_ROOT/.local/bin/agentctl-skill-toggle"
@@ -237,7 +238,8 @@ toggle_repo() {
 
 @test "a toggle PR from an earlier night still open is BLOCKED, not FAILED" {
   toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  gh_script 'echo 77'
+  ss_answer prs.out '[{"number": 12, "branch": "feat/other"}, {"number": 77, "branch": "chore/skill-toggle-2026-11-20"}]'
+  gh_script 'exit 1'   # an open-PR check through gh would find none and make a second PR
   # rm first: the sandbox links this file to the repo copy, and a write would go through it.
   rm -f "$HOME/.local/lib/agent-proof.sh"
   printf 'proof_outcome() { echo "verdict $2"; }\n' > "$HOME/.local/lib/agent-proof.sh"
@@ -245,6 +247,17 @@ toggle_repo() {
   assert_success
   assert_output --partial 'verdict BLOCKED'
   assert_output --partial 'PR #77 is still open'
+  grep -q '^schedules-sync prs .* --state open$' "$SS_FIXTURE/calls.log"
+}
+
+@test "a PR store that cannot answer is FAILED, never read as no open PR" {
+  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
+  ss_answer prs.rc 1
+  rm -f "$HOME/.local/lib/agent-proof.sh"
+  printf 'proof_outcome() { echo "verdict $2 $3"; }\n' > "$HOME/.local/lib/agent-proof.sh"
+  run "$TOGGLE"
+  assert_failure
+  assert_output --partial 'verdict FAILED the PR store cannot answer'
 }
 
 # NEGATIVE CONTROL: before ar-3025 the fail line said only "agent-queue add <slug> failed", and the

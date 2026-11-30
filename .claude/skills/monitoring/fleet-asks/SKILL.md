@@ -51,7 +51,7 @@ When the human says "go over my asks", follow the `answer-pass` skill in its `--
 
 ## Review proposals
 
-A proposal is a decision an analysis stream or dream filed with `agent-propose`: accept runs its fixed verb (`mem0` posts `arg` verbatim, `queue` runs `agent-queue add`, `row` runs `notes ptask ... add`, `none` only records), reject records the no and blocks the same key for 90 days. When the human says "go over the suggestions", turn the open pile into one table they approve once.
+A proposal is a decision an analysis stream or dream filed with `agent-propose`: accept runs its fixed verb (`mem0` posts `arg` verbatim, `queue` runs `agent-queue add`, `none` only records; a board row is no verb, it goes through the outbox (`notes ptask <project> --agent add`)), reject records the no and blocks the same key for 90 days. When the human says "go over the suggestions", turn the open pile into one table they approve once.
 
 1. Read `agent-propose list --json`: per record its id, key, stream, project, verb, title, why, arg, evidence and created. A pile over about 25 can be split by project across read-only Explore agents that run step 2 only and return one row each; this session merges the rows, writes the one table and runs every verb.
 2. Check each premise now, not as filed: `git log` since `created` in the repo it cites, the cited file:line at HEAD, the live state (`kubectl`, `systemctl --user`), mem0 `/search` per candidate (`mem0-ops`; a hit near 0.7 stating the same fact is a duplicate), `~/.agent/lessons/<project>.md`, `~/.claude/CLAUDE.md` and the owning skill.

@@ -864,6 +864,24 @@ commit_tag() {
   assert_output --partial 'no checkout'
 }
 
+@test "released: a commit a partial clone lacks is an error read locally, never fetched from its promisor remote" {
+  ship "first (#1)" web-v1.0.0
+  b=$(git -C "$CLONE" rev-parse HEAD)
+  printf '#!/bin/sh\ntouch "%s/fetched"\nexit 1\n' "$SANDBOX" > "$SANDBOX/fake-upload-pack"; chmod +x "$SANDBOX/fake-upload-pack"
+  git -C "$CLONE" config core.repositoryformatversion 1
+  git -C "$CLONE" config extensions.partialClone origin
+  git -C "$CLONE" config remote.origin.promisor true
+  git -C "$CLONE" config remote.origin.uploadpack "'$SANDBOX/fake-upload-pack'"
+  run "$RS" released web "$b" 0123456789abcdef0123456789abcdef01234567
+  assert_success
+  assert_line --index 0 "{\"sha\":\"$b\",\"tag\":\"web-v1.0.0\",\"at\":$(git -C "$CLONE" log -1 --format=%ct web-v1.0.0)}"
+  assert_line --index 1 '{"sha":"0123456789abcdef0123456789abcdef01234567","tag":null,"at":null,"error":"commit not in the checkout"}'
+  [ ! -e "$SANDBOX/fetched" ] || fail "released fetched a missing commit from the promisor remote"
+  # NEGATIVE CONTROL: the same lookup with lazy fetch on reaches the remote.
+  git -C "$CLONE" cat-file -e 0123456789abcdef0123456789abcdef01234567^{commit} 2>/dev/null || true
+  [ -e "$SANDBOX/fetched" ] || fail "the fake promisor remote was never reached, so the check above proves nothing"
+}
+
 @test "changelog: a heading that only starts with the version is not its section" {
   printf '## [1.1.01] - 2026-01-15\n\n- another release\n' > "$CLONE/CHANGELOG.md"
   ship "first (#1)" web-v1.0.0

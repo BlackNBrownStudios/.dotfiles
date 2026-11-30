@@ -131,7 +131,7 @@ fi
 # own (`similar --epic`, project_tasks.rs shortlist): the rows of both lanes, and the open epics and live
 # plans most like it, every id of which the plan names on Overlap:, its review of them.
 epic_new_gaps() {
-  local t="$1" board sys ids short missing
+  local t="$1" board sys ids sim short missing rows
   board=$(project_board "$project")
   if ! [[ "$t" =~ ^epic\(([a-z0-9-]+)\):[[:space:]]*[^[:space:]] ]]; then
     echo "epic: new $t is no epic(<system>): <outcome>"; return
@@ -146,14 +146,19 @@ epic_new_gaps() {
   elif ! grep -qxF -- "$sys" <<<"$ids"; then
     echo "epic: new names epic($sys), no system of $board: one of $(paste -sd, <<<"$ids")$([ -n "$target" ] || echo "; $board is this session's board, so a plan for another project names only that project's rows on Overlap:")"
   fi
-  if ! short=$(notes ptask "$board" similar --epic --json -- "$t" 2>/dev/null) || [ -z "$short" ] ||
-    ! short=$(jq -r 'if type == "array" then .[].id | select(. != "") else error("no list") end' <<<"$short" 2>/dev/null); then
+  if ! sim=$(notes ptask "$board" similar --epic --json -- "$t" 2>/dev/null) || [ -z "$sim" ] ||
+    ! short=$(jq -r 'if type == "array" then .[].id | select(type == "string" and . != "") else error("no list") end' <<<"$sim" 2>/dev/null); then
     echo "epic: new: notes ptask $board similar --epic --json printed no shortlist, so Overlap: cannot be checked against it"; return
   fi
-  short=$(awk '!seen[$0]++' <<<"$short")
   missing=$(comm -23 <(sort -u <<<"$short" | awk 'NF') <(plan_overlap_ids <<<"$plan"))
-  [ -z "$missing" ] ||
-    echo "epic: new: the open rows, epics and live plans most like it on $board name $(paste -sd' ' <<<"$short"), and Overlap: does not name $(paste -sd' ' <<<"$missing"): read each (notes ptask $board similar --epic -- \"$t\"), then put its id on Overlap: with why it is other work, or name the one that is this work on the epic: line instead"
+  [ -n "$missing" ] || return 0
+  # Each missing row inline, its first hit in the CLI's order, so writing Overlap: needs no lookup.
+  rows=$(jq -r --arg m "$missing" '($m | split("\n")) as $want | [.[] | select(.id as $i | $want | any(. == $i))]
+    | reduce .[] as $h ([]; if any(.[]; .id == $h.id) then . else . + [$h] end)
+    | map("\(.id) (\(.lane // .kind), \(.percent)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | gsub("^ | $"; "")
+      | if . == "" then "" elif length > 100 then ": " + .[:100] + "..." else ": " + . end))
+    | join("; ")' <<<"$sim" 2>/dev/null) || rows=$(paste -sd' ' <<<"$missing")
+  echo "epic: new: Overlap: under ## Reviewed does not name these rows most like it on $board; give each its id there with why it is other work, or put the one that is this work on the epic: line: $rows"
 }
 
 if epic_checked; then

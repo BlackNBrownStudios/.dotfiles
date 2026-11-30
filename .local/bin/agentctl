@@ -998,8 +998,16 @@ cmd_liveness() {
     return "$rc"
 }
 
-# pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE.
+# pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE. A reason that starts
+# with "-" is refused and --help prints the usage, PAUSED left as it was: `agentctl pause --status` and
+# `--help` once wrote the flag as the reason over a standing pause's.
 cmd_pause() {
+    local usage='usage: agentctl pause [--] [reason]  Stop every oneshot runner from starting, until: agentctl resume'
+    case "${1:-}" in
+        -h | --help) printf '%s\n' "$usage"; return 0 ;;
+        --) shift ;;   # the end of options: what follows is the reason, dash or not
+        -*) printf 'agentctl pause: a reason cannot start with "-" (%s; put -- before it), so PAUSED is left as it was\n%s\n' "$1" "$usage" >&2; return 2 ;;
+    esac
     printf '%s%s\n' "$(date -Is)" "${1:+ $*}" > "$PAUSE_FILE"
     printf 'agentctl: paused - no oneshot runner starts until: agentctl resume\n'
     local n crit=()
@@ -1010,6 +1018,11 @@ cmd_pause() {
 }
 
 cmd_resume() {
+    local usage='usage: agentctl resume  Lift the pause, so oneshot runners start again'
+    case "${1:-}" in
+        -h | --help) printf '%s\n' "$usage"; return 0 ;;
+        -*) printf 'agentctl resume: unknown option %s, so the pause stands\n%s\n' "$1" "$usage" >&2; return 2 ;;
+    esac
     rm -f "$PAUSE_FILE"
     printf 'agentctl: resumed\n'
 }
@@ -1257,7 +1270,7 @@ Usage:
   agentctl restart <name>        Restart agent
   agentctl enable <name>         Set ENABLED=yes in its conf and reload (arms its timer)
   agentctl disable <name>        Set ENABLED=no in its conf and reload (survives reload)
-  agentctl pause [reason]        Stop every oneshot runner from starting (sentinel and CRITICAL=yes keep running)
+  agentctl pause [--] [reason]   Stop every oneshot runner from starting (sentinel and CRITICAL=yes keep running)
   agentctl liveness              Exit 1 naming each runner not running at its times (the fleet-liveness probe)
   agentctl resume                Undo pause
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
@@ -1334,7 +1347,7 @@ case "${1:-}" in
     enable)            shift; cmd_enable "$@" ;;
     disable)           shift; cmd_disable "$@" ;;
     pause)             shift; cmd_pause "$@" ;;
-    resume)            cmd_resume ;;
+    resume)            shift; cmd_resume "$@" ;;
     liveness)          cmd_liveness ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;
