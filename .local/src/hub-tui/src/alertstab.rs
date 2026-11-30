@@ -388,7 +388,7 @@ fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 Span::styled(format!("      {:<8} {:>4}  ", x.sev, since), p.dim()),
-                Span::raw(format!("{}  ", x.what)),
+                Span::raw(format!("{}  ", x.what.full())),
                 Span::styled(x.place.clone(), p.dim()),
             ]),
             w,

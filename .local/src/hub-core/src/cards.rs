@@ -882,7 +882,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     }
     c.big = r.apps.len().to_string();
     c.unit = "apps tracked".into();
-    c.counted = format!("release-state show: {}", r.summary);
+    c.counted = format!("release-state show: {}", r.summary.full());
     if !r.errors.is_empty() {
         c.error = Some(r.errors.join("; "));
     }

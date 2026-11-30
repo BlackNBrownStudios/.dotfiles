@@ -219,11 +219,12 @@ impl PartialEq<&str> for Shown {
     }
 }
 
-/// A [`Shown`] sent as its text alone (`#[serde(serialize_with = "display::as_text")]`), for a
-/// reader outside the hub whose schema holds a string: the Tilecast widget document, the bar the
-/// waybar and Home Assistant read off MQTT.
+/// A [`Shown`] sent as its whole text, a plain string (`#[serde(serialize_with =
+/// "display::as_text")]`), for a reader outside the hub whose schema holds a string and that has
+/// no second field to open: the Tilecast widget document, the bar the waybar and Home Assistant
+/// read off MQTT.
 pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Error> {
-    ser.serialize_str(&s.text)
+    ser.serialize_str(s.full())
 }
 
 /// A string a record is read from, made a [`Shown`] by its role constructor as it is read
@@ -243,6 +244,13 @@ pub mod read {
 
     pub fn name<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::name)
+    }
+
+    /// A session prompt's first line as a name: a log pasted under it is not its name.
+    pub fn first_line<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        Ok(Shown::name(
+            String::deserialize(d)?.lines().next().unwrap_or(""),
+        ))
     }
 
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {

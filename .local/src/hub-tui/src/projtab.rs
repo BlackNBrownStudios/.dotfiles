@@ -908,7 +908,7 @@ pub fn open_lines(
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
                 "  releases ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -917,7 +917,7 @@ pub fn open_lines(
         if let Some(b) = &pg.checks {
             out.extend(wrapped(
                 "  checks   ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -926,7 +926,7 @@ pub fn open_lines(
         if let Some(b) = &pg.alerts {
             out.extend(wrapped(
                 "  alerts   ",
-                &format!("{} (A opens)", b.says),
+                &format!("{} (A opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,

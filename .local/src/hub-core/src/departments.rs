@@ -752,7 +752,7 @@ fn dept(
             level,
             says: Shown::note(&format!(
                 "nothing of its own feeds {}, and {} requires it",
-                d.title,
+                d.title.full(),
                 LADDER[due.unwrap_or_default()]
             )),
         });
@@ -793,7 +793,7 @@ fn dept(
 fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
     let mut out = vec![];
     for i in items {
-        let what = format!("{} \"{}\" on {}", i.kind, i.title, i.channel);
+        let what = format!("{} \"{}\" on {}", i.kind, i.title.full(), i.channel);
         match (i.state, i.waited_days(now)) {
             ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
                 level: Level::Warn,

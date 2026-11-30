@@ -420,7 +420,7 @@ pub fn lines(p: &Page) -> Vec<String> {
         ));
     }
     if !p.note.is_empty() {
-        out.push(format!("  {}", p.note));
+        out.push(format!("  {}", p.note.full()));
     }
     out
 }

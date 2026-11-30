@@ -333,7 +333,12 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         row(out, format!("and {} more commits", c.more), p.dim(), w);
     }
     for pr in c.prs.iter().filter(|pr| !pr.title.is_empty()) {
-        row(out, format!("PR #{} {}", pr.number, pr.title), p.dim(), w);
+        row(
+            out,
+            format!("PR #{} {}", pr.number, pr.title.full()),
+            p.dim(),
+            w,
+        );
     }
     let t = &page.tests;
     out.push(Line::styled("Tests", p.head()));

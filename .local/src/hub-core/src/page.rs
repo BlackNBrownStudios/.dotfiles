@@ -318,7 +318,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
         .map(|e| {
             format!(
                 "verify: {} ({} of {} rows landed, no live proof)",
-                e.title,
+                e.title.full(),
                 e.done,
                 e.done + e.open
             )
@@ -775,7 +775,7 @@ pub fn status_line(p: &Page, c: &Card, playtest_open: usize) -> String {
         .filter_map(|s| {
             let w = s.wave.as_ref()?;
             let name = if s.id.is_empty() { "no system" } else { &s.id };
-            let mut t = format!("{name} on \"{}\"", w.title);
+            let mut t = format!("{name} on \"{}\"", w.title.full());
             if let Some(pc) = w.percent {
                 t += &format!(" {pc}%");
             }
