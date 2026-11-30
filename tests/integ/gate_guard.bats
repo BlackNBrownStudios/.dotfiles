@@ -383,6 +383,21 @@ report() { run "$GG" report "$@"; }
   assert_output --regexp '^report add --title Gate changes merged, week [0-9]+ of 20[0-9]{2} --summary 2 gate changes merged .* --body .*\.md --slug gate-changes-20[0-9]{2}-w[0-9]{2}$'
 }
 
+@test "report: a blobless clone fetches the blobs in one request, never one lazy fetch per blob" {
+  report_fixture
+  git -C "$O" config uploadpack.allowFilter true
+  git -C "$O" config uploadpack.allowAnySHA1InWant true
+  git clone -q --bare --filter=blob:none "file://$O" "$BATS_TEST_TMPDIR/cache.git"
+  printf '%s\n' "o/r $BATS_TEST_TMPDIR/cache.git" > "$BATS_TEST_TMPDIR/repos"
+  GIT_TRACE2_EVENT="$BATS_TEST_TMPDIR/trace" report --json
+  assert_success
+  run jq -c '[.changes[].pr]' <<<"$output"
+  assert_output '[11,13]'
+  # a lazy fetch is a child `git fetch` of the process that needed the blob; the one prefetch is a direct run
+  run bash -c "grep '\"event\":\"child_start\"' '$BATS_TEST_TMPDIR/trace' | grep -c '\"fetch\"'"
+  assert_output '0'
+}
+
 @test "report --until ends the window at that day and names the week by it" {
   report_fixture
   report --until 2020-01-02 --line

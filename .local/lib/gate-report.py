@@ -17,7 +17,7 @@ human's label (plan everything-should-wondrous-snail P10), because the review th
 --json prints the whole record, --line the one-sentence count (fleet-bench gates), and --file files the
 markdown as an inbox report (`notes report add`, slug gate-changes-<year>-w<week>, so a re-run revises it).
 A repo with no checkout is cloned bare and blobless into $GATE_REPORT_CACHE (default
-~/.cache/gate-report); a repo that cannot be read is named in the report, never skipped quietly.
+~/.cache/gate-report), and the blobs its PRs' checks read are fetched in one request per repo; a repo that cannot be read is named in the report, never skipped quietly.
 Only GitHub repos are read: a Forgejo one has no `gh` PR list. A rebase merge counts its last commit only.
 Exit 0, 1 when a file or a repo could not be read, 2 on usage.
 """
@@ -35,8 +35,8 @@ NOTES = os.environ.get("GATE_REPORT_NOTES", "notes")
 PR_FIELDS = "number,title,url,mergedAt,mergeCommit,headRefOid,baseRefName,labels"
 
 
-def sh(args, cwd=None, check=True):
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace")
+def sh(args, cwd=None, check=True, stdin=None):
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", input=stdin)
     if check and r.returncode != 0:
         raise RuntimeError("%s: %s" % (" ".join(args[:4]), (r.stderr or r.stdout).strip()[:200]))
     return r.stdout
@@ -100,6 +100,28 @@ def later_messages(cwd, sha, ref):
     return [(c, m) for c, m in (r for r in rows if len(r) == 2)]
 
 
+def prefetch_blobs(gg, cwd, prs):
+    """Fetch every blob the PRs' checks read in ONE request: a blobless clone otherwise lazy-fetches each blob
+    in its own ssh round trip (about 0.5 s each, 29 to 55 a day on unity-core-playground). The blobs are the
+    two sides of each merge's diff and gate-guard's implicit list and caller files at the base."""
+    if sh(["git", "config", "--get", "remote.origin.promisor"], cwd=cwd, check=False).strip() != "true":
+        return
+    want = set()
+    for p in prs:
+        sha = p["mergeCommit"]["oid"]
+        fields = sh(["git", "diff", "--raw", "--no-abbrev", "--no-renames", "-z", sha + "^", sha], cwd=cwd, check=False).split("\0")
+        for f in fields:
+            if f.startswith(":"):
+                old_mode, new_mode, old, new = f[1:].split()[:4]
+                want.update(o for m, o in ((old_mode, old), (new_mode, new)) if m != "160000")  # a submodule's commit is no blob
+        for implicit in (gg.LIST,) + gg.CALLERS:
+            want.add(sh(["git", "rev-parse", "-q", "--verify", "%s^:%s" % (sha, implicit)], cwd=cwd, check=False).strip())
+    want = sorted(o for o in want if o and set(o) != {"0"})
+    if want:
+        sh(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+            "--filter=blob:none", "origin", "--stdin"], cwd=cwd, stdin="\n".join(want) + "\n")
+
+
 def read_repo(gg, repo, path, since, until):
     """(changes, unread) for one repo: its merged gate changes, and each PR git could not compare."""
     cwd = checkout(repo, path)
@@ -107,6 +129,7 @@ def read_repo(gg, repo, path, since, until):
     bases = sorted({p["baseRefName"] for p in prs})
     for b in bases:
         sh(["git", "fetch", "--quiet", "origin", "+refs/heads/%s:refs/gate-report/%s" % (b, b)], cwd=cwd)
+    prefetch_blobs(gg, cwd, prs)
     cwd0 = os.getcwd()
     os.chdir(cwd)  # gate-guard's git helpers run in the current directory
     try:
