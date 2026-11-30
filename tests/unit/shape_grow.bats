@@ -397,3 +397,128 @@ stock_repo() {
   assert_line 'demo_functions=0'
   assert_line 'demo_constants=0'
 }
+
+# real -> the repo's coupling.conf in the fixture, so the cases check the table that ships
+real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
+# fn <path> <name> <line>... -> a bash file of one function with those lines
+fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
+EDGE='no allow line in .config/shape-grow/coupling.conf'
+
+@test "coupling: a new fleet-bench -> fleet-dispatch call is listed (the P1 check); a call on an allow line is not" {
+  real; fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json'; a=$(commit)
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'x=$(fleet-dispatch promote "$r")'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  [[ "$stderr" == *'dispatch-wake.sh'* ]]
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'agent-queue show "$s"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: an upward call and a call across a layer are listed; removing one is clean (negative control)" {
+  real; fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"'; fn .local/bin/fleet-dispatch go 'claude-acct pick'; a=$(commit)
+  fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"' 'fleet-dispatch start --item "$s"'
+  fn .local/bin/fleet-dispatch go 'claude-acct pick' 'claude-acct park "$s"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_line "agent-queue edge agent-queue -> fleet-dispatch 1->2 calls, $EDGE"
+  assert_line "fleet-dispatch edge fleet-dispatch -> claude-acct 1->2 calls, $EDGE"
+  fn .local/bin/agent-queue add 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a comment, a quoted literal or a heredoc is no call; a \"\$DIR/tool\" path and a \${VAR:-tool} default are" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '# fleet-dispatch promote' 'echo "fleet-dispatch promote"' \
+    "x='fleet-dispatch promote'" 'cat <<EOF' 'fleet-dispatch promote' 'EOF' 'f=.config/fleet-dispatch/x .local/bin/fleet-dispatch'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '"$BIN/fleet-dispatch" promote' ': "${PROMOTE_CMD:=timeout 9 fleet-dispatch promote}"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
+}
+
+@test "coupling: code in the tool's .local/src folder is the tool's; a move there is clean, a call added there is listed" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench main 'show'; fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+}
+
+@test "coupling: a Split: line naming the tool covers its edge" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  assert_success
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE [Split: ar-7]"
+}
+
+@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
+  real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
+    'read -r A B <<<"$x"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 0->3 un-local UPPER writes'
+  fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: the conf is read at the base, so a change cannot set or loosen its own; an allow line up a layer exits 2" {
+  fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  echo 'allow fleet-bench fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; fn .local/bin/fleet-bench show 'fleet-dispatch promote' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  echo 'allow agent-queue fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; d=$(commit)
+  fn .local/bin/fleet-bench show 'true'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'allow agent-queue fleet-dispatch: both must have a layer'* ]]
+}
+
+@test "coupling: a new .local/lib/*.sh needs two tools that source it" {
+  mkdir -p "$R/.local/lib"; fn .local/bin/a run 'true'; a=$(commit)
+  fn .local/lib/share.sh helper 'true'; fn .local/bin/a run '. "$HOME/.local/lib/share.sh"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output ".local/lib/share.sh new lib sourced by 1 tool(s) (.local/bin/a), needs 2: code one tool sources goes in that tool's folder, .local/src/<tool>/lib/"
+  fn .local/bin/b run 'source "$HOME/.local/lib/share.sh"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a new .local/bin file named for a tool that has a folder is listed; in the folder, or for a tool with none, it is not" {
+  fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
+  fn .local/bin/foo-extra main 'true'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output '.local/bin/foo-extra new file of foo, which has a folder: put it in .local/src/foo/'
+  rm "$R/.local/bin/foo-extra"; fn .local/src/foo/extra main 'true'; fn .local/bin/bar-extra main 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: --coupling prints each ratcheted pair's call sites and each tool's UPPER writes" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped' 'fleet-dispatch fill' 'agent-queue list' 'X=1'; commit >/dev/null
+  run --separate-stderr "$SG" --coupling -C "$R"
+  assert_success
+  assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1'
+}

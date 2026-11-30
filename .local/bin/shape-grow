@@ -3,6 +3,7 @@
 
 Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --stock [--conf <file>] [--name <repo>] [--ref <ref>] [--check [--baseline <file>]] [<dir>...]
+       shape-grow --coupling [-C <dir>] [<ref>]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
 at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
@@ -21,6 +22,25 @@ UPPER_CASE constant it assigns that another file assigns the same value; a run o
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
 not count). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
+
+Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it puts in layers (a
+tool's code is `.local/bin/<tool>` plus `.local/src/<tool>/`) that the change touches. A call from one
+tool to another is free when an `allow <from> <to>` line names the pair, and an allow line must point
+down a layer (else the conf is an error); every other pair is ratcheted, printing `<tool> edge <tool>
+-> <callee> base->head calls` when the change adds a call site. A call site is the callee's name as a command word in code (comments, quoted
+literals and heredoc bodies left out, but a "$DIR/tool" or ${VAR:-tool ...} default counted). And
+`<tool> upper base->head un-local UPPER writes` when the change adds a write, in a column-0
+function, to an UPPER_CASE name that function does not declare local: the globals one function
+sets for another (`conf-load` functions, the tool's settings, left out). Two placement rules, in any
+repo: a new `.local/lib/*.sh` that fewer than 2 tools source prints `path new lib sourced by N
+tool(s)`, and a new `.local/bin` or `.local/lib` file named `<tool>-*` for a tool whose `.local/bin`
+entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`.
+--coupling prints each pair's ratcheted call sites (`edge A -> B n`) and each tool's writes (`upper
+T n`) at <ref> (HEAD): the debt the epic's later phases pay down. The escape key is the tool name, or
+a new file's base name. Why: the 8 fleet tools call each other in 94 places the allow table does
+not name, dispatch and the queue both ways, and fleet-dispatch's functions pass
+state in about 375 global writes, so a change to one runs code nobody reviewed with it (plan
+pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the map is docs/architecture.md "Fleet code").
 
 Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
 "Split: <row id> <function or file name>..." and "Dup: <row id> <name or path>..." cover the grown
@@ -560,6 +580,350 @@ def copy_hits(files, base, head, cwd, conf_text=None):
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
+# --- coupling: the calls between the fleet tools, their global writes, and where new code goes ------
+
+COUPLING_CONF = '.config/shape-grow/coupling.conf'
+MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
+HEREDOC = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_]\w*)\1')
+DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\([^()"]*\))/([\w.-]+)"')
+DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
+UPPER_NAME = re.compile(r'[A-Z][A-Z0-9_]*')
+SEP = ' \t\n;&|(){}'
+
+
+def parse_coupling_conf(text):
+    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}}. A line is
+    `layer <n> <tool>...`, `allow <from> <to>` or `conf-load <function>...`; `#` starts a comment. An
+    allow line names two layered tools, the caller in the higher layer: the table only points down."""
+    conf = {'layer': {}, 'allow': set(), 'conf_load': set()}
+    for n, raw in enumerate(text.split('\n'), 1):
+        line = raw.split('#', 1)[0].split()
+        if not line:
+            continue
+        if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
+            conf['layer'].update((t, int(line[1])) for t in line[2:])
+        elif line[0] == 'allow' and len(line) == 3:
+            conf['allow'].add((line[1], line[2]))
+        elif line[0] == 'conf-load' and len(line) >= 2:
+            conf['conf_load'].update(line[1:])
+        else:
+            raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>" or '
+                             f'"conf-load <function>...": {raw.strip()}')
+    for src, dst in sorted(conf['allow']):
+        lay = conf['layer']
+        if src not in lay or dst not in lay or lay[src] <= lay[dst]:
+            raise ValueError(f'{COUPLING_CONF}: allow {src} {dst}: both must have a layer, the caller\'s above the callee\'s')
+    return conf
+
+
+def mask_heredocs(text, out, i, pending):
+    """Masks the heredoc bodies that start after the newline at i; returns where code resumes."""
+    pos = i + 1
+    for delim, tabs in pending:
+        while pos < len(text):
+            end = text.find('\n', pos)
+            end = len(text) if end < 0 else end
+            line = text[pos:end]
+            out[pos:end] = MASK * (end - pos)
+            pos = end + 1
+            if (line.lstrip('\t') if tabs else line) == delim:
+                break
+    pending.clear()
+    return pos
+
+
+def keep_dq_words(text, out, start, end):
+    """Unmasks what in a double-quoted string names a command: "$DIR/tool" and ${VAR:-tool}."""
+    raw = text[start:end + 1]
+    spans = [m.span(1) for m in DQ_DEFAULT.finditer(raw)]
+    m = DQ_PATH.fullmatch(raw)
+    spans += [m.span(1)] if m else []
+    for a, b in spans:
+        out[start + a:start + b] = text[start + a:start + b]
+
+
+def sh_code(text):
+    """Shell text with what never runs masked, offsets and newlines kept: a comment becomes spaces, a
+    quoted literal and a heredoc body MASK. A $(...) inside double quotes stays code, and so does a
+    command named there by path or default ("$DIR/tool", "${VAR:-tool}"), the ways one tool calls another."""
+    out, i, n = list(text), 0, len(text)
+    stack, heredocs = [['c', 0]], []
+    while i < n:
+        ch, top = text[i], stack[-1]
+        if top[0] == 'd':
+            if ch == '"':
+                out[i] = MASK
+                keep_dq_words(text, out, top[1], i)
+                stack.pop()
+            elif text.startswith('$(', i) and not text.startswith('$((', i):
+                stack.append(['c', 1])
+                i += 1
+            elif ch != '\n':
+                out[i:i + 2 if ch == '\\' else i + 1] = MASK * (2 if ch == '\\' and i + 1 < n else 1)
+                i += ch == '\\'
+            i += 1
+            continue
+        if ch == '\\':
+            i += 2
+            continue
+        if ch == '\n' and heredocs:
+            i = mask_heredocs(text, out, i, heredocs)
+            continue
+        if ch == "'" or text.startswith("$'", i):
+            j = i + 1 + (ch == '$')
+            while j < n and text[j] != "'":
+                j += 1 + (ch == '$' and text[j] == '\\')
+            out[i:j + 1] = [c if c == '\n' else MASK for c in text[i:j + 1]]
+            i = j
+        elif ch == '"':
+            out[i] = MASK
+            stack.append(['d', i])
+        elif ch == '#' and (i == 0 or text[i - 1] in SEP):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out[i:j] = ' ' * (j - i)
+            i = j - 1
+        elif ch == '(':
+            top[1] += 1
+        elif ch == ')':
+            top[1] -= 1
+            if len(stack) > 1 and top[1] == 0:
+                stack.pop()
+        elif text.startswith('<<', i) and not text.startswith('<<<', i):
+            m = HEREDOC.match(text, i)
+            if m:
+                heredocs.append((m.group(2), text.startswith('<<-', i)))
+                i = m.end() - 1
+        i += 1
+    return ''.join(out)
+
+
+def fleet_files(ref, cwd, tools):
+    """tool -> the paths of its shell code at <ref>: `.local/bin/<tool>` unless it is a link, and every
+    shell file in its folder `.local/src/<tool>/`, so a move between the two keeps the tool's counts."""
+    r = git(['ls-tree', '-r', '--full-tree', ref, '--', '.local/bin', '.local/src'], cwd)
+    out = {t: [] for t in tools}
+    for rec in r.stdout.split('\n'):
+        if '\t' not in rec:
+            continue
+        meta, path = rec.split('\t', 1)
+        parts = path.split('/')
+        tool = parts[2] if len(parts) == 3 and parts[1] == 'bin' or len(parts) > 3 and parts[1] == 'src' else None
+        if tool in out and meta.split()[0] != '120000' and (len(parts) == 3 or not path.endswith(('.md', '.bats'))):
+            out[tool].append(path)
+    return out
+
+
+def tool_texts(ref, cwd, files):
+    """tool -> [(path, shell text, masked code)] at <ref>."""
+    out = {}
+    for tool, paths in files.items():
+        for p in paths:
+            text = blob(ref, p, cwd)
+            if kind(p, text) == 'sh':
+                out.setdefault(tool, []).append((p, text, sh_code(text)))
+    return out
+
+
+def edge_counts(texts, conf):
+    """(from, to) -> call sites, for each pair of layered tools no allow line names."""
+    tools = list(conf['layer'])
+    word = re.compile(r'(?<![\w./$-])(' + '|'.join(sorted(map(re.escape, tools), key=len, reverse=True)) + r')(?![\w./-])')
+    out = {}
+    for src, items in texts.items():
+        for _, _, code in items:
+            for m in word.finditer(code):
+                dst = m.group(1)
+                if dst != src and not edge_allowed(src, dst, conf):
+                    out[(src, dst)] = out.get((src, dst), 0) + 1
+    return out
+
+
+def edge_allowed(src, dst, conf):
+    """A pair an allow line names; parse_coupling_conf makes sure each points down a layer."""
+    return (src, dst) in conf['allow']
+
+
+def word_end(code, i):
+    """The end of the shell word starting at i in masked code: a $(...), ${...} or [...] is one word."""
+    depth = 0
+    while i < len(code):
+        ch = code[i]
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}' and depth:
+            depth -= 1
+        elif depth == 0 and ch in SEP:
+            return i
+        i += 1
+    return i
+
+
+ASSIGN = re.compile(r'(?<![\w$-])([A-Z][A-Z0-9_]*)(?:\[[^\]\n=]*\])?\+?=(?!=)')
+LEAD = re.compile(r'(?:^|[;&|({}]|\b(?:then|do|else|elif|if|while|until)\b|!)[ \t]*'
+                  r'(?:(local|declare|typeset|readonly|export)((?:[ \t]+-[a-zA-Z]+)*)[ \t]+)?'
+                  r'(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=\S*[ \t]+)*$', re.M)
+OTHER_WRITE = [re.compile(p, re.M) for p in (
+    r'\bprintf[ \t]+-v[ \t]+([A-Z][A-Z0-9_]*)\b',
+    r'\b(?:mapfile|readarray)\b[^;&|\n]*?[ \t]([A-Z][A-Z0-9_]*)[ \t]*(?=$|[;&|<)])',
+    r'\bfor[ \t]+([A-Z][A-Z0-9_]*)[ \t]+in\b',
+    r'\(\([ \t]*(?:\+\+|--)?([A-Z][A-Z0-9_]*)[ \t]*(?:\+\+|--|[-+*/%]?=(?!=))',
+    r'\(\([ \t]*(?:\+\+|--)([A-Z][A-Z0-9_]*)')]
+READ = re.compile(r'\bread((?:\s+-[a-zA-Z]+(?:\s+(?![A-Z][A-Z0-9_]*\b)\S+)?)*)((?:\s+[A-Za-z_]\w*)+)')
+
+
+def body_writes(code):
+    """(declared, written) UPPER names in one function's masked body: `local` and plain `declare`
+    declare; a bare assignment, `declare -g`, `export`, `read`, `printf -v`, `mapfile`, `for` and
+    `(( ))` write. An assignment before a command word sets that command's environment, so it is no write."""
+    declared, written = set(), []
+    for m in ASSIGN.finditer(code):
+        lead = LEAD.search(code, code.rfind('\n', 0, m.start()) + 1, m.start())
+        if not lead:
+            continue
+        verb, flags = lead.group(1), lead.group(2) or ''
+        end = word_end(code, m.end())
+        rest = code[end:]
+        while True:  # the assignments after it
+            nxt = re.match(r'[ \t]+[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=', rest)
+            if not nxt:
+                break
+            e = word_end(rest, nxt.end())
+            rest = rest[e:]
+        prefix = not verb and re.match(r'[ \t]*[^\s;&|)}]', rest) and not rest.lstrip(' \t').startswith('#')
+        if verb in ('local', 'typeset') or verb == 'declare' and 'g' not in flags:
+            declared.add(m.group(1))
+        elif not prefix:
+            written.append(m.group(1))
+    for m in re.finditer(r'\b(?:local|typeset|declare)((?:\s+-[a-zA-Z]+)*)((?:\s+[A-Za-z_]\w*\b(?!=))+)', code):
+        if 'g' not in m.group(1):
+            declared.update(m.group(2).split())
+    written += [m.group(1) for rx in OTHER_WRITE for m in rx.finditer(code)]
+    for m in READ.finditer(code):
+        written += [w for w in m.group(2).split() if UPPER_NAME.fullmatch(w)]
+    return declared, [w for w in written if UPPER_NAME.fullmatch(w)]
+
+
+def upper_writes(texts, conf):
+    """tool -> the UPPER_CASE writes its functions make to a name the function does not declare
+    local: the globals one function sets for another. The conf's conf-load functions are left out."""
+    out = {}
+    for tool, items in texts.items():
+        n = 0
+        for _, text, code in items:
+            lines = code.split('\n')
+            for name, line, length, _ in indent_funcs(text, SH_DEF, 'sh'):
+                if name in conf['conf_load'] or text.split('\n')[line - 1][:1].isspace():
+                    continue
+                body = lines[line - 1:line] if length == 1 else lines[line:line + length - 2]
+                declared, written = body_writes('\n'.join(body))
+                n += sum(w not in declared for w in written)
+        out[tool] = n
+    return out
+
+
+def folder_tools(ref, cwd):
+    """name -> folder: the tools whose `.local/bin` entry is a link into a `.local/src/<folder>/`, by
+    folder name, and by entry name when the folder has one entry."""
+    r = git(['ls-tree', '-r', '--full-tree', ref, '--', '.local/bin'], cwd)
+    entries = {}
+    for rec in r.stdout.split('\n'):
+        if rec.startswith('120000') and '\t' in rec:
+            m = re.fullmatch(r'\.\./src/([\w.-]+)/([\w.-]+)', blob(ref, rec.split('\t', 1)[1], cwd).strip())
+            if m:
+                entries.setdefault(m.group(1), []).append(re.sub(r'\.[a-z]+$', '', m.group(2)))
+    out = {}
+    for folder, names in entries.items():  # a folder with many entries (tmux) is named by its folder only
+        out.update({n: folder for n in names} if len(names) == 1 else {})
+        out[folder] = folder
+    return out
+
+
+def sourcers(ref, cwd, lib):
+    """The tools that source <lib> at <ref>: a file in a tool folder counts as its folder, tests do not."""
+    name = re.escape(os.path.basename(lib))
+    r = git(['grep', '-lE', r'(^|[;&|({[:space:]])(source|\.)[[:space:]][^;&|]*' + name, ref, '--',
+             '.local', '.config', '.claude', '.githooks', ':!*.bats'], cwd)
+    tools = set()
+    for hit in r.stdout.split('\n'):
+        path = hit.split(':', 1)[-1]
+        if not hit or path == lib:
+            continue
+        m = re.match(r'\.local/src/([^/]+)/', path)
+        tools.add(m.group(1) if m else path)
+    return tools
+
+
+def placement_hits(base, head, cwd):
+    """A new `.local/lib/*.sh` that fewer than 2 tools source, and a new `.local/bin` or `.local/lib` file
+    named for a tool that has a folder: both go in that tool's `.local/src/<tool>/`."""
+    r = git(['diff', '-z', '--raw', '--diff-filter=A', base, head, '--', '.local/bin', '.local/lib'], cwd)
+    parts = r.stdout.split('\0')
+    added = [parts[i + 1] for i in range(0, len(parts) - 1, 2) if parts[i].split()[1:2] != ['120000']]
+    if not added:
+        return []
+    folders, hits = folder_tools(head, cwd), []
+    for path in added:
+        stem = re.sub(r'\.[a-z]+$', '', os.path.basename(path))
+        owner = next((f for t, f in folders.items() if stem.startswith(t + '-') or stem.startswith(t + '_')), None)
+        if owner:
+            hits.append(('Split', os.path.basename(path), f'{path} new file of {owner}, which has a folder: '
+                         f'put it in .local/src/{owner}/'))
+        elif path.startswith('.local/lib/') and path.endswith('.sh'):
+            tools = sourcers(head, cwd, path)
+            if len(tools) < 2:
+                hits.append(('Split', os.path.basename(path), f'{path} new lib sourced by {len(tools)} tool(s)'
+                             f'{" (" + ", ".join(sorted(tools)) + ")" if tools else ""}, needs 2: code one tool '
+                             'sources goes in that tool\'s folder, .local/src/<tool>/lib/'))
+    return hits
+
+
+def coupling_hits(files, base, head, cwd):
+    """The Split hits of the fleet tools a change touches: a call site on an edge the conf does not
+    allow (counted per caller and callee), and an UPPER write outside conf load (counted per tool),
+    each more at <head> than at <base>; plus the placement hits. The conf is read at <base>."""
+    hits = placement_hits(base, head, cwd)
+    text = blob(base, COUPLING_CONF, cwd)
+    if not text:
+        return hits
+    conf = parse_coupling_conf(text)
+    now = fleet_files(head, cwd, conf['layer'])
+    touched = {p for w, p in files} | {w for w, p in files}
+    tools = {t: paths for t, paths in now.items() if touched & set(paths)}
+    if not tools:
+        return hits
+    was = fleet_files(base, cwd, tools)
+    old, new = tool_texts(base, cwd, was), tool_texts(head, cwd, tools)
+    e_old, e_new = edge_counts(old, conf), edge_counts(new, conf)
+    for (src, dst), n in sorted(e_new.items()):
+        if n > e_old.get((src, dst), 0):
+            hits.append(('Split', src, f'{src} edge {src} -> {dst} {e_old.get((src, dst), 0)}->{n} calls, '
+                         f'no allow line in {COUPLING_CONF}'))
+    u_old, u_new = upper_writes(old, conf), upper_writes(new, conf)
+    for tool, n in sorted(u_new.items()):
+        if n > u_old.get(tool, 0):
+            hits.append(('Split', tool, f'{tool} upper {u_old.get(tool, 0)}->{n} un-local UPPER writes'))
+    return hits
+
+
+def coupling_main(argv):
+    """--coupling [-C <dir>] [<ref>]: each tool's ratcheted edges and UPPER writes at <ref> (HEAD)."""
+    cwd = '.'
+    if argv[:1] == ['-C'] and len(argv) >= 2:
+        cwd, argv = argv[1], argv[2:]
+    if len(argv) > 1 or argv and argv[0].startswith('-'):
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    ref = argv[0] if argv else 'HEAD'
+    conf = parse_coupling_conf(blob(ref, COUPLING_CONF, cwd))
+    texts = tool_texts(ref, cwd, fleet_files(ref, cwd, conf['layer']))
+    for (src, dst), n in sorted(edge_counts(texts, conf).items()):
+        print(f'edge {src} -> {dst} {n}')
+    for tool, n in sorted(upper_writes(texts, conf).items()):
+        print(f'upper {tool} {n}')
+    return 0
+
+
 # --- stock: the copies already in a tree -------------------------------------------------------------
 
 def stock_body(lang, text, line, length):
@@ -764,6 +1128,8 @@ def escapes(body):
 def main(argv):
     if argv and argv[0] == '--stock':
         return stock_main(argv[1:])
+    if argv and argv[0] == '--coupling':
+        return coupling_main(argv[1:])
     cwd, body, conf = '.', '', None
     while argv and argv[0] in ('-C', '--body', '--conf') and len(argv) >= 2:
         if argv[0] == '-C':
@@ -787,7 +1153,8 @@ def main(argv):
     files = list(changed(r.stdout))
     esc = escapes(body)
     failed = 0
-    for kind_, key, line in grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf):
+    for kind_, key, line in (grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf)
+                             + coupling_hits(files, base, head, cwd)):
         row = esc[kind_].get(key)
         print(f'{line} [{kind_}: {row}]' if row else line)
         failed += not row
@@ -795,7 +1162,8 @@ def main(argv):
         sys.stdout.flush()  # the list, then the hint, in a log that merges the two
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
               'function and call it. A grown file: put the new code in a new file (the tool\'s folder under .local/src, or '
-              '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. When that '
+              '.local/lib when two tools share it). A call up or across a layer: call down, or leave a wake (dispatch-wake.sh) '
+              'for the tool above. An UPPER write: make it local, or return the value. A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. When that '
               'cannot be done here, the PR body names an open board row that names it: "Split: <row id> <function or file name>..." '
               'or "Dup: <row id> <name or path>..."; CI reads the body when its lint job runs, so push or re-run '
               'that job after adding the line', file=sys.stderr)
