@@ -54,8 +54,8 @@ pub struct Machine {
     /// `cloud` when any of its runners is, else `local`.
     #[serde(rename = "where")]
     pub place: String,
-    /// `up` with readings, `NO_DATA` without; a cluster node that is not Ready, quarantined or
-    /// cordoned says so instead (`jobpods::node_states`).
+    /// `up` with readings, `NO_DATA` without; a cluster node that is not Ready, quarantined,
+    /// off for CI or cordoned says so instead (`jobpods::node_states`).
     pub state: String,
     /// Jobs running: its busy fixed slots (`ci::slots_by_host`) plus the job pods placed on it
     /// (`jobpods`). `slots`: its fixed slots, each once, running or idle (the mac-mini's macOS

@@ -275,7 +275,7 @@ pub struct JobKind {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Host {
     pub host: String,
-    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `cordoned` for a node that takes no job.
+    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `off for CI`, `cordoned` for a node that takes no job.
     pub state: String,
     /// Jobs running there (`Machine::busy`).
     pub busy: u32,
