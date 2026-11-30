@@ -6,7 +6,8 @@
 # credit-backfill, session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
 # tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
-# and the one way a headless runner reaches a GitHub origin (github_over_https).
+# and the one way a headless runner reaches a GitHub origin (github_over_https), and the remote a
+# checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, agent-queue, dotfiles-autopull, fleet-bench,
@@ -131,6 +132,49 @@ forge_failover_on() { compgen -G "${FORGE_STATE_DIR:-$HOME/.local/state/forge}/*
 # mirror workflow, the marker forge-guard.py reads (home-config), and forge-failover is not on. With
 # failover on, every reader (agent-land, forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
 forge_canonical() { forge_marked "$1" && ! forge_failover_on "$1"; }
+
+# so_forgejo_hosts - the Forgejo hosts a lookup may send the token to, space-separated:
+# SO_FORGEJO_HOSTS when set (even empty), else the private nightly-measure runner conf's. A host
+# comes from transcript text, so one not listed is never called.
+so_forgejo_hosts() {
+  if [ -n "${SO_FORGEJO_HOSTS+set}" ]; then printf '%s' "$SO_FORGEJO_HOSTS"; return; fi
+  # shellcheck source=/dev/null # the private runner conf
+  ( . "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/nightly-measure.conf" 2>/dev/null
+    printf '%s' "${SO_FORGEJO_HOSTS:-}" ) || true
+}
+
+# so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:
+# each of the checkout's remotes) whose URL is on a host so_forgejo_hosts lists; rc 1 when none is.
+so_forgejo_remote() {
+  local dir="$1" name url host hosts
+  shift
+  hosts=" $(so_forgejo_hosts) "
+  [ -n "${hosts// /}" ] || return 1
+  # shellcheck disable=SC2046 # one remote name a word
+  [ $# -gt 0 ] || set -- $(git -C "$dir" remote 2>/dev/null)
+  for name; do
+    url="$(git -C "$dir" remote get-url "$name" 2>/dev/null)" || continue
+    host="$(url_host "$url")"
+    [ -n "$host" ] && [[ "$hosts" == *" $host "* ]] || continue
+    printf '%s %s/%s\n' "$name" "$host" "$(url_repo "$url")"
+    return 0
+  done
+  return 1
+}
+
+# so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
+# forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
+# marker, forge_canonical, or its origin is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
+# other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
+so_forge_remote() {
+  local top
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=''
+  if forge_canonical "$top"; then
+    so_forgejo_remote "$1" || return 2
+  else
+    so_forgejo_remote "$1" origin || return 1
+  fi
+}
 
 # github_over_https -- route this process's git traffic for github.com over HTTPS, so the gh
 # credential helper (its token is in ~/.config/gh/hosts.yml, readable with nobody logged in)
