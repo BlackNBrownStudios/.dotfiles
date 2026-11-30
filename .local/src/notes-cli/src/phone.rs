@@ -44,22 +44,22 @@ pub enum Cmd {
     },
     /// Tick the item whose text is exactly `--exact`; exit 3 when no item has that text
     Done {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         exact: String,
     },
     /// Untick the item whose text is exactly `--exact`; exit 3 when no item has that text
     Undo {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         exact: String,
     },
     /// Delete the item whose text is exactly `--exact`; exit 3 when no item has that text
     Rm {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         exact: String,
     },
     /// Rename the item whose text is exactly `--exact`, keeping its box; exit 3 when none matches
     Edit {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         exact: String,
         /// The new text
         #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
