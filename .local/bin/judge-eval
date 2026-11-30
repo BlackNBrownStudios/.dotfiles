@@ -74,7 +74,9 @@ LOG_LIMIT=50
 # a hold stands for a month and the cell comes back with a month more answers behind it.
 PROMOTE_QUIET_DAYS=28
 
-say() { printf 'judge-eval: %s\n' "$*" >&2; }
+SAY_PREFIX='judge-eval'
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"
 # JUDGE_LEVELS as a JSON array, narrowest first.
 LEVELS_JSON="$(jq -cn --arg l "$JUDGE_LEVELS" '$l | split(" ")')"
 

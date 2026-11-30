@@ -489,7 +489,7 @@ DREAM_TRIAL="${DREAM_TRIAL_FILE:-$HOME/.agent/dreams/trial.tsv}"   # one counted
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
-say() { printf 'fleet-bench: %s\n' "$*" >&2; }
+SAY_PREFIX='fleet-bench'; . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # say
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {

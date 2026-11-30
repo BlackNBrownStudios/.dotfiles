@@ -69,8 +69,8 @@ capped() {
 # phys <dir> -> its physical path (no realpath on older macOS)
 phys() { (cd "$1" 2>/dev/null && pwd -P); }
 
-# say <line>: print it and log it
-say() {
+# announce <line>: print it and log it
+announce() {
   log "$1"
   echo "$1"
 }
@@ -96,9 +96,9 @@ attach_missing() {
   [ "$m" -gt 0 ] && what="${what:+$what, }pruned $m dangling link(s)"
   if [ "$rc" -ne 0 ]; then
     log_report 'dotfiles-deploy --apply --missing' "$rc" "$out"
-    say "~: linked $n missing file(s), then dotfiles-deploy --apply --missing failed (exit $rc); report in ${LOG/#"$HOME"/\~}"
+    announce "~: linked $n missing file(s), then dotfiles-deploy --apply --missing failed (exit $rc); report in ${LOG/#"$HOME"/\~}"
   elif [ "$n" -gt 0 ] || [ "$m" -gt 0 ]; then
-    say "~: $what (dotfiles-deploy --apply --missing)"
+    announce "~: $what (dotfiles-deploy --apply --missing)"
   fi
 }
 
@@ -115,20 +115,20 @@ attach_skills() {
   if [ "$rc" -ne 0 ]; then
     log_report 'skill-deploy --quiet' "$rc" "$out"
     names=$(printf '%s\n' "$out" | awk '$1 == "CONFLICT" || $1 == "FAILED" { print $2 }' | paste -sd ' ' -)
-    say "~: updated $n skill link(s), then skill-deploy failed (exit $rc)${names:+ on: $names}; report in ${LOG/#"$HOME"/\~}"
+    announce "~: updated $n skill link(s), then skill-deploy failed (exit $rc)${names:+ on: $names}; report in ${LOG/#"$HOME"/\~}"
   elif [ "$n" -gt 0 ]; then
-    say "~: updated $n skill link(s) in ~/.claude/skills (skill-deploy)"
+    announce "~: updated $n skill link(s) in ~/.claude/skills (skill-deploy)"
   fi
 }
 
 # shellcheck source=../lib/stat.sh
 # The pull still runs when it fails to load: it is what repairs a broken checkout. Rebuild and restart
 # checks then read no mtime and do nothing, so the line says so.
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh" || say "~: cannot load .local/lib/stat.sh: no rebuild or stale-unit restart this run"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh" || announce "~: cannot load .local/lib/stat.sh: no rebuild or stale-unit restart this run"
 
 # shellcheck source=../lib/origin-repo.sh
 # main_checkout, for --now: which of REPOS a path belongs to. Without it --now names no repo and pulls nothing.
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || say "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || announce "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
 
 # restart_stale <unit> <file> <what>: a running user <unit> that started before <file> last changed
 # still runs the old <what>, so restart it. One line when it restarted or failed.
@@ -142,9 +142,9 @@ restart_stale() {
   built=$(stat_mtime "$2")
   [[ "$started" =~ ^[0-9]+$ && "$built" =~ ^[0-9]+$ ]] && [ "$built" -gt "$started" ] || return 0
   if systemctl --user restart "$unit" 2>/dev/null; then
-    say "~: restarted $unit on the new $3"
+    announce "~: restarted $unit on the new $3"
   else
-    say "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
+    announce "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
   fi
 }
 
@@ -169,18 +169,18 @@ attach_rust() {
     [ -f "$crate/Cargo.toml" ] || continue
     left=$((deadline - $(date +%s)))
     if ! command -v cargo >/dev/null 2>&1; then
-      say "~: cargo not found, $bin not rebuilt"
+      announce "~: cargo not found, $bin not rebuilt"
     elif [ "$left" -le 0 ]; then
-      say "~: build budget of ${BUILD_SECS}s spent, $bin not rebuilt"
+      announce "~: build budget of ${BUILD_SECS}s spent, $bin not rebuilt"
     else
       before=$(stat_mtime "$target")
       out=$(cd "$crate" && capped "$left" cargo build --release --quiet 2>&1)
       rc=$?
       if [ "$rc" -ne 0 ]; then
         log_report "cargo build --release ($bin)" "$rc" "$out"
-        say "~: cargo build of $bin failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
+        announce "~: cargo build of $bin failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
       elif [ "$(stat_mtime "$target")" != "$before" ]; then
-        say "~: rebuilt $bin (cargo build --release)"
+        announce "~: rebuilt $bin (cargo build --release)"
       fi
     fi
     restart_stale "$bin.service" "$target" "$bin"
@@ -198,19 +198,19 @@ attach_notes() {
   local crate="${REPOS[0]}/.local/src/notes-cli" live out rc left
   [ -f "$crate/Cargo.toml" ] && [ -L "$BIN_DIR/notes" ] && [ -x "$BIN_DIR/notes-bootstrap" ] || return 0
   if ! command -v cargo >/dev/null 2>&1; then
-    say "~: cargo not found, notes not rebuilt"
+    announce "~: cargo not found, notes not rebuilt"
     return 0
   fi
   left=$(($1 - $(date +%s)))
   if [ "$left" -le 0 ]; then
-    say "~: build budget of ${BUILD_SECS}s spent, notes not rebuilt"
+    announce "~: build budget of ${BUILD_SECS}s spent, notes not rebuilt"
     return 0
   fi
   out=$(cd "$crate" && capped "$left" cargo build --release --quiet 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     log_report "cargo build --release (notes)" "$rc" "$out"
-    say "~: cargo build of notes failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
+    announce "~: cargo build of notes failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     return 0
   fi
   live=$(readlink -f "$BIN_DIR/notes")
@@ -221,10 +221,10 @@ attach_notes() {
   rc=$?
   if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
   if cmp -s "$crate/target/release/notes" "$live"; then
-    say "~: rebuilt notes (cargo build --release, notes-bootstrap --build-only)"
+    announce "~: rebuilt notes (cargo build --release, notes-bootstrap --build-only)"
   else
     [ "$rc" -ne 0 ] || log_report "notes-bootstrap --build-only" "$rc" "$out"
-    say "~: notes was built but not published (notes-bootstrap --build-only exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
+    announce "~: notes was built but not published (notes-bootstrap --build-only exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
   fi
 }
 
@@ -265,9 +265,9 @@ attach_timers() {
   [ "$rc" -ne 0 ] || [ -n "$out" ] || return 0
   log_report "agentctl reload --if-stale" "$rc" "$out"
   if [ "$rc" -eq 0 ]; then
-    say "~: $(printf '%s\n' "$out" | sed -n '1s/^agentctl: //p'), reloaded"
+    announce "~: $(printf '%s\n' "$out" | sed -n '1s/^agentctl: //p'), reloaded"
   else
-    say "~: agentctl reload --if-stale failed (exit $rc), a timer may lag its conf; report in ${LOG/#"$HOME"/\~}"
+    announce "~: agentctl reload --if-stale failed (exit $rc), a timer may lag its conf; report in ${LOG/#"$HOME"/\~}"
   fi
 }
 
@@ -301,9 +301,9 @@ run_locked() {
   case $rc in
     0) ;;
     75) [ "${wait[0]}" = -n ] ||
-      say "~: another dotfiles-autopull pass held the lock past ${LOCK_SECS}s, nothing done; rerun: dotfiles-autopull --now ${2:-.}" ;;
+      announce "~: another dotfiles-autopull pass held the lock past ${LOCK_SECS}s, nothing done; rerun: dotfiles-autopull --now ${2:-.}" ;;
     *)
-      say "~: the pass lock failed (flock exit $rc), this pass runs unlocked"
+      announce "~: the pass lock failed (flock exit $rc), this pass runs unlocked"
       return 0
       ;;
   esac
@@ -341,7 +341,7 @@ restore_reordered() {
   done
   for f in "${files[@]}"; do
     cmp -s "$repo/$f" "$keep/${f//\//_}" && git -C "$repo" checkout -q -- "$f" 2>/dev/null || return 1
-    say "$name: $f differed from HEAD only in key order or spacing, restored from HEAD (copy in ${keep/#"$HOME"/\~})"
+    announce "$name: $f differed from HEAD only in key order or spacing, restored from HEAD (copy in ${keep/#"$HOME"/\~})"
   done
 }
 
@@ -352,19 +352,19 @@ pull() {
   name=${repo/#"$HOME"/\~}
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
     [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ]; then
-    say "$name: mid-merge or mid-rebase, left alone"
+    announce "$name: mid-merge or mid-rebase, left alone"
     return
   fi
   branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null) || {
-    say "$name: detached HEAD, left alone"
+    announce "$name: detached HEAD, left alone"
     return
   }
   git -C "$repo" rev-parse --quiet --verify '@{u}' >/dev/null 2>&1 || {
-    say "$name: $branch has no upstream, left alone"
+    announce "$name: $branch has no upstream, left alone"
     return
   }
   capped "$FETCH_SECS" git -C "$repo" fetch --quiet 2>/dev/null || {
-    say "$name: fetch failed, $branch left at $(git -C "$repo" rev-parse --short HEAD 2>/dev/null)"
+    announce "$name: fetch failed, $branch left at $(git -C "$repo" rev-parse --short HEAD 2>/dev/null)"
     return
   }
   head=$(git -C "$repo" rev-parse HEAD 2>/dev/null) && up=$(git -C "$repo" rev-parse '@{u}' 2>/dev/null) || return
@@ -373,10 +373,10 @@ pull() {
     return
   fi
   if ! git -C "$repo" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
-    say "$name: not fast-forwarded, $branch has local commits its upstream lacks"
+    announce "$name: not fast-forwarded, $branch has local commits its upstream lacks"
   elif out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1) ||
     { restore_reordered "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1); }; then
-    say "$name: fast-forwarded $branch ${head:0:8}..${up:0:8}"
+    announce "$name: fast-forwarded $branch ${head:0:8}..${up:0:8}"
     # A move may have advanced submodule pointers (android-suite): check them out so their links do
     # not dangle. HTTPS avoids SSH:22 hangs on networks that block it; capped and fail-soft.
     capped 120 git -C "$repo" -c url."https://github.com/".insteadOf="git@github.com:" \
@@ -385,9 +385,9 @@ pull() {
     # git lists each file it refused to overwrite, dirty or untracked, on its own tab-indented line.
     files=$(printf '%s\n' "$out" | awk 'sub(/^\t/, "")' | paste -sd ' ' -)
     if [ -n "$files" ]; then
-      say "$name: not fast-forwarded, $branch stays at ${head:0:8}: local files in the way: $files"
+      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: local files in the way: $files"
     else
-      say "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | tail -n 1)"
+      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | tail -n 1)"
     fi
   fi
 }

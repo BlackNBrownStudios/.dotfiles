@@ -20,6 +20,8 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")
 . "$PROJECT_NAME_LIB"
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
+# shellcheck source=../lib/fmt.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
 # shellcheck source=../lib/prom-textfile.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
 # shellcheck source=../lib/agent-proof.sh
@@ -82,7 +84,6 @@ slugs() {
      | (.value.sentry // []) | arrays | .[] | strings | {project: $p, sentry: .}] | unique[]' "$map"
 }
 
-uri() { jq -rn --arg v "$1" '$v | @uri'; }
 http_why() { local d; d="$(jq -r '.detail? // empty' "$2" 2>/dev/null)"; printf 'HTTP %s%s' "$1" "${d:+: $d}"; }
 # row <slug-json> <error> | row <slug-json> "" <counts-json>: a slug's record.
 row() {
@@ -100,7 +101,7 @@ count() {
     n=$((n + 1))
     [ "$n" -le "$PAGES" ] || { echo "more than $PAGES pages of issues" > "$TMP/why"; return 1; }
     f="$TMP/issues.$4.$n"
-    code="$(STORE_KEEP_HEADERS=1 store_fetch "$SENTRY_API/organizations/$SENTRY_ORG/issues/?project=$(uri "$id")&query=$(uri "$2")&statsPeriod=$3&limit=$PAGE${cur:+&cursor=$(uri "$cur")}" "$TOKEN" "$f")" \
+    code="$(STORE_KEEP_HEADERS=1 store_fetch "$SENTRY_API/organizations/$SENTRY_ORG/issues/?project=$(uri_enc "$id")&query=$(uri_enc "$2")&statsPeriod=$3&limit=$PAGE${cur:+&cursor=$(uri_enc "$cur")}" "$TOKEN" "$f")" \
       || { echo "issue request failed" > "$TMP/why"; return 1; }
     [ "$code" = 200 ] || { http_why "$code" "$f" > "$TMP/why"; return 1; }
     len="$(jq -e 'if type == "array" then length else empty end' "$f" 2>/dev/null)" \
@@ -123,7 +124,7 @@ slug_row() {
   local a="$1" slug f code first pid un nw
   slug="$(jq -r .sentry <<<"$a")"
   f="$TMP/project.$2"
-  code="$(store_fetch "$SENTRY_API/projects/$SENTRY_ORG/$(uri "$slug")/" "$TOKEN" "$f")" || { row "$a" "project request failed"; return; }
+  code="$(store_fetch "$SENTRY_API/projects/$SENTRY_ORG/$(uri_enc "$slug")/" "$TOKEN" "$f")" || { row "$a" "project request failed"; return; }
   case "$code" in
     200) ;;
     404) row "$a" "" '{"listed": false}'; return ;;

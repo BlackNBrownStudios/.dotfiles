@@ -20,7 +20,9 @@ MARKER="${AGENT_MAINTENANCE:-$HOME/.agent/maintenance}"
 LOCK="${SESSION_SNAPSHOT_LOCK:-/run/user/$(id -u)/session-snapshot.lock}"
 LOCK_WAIT="${SESSION_SNAPSHOT_LOCK_WAIT:-300}"
 
-say() { printf 'session-snapshot: %s\n' "$*"; }
+SAY_PREFIX='session-snapshot'
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 field() { sed -n "/^$1: /{s///p;q;}" "$MARKER" 2>/dev/null; }
 dispatch_held() { agent-hold list 2>/dev/null | awk -F'\t' '$1 == "dispatch" { found = 1 } END { exit !found }'; }
 # agentctl has no read verb for the pause; list leads with it.
