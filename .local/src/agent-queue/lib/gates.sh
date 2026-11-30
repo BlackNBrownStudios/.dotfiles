@@ -186,6 +186,9 @@ hold_for() {
         [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; }
         [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
         [ -z "$HOLD" ] || return 0 ;;
+      # The board form of a gate on an item is read by nothing: it holds, as the wrong shape of rbw: does.
+      # 2026-11-29: ci-truth-p4 carried at/2026-11-30/0900, started five times before its time (ar-6837).
+      at/?* | rbw/?* | ask/?* | pr/?* | hold/?* | nightly/?*) HOLD_DEAD=1 HOLD="$tag (a board gate, not an item's hold, never releases: set tags= to its queue form)"; return ;;
       rbw:*)
         # A tag edited past check_tags into the wrong shape holds rather than starting before its key.
         [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not rbw:<folder>/<name>, never releases)"; return; }
@@ -802,6 +805,10 @@ check_tags() {
         die "a desk tag is desk:<class>, one of: $("$AQ_HOLD" classes | cut -f1 | paste -sd' '), not $tag" ;;
       needs:*) [ "$tag" = needs:cluster ] || die "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not $tag" ;;
       rbw:*) [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || die "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not $tag" ;;
+      # A board gate (#at/..., #rbw/...) is the row's form, and nothing reads it on an item.
+      at/* | rbw/* | ask/* | pr/* | hold/* | nightly/*)
+        gate_queue_tag "$tag" && die "$tag is a board row's gate, and an item's hold is read in the queue form: use ${GQ// /,}" ||
+          die "$tag is a board row's gate form, which an item does not read" ;;
     esac
   done
 }
