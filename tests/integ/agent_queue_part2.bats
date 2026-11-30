@@ -721,14 +721,14 @@ EOF
 @test "stats and list --since take 7d and 7 as days back, the same as the day, and refuse any other form" {
   "$AQ" add --project game --slug d1 "d"; "$AQ" move d1 done --status ok
   day="$(date -d '3 days ago' +%F)"
-  run "$AQ" stats --json --flow --since "$day"
+  run "$AQ" stats --json --since "$day"
   assert_success
-  want="$(jq -c '[.since, .recent.done_24h, .per_day, (.flow // {} | map_values(.done))]' <<<"$output")"
+  want="$(jq -c '[.since, .recent.done_24h, .per_day]' <<<"$output")"
   assert_equal "$(jq -c '.[1]' <<<"$want")" 1
   for form in 3d 3; do
-    run "$AQ" stats --json --flow --since "$form"
+    run "$AQ" stats --json --since "$form"
     assert_success
-    assert_equal "$(jq -c '[.since, .recent.done_24h, .per_day, (.flow // {} | map_values(.done))]' <<<"$output")" "$want"
+    assert_equal "$(jq -c '[.since, .recent.done_24h, .per_day]' <<<"$output")" "$want"
     run bash -c "'$AQ' list --state done --since $form --json | jq -r .slug"
     assert_output d1
   done
@@ -958,23 +958,41 @@ EOF
   assert_equal "$(jq -r .ready <<<"$output")" 2026-11-20T18:00:00Z
 }
 
-@test "stats flow: each stage counts on the local day it was reached, with lead, wait and run time" {
-  export TZ=America/Los_Angeles
-  "$AQ" add --project game --slug a "a"
-  "$AQ" move a running
-  "$AQ" set a started=2026-11-03T10:30:00Z
-  f="$(item running a)"; sed -i 's/^queued: .*/queued: 2026-11-03T10:00:00Z/' "$f"
-  "$AQ" move a done --status ok
-  "$AQ" set a finished=2026-11-03T11:30:00Z
-  "$AQ" add --project game --slug b "b"
-  f="$(item queued b)"; sed -i 's/^queued: .*/queued: 2026-11-04T02:00:00Z/' "$f"
-  "$AQ" move b done --status failed
-  "$AQ" set b finished=2026-11-04T03:00:00Z
-  run "$AQ" stats --json --flow --since 2026-11-03
+# ar-5886: the flow is the chain record's (notes log --steps), one window per local day; the queue dirs are not replayed.
+@test "stats flow: each local day is one notes log --steps window mapped to its keys; a day before the record is left out, an unreadable record fails" {
+  export TZ=UTC
+  cat > "$SANDBOX/bin/notes" <<'EOF'
+#!/usr/bin/env bash
+echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
+[ ! -e "$NOTES_FIXTURE/steps.fail" ] || { echo "notes: the record is locked" >&2; exit 2; }
+case "$*" in
+  "log --steps --from 2026-11-03 --to 2026-11-04 --json") jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [
+    {step: "queued", in_24h: 2, dwell_n: 2, dwell_p50_min: 30, dwell_p90_min: 40},
+    {step: "running", in_24h: 3, dwell_n: 1, dwell_p50_min: 60, dwell_p90_min: 60},
+    {step: "waiting", in_24h: 1}, {step: "review", in_24h: 4},
+    {step: "done", in_24h: 5, done_ok: 2, done_failed: 1, done_cancelled: 2, lead_n: 5, lead_p50_min: 90, lead_p90_min: 120}]}' ;;
+  "log --steps --from "*) jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [{step: "done", in_24h: 0, done_ok: 0, done_failed: 0, done_cancelled: 0}]}' ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/notes"
+  run "$AQ" stats --json --flow --since 2026-11-02
   assert_success
-  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .done, .ok, .failed, .lead_minutes, .wait_minutes.p50, .run_minutes.p50]' <<<"$output")" '[2,1,2,1,1,{"n":2,"p50":90,"p90":90},30,60]'
-  run "$AQ" stats --json --flow --since 2026-11-04
-  [ "$(jq -c '.flow | has("2026-11-03")' <<<"$output")" = false ]
+  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .waiting, .review, .done, .ok, .failed, .cancelled]' <<<"$output")" '[2,3,1,4,5,2,1,2]'
+  assert_equal "$(jq -c '.flow["2026-11-03"] | [.lead_minutes, .wait_minutes, .run_minutes]' <<<"$output")" \
+    '[{"n":5,"p50":90,"p90":120},{"n":2,"p50":30,"p90":40},{"n":1,"p50":60,"p90":60}]'
+  # 2026-11-02 ended before the record's first event, so it has no figures rather than zeros; today is the last day.
+  assert_equal "$(jq -c '.flow | [has("2026-11-02"), (keys | first), (keys | last)]' <<<"$output")" "[false,\"2026-11-03\",\"$(date +%F)\"]"
+  assert_called "notes log --steps --from 2026-11-03 --to 2026-11-04 --json"
+  # NEGATIVE CONTROL: an unreadable record fails --flow and says so; stats without it never reads the record.
+  touch "$NOTES_FIXTURE/steps.fail"
+  run "$AQ" stats --json --flow --since 2026-11-02
+  assert_failure
+  assert_output --partial "notes log --steps could not be read for 2026-11-02"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" stats --json --since 2026-11-02
+  assert_success
+  [ "$(jq -c .flow <<<"$output")" = null ]
+  assert_not_called "notes log --steps"
 }
 
 @test "stats counts the flow of the last 1, 6 and 24 hours: added by queued, started by started, done and failed by finished" {
