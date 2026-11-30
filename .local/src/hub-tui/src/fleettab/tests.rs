@@ -434,7 +434,7 @@ fn a_search_that_keeps_nothing_says_so() {
 fn an_empty_fleet_says_so() {
     let s = text(&Fleet::default(), 100);
     for want in [
-        "No runners configured",
+        "No runners without a timer",
         "No verdicts yet.",
         "No verdicts here.",
         "agree 0  disagree 0",
