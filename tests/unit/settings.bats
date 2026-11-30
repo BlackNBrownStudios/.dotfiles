@@ -17,6 +17,17 @@ setup() {
   DEFAULT=$(sed -n 's/^BURN_OVER_PCT=//p' "$CONF")
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/settings.sh"
+  seed_runner_confs
+}
+
+# A runner row's default is its own runner's conf line, and those confs are private, so a fleet-wide read
+# (settings --json) needs one stub per conf-backed row: the key set to a value of its type.
+seed_runner_confs() {
+  local k id key
+  while IFS= read -r k; do
+    id=${k#runner.}; key=${id#*.}; id=${id%%.*}
+    [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
+  done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
 }
 
 H=3600
