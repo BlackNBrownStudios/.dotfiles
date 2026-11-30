@@ -48,7 +48,7 @@ REVIEW_CMD = re.compile(r"<command-name>/?([a-z-]*review)</command-name>")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
 
-def run(*cmd):
+def out(*cmd):
     """A subprocess's stdout, stripped, or "" when it fails, is missing or runs past CALL_TIMEOUT."""
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
@@ -58,13 +58,13 @@ def run(*cmd):
 
 
 def git_out(root, *args):
-    return run("git", "-C", root, *args)
+    return out("git", "-C", root, *args)
 
 
 def lib(func, arg):
     """One call of a shell lib's function: origin_repo and main_checkout (origin-repo.sh) are the one
     parse of a checkout's repo and main checkout (fleet-states.md Owners)."""
-    return run("bash", "-c", '. "$1" && "$2" "$3"', "review-findings", os.path.join(LIB, "origin-repo.sh"), func, arg)
+    return out("bash", "-c", '. "$1" && "$2" "$3"', "review-findings", os.path.join(LIB, "origin-repo.sh"), func, arg)
 
 
 def ctx_hash(lines):
