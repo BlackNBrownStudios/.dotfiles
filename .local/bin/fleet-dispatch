@@ -8996,9 +8996,8 @@ headroom_last() {
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
 # take, as next_items does) with the high ones counted apart (runnable_high, oldest_high_s); the low water and whether runnable is under it;
-# the last pass and last run start; the flow from the chain record (`notes log --steps`): added_, started_
-# and done_ over 1h, 6h and 24h, failed_24h;
-# reap moves in the last hour, and the items moved
+# the last pass and last run start; added_, started_ and done_ over 1h, 6h and 24h and failed_24h from the chain record
+# (`notes log --steps`, left out when it is unreadable); reap moves in the last hour, and the items moved
 # DISPATCH_FLAP_MOVES or more times where reap made the same move twice in a row with no start
 # logged between: something else undid the first heal (11-04: running -> waiting twice). Moves that
 # alternate follow a session asking and being answered, which is reap working (11-10: two questions
@@ -9027,8 +9026,6 @@ cmd_stats() {
   hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
-  # The flow over the last 1, 6 and 24 hours, from the chain record: arrivals at queued (added), at
-  # running (started) and at done, and done's failed over 24h; left out when the record is unreadable.
   flow=$(notes log --steps --json 2>/dev/null | jq -c '(.steps | INDEX(.step)) as $s
     | [1, 6, 24] | map(. as $h | {("added_\($h)h"): $s.queued["in_\($h)h"], ("started_\($h)h"): $s.running["in_\($h)h"],
         ("done_\($h)h"): $s.done["in_\($h)h"]}) | add + {failed_24h: $s.done.done_failed}' 2>/dev/null) && [ -n "$flow" ] || flow=null
@@ -9075,8 +9072,7 @@ cmd_stats() {
       + ($board // {})
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else
-          {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end)
-      + ($flow // {})
+          {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end) + ($flow // {})
       # The room the last pass had, with why it was held as a 0/1 per kind.
       + (if $hr == null then {} else
           {room_live_runs: $hr.live_runs, room_max_live: $hr.max_live, room_live_hand: ($hr.live_hand // null),
