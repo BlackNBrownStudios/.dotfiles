@@ -450,7 +450,7 @@ def print_budget(d):
             tail = f"{x['status']}: {tail}" if tail else x["status"]
         print(f"  {x['name']:<12} {x['kind']:<13} {money(x['cap']):>8} {money(x['spent']):>8} {money(x['projected']):>8}  {tail}")
     for o in d.get("others_pay") or []:
-        print(f"  {o['name']} is paid by {o['paid_by']}: not in our total, not in the hub Budget tab")
+        print(f"  {o['name']} is paid by {o['paid_by']}: shown, not in our total")
     for axis in ("by_project", "by_lane"):
         rows = d.get(axis) or []
         print(f"  {axis.replace('_', ' ')}: " + ", ".join(f"{r['name']} {money(r['usd'])}" for r in rows[:8])
