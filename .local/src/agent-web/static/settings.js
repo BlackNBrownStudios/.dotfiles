@@ -160,7 +160,7 @@ function settingsPause(p) {
 function settingsMode(m) {
   if (m.error) return liveRead("the machine mode", m.error);
   const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${sset.lbusy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
-  const modes = m.modes.map((r) => pick(r.name, r.name, r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
+  const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
   const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
   const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
@@ -179,7 +179,7 @@ function settingsHolds(h) {
     ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th data-role="glance">by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
   const form = h.dispatch_held
-    ? `<div class="muted">Dispatch is held: release it above to start sessions again.</div>`
+    ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
     : `<div class="set-row"><b>Hold dispatch</b><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === sset.ldraft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
       `<input type="text" data-lf="holdReason" value="${esc(sset.ldraft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;

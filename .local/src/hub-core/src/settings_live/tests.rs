@@ -190,16 +190,17 @@ fn a_hold_is_for_dispatch_for_a_listed_span_and_ends_on_its_own() {
     assert_eq!(
         a.join(" "),
         format!(
-            "agent-hold set dispatch --by human --kind resource --until @{} deploy now",
+            "agent-hold set dispatch --by human --kind resource --until @{} -- deploy now",
             NOW + 4 * 3600
         )
     );
-    // The reason is one argv element, so it cannot add a flag.
+    // The reason is one argv element after `--`, so it cannot add a flag, and a leading dash is no flag.
     let flag = HoldReq {
         reason: "--by agent".into(),
         ..req("dispatch", 1)
     };
-    assert_eq!(hold_argv(&flag, NOW).unwrap().last().unwrap(), "--by agent");
+    let a = hold_argv(&flag, NOW).unwrap();
+    assert_eq!(a[a.len() - 2..], ["--", "--by agent"]);
     // Negative controls: another resource, a span not offered, a reason over the cap.
     assert!(hold_argv(&req("mac-desktop", 4), NOW).is_err());
     assert!(hold_argv(&req("dispatch", 48), NOW).is_err());

@@ -277,6 +277,8 @@ test("a hold asks for a span and posts dispatch with it; a held dispatch offers 
   assert.deepEqual(posted()[0], ["/api/settings/hold", JSON.stringify({ resource: "dispatch", hours: 12, reason: "deploy" })]);
   h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
   assert.match(h, /Dispatch is held: release it above/);
+  assert.match(showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow({ kind: "claim", can_release: false })] } })), /held by a session's claim: its holder releases it/);
+  showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
   assert.match(h, /its holder releases it/, "a claim has no Release");
   assert.equal(h.match(/data-lk="release"/g).length, 1);
   lclick("release", "dispatch");
@@ -288,7 +290,7 @@ test("a hold asks for a span and posts dispatch with it; a held dispatch offers 
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
   let h = showLive(live());
-  assert.match(h, /<button class="on" data-lk="mode" data-la="full"/);
+  assert.doesNotMatch(h, /<button class="on" data-lk="mode" data-la="full"/, "one button is lit in the group: auto while the clock rules");
   assert.match(h, /<button class="on" data-lk="mode" data-la="auto"/);
   h = showLive(live({ mode: { ...live().mode, mode: "quiet", level: "low", by: "hand", off_clock: true } }));
   assert.match(h, /Set by hand: the clock wants full in the day \(08:00-22:00\)\. Auto gives it back\./);

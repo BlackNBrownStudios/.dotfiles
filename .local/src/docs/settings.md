@@ -86,7 +86,7 @@ The Settings tab's Switches and Watches groups are the live state that has a wri
 | Machine mode | `machine-mode --json` | `machine-mode <mode>` or `machine-mode auto`, never a hold |
 | Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused) |
 
-Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
+Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`, `watch.resumed`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
 
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 

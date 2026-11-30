@@ -357,7 +357,13 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     let reason = reason_of(&req.reason)?;
     let until = format!("@{}", now + i64::from(req.hours) * 3600);
     let mut a = argv_of(&["agent-hold", "set", HOLDABLE, "--by", "human", "--kind"]);
-    a.extend(["resource".into(), "--until".into(), until, reason]);
+    a.extend([
+        "resource".into(),
+        "--until".into(),
+        until,
+        "--".into(),
+        reason,
+    ]);
     Ok(a)
 }
 

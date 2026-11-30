@@ -235,7 +235,14 @@ pub const ROUTES: &[Route] = &[
     route(
         "POST",
         "/api/settings/watch",
-        |_| "watch.paused".into(),
+        |f| {
+            if f.get("paused") == Some(&Value::Bool(false)) {
+                "watch.resumed"
+            } else {
+                "watch.paused"
+            }
+            .into()
+        },
         &["name"],
         &["paused"],
     ),
