@@ -724,6 +724,12 @@ fn parses_ask_rows() {
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
     assert!(!levelled("fleet", "approval").batchable());
+    // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
+    // the title and the level, so a levelled question stays a decision (2026-11-30).
+    let a = levelled("fleet", "question");
+    let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert_eq!(back.title, a.title);
+    assert!(back.batchable());
 }
 
 #[test]

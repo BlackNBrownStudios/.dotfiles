@@ -234,8 +234,27 @@ pub mod read {
     use super::Shown;
     use serde::{Deserialize, Deserializer};
 
+    /// The words a field holds: another tool's plain string, or the `{role, text, full}` a
+    /// [`Shown`] serializes as, so a record the hub wrote reads back. Its uncut `full` is read
+    /// when there is one. Why: `boards::state` writes the asks to JSON and `home::ask_need`
+    /// reads them back; a string-only reader failed every ask, which dropped its judge level,
+    /// and every levelled question went back on Needs you (2026-11-30).
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Plain(String),
+        Written { text: String, full: Option<String> },
+    }
+
+    fn raw<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        Ok(match Raw::deserialize(d)? {
+            Raw::Plain(s) => s,
+            Raw::Written { text, full } => full.unwrap_or(text),
+        })
+    }
+
     fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
-        Ok(f(&String::deserialize(d)?))
+        Ok(f(&raw(d)?))
     }
 
     pub fn title<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
@@ -248,9 +267,7 @@ pub mod read {
 
     /// A session prompt's first line as a name: a log pasted under it is not its name.
     pub fn first_line<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        Ok(Shown::name(
-            String::deserialize(d)?.lines().next().unwrap_or(""),
-        ))
+        Ok(Shown::name(raw(d)?.lines().next().unwrap_or("")))
     }
 
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
