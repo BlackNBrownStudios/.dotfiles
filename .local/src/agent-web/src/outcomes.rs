@@ -17,7 +17,7 @@ use crate::{bad, ApiResult};
 /// outcome row moves a week's order little, so a minute is fresh enough for Log's Ranked.
 static RANKED: ReadCache<Vec<Ranked>, 60> = ReadCache::new("ranked");
 
-/// The kept ranking; `warm` fills it at start. A failed read is not kept.
+/// The kept ranking; `warm::rest` fills it at start. A failed read is not kept.
 pub async fn kept() -> Result<Arc<Vec<Ranked>>, String> {
     RANKED
         .get((), async { off(|| outcomes::ranked(&System)).await? })

@@ -310,7 +310,7 @@ gateway_launch() {
   # launch below), or an agy run in a lane sandbox that masks all of ~/ (agy has no switch for its
   # global rules), each in its own lane sandbox, in the item's own repo. cwd is cmd_start's, so a hand
   # --cwd cannot take it elsewhere. Without the sandbox its shell could read every private path and the pane env.
-  if [ "$(jq -r --arg h "$harness" '.harnesses[$h] | has("projects")' "$HARNESSES")" = true ]; then
+  if harness_has_allowlist "$HARNESSES" "$harness"; then
     { [ "$(harness_launcher "$harness")" = opencode ] && [ -n "$(jq -r --arg h "$harness" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
       { [ "$(harness_launcher "$harness")" = agy ] && sandbox_masks_home "$(harness_sandbox "$harness")"; } ||
       { say "start: $harness has a projects allowlist, so it must be an opencode harness with a config_dir, or an agy one whose lane sandbox masks ~/, or its run would load the private rules"; return 2; }
