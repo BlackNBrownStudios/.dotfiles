@@ -17,6 +17,9 @@ use crate::text::cap;
 
 /// The page's fixed title, so the ledger counts this sender (comms-standard: a countable title).
 pub const TITLE: &str = "Needs you";
+/// The fact the page is one card for: every page replaces the last, and the card is cleared
+/// when nothing needs the human any more (`agent-notify clear -i`).
+const FACT: &str = "needs-you";
 /// The sender `actions::parse_notify` reads from `TITLE`.
 const SENDER: &str = "needs";
 /// What a phone page may hold (`[channel.page] max_chars`).
@@ -267,7 +270,19 @@ impl Paths {
 /// Decide and send. A missing paged file or ledger is empty; one that cannot be read is an
 /// error and sends nothing, so a fault never pages every row. The paged file is written after
 /// the page goes out, so a failed send is tried again on the next pass.
-pub fn run(needs: &[Need], now: i64, p: &Paths, r: &dyn Runner) -> Result<Option<Page>, String> {
+///
+/// `complete` is whether Home read every source. An empty list from a failed read is not "nothing
+/// needs the human": it sends nothing, clears nothing and keeps the paged file.
+pub fn run(
+    needs: &[Need],
+    complete: bool,
+    now: i64,
+    p: &Paths,
+    r: &dyn Runner,
+) -> Result<Option<Page>, String> {
+    if needs.is_empty() && !complete {
+        return Ok(None);
+    }
     let read = |f: &Path| match std::fs::read_to_string(f) {
         Ok(s) => Ok(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -289,6 +304,8 @@ pub fn run(needs: &[Need], now: i64, p: &Paths, r: &dyn Runner) -> Result<Option
             page.priority,
             "-k",
             "decision",
+            "-i",
+            FACT,
             "-t",
             TITLE,
         ];
@@ -297,6 +314,17 @@ pub fn run(needs: &[Need], now: i64, p: &Paths, r: &dyn Runner) -> Result<Option
         }
         argv.push(&page.text);
         r.run(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())?;
+    }
+    // The paged set only empties when no listed row is left, so the human has nothing to act
+    // on: take the card down. A failed clear returns before the paged file is rewritten, so
+    // the next pass tries again.
+    if !paged.is_empty() && d.paged.is_empty() && d.page.is_none() {
+        r.run(&[
+            "agent-notify".into(),
+            "clear".into(),
+            "-i".into(),
+            FACT.into(),
+        ])?;
     }
     let mut now_paged: Vec<&String> = paged.iter().collect();
     now_paged.sort();
@@ -613,6 +641,56 @@ mod tests {
     }
 
     #[test]
+    fn run_clears_the_card_once_when_no_row_is_left_and_not_before() {
+        let p = paths("clear");
+        let r = Record(Default::default(), None);
+        // Nothing was ever paged: nothing to clear.
+        run(&[], true, 0, &p, &r).unwrap();
+        assert!(r.0.borrow().is_empty());
+        let needs = [row(Kind::Ask, "a1", true, 600)];
+        run(&needs, true, 0, &p, &r).unwrap();
+        assert_eq!(r.0.borrow().len(), 1, "the page");
+        // Still listed (even if now quiet): the card stays.
+        run(&needs, true, 60, &p, &r).unwrap();
+        assert_eq!(r.0.borrow().len(), 1);
+        // The row is answered: the card goes, once.
+        run(&[], true, 120, &p, &r).unwrap();
+        run(&[], true, 180, &p, &r).unwrap();
+        let sent = r.0.into_inner();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1], ["agent-notify", "clear", "-i", "needs-you"]);
+        assert_eq!(std::fs::read_to_string(&p.paged).unwrap(), "");
+    }
+
+    #[test]
+    fn run_leaves_the_card_and_the_paged_file_when_the_read_failed() {
+        let p = paths("clear-incomplete");
+        let needs = [row(Kind::Ask, "a1", true, 600)];
+        run(&needs, true, 0, &p, &Record(Default::default(), None)).unwrap();
+        let r = Record(Default::default(), None);
+        assert_eq!(run(&[], false, 60, &p, &r).unwrap(), None);
+        assert!(r.0.borrow().is_empty(), "no clear for an unread list");
+        assert_eq!(std::fs::read_to_string(&p.paged).unwrap(), "a1\n");
+    }
+
+    #[test]
+    fn run_retries_a_failed_clear_on_the_next_pass() {
+        let p = paths("clear-retry");
+        let needs = [row(Kind::Ask, "a1", true, 600)];
+        run(&needs, true, 0, &p, &Record(Default::default(), None)).unwrap();
+        let bad = Record(Default::default(), Some("ntfy down"));
+        assert!(run(&[], true, 60, &p, &bad).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&p.paged).unwrap(),
+            "a1\n",
+            "the paged file is kept, so the clear is tried again"
+        );
+        let ok = Record(Default::default(), None);
+        run(&[], true, 120, &p, &ok).unwrap();
+        assert_eq!(ok.0.into_inner().len(), 1);
+    }
+
+    #[test]
     fn run_pages_once_then_stays_quiet_and_its_page_passes_comms_lint() {
         let p = paths("once");
         let needs = [
@@ -620,30 +698,32 @@ mod tests {
             row(Kind::Ask, "a2", true, 90),
         ];
         let r = Record(Default::default(), None);
-        let page = run(&needs, 0, &p, &r).unwrap().unwrap();
+        let page = run(&needs, true, 0, &p, &r).unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(&p.paged).unwrap(), "a1\na2\n");
         assert_eq!(
-            run(&needs, 60, &p, &r).unwrap(),
+            run(&needs, true, 60, &p, &r).unwrap(),
             None,
             "the second pass has told the human"
         );
         let sent = r.0.into_inner();
         assert_eq!(sent.len(), 1);
         assert_eq!(
-            sent[0][..9],
+            sent[0][..11],
             [
                 "agent-notify",
                 "-p",
                 "high",
                 "-k",
                 "decision",
+                "-i",
+                "needs-you",
                 "-t",
                 TITLE,
                 "-r",
                 "ask:a1"
             ]
         );
-        assert_eq!(sent[0][9], page.text);
+        assert_eq!(sent[0][11], page.text);
         // comms-standard rule 12: the page as sent passes the page channel's lint.
         // The repo's channels file, not the stowed one: CI has no ~/.config.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -681,7 +761,14 @@ mod tests {
     fn a_failed_send_is_tried_again_and_an_unreadable_file_sends_nothing() {
         let p = paths("fail");
         let needs = [row(Kind::Ask, "a1", true, 600)];
-        assert!(run(&needs, 0, &p, &Record(Default::default(), Some("down"))).is_err());
+        assert!(run(
+            &needs,
+            true,
+            0,
+            &p,
+            &Record(Default::default(), Some("down"))
+        )
+        .is_err());
         assert!(
             !p.paged.exists(),
             "nothing is marked told when the page did not go out"
@@ -689,7 +776,7 @@ mod tests {
         // Negative control: a paged file that cannot be read pages nothing, never every row.
         std::fs::create_dir_all(&p.paged).unwrap();
         let r = Record(Default::default(), None);
-        assert!(run(&needs, 0, &p, &r).is_err());
+        assert!(run(&needs, true, 0, &p, &r).is_err());
         assert!(r.0.into_inner().is_empty());
     }
 }

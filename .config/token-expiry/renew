@@ -1,0 +1,2 @@
+# token-expiry renew commands: <entry-name-prefix> <command>. The command gets the rest of the entry name appended.
+claude-oauth- claude-acct setup-token --renew
