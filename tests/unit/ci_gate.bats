@@ -10,8 +10,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  # weights gates through fast (fast needs its pick); gate is the aggregate.
-  NOT_GATES='gate weights'
+  # gate is the aggregate.
+  NOT_GATES='gate'
 }
 
 # tier_needers <wf>: jobs besides gate whose needs name fast or ui, one a line. Reads the
@@ -105,9 +105,20 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     SKIP=true NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "SKIP=true NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
-  # The gate reads skip only from a gated job that succeeded.
+  # A job the weights job named idle (nothing picked) passes only when it skipped; the rest still
+  # must succeed.
+  for case in '{"a":{"result":"success"},"b":{"result":"skipped"}}:0' \
+    '{"a":{"result":"success"},"b":{"result":"success"}}:1' \
+    '{"a":{"result":"success"},"b":{"result":"failure"}}:1' \
+    '{"a":{"result":"skipped"},"b":{"result":"skipped"}}:1'; do
+    IDLE='["b"]' NEEDS=${case%:*} run bash -c "$check"
+    [ "$status" -eq "${case##*:}" ] || fail "IDLE=[b] NEEDS=${case%:*}: exit $status, want ${case##*:}"
+  done
+  # The gate reads skip only from a gated job that succeeded, and idle only from a weights job that did.
   run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *SKIP: *//p}' "$WF"
   assert_output "\${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}"
+  run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *IDLE: *//p}' "$WF"
+  assert_output "\${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}"
 }
 
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
@@ -145,10 +156,10 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 @test "the Rust gate runs clippy on a pull request: nothing in the rust job sets CLIPPY" {
   run rust_job "$WF"
   assert_success
-  [[ "$output" == *"tests/pick.sh rust"* ]] || fail "the rust job was not found: $output"
+  [[ "$output" == *"needs.weights.outputs.crates"* ]] || fail "the rust job was not found: $output"
   [[ "$output" != *CLIPPY* ]] || fail "the rust job sets CLIPPY, so a pull request skips or forces clippy: $output"
   # Negative control: a pull-request-only CLIPPY=0 is named.
-  sed "s/^          BASE: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          BASE: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
+  sed "s/^          CRATES: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          CRATES: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
   run rust_job "$BATS_TEST_TMPDIR/skip.yml"
   [[ "$output" == *CLIPPY* ]]
 }
