@@ -304,7 +304,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ "$(asks | wc -l)" = 1 ]
   [ -n "$(item queued hb)" ]
   # Answered return, its resume sends hb back to its row, after the failed one.
-  "$SANDBOX/bin/agent-ask" answer "$id" return >/dev/null
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" return >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after ha "$id"
   assert_success
@@ -2633,7 +2633,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   refute_output --partial 'now points at'
   # The queue path (the human's plan, queued as items) writes it too.
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
-  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
+  AGENT_CALLER_FAKE='{"kind":"dispatch","claude":true}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success
   assert_equal "$(plan_pointer "$HOME/.claude/plans/sess-3.md")" "$canon	2"
   # NEGATIVE CONTROL: a session whose task does not name the plan it queues keeps its own plan.
@@ -2715,7 +2715,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 }
 
 @test "a queue item's session adding without --from files item:<its slug>, held at the cap like any add" {
-  export AGENT_QUEUE_CAP=1 AGENT_QUEUE_ITEM=parent
+  export AGENT_QUEUE_CAP=1 AGENT_QUEUE_ITEM=parent AGENT_CALLER_FAKE='{"kind":"dispatch","item":"parent","claude":true}'
   run "$AQ" add --project game --priority low --slug first "first follow-up"
   assert_success
   [ "$(field "$(item queued first)" from)" = item:parent ]
@@ -2924,6 +2924,7 @@ already"
 # row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
+  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows (a runner's go to the outbox)
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
   ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
@@ -2966,10 +2967,10 @@ already"
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" add --project game --slug s1 "bare from a session"
   assert_failure
   assert_output --partial "a session's add passes --priority"
-  AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --slug s2 "bare from a dispatched session"
+  AGENT_CALLER_FAKE= AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --slug s2 "bare from a dispatched session"
   assert_failure
   plan_fixture
-  AGENT_QUEUE_ITEM=u1 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
+  AGENT_CALLER_FAKE= AGENT_QUEUE_ITEM=u1 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
   assert_failure
   assert_output --partial "a session's add passes --priority"
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
@@ -3370,7 +3371,7 @@ already"
   unset AGENT_CALLER_FAKE
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --row lv-5 --after base --slug hand "chore(x): land lv-5 after base lands"
+  run "$AQ" add --project level --row lv-5 --after base --priority normal --slug hand "chore(x): land lv-5 after base lands"
   assert_failure 5
   assert_output --partial "held hand -> level:lv-5 (#after/lv-1)"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"

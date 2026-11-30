@@ -173,7 +173,9 @@ pub fn writer() -> String {
 fn derived() -> (Option<String>, Option<String>, Option<String>) {
     crate::project_tasks::Writer::parts(
         &agent_core::caller::current(),
-        std::env::var("AGENTCTL_NAME").ok().filter(|v| !v.trim().is_empty()),
+        std::env::var("AGENTCTL_NAME")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
     )
 }
 

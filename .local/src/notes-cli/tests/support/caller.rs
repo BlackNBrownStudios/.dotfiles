@@ -6,7 +6,11 @@ use std::process::Command;
 /// (agent-core's `fixtures` feature); a release binary never does.
 pub fn fake_caller(env: &[(&str, &str)]) -> String {
     let get = |k: &str| env.iter().find(|(n, _)| *n == k).map_or("", |(_, v)| *v);
-    let (item, session, runner) = (get("AGENT_QUEUE_ITEM"), get("CLAUDE_CODE_SESSION_ID"), get("AGENTCTL_NAME"));
+    let (item, session, runner) = (
+        get("AGENT_QUEUE_ITEM"),
+        get("CLAUDE_CODE_SESSION_ID"),
+        get("AGENTCTL_NAME"),
+    );
     let kind = if !item.is_empty() {
         "session"
     } else if session.is_empty() && !runner.is_empty() {

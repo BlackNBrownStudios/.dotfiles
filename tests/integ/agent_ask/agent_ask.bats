@@ -191,7 +191,7 @@ relay_fixture() { # <kind> <text> <shown>
   run env CLAUDE_CODE_SESSION_ID=sid-r AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" said --since '-1 hour' 'hold critical'
   assert_failure 1; assert_output --partial 'no human at it'
   run "$AGENT_ASK" said --since '-1 hour' 'hold critical'
-  assert_failure 1; assert_output --partial 'no CLAUDE_CODE_SESSION_ID'
+  assert_failure 1; assert_output --partial 'no Claude session above this process'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" said 'hold critical'
   assert_failure 2
 }
@@ -856,7 +856,7 @@ SH
     for sid; do "$AQ" claim "$slug" --sid "$sid" >/dev/null || return; done
     "$AQ" move "$slug" running >/dev/null && "$AQ" move "$slug" waiting >/dev/null
   }
-  printf '#!/usr/bin/env bash\necho "{\\"session_id\\":\\"sid-6\\",\\"pane\\":\\"%%1\\"}"\n' >"$SANDBOX/bin/agent-panel"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\necho "{\\"session_id\\":\\"sid-6\\",\\"pane\\":\\"%%1\\"}"\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
   id="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
   task="$(CLAUDE_CODE_SESSION_ID=sid-5 "$AGENT_ASK" post --project demo --task named 'which way?')"
@@ -1706,7 +1706,7 @@ STUB
   mkdir -p "$HOME/.dotfiles" "$HOME/.claude/projects/p"
   printf '{"type":"user","cwd":"%s","sessionId":"sid-8"}\n' "$HOME/.dotfiles" >"$HOME/.claude/projects/p/sid-8.jsonl"
   printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
-  printf '#!/usr/bin/env bash\n[ -f "$NOTES_FIXTURE/live" ] && echo "{\\"session_id\\":\\"sid-8\\",\\"pane\\":\\"%%1\\"}"; exit 0\n' >"$SANDBOX/bin/agent-panel"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ -f "$NOTES_FIXTURE/live" ] && echo "{\\"session_id\\":\\"sid-8\\",\\"pane\\":\\"%%1\\"}"; exit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
   id="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
   run "$AGENT_ASK" reopen-on-answer "$id"
@@ -1850,7 +1850,8 @@ STUB
 #!/usr/bin/env bash
 printf 'fleet-dispatch %s START_ORIGIN=%s\n' "$*" "${START_ORIGIN:-}" >>"$NOTES_FIXTURE/calls.log"
 STUB
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$SANDBOX/bin/agent-panel"
+  # Nothing else of agent-panel is called here, but the caller is: it keeps the sandbox stub's answer.
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
   id="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'beam-free trips a red daily; which way?')"
   "$AGENT_ASK" reopen-on-answer "$id" 2>/dev/null

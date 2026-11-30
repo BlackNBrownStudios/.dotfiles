@@ -309,7 +309,7 @@ repo() {
   # row <id>: the board line of row <id>, as the sheet holds it.
   row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
 
-  AGENTCTL_NAME=dream CLAUDE_CODE_SESSION_ID=sid run "$PICK" run
+  AGENTCTL_NAME=dream AGENT_CALLER_FAKE='{"kind":"machine"}' run "$PICK" run
   assert_success
   assert_output --regexp 'hot: filed on its board as hot:ht-[0-9]+'
   id="$(sed -n 's/.*filed on its board as hot:\(ht-[0-9]*\).*/\1/p' <<<"$output")"

@@ -2803,6 +2803,7 @@ nrun() {
 @test "cancel from a worker hand item's own session leaves that session up even though host: names this machine" {
   printf 'dotfiles-agent-4\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOST=razer-laptop FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true,"item":"mine","origin":"hand"}'
   TMUX="$SANDBOX/tmp/tmux-1000/lab,1,0" FLEET_LEASE_STUB_RC=1 AGENT_QUEUE_ITEM=mine run "$AQ" add --project game --running --slug mine "mine"
   assert_success
   "$AQ" set mine origin=hand
@@ -2873,6 +2874,7 @@ nrun() {
 
 @test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {
   story_notes
+  unset AGENT_CALLER_FAKE # the human at a terminal
   run "$AQ" add --project game --priority urgent --slug u1 "fix it now"
   assert_success
   assert_called 'fleet-dispatch start --item u1'
@@ -2882,7 +2884,7 @@ nrun() {
   run "$AQ" add --project game --priority urgent --from shepherd --slug s1 "shepherd red"
   assert_not_called 'start --item s1'
   # an unattended session took the default from: a hand start would skip the load gates
-  AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
+  AGENT_CALLER_FAKE='{"kind":"dispatch","item":"u1","claude":true}' AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
   assert_success
   assert_not_called 'start --item d1'
   # Held work is its board row's, never the queue's: nothing starts.
@@ -2969,6 +2971,7 @@ nrun() {
 
 @test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
   story_notes
+  unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
@@ -2984,6 +2987,7 @@ nrun() {
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  unset AGENT_CALLER_FAKE # the human at a terminal
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (independent)' > "$SANDBOX/ch.md"
   run "$AQ" add --plan "$SANDBOX/ch.md" --project level --slug ch
   assert_success
@@ -2999,7 +3003,7 @@ nrun() {
   assert_not_called 'start --item lo-p1'
   assert_line 'agent-queue: lo.md is low priority, so a dispatch pass starts it in its turn'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (independent)' > "$SANDBOX/rs.md"
-  run "$AQ" add --plan "$SANDBOX/rs.md" --project game --from research:x --slug rs
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/rs.md" --project game --from research:x --slug rs
   assert_success
   assert_not_called 'start --item rs-p'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/dr.md"

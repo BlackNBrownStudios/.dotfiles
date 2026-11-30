@@ -40,6 +40,8 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
 real_epic_board() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  # A hand start: dispatch's pull is admitted, and the real notes files the rows as the person's (a runner's go to the outbox).
+  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
   local dir="$HOME/.notes/lab/projects/current/game"
   board="$dir/agent/README.md"
   mkdir -p "$dir/agent" "$HOME/.config/notes"

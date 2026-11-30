@@ -5,12 +5,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[path = "support/caller.rs"]
+mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
 #[path = "ptask_writer/judged.rs"]
 mod judged;
-#[path = "support/caller.rs"]
-mod caller;
 use caller::{as_writer, fake_caller};
 
 struct Home(PathBuf);
@@ -2103,13 +2103,11 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
     fs::write(h.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
     // inbox-triage files a session's outbox line, as its sweep does.
     let file = |pick: &str, row: &str| {
-        h.cmd(&[
+        let mut c = h.cmd(&[
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
-        ])
-        .env("AGENTCTL_NAME", "inbox-triage")
-        .env("AGENT_CALLER_FAKE", fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]))
-        .output()
-        .unwrap()
+        ]);
+        as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
+        c.output().unwrap()
     };
     // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
     // same pass's row not under its epic and another item's row under the epic.

@@ -107,7 +107,8 @@ impl Writer {
     pub fn from_env(origin: Option<&str>, checked: Vec<String>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let plan = env("AQ_ITEM_PLAN").is_some();
-        let (item, session, runner) = Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
+        let (item, session, runner) =
+            Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
         // Only an automated writer's --origin needs vouching, so only then is the parent read.
         let automated = item.is_some() || session.is_some() || runner.is_some();
         let parent = if origin.is_some() && automated {

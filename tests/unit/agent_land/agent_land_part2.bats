@@ -545,8 +545,6 @@ load 'common'
 # does for a slug it already holds ("already in the queue", exit 1) or $SANDBOX/aq.add.rc says, and logs the
 # caller kind agent-panel gave it to aq.pull; other verbs run for real.
 aq_add_stub() {
-  # What agent-land's own adds see: the process tree puts agent-land above them, so the kind is land.
-  export AGENT_CALLER_FAKE='{"kind":"land"}'
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
