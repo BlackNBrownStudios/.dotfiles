@@ -18,14 +18,15 @@ setup() {
   assert_output 'Edit|Write|MultiEdit|NotebookEdit'
   run edit_tools_json
   assert_output '["Edit","Write","MultiEdit","NotebookEdit"]'
-  run python3 -I - "$REPO_ROOT/.local/bin/claude-recall" "$REPO_ROOT/.local/lib/agent-usage-burn.py" <<'PY'
+  run python3 -I - "$REPO_ROOT/.local/src/claude-recall" "$REPO_ROOT/.local/lib/agent-usage-burn.py" <<'PY'
 import importlib.machinery, importlib.util, sys
-for name, path in (("claude_recall", sys.argv[1]), ("agent_usage_burn", sys.argv[2])):
-    loader = importlib.machinery.SourceFileLoader(name, path)
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    loader.exec_module(mod)
-    got = mod.edit_tools() if name == "claude_recall" else mod.WRITE_TOOLS
-    print(name, " ".join(sorted(got)))
+sys.path.insert(0, sys.argv[1])
+from claude_recall.classify import edit_tools
+print("claude_recall", " ".join(sorted(edit_tools())))
+loader = importlib.machinery.SourceFileLoader("agent_usage_burn", sys.argv[2])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("agent_usage_burn", loader))
+loader.exec_module(mod)
+print("agent_usage_burn", " ".join(sorted(mod.WRITE_TOOLS)))
 PY
   assert_success
   assert_line 'claude_recall Edit MultiEdit NotebookEdit Write'

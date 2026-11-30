@@ -454,8 +454,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; return ;;
-  land) land_brief "$it" "$harness"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -535,11 +535,23 @@ plan_stage() {
   echo
 }
 
+# awaiting_line <item json> -- handoff_line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
+# a plain handoff's note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
+awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || handoff_line "$1"; }
+
 # handoff_line <item json> -- an earlier run of the item handed it to this fresh session to keep its context
 # small (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
+# An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496) has `awaiting:`
+# its PR: the session that starts on that PR's checks finishing is a lander or a fix-ci session, and the note holds
+# the landing command to re-run.
 handoff_line() {
-  local note; note=$(jq -r '.handoff // empty' <<<"$1")
+  local note aw; note=$(jq -r '.handoff // empty' <<<"$1")
   [ -n "$note" ] || return 0
+  aw=$(jq -r '.awaiting // empty' <<<"$1")
+  if [ -n "$aw" ]; then
+    echo "An earlier run of this item ended its wait on the checks of $aw before the prompt cache lapsed (agent-queue handoff --await): read $note first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red."
+    return 0
+  fi
   echo "An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read $note first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan."
 }
 

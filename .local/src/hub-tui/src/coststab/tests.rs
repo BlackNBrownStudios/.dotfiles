@@ -27,7 +27,8 @@ fn costs() -> Costs {
         spend_days: vec![day],
         evals: vec![Eval {
             model: "opus".into(),
-            harness: "claude".into(),
+            run_type: "claude".into(),
+            harnesses: vec!["claude".into()],
             done: 5,
             landed: 3,
             landed_n: 4,

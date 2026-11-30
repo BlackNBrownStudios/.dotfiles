@@ -42,8 +42,6 @@ There is no price table on purpose; see the agent-usage header.
 import argparse
 import datetime as dt
 import glob
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -293,14 +291,12 @@ def trigger(d):
 
 
 def recall():
-    """claude-recall loaded as a module: its session_kind is the one hand/dispatched/runner rule."""
-    if "claude_recall" not in sys.modules:
-        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "claude-recall")
-        loader = importlib.machinery.SourceFileLoader("claude_recall", path)
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_recall", loader))
-        loader.exec_module(mod)
-        sys.modules["claude_recall"] = mod
-    return sys.modules["claude_recall"]
+    """claude-recall's classify part: its session_kind is the one hand/dispatched/runner rule."""
+    pkg = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src", "claude-recall"))
+    if pkg not in sys.path:  # called per record: one entry, not one a call
+        sys.path.insert(0, pkg)
+    from claude_recall import classify
+    return classify
 
 
 def typed_before_compact(d, text):

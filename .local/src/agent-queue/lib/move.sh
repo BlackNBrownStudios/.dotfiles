@@ -341,17 +341,24 @@ cmd_requeue() {
 # which the next brief names first (handoff_line). The item goes back to queued with end_reason: handoff, an
 # unrated end (lib/end-reasons.sh), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2) per item, so a run that
 # keeps handing off finishes where it is instead.
+# --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's checks and
+# ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole context. The item goes to
+# review with `pr:` set instead of queued, so no fresh session starts at once only to wait again: fleet-dispatch
+# own_parked_pr starts a lander on a green PR or a fix-ci session on a red one once its session is gone, and the next
+# brief reads the note (handoff_line). `awaiting:` records the PR for that brief.
 cmd_handoff() {
-  local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>]"
-  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv=""
+  local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
+  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --note) note="${2:?--note needs a file}"; shift 2 ;;
       --dir) dir="${2:?--dir needs a checkout}"; shift 2 ;;
+      --await) await="${2:?--await needs <owner>/<repo>#<N>}"; shift 2 ;;
       *) die "$usage" ;;
     esac
   done
+  [ -z "$await" ] || [[ "$await" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--await takes <owner>/<repo>#<N>, not $await"
   [ -n "$note" ] || die "$usage"
   [ -s "$note" ] || die "--note $note is missing or empty: write what is done, what is next and what you learned there first"
   note="$(realpath "$note")"
@@ -376,19 +383,32 @@ cmd_handoff() {
   n="$(fm_get "$f" handoffs)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
   [ "$n" -lt "$max" ] || die "$slug has handed off $n times (AGENT_HANDOFF_MAX $max): finish it in this session"
   [ -z "$(fm_get "$f" pr)" ] || sv=""
+  # A partial item (a first PR merged with --partial) is requeued by reap at once, whatever its checks: holding it in review for a PR is not possible.
+  [ -z "$await" ] || [ "$(fm_get "$f" partial)" != yes ] || die "$slug is a partial landing: reap requeues it without waiting for $await's checks, so it keeps waiting in this session"
+  [ -z "$await" ] || { to=review; sv=""; }
   # The move first: one that is refused leaves the item as it was, its handoffs unspent.
   local AQ_LOCKED=1
-  cmd_move "$slug" queued --end handoff --if running || return
+  cmd_move "$slug" "$to" --end handoff --if running || return
   unset AQ_LOCKED
-  f="$(find_item "$slug")"; [ -n "$f" ] || die "$slug left the queue on its move to queued: nothing to hand off to"
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "$slug left the queue on its move to $to: nothing to hand off to"
   # An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
   if [ -n "$sv" ]; then fm_set "$f" salvage "$sv"; else header_del "$f" salvage; fi
+  # The awaited PR is the item's PR for the owner pass; an item already recording PRs keeps them, the awaited one added.
+  if [ -n "$await" ]; then
+    fm_set "$f" awaiting "$await"
+    local cur; cur="$(fm_get "$f" pr)"
+    case " $cur " in *" $await "*) ;; *) fm_set "$f" pr "${cur:+$cur }$await" ;; esac
+  else header_del "$f" awaiting; fi
   fm_set "$f" handoff "$note"
   fm_set "$f" handoffs "$((n + 1))"
   item_event item-set "$f" --why "handoff $((n + 1)) of $max: $note${sv:+, from $sv}"
   unlock
   [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
-  echo "$slug: handed off ($((n + 1)) of $max); end this session now (/wind-down auto): the next start reads $note"
+  if [ -n "$await" ]; then
+    echo "$slug: handed off ($((n + 1)) of $max) to wait on $await in review; end this session now with /wind-down, not auto (the PR is open): dispatch starts a lander or a fix-ci session when its checks finish, and it reads $note"
+  else
+    echo "$slug: handed off ($((n + 1)) of $max); end this session now (/wind-down auto): the next start reads $note"
+  fi
 }
 
 # reopen <slug> [--to running|waiting] [--why <text>] -- put back an item a false close finished,
