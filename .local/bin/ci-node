@@ -52,9 +52,10 @@ in_force() {
 can_patch() {
     local out
     command -v kubectl >/dev/null 2>&1 || return 1
-    # can-i exits 1 for a "no" and says so; any other failure has no yes/no on stdout
+    # can-i exits 1 for a "no" and says so; any other failure has no yes/no on stdout. The answer is the
+    # last line: kubectl may warn first on stderr (a context with a namespace warns that nodes have none).
     out=$(kube auth can-i patch nodes 2>&1) || true
-    case "$out" in
+    case "${out##*$'\n'}" in
         yes) return 0 ;;
         no*) return 1 ;;
         *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${out:-no answer}" ;;
