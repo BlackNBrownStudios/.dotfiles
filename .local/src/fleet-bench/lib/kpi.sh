@@ -103,19 +103,19 @@ kpi_tokens() {
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
-# parity_kpi <now> -> one {parity_bad_gap_<harness>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a harness
-# other than claude over the models window (models_json's done non-canary items): its non-landing share, the done items
+# parity_kpi <now> -> one {parity_bad_gap_<run type>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a run type
+# other than the default profile (claude) over the models window (models_json's done non-canary items): its non-landing share, the done items
 # that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
 # a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
 # done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
 parity_kpi() {
-  local min=10
+  local min=10 rt; rt=$(run_type_jq) || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' "$KPI_THRESHOLDS" | tail -1)
-  models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" '
+  models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" "$rt"'
     def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
-    (.models | map(select(.harness == "claude"))) as $c | share($c) as $cr
-    | .models | map(select(.harness != "claude" and .done > 0)) | map(
-        {key: ("parity_bad_gap_" + ("\(.harness)_\(.model)" | gsub("[^A-Za-z0-9]+"; "_") | ascii_downcase)),
+    (.models | map(select(.run_type == run_type_default))) as $c | share($c) as $cr
+    | .models | map(select(.run_type != run_type_default and .done > 0)) | map(
+        {key: ("parity_bad_gap_" + ("\(.run_type)_\(.model)" | gsub("[^A-Za-z0-9]+"; "_") | ascii_downcase)),
          value: ((1 - .landed / .done) as $b
            | {n: .done, bad_rate: ($b * 1000 | round / 1000), claude_rate: (if $cr == null then null else $cr * 1000 | round / 1000 end),
               "7d": (if .done < $min or $cr == null then null else (($b - $cr) * 1000 | round / 1000) end), "28d": null})})
@@ -266,10 +266,10 @@ queue_section() {
   done
 }
 
-# models_json <now> [by]: per model and harness (the item's agent, claude when unset), the queue items
+# models_json <now> [by]: per model and run type (run_type: lib/run-types.sh run_type_jq, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, reverts), and model-lane's runs in the same days by the model
-# and harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
+# and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
 # (OUTCOME_JQ there: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
 # An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
 # (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
@@ -282,7 +282,7 @@ queue_section() {
 # share of those that ran a gate with no red gate run (the KPI of that name). points are the
 # window points (source_attr) of the landed items' sessions, per pointed item: one with a known share.
 # landed_rate is landed over landed_n, the items a harness could have landed (landed, no_pr, failed);
-# an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary in canary alone. A run model-lane voided
+# an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, run_mode_is) in canary alone. A run model-lane voided
 # (voids.jsonl, `model-lane void`) is left out of runs, rated and redo; it still names its item's lane.
 # by is a comma list of class and lane. lane is the model-lane lane the item's run logged under (the
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
@@ -297,25 +297,25 @@ lane_runs() {
 }
 
 models_json() {
-  local since by="${2:-}"; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
+  local since by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )); rt=$(run_type_jq) || return 1
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
      --slurpfile runs <(lane_runs) \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
-     --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB"'
+     --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
     ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln
     | ($runs | INDEX(.id)) as $rix | ($voids | INDEX(.id)) as $vix
     | ($ci | INDEX(itemkey)) as $cix | ($sa[0] // {}) as $sp |
     def metered: (.gateway_cost_usd // "") != "";
     def alias: capture("^claude-(?<f>[a-z]+)-").f // .;
-    def canary: (.from // "") == "canary" or ((.tags // "") | test("(^| )canary( |$)"));
+    def canary: run_mode_is("canary");
     ($outcomes[0] // {}) as $o
-    # own($h): the item sessions pair h ran itself. A claude session on an item of another harness is the
-    # reviewer or lander it handed off to, so its cost and points are Claude, never the pair.
-    | def own($h): [sids[] | select((($o[.].harness // "") == "claude" and $h != "claude") | not)];
+    # own($h): the item sessions pair h (a run type) ran itself. A session of the default run type on an item of another
+    # type is the reviewer or lander it handed off to, so its cost and points are Claude, never the pair.
+    | def own($h): [sids[] | select(($o[.].harness // "") as $sh | ($sh != "" and run_type_of($sh) == run_type_default and $h != run_type_default) | not)];
       def cost_of($its; $h): ($its | map(select(metered) | .gateway_cost_usd | tonumber) | add // 0)
         + ($its | map(select(metered | not) | own($h)[]) | unique | map($o[.].cost_usd // 0) | add // 0);
       # the class a session outcome row carries, else the one model-lane logged for the run of the item (a trial on a harness
@@ -326,12 +326,12 @@ models_json() {
         | ([$rows[] | .cost_by_model // {} | to_entries[] | select(.value > 0 and (.key | startswith("<") | not))]
             | group_by(.key) | map({key: .[0].key, usd: (map(.value) | add)}) | max_by(.usd) | .key)
           // ([$rows[] | .models // [] | .[] | select(startswith("<") | not)] | group_by(.) | max_by(length) | .[0]);
-      ($items | map(. + {m: (((.model // spent_most) | if . then alias else . end) // "unrecorded"), h: (.agent // "claude"),
+      ($items | map(. + {m: (((.model // spent_most) | if . then alias else . end) // "unrecorded"), h: run_type,
                c: (if $cl then cls else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $all
     | ($all | map(select(.outcome != "cancelled"))) as $done
     | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
     | ($runs | map(select(($vix[.id] | not) and (.ts | sub("\\+00:00$"; "Z") | fromdateiso8601) >= $since)
-        | . + {h: (.harness // "claude"), ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted")})) as $rs
+        | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted")})) as $rs
     # $firsts: the first rated run of each item on any pair (eval lane left out), so an item a trainee had
     # rejected is a miss for the trainee pair and no first success for the claude run that landed it.
     | ($rs | map(select(.outcome and .lane != "eval")) | group_by(.item // .id) | map(min_by(.ts))) as $firsts
@@ -360,13 +360,13 @@ models_json() {
         | ($it | map(select(.outcome == "failed")) | length) as $failed
         | ($landed + $no_pr + $failed) as $ln_n
         | ($cr | map(select(ran_gate))) as $ran | ($ran | map(select(first_try)) | length) as $fp
-        | {model: $m, harness: $h, done: ($it | length), canary: $canaries, returned: $returned, landed: $landed, no_pr: $no_pr, landed_rate: ratio($landed; $ln_n), landed_n: $ln_n, landed_ci: wilson($landed; $ln_n),
+        | {model: $m, run_type: $h, harnesses: (run_type_harnesses[$h] // []), done: ($it | length), canary: $canaries, returned: $returned, landed: $landed, no_pr: $no_pr, landed_rate: ratio($landed; $ln_n), landed_n: $ln_n, landed_ci: wilson($landed; $ln_n),
            failed: $failed, unrated: ($it | map(select(.outcome == "unrated")) | length),
            fix_none: ($li | map(select(.review_fix == "none")) | length), fix_small: ($li | map(select(.review_fix == "small")) | length),
            runs: ($r | length), approved: ($r | map(select(.outcome == "ok")) | length), rated: $rated, redo: $redo, redo_rate: ratio($redo; $rated),
            reverts: ($sess | map(.reverted_7d // 0) | add // 0),
            first_attempt_ok: $first_ok, first_attempt_n: ($first | length), first_attempt_rate: ratio($first_ok; $first | length), first_attempt_ci: wilson($first_ok; $first | length),
-           cost_usd: (if $h != "claude" and ($src | length) == 0 then null else ($cost * 100 | round / 100) end), priced: $priced,
+           cost_usd: (if $h != run_type_default and ($src | length) == 0 then null else ($cost * 100 | round / 100) end), priced: $priced,
            cost_per_pr: (if $priced > 0 then (cost_of($it; $h) / $priced * 100 | round / 100) else null end),
            source: (if ($src | length) > 1 then "mixed" else ($src[0] // "-") end),
            ci_prs: ($cr | length), ci_red_per_pr: ratio($cr | map(.ci_red // 0) | add // 0; $cr | length),
@@ -384,9 +384,9 @@ models_section() {
   local j by="${2:-}" cols="" lead=""
   echo "## Models"
   echo
-  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days by the model and harness they started on, joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (\`model-lane report\`), less the runs \`model-lane void\` voided. Each item is counted by the \`outcome\` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, \`end_reason: returned\`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a \`pr-ci\` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (\`fleet-bench sources\`), per PR with a known share. Counts, not a winner: pairings ran different tasks."
+  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days by the model and run type they started on (the run-type profile of the item's harness, \`fleet-dispatch profiles\`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (\`model-lane report\`), less the runs \`model-lane void\` voided. Each item is counted by the \`outcome\` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, \`end_reason: returned\`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a \`pr-ci\` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (\`fleet-bench sources\`), per PR with a known share. Counts, not a winner: pairings ran different tasks."
   echo
-  j=$(models_json "$1" "$by") || { echo "- models: ? (queue or outcomes unreadable)"; return 0; }
+  j=$(models_json "$1" "$by") || { echo "- models: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   case ",$by," in *,class,*)
     echo "Class is kind/size of the item's roadmap row, stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`; unclassed is an item none of whose sessions carries one (a row written before the stamp, or no row). Redo is model-lane's and has no class, so it is left out."
     echo
@@ -403,12 +403,12 @@ models_section() {
   echo
   local redo_h="Redo | " redo_c='\(.redo) | ' hdr
   case ",$by," in *,class,*) redo_h="" redo_c="" ;; esac
-  hdr="${cols}Model | Harness | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Reverts | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
+  hdr="${cols}Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Reverts | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
   echo "| $hdr |"
   echo "|$(sed 's/[^|][^|]*/---/g' <<<"$hdr")|"
   jq -r "$JQ_LIB"'def d: if . == null then "-" else tostring end;
     .models | sort_by(.class, .lane, -.done)[]
-    | "| '"$lead"'\(.model) | \(.harness) | \(.done) | \(.canary) | \(.returned) | \(.landed) | \(.no_pr) | \(.unrated) | \(ci_cell(.landed_rate; .landed_ci; .landed_n)) | \(.failed) | '"$redo_c"'\(ci_cell(.first_attempt_rate; .first_attempt_ci; .first_attempt_n)) | \(.reverts) | \(if .cost_usd == null then "-" else "$\(.cost_usd)" end) | \(if .cost_per_pr == null then "-" else "$\(.cost_per_pr)" end) | \(.source) | \(if .ci_red_per_pr == null then "-" else "\(.ci_red_per_pr) (n \(.ci_prs))" end) | \(ci_cell(.first_pass_share; .first_pass_ci; .first_pass_n)) | \(.points | d) | \(.points_per_pr | d) |"' <<<"$j"
+    | "| '"$lead"'\(.model) | \(.run_type) | \(.done) | \(.canary) | \(.returned) | \(.landed) | \(.no_pr) | \(.unrated) | \(ci_cell(.landed_rate; .landed_ci; .landed_n)) | \(.failed) | '"$redo_c"'\(ci_cell(.first_attempt_rate; .first_attempt_ci; .first_attempt_n)) | \(.reverts) | \(if .cost_usd == null then "-" else "$\(.cost_usd)" end) | \(if .cost_per_pr == null then "-" else "$\(.cost_per_pr)" end) | \(.source) | \(if .ci_red_per_pr == null then "-" else "\(.ci_red_per_pr) (n \(.ci_prs))" end) | \(ci_cell(.first_pass_share; .first_pass_ci; .first_pass_n)) | \(.points | d) | \(.points_per_pr | d) |"' <<<"$j"
 }
 
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
@@ -426,15 +426,15 @@ trainee_section() {
   else
     echo "- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)"
   fi
-  j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue or outcomes unreadable)"; return 0; }
+  j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   echo
   if ! jq -e '.models | map(select(.lane == "trainee")) | length > 0' <<<"$j" >/dev/null; then
     echo "- Pairs: no trainee runs in the window"; return 0
   fi
   echo "| Pair | Runs | Approved | Rejected | Landed | Landed as is | Landed with a small fix |"
   echo "|---|---|---|---|---|---|---|"
-  jq -r '.models | map(select(.lane == "trainee")) | sort_by(-.runs, .harness, .model)[]
-    | "| \(.harness):\(.model) | \(.runs) | \(.approved) | \(.redo) | \(.landed) | \(.fix_none) | \(.fix_small) |"' <<<"$j"
+  jq -r '.models | map(select(.lane == "trainee")) | sort_by(-.runs, .run_type, .model)[]
+    | "| \(.run_type):\(.model) | \(.runs) | \(.approved) | \(.redo) | \(.landed) | \(.fix_none) | \(.fix_small) |"' <<<"$j"
 }
 
 cmd_models() {
@@ -450,7 +450,7 @@ cmd_models() {
       *) say "usage: fleet-bench models [--by class,lane] [--json]"; return 2 ;;
     esac
   done
-  j=$(models_json "$(now)" "$by") || { say "the queue or the outcomes are unreadable"; return 1; }
+  j=$(models_json "$(now)" "$by") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; else models_section "$(now)" "$by" | sed '1,4d'; fi
 }
 
@@ -511,7 +511,7 @@ cmd_skills() {
       *) say "usage: fleet-bench skills [--days N] [--json]"; return 2 ;;
     esac
   done
-  j=$(skills_json "$(now)") || { say "the queue or the outcomes are unreadable"; return 1; }
+  j=$(skills_json "$(now)") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
   echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days, by each skill their sessions ran (outcome rows' Skill calls and skill slash commands). Each ratio carries its count: held is landed with its PR not reverted, CI red is red CI runs per landed PR with a pr-ci row, first pass the share of those green at the gate first time, fixed is landed after a fix-ci try, reds held is a red fix that \`fleet-bench reds\` reads fixed (? when it cannot be read). Counts, not a grade: skills ran different tasks."
   echo

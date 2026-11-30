@@ -233,8 +233,8 @@ row_reopens() {
 
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
 chain_links() {
-  local t=$1 since active done board projects ci links reopens
-  since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)
+  local t=$1 since active done board projects ci links reopens rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
+  since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null
@@ -244,7 +244,7 @@ chain_links() {
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --argjson reopens "$reopens" "$JQ_LIB"'
+     --slurpfile c <(printf '%s' "$ci") --argjson reopens "$reopens" "$JQ_LIB$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -274,7 +274,7 @@ chain_links() {
         else [$p[] | .name as $n | (.epics // [])[] | select(epic_landed($kidsof; $n))] | length end))",
       "uncaused_close_share=\(n(if $d == null then null
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
-          | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (.from // "") != "canary")) | length; $w | length) end))",
+          | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (run_mode_is("canary") | not))) | length; $w | length) end))",
       "requested_unstarted_h=\(n(if $b == null then null else [$b | oldest_request($t) | .h] | first // 0 end))",
       "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(.merged and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
         | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
