@@ -3570,10 +3570,7 @@ EOS
   # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
   # is a guard, so a reader the test never releases cannot outlive the run.
   mkfifo "$SANDBOX/in.fifo"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
-  printf '#!/usr/bin/env bash\nif [ "$1" = board ]; then\n  echo in > "%s/in.fifo"; flock -s -w 60 "%s/go.lock" true\n  echo "{\\"rows\\": [], \\"done\\": []}"; exit 0\nfi\nexec "%s/bin/notes.stub" "$@"\n' \
-    "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
+  sed -i "2i [ \"\$1\" != board ] || { echo in > '$SANDBOX/in.fifo'; flock -s -w 60 '$SANDBOX/go.lock' true; echo '{\"rows\": [], \"done\": []}'; exit 0; }" "$SANDBOX/bin/notes"
   exec 5<> "$SANDBOX/in.fifo" 6> "$SANDBOX/go.lock"
   flock 6
   local i readers=()
@@ -3602,10 +3599,7 @@ EOS
   # The add records its event (item_event's notes ingest record) under the exclusive lock. The stub asks fuser who
   # has .lock open while the holder waits on it: the holder ($PPID) must be there, the stub itself never, since an
   # inherited fd 8 would keep .lock held after its holder let go.
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
-  printf '#!/usr/bin/env bash\nif [ "$1 $2" = "ingest record" ]; then\n  printf "%%s %%s :%%s\\n" "$$" "$PPID" "$(fuser "$AGENT_QUEUE_DIR/.lock" 2>/dev/null | tr -s " " " ")" >> "%s/holders"\nfi\nexec "%s/bin/notes.stub" "$@"\n' \
-    "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
+  sed -i "2i [ \"\$1 \$2\" != 'ingest record' ] || printf '%s %s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"
   run "$AQ" add --project game --slug held "one item"
   assert_success
   [ -s "$SANDBOX/holders" ] || fail "the add recorded no event under the lock"

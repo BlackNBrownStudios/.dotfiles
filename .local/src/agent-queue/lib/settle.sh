@@ -5,8 +5,7 @@
 # close_on <host> <tmux-close args...> -- tmux-close here, or on that fleet worker over ssh.
 close_on() {
   local host="$1"; shift
-  # 8>&-: cancel_close runs under the writer's lock, and an ssh or tmux process left behind (a ControlPersist
-  # master) would hold .lock through an inherited fd 8 after the writer let go (take_lock, ar-5532).
+  # 8>&-: this runs under the writer's lock, and an ssh ControlPersist master or tmux must not inherit it (take_lock).
   [ -n "$host" ] || { "$TMUX_CLOSE" "$@" 8>&-; return; }
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host_run >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
