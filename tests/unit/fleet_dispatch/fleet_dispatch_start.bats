@@ -453,6 +453,14 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"
   assert_success
   [ -n "$(qitem queued gm-3)" ] || fail "a parent with no open child was not queued"
+  # A feed with no open_of (an old notes) is said and passes: a pass already holds on it, and a hand start must not stop.
+  row game agent gm-5 "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  row game agent gm-6 "- [ ] fix(game): its child $T #of/gm-5 <!-- id:gm-6 -->"
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  assert_success
+  assert_output --partial 'promote gm-5: no open_of from notes board --json'
+  rm "$NOTES_FIXTURE/board.no_open_of"
   printf '/one-shot the parent\n' > "$SANDBOX/brief.md"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md" --now
