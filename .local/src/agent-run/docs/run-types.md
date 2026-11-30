@@ -1,6 +1,6 @@
 # Run-type profiles
 
-A run type is a kind of run the fleet starts, ends and scores: a claude session, codex, opencode, nim, ocfree, agy, a claude-cloud run, a canary, a trainee run, a raw call. Each is one entry in `.config/fleet-dispatch/run-types.json`. `fleet-dispatch profiles` prints it, and the end, requeue and outcome-scoring paths read it (ar-3981); ar-3982 moves the rest of the branches in `.local/src/fleet-dispatch/docs/run-type-inventory.md` onto it. `contract.md` in this folder says what a role means; this file says what a run type is.
+A run type is a kind of run the fleet starts, ends and scores: a claude session, codex, opencode, nim, ocfree, agy, a claude-cloud run, a canary, a trainee run, a raw call. Each is one entry in `.config/fleet-dispatch/run-types.json`. `fleet-dispatch profiles` prints it, the end, requeue and outcome-scoring paths read it (ar-3981), and fleet-bench keys its models table by it (ar-3982); the rows marked `open` in `.local/src/fleet-dispatch/docs/run-type-inventory.md` do not read it yet. `contract.md` in this folder says what a role means; this file says what a run type is.
 
 ## Run type and harness
 
@@ -30,10 +30,15 @@ What a profile does not hold: anything `harnesses.json` already says. `launcher`
 - `run_types_check` returns 0 for a valid file, else one line per fault on stderr and 1: a missing file, bad JSON, a missing or extra field, a value outside its enum, a harness in two profiles, an `item_match` that is not a jq filter, a count of default profiles other than one, or a kind its other fields contradict (a harness type with no harness or an `item_match`, a mode with a harness or no `item_match`, an agent-run type with either, a default that is not a harness type). It does not check that a harness exists in `harnesses.json`: the harness-map test does, where the private overlay is present.
 - `run_type_names`, `run_type_get <type> [field]` and `run_type_of_harness <harness>` check first (once per process while the file is unchanged), so an unknown run type, field or harness is an error with the valid names, never an empty answer.
 - `run_type_item_mode <item json>` names the mode (canary, trainee) an item satisfies by its `item_match`, `run_type_by_judge <judged_by>` the type a judge owns, `run_type_outside_end <type> <end>` and `run_type_item_outside_end <item json> <end>` ask a type's `outside_ends`, and `run_type_end_classifier <harness>` its `end_classifier`.
+- `run_type_jq` prints the profiles as jq defs for a reader that keys records inside jq: `run_type` (a record's run type from `.harness`, else `.agent`), `run_type_of($h)`, `run_type_default` and `run_mode` (the mode whose `item_match` an item satisfies, else null).
 - `fleet-dispatch profiles [--json]` prints one line per run type, or the profiles as JSON.
+
+## Keying a run
+
+Dispatch writes no run-type field on an item or a model-lane run: a record's run type is derived each time from the profiles, so an old record keys the same as a new one. A record with no harness is the default profile's (`claude`); a harness no profile takes keys to `unprofiled`, so every record has exactly one key and a missing profile shows up as a row of its own. A mode is not a key: a canary or trainee item keys to the run type of its harness, and `run_mode` says it is a canary or trainee, since a trainee pair is judged per harness and a canary is an eval beside the work. `fleet-bench models` keys its rows by model and run type (`run_type` in `--json`), and its `parity_bad_gap_<run type>_<model>` KPIs compare each run type with the default one.
 
 The file holds names and enums only. A route that needs a key stays in `harnesses.json` and the private overlay; nothing in a profile is a secret.
 
 ## Adding a run type
 
-Add one entry with every schema field and run `fleet-dispatch profiles`. A harness that is new to `harnesses.json` goes in the `harnesses` list of the type it behaves like, or in a new type. Its end, requeue and score behaviour follow from its `end_classifier`, `outside_ends` and `judged_by` with no code edit; the branches the inventory still marks `ar-3981` or `ar-3982` do not read it yet.
+Add one entry with every schema field and run `fleet-dispatch profiles`. A harness that is new to `harnesses.json` goes in the `harnesses` list of the type it behaves like, or in a new type. Its end, requeue and score behaviour follow from its `end_classifier`, `outside_ends` and `judged_by` with no code edit; the branches the inventory still marks `ar-3981` or `open` do not read it yet.
