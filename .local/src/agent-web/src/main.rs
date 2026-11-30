@@ -223,12 +223,13 @@ async fn main() -> Result<()> {
         watch_off,
     ));
     tokio::spawn(warm::rest(state.clone()));
-    warm::sidebar(&state, warm::SIDEBAR_MAX).await;
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
 
-    let app = router(state);
+    let app = router(state.clone());
 
+    // Last before the bind, so the tasks above already hold their event subscriptions.
+    warm::sidebar(&state, warm::SIDEBAR_MAX).await;
     let addr = std::env::var("AGENT_WEB_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

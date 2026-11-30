@@ -30,7 +30,7 @@ const WARMED: [&str; 22] = [
 ];
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
-/// cold belongs in `warm`. Revisit when a tab's first open passes 1.5 s.
+/// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
 const ON_OPEN: [(&str, &str); 13] = [
         (
             "reports",
@@ -92,7 +92,7 @@ fn cache_names(text: &str) -> Vec<String> {
     out
 }
 
-/// Stack's tab (#2455) shipped with a cache `warm` did not fill: 3.6 to 6.7 s on the first open
+/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
 /// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
 /// the lists above, so whoever adds it decides.
 #[test]
@@ -116,7 +116,7 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
     let unlisted: Vec<_> = found.difference(&listed).collect();
     assert!(
             unlisted.is_empty(),
-            "fill these in warm() and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
+            "fill these in warm::rest (or warm::sidebar) and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
         );
     let gone: Vec<_> = listed.difference(&found).collect();
     assert!(
@@ -131,24 +131,6 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
             fleet: fleet::Cache::NEW(events.subscribe()),"#
         .replace("NEW", "new");
     assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
-}
-
-/// The sidebar's first read is waited for before the bind, but only up to its bound: a read that
-/// has not landed (here, none can in the one poll a zero bound gives) lets the listener bind.
-#[tokio::test]
-async fn the_sidebar_warm_gives_up_at_its_bound() {
-    let (events, _) = broadcast::channel(16);
-    let (stop, stopping) = watch::channel(false);
-    std::mem::forget(stop);
-    let state = Arc::new(new_state(
-        auth::OAuth::for_test("http://t"),
-        auth::Sessions::at(std::env::temp_dir().join("agent-web-sidebar-warm-sessions")),
-        phone::Config::new(None, "true"),
-        events,
-        stopping,
-        WatchOff::default(),
-    ));
-    assert!(!warm::sidebar(&state, Duration::ZERO).await);
 }
 
 /// The response headers `path` gets from `app` when the browser takes br.

@@ -3,22 +3,42 @@
 use super::*;
 
 /// How long start waits for the sidebar's first read before it binds anyway, so a hung `tmux` or
-/// `agent-queue` cannot keep the page down.
-pub(crate) const SIDEBAR_MAX: Duration = Duration::from_secs(20);
+/// `agent-queue` cannot keep the page down. The listener is not bound meanwhile: the usual read is
+/// 4 to 6 s, so this stays short.
+pub(crate) const SIDEBAR_MAX: Duration = Duration::from_secs(8);
 
 /// Read the sidebar (`/api/agents`: the sessions and the queue items joined to them) before the
 /// listener binds, since every page draws it first and the first visitor after a restart (agent-web
-/// restarts on each landing) waited 4 to 6 s for it. Past `max` the listener binds without it and
-/// the read lands behind the first request.
+/// restarts on each landing) waited 4 to 6 s for it. The read runs as its own task, so past `max`
+/// the listener binds and the read goes on behind the first request. True when it finished in time
+/// (a failed read finishes too: the first request then reads again).
 pub(crate) async fn sidebar(s: &Shared, max: Duration) -> bool {
-    let read = async {
+    let s = s.clone();
+    let read = tokio::spawn(async move {
         let _ = tokio::join!(s.live.get((), Live::read), s.queue.active());
-    };
+    });
+    bounded(max, read).await
+}
+
+/// `read` finished within `max`; logs when it did not.
+async fn bounded<T>(max: Duration, read: impl std::future::Future<Output = T>) -> bool {
     let done = tokio::time::timeout(max, read).await.is_ok();
     if !done {
         eprintln!("agent-web: sidebar not warm after {max:?}; listening without it");
     }
     done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_warm_gives_up_at_its_bound_and_not_before() {
+        let never = std::future::pending::<()>();
+        assert!(!bounded(Duration::from_secs(8), never).await);
+        assert!(bounded(Duration::from_secs(8), async {}).await);
+    }
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is

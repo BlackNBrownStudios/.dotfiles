@@ -97,7 +97,7 @@ impl Cache {
     }
 }
 
-/// `hours` of actions (a day when None) over the kept queue list; `warm` fills the day at start.
+/// `hours` of actions (a day when None) over the kept queue list; `warm::rest` fills the day at start.
 pub async fn kept(s: &Shared, hours: Option<i64>) -> Arc<Gathered> {
     let items = s.queue.items().await;
     let reds = actions::all_reds(s.alerts.reds().await);
