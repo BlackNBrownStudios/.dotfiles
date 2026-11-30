@@ -12,7 +12,7 @@ kb-shell { display: flex; align-items: center; gap: 12px; padding: 10px 16px; pa
 .kb-menu .kb-menu-badge { position: absolute; top: -6px; right: -8px; margin: 0; }
 .kb-cur { font-weight: 600; color: var(--muted); }
 .kb-nav { display: flex; flex-direction: column; gap: 1px; }
-.kb-group { font-size: var(--fs-xs); font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 8px 2px; }
+.kb-group { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 10px 8px 2px; }
 .kb-nav > a, .kb-nav > button { flex: none; display: block; border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 4px 10px; border-radius: var(--radius); cursor: pointer; font: inherit; font-size: var(--fs-md); text-decoration: none; }
 @media (hover: hover) { .kb-nav > :is(a, button):hover { background: var(--fill); } }
 /* The open tab: the accent's light fill with accent text (ui.md rule 3), never a solid block. */
@@ -30,7 +30,7 @@ kb-shell:not(:defined):has(> .kb-apps) { flex-wrap: wrap; }
 kb-shell:not(:defined) > .kb-apps { flex-basis: 100%; }
 kb-shell:defined:has(> .kb-apps) { position: relative; }
 kb-shell:defined > .kb-apps { display: none; }
-kb-shell[apps-open] > .kb-apps { display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: absolute; z-index: 30; top: 100%; right: 0; min-width: 200px; max-width: 100%; box-sizing: border-box; padding: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 20px rgba(0, 0, 0, .18); max-height: calc(100dvh - 56px); overflow-y: auto; }
+kb-shell[apps-open] > .kb-apps { display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: absolute; z-index: 30; top: 100%; right: 0; min-width: 200px; max-width: 100%; box-sizing: border-box; padding: 8px; background: var(--panel); border: 1px solid var(--line); max-height: calc(100dvh - 56px); overflow-y: auto; }
 kb-shell[apps-open] .kb-apps > a { padding: 11px 12px; font-size: var(--fs-lg); border-color: transparent; }
 
 @media (max-width: 899px) {
@@ -40,7 +40,7 @@ kb-shell[apps-open] .kb-apps > a { padding: 11px 12px; font-size: var(--fs-lg); 
   /* No script: the list wraps under the bar, one row of chips. */
   kb-shell:not(:defined) .kb-nav { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
   kb-shell:not(:defined) .kb-group { margin: 0 2px 0 8px; }
-  kb-shell[open] .kb-nav { display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 8px 12px 12px; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 20px rgba(0, 0, 0, .18); max-height: calc(100dvh - 56px); overflow-y: auto; }
+  kb-shell[open] .kb-nav { display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 8px 12px 12px; background: var(--panel); border-bottom: 1px solid var(--line); max-height: calc(100dvh - 56px); overflow-y: auto; }
   kb-shell[open] .kb-nav :is(a, button) { text-align: left; padding: 11px 12px; font-size: var(--fs-lg); border-color: transparent; }
   kb-shell[open] .kb-foot { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 }

@@ -7,12 +7,13 @@
 :root {
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  /* type scale: everything is one of these; --head is the top bar's height */
-  --head: 49px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 14px; --fs-lg: 16px;
+  /* type scale: everything is one of these (--fs-xl and --fs-2xl only for a KPI's big number); --head is the top bar's height */
+  --head: 49px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 26px;
   /* surface (ui.md rule 2): a white page and panels, cool neutral greys, hairline borders. --fill is
-     the one quiet fill (hover, inputs, buttons, code); --page-max caps the content beside the sidebar. */
+     the one quiet fill (hover, inputs, buttons, code); --radius is a control's, --radius-card a card's or
+     panel's, --radius-pill a pill's or badge's (rule 2); --page-max caps the content beside the sidebar. */
   --bg: #ffffff; --panel: #ffffff; --fill: #f4f5f7; --ink: #1a1d23; --muted: #646b78; --line: #e4e6ea;
-  --radius: 6px; --page-max: 1600px;
+  --radius: 6px; --radius-card: 10px; --radius-pill: 999px; --page-max: 1600px;
   /* one accent (ui.md rule 3); --accent-bg is the selected item's fill */
   --accent: #2563d6;
   /* status hues: ok, needs attention, broken (dashboards.md rule 5), and each one's soft tint for a
@@ -30,6 +31,7 @@
   :root {
     --bg: #111317; --panel: #16181d; --fill: #1f2228; --ink: #e6e7ea; --muted: #9aa1ad; --line: #2b2f36;
     --accent: #6f9ef0; color-scheme: dark;
+    --idle: #5cb877; --busy: #e0a43a; --wait: #e8665a;
     --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500; --c5: #9a6bdc; --c6: #d85a99; --c-other: #66645e;
   }
 }
