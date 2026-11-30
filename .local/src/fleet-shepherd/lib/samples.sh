@@ -207,13 +207,12 @@ close_page() {
 }
 
 # close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ in
-# fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, nothing that would lose work), so it re-proves none of it.
+# fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, nothing that would lose work), so it re-proves none of it
+# but the quiet, which still_quiet reads again right before it acts.
 # - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type /wind-down auto,
 #   /wind-down quiet for CHAT. Typing is the one model-free way in; a SendMessage to another permission mode
 #   waits unseen. A pane another send holds (exit 75) gives its claim back.
 # - Prompt not typeable (a draft, a dialog, copy mode), nothing typed yet: close its window.
-# - Manual (investigate-only) permission mode, nothing typed yet: its hook denies every write, so a
-#   typed /wind-down auto is wasted (ar-4046); close its window the same way, no keystrokes.
 # - Typed FLEET_IDLE_CLOSE_MIN ago and still due (WINDOW, CLOSE_REFUSED_JQ): whatever it did with the
 #   close (a red stopped it), it is quiet again with nothing to land: close it.
 # A window closes only unshown, with Claude in front (an editor's buffer is not in the scrollback) and
@@ -221,13 +220,32 @@ close_page() {
 # tree), its own open asks set to reopen it first (logged once in .reopen-failed when one cannot be).
 # A failed close is recorded in .close-failed (not tried again) and paged once (close_page). A worker's pane goes over
 # ssh (pane_run). Having acted, it refreshes the document so cmd_due reads it.
+# still_quiet <host|-> <server/pane> <target>: exit 0 when the pane's session is still quiet
+# FLEET_IDLE_CLOSE_MIN on agent-panel's idle_since read now. The verdict rests on idle readings the pass
+# collected at its start, a minute or more before close_sample acts: hub/dotfiles:1 was closed at 18:19Z
+# on 2026-11-30, within two minutes of the human typing into it. Fails, logged, on activity since that read,
+# or on a failed list that may have hidden it; a pane with no live row (its claude is gone) keeps the verdict.
+still_quiet() {
+  local out rc=0 since
+  out="$(pane_run "$1" agent-panel list --json 2>/dev/null)" || rc=$?
+  since="$(jq -rn --arg p "$2" 'first(inputs | select(.pane == $p) | .idle_since // empty)' <<<"$out" 2>/dev/null)"
+  if [ -z "$since" ]; then
+    [ "$rc" = 0 ] && return 0
+    cmd_log "close: $3: agent-panel list failed ($rc), so its quiet is unproven; the next check closes it" >/dev/null
+    return 1
+  fi
+  [ $(( ($(date +%s) - since) / 60 )) -lt "${FLEET_IDLE_CLOSE_MIN:-60}" ] || return 0
+  cmd_log "close: $3: active since this pass read it (idle since $(date -u -d "@$since" +%H:%MZ)), kept" >/dev/null
+  return 1
+}
+
 close_sample() {
-  local sid target pane close fact asks nasks man host server cmd when now rc wdc how st mode att wa fg screen
+  local sid target pane close fact asks nasks host server cmd when now rc wdc how st mode att wa fg screen
   local acted="" failed="$LEDGER/.close-failed"
   local wd="${FLEET_WIND_DOWN:-$SHEPHERD_BIN/../src/tmux/wind-down.sh}"
   now="$(date +%s)"
   close_items_sample
-  while IFS=$'\t' read -r sid target pane close fact asks nasks man; do
+  while IFS=$'\t' read -r sid target pane close fact asks nasks; do
     case "$sid" in */*|.|..) continue ;; esac
     host="$(pane_host "$target")"; server="$(pane_server "$target")"
     [ -n "$server" ] && [[ "$pane" == %* ]] || continue
@@ -243,8 +261,6 @@ close_sample() {
       when="$(stat -c %Y "$LEDGER/.closed/$sid" 2>/dev/null)" || continue
       [ $((now - when)) -ge $(( ${FLEET_IDLE_CLOSE_MIN:-60} * 60 )) ] || continue
       how="still due ${FLEET_IDLE_CLOSE_MIN:-60}m after its close was typed"
-    elif [ "$man" = 1 ]; then
-      how="manual (investigate-only) mode: it cannot write a wind-down note, so no close is typed into it"
     elif [ "${mode:-1}" != 0 ] || ! idle_prompt "$screen"; then
       how="its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback"
     fi
@@ -257,6 +273,7 @@ close_sample() {
         working_footer "$screen" && continue
       fi
       if grep -qxF "$sid" "$failed" 2>/dev/null; then close_page "$sid" "$target" "$fact"; continue; fi
+      [ "$close" = PARKED ] || still_quiet "$host" "$server/$pane" "$target" || continue
       if ! reopen_own_asks "$sid" "$asks" "$nasks"; then
         if ! grep -qxF "$sid $asks" "$LEDGER/.reopen-failed" 2>/dev/null; then
           printf '%s %s\n' "$sid" "$asks" >> "$LEDGER/.reopen-failed"
@@ -280,6 +297,7 @@ close_sample() {
       fi
       continue
     fi
+    still_quiet "$host" "$server/$pane" "$target" || continue
     fleet-sessions mark --close "$sid" >/dev/null 2>&1 || continue
     cmd="/wind-down auto"; [ "$close" = CHAT ] && cmd="/wind-down quiet"
     # --wait 0: a pane another send holds is not waited on, so the screen just read is the one typed
@@ -301,7 +319,7 @@ close_sample() {
     | select(all(.session_id, .target, .pane; type == "string" and . != "" and (test("[\t\n]") | not)))
     | [.session_id, .target, .pane, $close, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")),
        ([(.blockers // [])[] | strings | capture("^open ask (?<id>[A-Za-z0-9_-]+)$").id] | join(",") | if . == "" then "-" else . end),
-       ((.asks // 0) | floor), (if .in_manual_mode then 1 else 0 end)]
+       ((.asks // 0) | floor)]
     | @tsv' "$STATE_FILE" 2>/dev/null)
   [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
 }

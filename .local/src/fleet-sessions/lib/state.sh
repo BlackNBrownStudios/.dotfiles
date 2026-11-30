@@ -105,7 +105,8 @@ labels_of() {
 
 # resolve_sid <who> -> a session id: `self` is the live session in this tmux pane (its row's
 # pane, <server>/$TMUX_PANE); anything else matches a live session's id, target (lab/s1:1), tmux
-# target (s1:1) or tmux session (s1). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
+# target (s1:1) or tmux session (s1), else the one live id it starts, 8 characters or more (the short
+# id the list views print: `label a34ec339` matched nothing on 2026-11-30). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
 # transcript id the row carries, and a label filed under it lands on no row (hub/dotfiles:3,
 # 2026-11-20, ar-4148). A pane no row holds (a run-shell or popup pane) falls back to the env id only
 # when a live row carries it. Outside tmux there is no pane, so the env id is the only identity.
@@ -123,7 +124,10 @@ resolve_sid() {
     [inputs] as $r
     | if $p != "" then ([$r[] | select(.pane == $p)] | if length > 0 then . else [$r[] | select($env != "" and .session_id == $env)] end)
       else [$r[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)] end | map(.session_id) | .[:1][]')"
+             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)]
+        | if length > 0 or ($w | length) < 8 then .
+          else [$r[] | select(.session_id | startswith($w))] | if length == 1 then . else [] end end end
+      | map(.session_id) | .[:1][]')"
   [ -n "$sid" ] || { echo "fleet-sessions: no live session matches '${pane:-$who}'" >&2; return 2; }
   echo "$sid"
 }
@@ -657,7 +661,7 @@ json_rows() {
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
       attached: ((.[64] // "0") == "1"),
-      # The manual (default) permission mode is investigate-only, so the session cannot write a wind-down note.
+      # The manual (default) permission mode is investigate-only and set by the human: the close verdict keeps it (step:manual).
       in_manual_mode: ((.[65] // "0") == "1"),
       # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
