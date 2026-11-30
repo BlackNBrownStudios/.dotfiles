@@ -2044,6 +2044,13 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
             &["--why", "red-main"],
             "check(z4): main is red #high #size/s",
         ),
+        // and an urgent red is held all the same
+        add_as(
+            &h,
+            &[("AGENTCTL_NAME", "fleet-bench")],
+            &["--why", "outage"],
+            "fix(z5): the board is down #urgent #size/s",
+        ),
     ];
     for o in &held {
         let err = String::from_utf8_lossy(&o.stderr);
@@ -2081,19 +2088,13 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
-    // The person's own words and an urgent red are admitted on the full day, and so is a story
-    // row, the board's copy of an item already started.
+    // Only the person's own words are admitted on the full day, and a story row, the board's copy
+    // of an item already started.
     ok(&add_as(
         &h,
         &[HAND],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &["--why", "outage"],
-        "fix(w2): the board is down #urgent #size/s",
     ));
     ok(&add_from(
         &h,
@@ -2104,13 +2105,13 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "chore(w3): a story row of an item already started #size/s",
     ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
-    assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
-    // The record counts the ten, the urgent red, and the four rows the cap turned away.
-    assert_eq!(h.cap_today(), (11, 4));
+    assert_eq!(ids(&h.board()).len(), 13, "{}", h.board());
+    // The record counts the ten, and the five rows the cap turned away.
+    assert_eq!(h.cap_today(), (10, 5));
 }
 
 #[test]
-fn the_daily_cap_is_the_configs_number_and_zero_turns_it_off() {
+fn the_daily_cap_is_the_configs_number_and_zero_takes_no_row() {
     let h = Home::new("gate-cap-conf");
     h.gate();
     h.daily_cap(2);
@@ -2135,17 +2136,29 @@ fn the_daily_cap_is_the_configs_number_and_zero_turns_it_off() {
         String::from_utf8_lossy(&o.stderr)
     );
     assert!(String::from_utf8_lossy(&o.stderr).contains("2 new agent rows"));
-    // NEGATIVE CONTROL: 0 is no cap.
+    // A cap of 0 holds the first row, and the person's own words still go in.
     let off = Home::new("gate-cap-off");
     off.gate();
     off.daily_cap(0);
-    fill_the_day(&off);
-    ok(&add_as(
+    let o = add_as(
         &off,
         &[("AGENTCTL_NAME", "fleet-bench")],
         &[],
-        "fix(z1): the eleventh breaks #size/s",
+        "fix(z1): the first breaks #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    ok(&add_as(
+        &off,
+        &[HAND],
+        &["--want", "human"],
+        "feat(w1): a json flag the person asked for #high #size/s",
     ));
+    assert_eq!(ids(&off.board()).len(), 1, "{}", off.board());
 }
 
 #[test]
@@ -2183,21 +2196,15 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
             "{err}"
         );
     }
-    // The person's want and an urgent red pass, and `notes ingest cap` lists the board.
+    // Only the person's want passes, and `notes ingest cap` lists the board.
     ok(&add_as(
         &h,
         &[HAND],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &["--why", "outage"],
-        "fix(w2): the board is down #urgent #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 12, "{}", h.board());
-    assert_eq!(h.cap_today(), (11, 3));
+    assert_eq!(ids(&h.board()).len(), 11, "{}", h.board());
+    assert_eq!(h.cap_today(), (10, 3));
 }
 
 #[test]
@@ -2258,7 +2265,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
 }
 
 #[test]
-fn a_verify_pass_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_does() {
+fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up() {
     let h = Home::new("gate-cap-verify");
     h.gate();
     ok(&h.run(&[
@@ -2291,14 +2298,13 @@ fn a_verify_pass_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_
         .output()
         .unwrap()
     };
-    // The verify pass's gap under its epic is filed past the cap, with no evidenced reason.
-    ok(&file(
-        "focus ring",
-        "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
-    ));
-    // NEGATIVE CONTROLS, each an evidenced fault the gate admits: the same pass's row not under
-    // its epic, and another item's row under the epic, are both held by the cap.
+    // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
+    // same pass's row not under its epic and another item's row under the epic.
     for (pick, row) in [
+        (
+            "focus ring",
+            "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
+        ),
         (
             "logs twice",
             "fix(ui): the pause menu logs twice #high #why/runtime-fault #size/s",
@@ -2314,11 +2320,11 @@ fn a_verify_pass_gap_under_its_epic_passes_the_daily_cap_and_no_other_follow_up_
         assert!(err.contains("10 new agent rows"), "{err}");
     }
     let board = h.board();
-    assert!(board.contains("drops its focus ring"), "{board}");
     assert!(
-        !board.contains("logs twice") && !board.contains("drops input"),
+        !board.contains("focus ring")
+            && !board.contains("logs twice")
+            && !board.contains("drops input"),
         "{board}"
     );
-    // The gap still counts toward the day; the two held rows are the refusals.
-    assert_eq!(h.cap_today(), (11, 2));
+    assert_eq!(h.cap_today(), (10, 3));
 }
