@@ -1725,7 +1725,7 @@ impl crate::table::Row for QueueRow<'_> {
         "all",
     ];
     const FACETS: &'static [&'static str] = &[
-        "project", "priority", "state", "hold", "from", "kind", "acct", "plan",
+        "project", "priority", "state", "hold", "from", "ci", "kind", "acct", "plan",
     ];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["project", "state", "hold"];
@@ -1809,7 +1809,8 @@ impl crate::table::Row for QueueRow<'_> {
                 .map(|p| Link::to(Kind::Project, p)),
             "row" => self.item.board_row().map(|(_, id)| Link::to(Kind::Row, id)),
             "session" => self
-                .own()
+                .val("session")
+                .shown()
                 .map(|_| Link::to(Kind::Session, self.item.slug.clone())),
             _ => None,
         }
@@ -3359,7 +3360,7 @@ mod tests {
             idle_min: Some(42),
             reason: "PR #7 CI red".into(),
             target: "lab/x-agent-3:1".into(),
-            ci: Some("FAILURE".into()),
+            ci: Some("FAIL".into()),
         };
         Queue {
             items: parse(&items),
@@ -3378,7 +3379,7 @@ mod tests {
         let rows = q.rows(at("2026-11-06T12:00:00Z"));
         let row = |slug: &str| rows.iter().find(|r| r.item.slug == slug).unwrap();
         assert_eq!(row("ok").val("session"), Val::Text("x-agent-3".into()));
-        assert_eq!(row("ok").val("ci"), Val::Text("failure".into()));
+        assert_eq!(row("ok").val("ci"), Val::Text("fail".into()));
         assert_eq!(
             row("ok").link("session"),
             Some(Link::to(Kind::Session, "ok".to_string()))
@@ -3387,6 +3388,18 @@ mod tests {
         assert_eq!(row("gone").val("session"), Val::None);
         assert_eq!(row("gone").val("ci"), Val::None);
         assert_eq!(row("gone").link("session"), None);
+        // NEGATIVE CONTROL: an own session with no window name shows a dash and links nothing.
+        let mut blank = stuck_queue();
+        blank
+            .sessions
+            .as_mut()
+            .unwrap()
+            .get_mut("ok")
+            .unwrap()
+            .target = String::new();
+        let rows = blank.rows(at("2026-11-06T12:00:00Z"));
+        let ok = rows.iter().find(|r| r.item.slug == "ok").unwrap();
+        assert_eq!((ok.val("session"), ok.link("session")), (Val::None, None));
     }
 
     #[test]
@@ -3791,7 +3804,7 @@ mod tests {
         let keys: Vec<&str> = facets.iter().map(|f| f.key).collect();
         assert_eq!(
             keys,
-            ["project", "priority", "state", "hold", "from", "kind", "acct", "plan"]
+            ["project", "priority", "state", "hold", "from", "ci", "kind", "acct", "plan"]
         );
         let hold: Vec<&str> = facets[3].values.iter().map(|v| v.value.as_str()).collect();
         assert_eq!(hold, ["ask"], "the kinds, not each object");

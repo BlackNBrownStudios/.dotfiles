@@ -125,7 +125,7 @@ const sections = (list, over = {}) => SECS.map(([id, title, pre]) => {
 });
 const items = [
   item("w1", { state: "waiting", type: "feat", size: "m", account: "k1", waits_for: "ask OBAJTo", timing: { in_state: 130, wait: 5, run: 70 } }),
-  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "failure", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
+  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
   item("q1", { timing: { in_state: 10 } }),
 ];
 const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, done_today: 9, cancelled_today: 2, finished_at: "#log/work", sel: null };
@@ -196,7 +196,7 @@ test("the Queue is a section per state, worst first, each with only its own colu
   assert.deepEqual(heads("needs"), ["title", "project", "waited", "pr"]);
   assert.deepEqual(heads("running"), ["title", "project", "session", "run", "pr", "ci"]);
   assert.match(sec("running"), /<td>dotfiles-agent-4<\/td>/, "a running row names its own session");
-  assert.match(sec("running"), /<td class="bad">failure<\/td>/, "a failed CI reads red");
+  assert.match(sec("running"), /<td class="bad">fail<\/td>/, "a failed CI reads red");
   // NEGATIVE CONTROL: a row with no session or CI draws a dash in each, never a blank hue.
   assert.doesNotMatch(sec("needs"), /class="bad"/);
   assert.deepEqual(heads("next"), ["#", "title", "project", "priority", "waited"]);

@@ -235,8 +235,10 @@ function qState(i) {
   return `<td class="warn"${i.state_why ? ` title="${esc(i.state_why)}"` : ""}>${esc(i.state_word)}</td>`;
 }
 
-// The CI cell: the word fleet-sessions read for the row's own session's PR, red on a failure.
-const qCiCell = (ci) => !ci ? `<td class="muted">-</td>` : `<td${ci === "failure" ? ` class="bad"` : ""}>${esc(ci)}</td>`;
+// The CI cell: fleet-sessions' word for the row's own session's PR (open_pr_ci: pass, pending,
+// fail, nostart), red on a failure and amber on jobs that never started.
+const Q_CI_HUE = { fail: "bad", nostart: "warn" };
+const qCiCell = (ci) => !ci ? `<td class="muted">-</td>` : `<td${Q_CI_HUE[ci] ? ` class="${Q_CI_HUE[ci]}"` : ""}>${esc(ci)}</td>`;
 
 // The PR cell: hub-core's label as a link; a done item with no recorded merge says so on hover.
 function qPrCell(i) {

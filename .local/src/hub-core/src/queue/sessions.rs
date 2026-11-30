@@ -13,7 +13,8 @@ pub struct Health {
     pub reason: String,
     /// Its tmux window, `lab/dotfiles-agent-10:1` (the record's `target`).
     pub target: String,
-    /// Its PR's CI state as fleet-sessions read it (`PENDING`, `SUCCESS`, `FAILURE`), None with no PR.
+    /// Its PR's CI state as fleet-sessions words it (`open_pr_ci`: PASS, PENDING, FAIL, NOSTART),
+    /// None with no PR.
     pub ci: Option<String>,
 }
 
@@ -31,7 +32,8 @@ impl Health {
 /// fleet state document at `path`. None when the document is missing, unreadable, older than
 /// `FLEET_STATE_STALE_SECS` at `now` (epoch seconds), names a silent worker, or holds no own
 /// session at all, so no row reads `no session` for want of a full read. Of two own sessions on
-/// one slug, one that is not STALLED wins: the item is being worked.
+/// one slug, one that is not STALLED wins: the item is being worked, and the row's session and CI
+/// cells show that one.
 pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Health>> {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     let at = doc["generated_epoch"].as_i64()?;
