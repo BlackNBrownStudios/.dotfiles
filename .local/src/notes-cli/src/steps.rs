@@ -114,8 +114,10 @@ fn moves(e: &Event) -> Vec<Move> {
             item.map(|i| vec![mv(Key::Item(i), step(&e.to), was)])
                 .unwrap_or_default()
         }
+        // A cancel moves the item to done/ (`to` done), so it arrives there; an older event with
+        // no `to` only leaves the chain.
         "item-cancelled" => item
-            .map(|i| vec![mv(Key::Item(i), None, None)])
+            .map(|i| vec![mv(Key::Item(i), step(&e.to), None)])
             .unwrap_or_default(),
         _ => vec![],
     }
@@ -136,10 +138,16 @@ pub struct Row {
     /// Over the whole window, which is the 24 hours before `to` unless `--from` says otherwise.
     pub in_24h: usize,
     pub out_24h: usize,
-    /// On `done` only: the arrivals in the window that ended well, and those that ended
-    /// `(failed)`; together they are `in_24h`.
+    /// On `done` only: the arrivals in the window that ended well, those that ended `(failed)`
+    /// and those cancelled; together they are `in_24h`.
     pub done_ok: Option<usize>,
     pub done_failed: Option<usize>,
+    pub done_cancelled: Option<usize>,
+    /// On `done` only: minutes from an item's add to its arrival in done, for the arrivals in the
+    /// window whose add the record saw.
+    pub lead_n: Option<usize>,
+    pub lead_p50_min: Option<i64>,
+    pub lead_p90_min: Option<i64>,
     /// Minutes in the step of the subjects that left it in the window, where the record saw them
     /// arrive.
     pub dwell_n: usize,
@@ -169,12 +177,25 @@ pub struct Problem {
     pub n: usize,
 }
 
-/// Whether `e` moves an item to done with a failed status, its `why` being
-/// "<from> -> done (failed)".
+/// How `e` ends an item, when it does: `cancelled` for a cancel, else the status of a move to
+/// done, its `why` being "<from> -> done (<status>)", maybe followed by ": <why>".
+fn end_status(e: &Event) -> Option<&str> {
+    match e.action.as_str() {
+        "item-cancelled" => Some("cancelled"),
+        "item-moved" if e.to == "done" => e
+            .why
+            .as_deref()?
+            .split(": ")
+            .next()?
+            .rsplit_once(" (")?
+            .1
+            .strip_suffix(')'),
+        _ => None,
+    }
+}
+
 fn ended_failed(e: &Event) -> bool {
-    e.action == "item-moved"
-        && e.to == "done"
-        && e.why.as_deref().is_some_and(|w| w.ends_with("(failed)"))
+    end_status(e) == Some("failed")
 }
 
 /// What an event says went wrong: the step, the kind and the cause. The action-to-problem table
@@ -262,23 +283,32 @@ fn pct(v: &[i64], p: usize) -> Option<i64> {
     (!v.is_empty()).then(|| v[((v.len() * p).div_ceil(100)).max(1) - 1])
 }
 
-/// One empty row per step; `done` also holds its ok and failed counts.
+/// One empty row per step; `done` also holds its ok, failed and cancelled counts and its lead.
 fn blank_rows() -> Vec<Row> {
     STEPS
         .iter()
-        .map(|s| Row {
-            step: s,
-            done_ok: (*s == "done").then_some(0),
-            done_failed: (*s == "done").then_some(0),
-            ..Default::default()
+        .map(|s| {
+            let done = (*s == "done").then_some(0);
+            Row {
+                step: s,
+                done_ok: done,
+                done_failed: done,
+                done_cancelled: done,
+                lead_n: done,
+                ..Default::default()
+            }
         })
         .collect()
 }
 
-/// Count an arrival at `r` by `e` as ok or failed, on the `done` row only.
+/// Count an arrival at `r` by `e` as ok, failed or cancelled, on the `done` row only.
 fn count_done(r: &mut Row, e: &Event) {
-    let (ok, failed) = (&mut r.done_ok, &mut r.done_failed);
-    if let Some(n) = if ended_failed(e) { failed } else { ok } {
+    let n = match end_status(e) {
+        Some("cancelled") => &mut r.done_cancelled,
+        Some("failed") => &mut r.done_failed,
+        _ => &mut r.done_ok,
+    };
+    if let Some(n) = n {
         *n += 1;
     }
 }
@@ -318,6 +348,8 @@ pub fn replay(
     let (h1, h6, h24) = (back(1), back(6), from);
     let mut notes: HashMap<String, String> = HashMap::new();
     let mut stories: HashSet<String> = HashSet::new();
+    let mut added: HashMap<String, DateTime<FixedOffset>> = HashMap::new();
+    let mut lead: Vec<i64> = vec![];
     for e in events {
         let Ok(ts) = DateTime::parse_from_rfc3339(&e.ts) else {
             continue;
@@ -339,6 +371,9 @@ pub fn replay(
         // on the backlog, so none of its row's moves count, only the item's.
         if e.action == "added" && e.origin.as_deref() == Some(crate::ingest::ORIGIN_STORY) {
             stories.extend(e.id.clone());
+        }
+        if let (true, Some(item)) = (e.action == "item-added", &e.item) {
+            added.entry(item.clone()).or_insert(ts);
         }
         for m in moves(e) {
             if matches!(&m.key, Key::Row(i) if stories.contains(i)) {
@@ -366,6 +401,9 @@ pub fn replay(
                     r.in_1h += usize::from(ts > h1);
                     if ts > h24 {
                         count_done(r, e);
+                        if let (true, Key::Item(i)) = (s == "done", &m.key) {
+                            lead.extend(added.get(i).map(|a| (ts - *a).num_minutes()));
+                        }
                     }
                     at.insert(m.key, (s, ts));
                 }
@@ -383,6 +421,12 @@ pub fn replay(
         r.dwell_p50_min = pct(d, 50);
         r.dwell_p90_min = pct(d, 90);
         finish_problems(r, &notes);
+    }
+    lead.sort_unstable();
+    if let Some(r) = rows.iter_mut().find(|r| r.step == "done") {
+        r.lead_n = Some(lead.len());
+        r.lead_p50_min = pct(&lead, 50);
+        r.lead_p90_min = pct(&lead, 90);
     }
     rows
 }
@@ -501,9 +545,12 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
     }
     if let Some(d) = rows.iter().find(|r| r.step == "done") {
         println!(
-            "done in the window: {} ok, {} failed",
+            "done in the window: {} ok, {} failed, {} cancelled; lead p50 {} p90 {}",
             d.done_ok.unwrap_or(0),
-            d.done_failed.unwrap_or(0)
+            d.done_failed.unwrap_or(0),
+            d.done_cancelled.unwrap_or(0),
+            cell(d.lead_p50_min),
+            cell(d.lead_p90_min)
         );
     }
     println!(
@@ -1065,6 +1112,32 @@ mod tests {
         assert_eq!(get(&rows, "queued").done_ok, None);
         let rows = run(&[]);
         assert_eq!(get(&rows, "done").done_ok, Some(0));
+    }
+
+    /// A cancel arrives at done as cancelled, as does a move to done `(cancelled)`; a status with
+    /// a why after it still counts by its status; lead runs from the add the record saw.
+    #[test]
+    fn done_counts_cancels_and_the_lead_from_each_add() {
+        let events = vec![
+            item_ev("08:00", "item-added", "queued", "a", ""),
+            item_ev("09:00", "item-added", "queued", "b", ""),
+            item_ev("10:00", "item-cancelled", "done", "a", "superseded"),
+            item_ev("11:00", "item-moved", "done", "b", "queued -> done (cancelled): dup"),
+            item_ev("12:00", "item-moved", "done", "c", "running -> done (failed): red"),
+            item_ev("13:00", "item-moved", "done", "d", "running -> done (ok)"),
+            item_ev("14:00", "item-cancelled", "", "e", "an old event with no to"),
+        ];
+        let rows = run(&events);
+        let d = get(&rows, "done");
+        assert_eq!(
+            (d.done_ok, d.done_failed, d.done_cancelled, d.in_24h),
+            (Some(1), Some(1), Some(2), 4)
+        );
+        assert_eq!((d.lead_n, d.lead_p50_min, d.lead_p90_min), (Some(2), Some(120), Some(120)));
+        assert_eq!(get(&rows, "queued").out_24h, 2);
+        assert_eq!(get(&rows, "queued").lead_n, None);
+        // The failure with a why is still a problem at the step it left.
+        assert_eq!(get(&rows, "running").problems_n, 1);
     }
 
     #[test]
