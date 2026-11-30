@@ -1034,7 +1034,7 @@ pub fn needs(
     // The slugs of the queue items an ask already stands for: an answered one (`decided`), or a
     // pending one by its live owner, its `task` or its hold (`held_item`).
     let mut asked: HashSet<String> = decided(state, &items);
-    // The board rows (`<project>:<id>`) an ask, session or queue row above already stands for.
+    // The board rows (`<project>:<id>`) a live item works (`worked_rows`), plus an ask's own task.
     let mut worked = worked_rows(&items);
     fn work(worked: &mut HashSet<String>, i: Option<&Item>) {
         worked.extend(i.and_then(item_row).map(String::from));
@@ -1083,7 +1083,6 @@ pub fn needs(
         let item = item_of(session)
             .or(by_task)
             .or_else(|| held_item(&items, a, &asked));
-        work(&mut worked, item);
         asked.extend(item.map(|i| i.slug.clone()));
         let score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
@@ -1102,7 +1101,6 @@ pub fn needs(
         }
         shown.insert(name.to_string());
         let item = item_of(name);
-        work(&mut worked, item);
         let since = now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
             kind: Kind::Session,
@@ -1125,7 +1123,6 @@ pub fn needs(
         });
     }
     for i in items.iter().filter(|i| waits_alone(i, &asked, &shown)) {
-        work(&mut worked, Some(i));
         let waited = i.waiting.as_deref();
         let target = i.session.as_deref().and_then(|s| target_of(tmux_name(s)));
         let since = waited.or(i.started.as_deref()).and_then(ts);

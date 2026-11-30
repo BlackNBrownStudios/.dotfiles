@@ -332,6 +332,13 @@ fn lenient_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D:
     })
 }
 
+/// The words of a header that lists values, split on spaces or commas.
+fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
+    v.unwrap_or("")
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+}
+
 /// A header's text, trimmed, or None when it is blank.
 fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
@@ -385,11 +392,7 @@ impl Item {
 
     /// The rows it takes (`<project>:<id>`, its `takes:` header, space- or comma-separated).
     pub fn takes_list(&self) -> impl Iterator<Item = &str> {
-        self.takes
-            .as_deref()
-            .unwrap_or("")
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty())
+        words(self.takes.as_deref())
     }
 
     /// The session ids it ran in, oldest first (its `sessions:` header, space- or comma-separated):
@@ -504,11 +507,7 @@ impl Item {
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
     /// spaces or commas.
     pub fn pr_refs(&self) -> impl Iterator<Item = &str> {
-        self.pr
-            .as_deref()
-            .unwrap_or("")
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty())
+        words(self.pr.as_deref())
     }
 
     /// The board row the item works as (project, id): its `row:`, else the row it was promoted

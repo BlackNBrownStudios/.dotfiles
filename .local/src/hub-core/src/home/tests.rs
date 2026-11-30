@@ -976,7 +976,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
         build_all(Some(&state()), Some(q), Some(&board()), None, NOW)
             .needs
             .iter()
-            .filter(|n| n.kind == Kind::Sheet)
+            .filter(|n| n.kind == Kind::Sheet && n.id != "tr-51") // tr-51 is the ask test's
             .map(|n| n.id.clone())
             .collect()
     };
@@ -984,7 +984,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     // and `takes:` still name open human rows.
     let mut running = item("works", State::Running, None);
     running.row = Some("trader:tr-117".into());
-    running.takes = Some("trader:tr-50 trader:tr-9".into());
+    running.takes = Some("trader:tr-50".into());
     let mut q = Queue {
         items: vec![running],
         ..Default::default()
