@@ -694,3 +694,16 @@ EOF
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$BATS_TEST_TMPDIR/group.yml"
   refute_output --partial 'event_name'
 }
+
+@test "the hosted image seeder builds the fast job's image kind on main, never on a pull request" {
+  local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" fast want got
+  # The fast job's kind is the one its hosted shards restore; a seeder on another kind saves a key no shard asks for.
+  fast=$(awk '/^  fast:/{f=1} f && /TEST_IMAGE_KIND:/{print $2; exit}' "$WF")
+  got=$(awk '/TEST_IMAGE_KIND:/{print $2; exit}' "$seed")
+  [ -n "$fast" ] && [ "$got" = "$fast" ] || { echo "seeder kind '$got', fast job kind '$fast'"; return 1; }
+  # A pull_request trigger would run a fork's code with this job's cache write.
+  run grep -nE '^\s*pull_request(_target)?:' "$seed"
+  assert_failure
+  run grep -nE 'branches: \[main\]' "$seed"
+  assert_success
+}

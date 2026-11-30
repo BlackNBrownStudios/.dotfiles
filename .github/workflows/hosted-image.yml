@@ -1,0 +1,41 @@
+name: hosted test image
+# Keeps one copy of this week's lean test image in the Actions cache on main, the copy every hosted
+# fast shard restores (tests.yml `fast`, the shards past vars.CI_POOL_SHARDS). A pull request's run
+# can restore only its own branch's caches and main's, and tests.yml's main runs rarely reach their
+# shards, so with no main copy every hosted shard built the image cold and each PR saved its own
+# 193 MB copy, over the repo's 10 GB cache (2026-11-30: 22 of 22 hosted shards missed, 26 caches).
+# It runs on GitHub-hosted on purpose: only a hosted runner uses this cache (a pool pod loads from
+# the LAN registry). No pull_request trigger, so no fork's code runs here. The key holds the ISO
+# week, so the Monday schedule makes the new week's copy before the first PR needs it.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7 0 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: hosted-test-image
+  cancel-in-progress: true
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TEST_IMAGE_KIND: lean
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=test-image-$(tests/docker.sh --image)-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      # A hit means main already holds this tag's copy: done, without downloading it.
+      - id: look
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-image.tar
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      # The same action a hosted shard runs: a miss builds the image and saves it, here under main.
+      - if: steps.look.outputs.cache-hit != 'true'
+        uses: ./.github/actions/test-image
