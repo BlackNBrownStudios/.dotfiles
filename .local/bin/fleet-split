@@ -50,7 +50,7 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def repo_root(arg):
+def checkout_root(arg):
     if arg:
         return os.path.realpath(arg)
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -69,7 +69,7 @@ def heredoc_ends(line, pending):
         pending.append((m.group(3), m.group(1) == "-"))
 
 
-def parse(lines):
+def find_functions(lines):
     """The monolith's functions: [{name, a, b}] with a..b the line range, comments above included.
 
     A function starts at a column-0 `name() {` (or `name()` with `{` on the next line) and ends at the
@@ -134,7 +134,7 @@ def parse(lines):
     return funcs
 
 
-def read_map(path, tool):
+def read_concern_map(path, tool):
     rows, tooldir = [], f".local/src/{tool}/lib/"
     with open(path) as f:
         for ln in f:
@@ -186,7 +186,7 @@ def block(libs):
     return lines
 
 
-def split(tool, source, mapfile, unmapped, root):
+def write_split(tool, source, mapfile, unmapped, root):
     with open(source) as f:
         text = f.read()
     lines = text.split("\n")
@@ -194,8 +194,8 @@ def split(tool, source, mapfile, unmapped, root):
         lines.pop()
     if any(ln == BEGIN for ln in lines):
         die(f"{source} is already split (it has the fleet-split block): pass the monolith with --source")
-    funcs = parse(lines)
-    cmap = read_map(mapfile, tool)
+    funcs = find_functions(lines)
+    cmap = read_concern_map(mapfile, tool)
     missing = [f["name"] for f in funcs if f["name"] not in cmap]
     if missing and not unmapped:
         die("functions the map does not name (add rows to " + os.path.relpath(mapfile, root) + " or pass --unmapped lib/<name>.sh): " + " ".join(missing))
@@ -337,7 +337,7 @@ def prove(tool, source, root):
     if lines and lines[-1] == "":
         lines.pop()
     inside = set()
-    for fn in parse(lines):
+    for fn in find_functions(lines):
         inside.update(range(fn["a"], fn["b"] + 1))
     want = [ln for k, ln in enumerate(lines) if k not in inside and ln.strip()]
     with open(entry) as f:
@@ -368,7 +368,7 @@ def main():
     ap.add_argument("--root", help="the checkout (default: the one the working directory is in)")
     ap.add_argument("--prove", action="store_true", help="prove an existing split against --source, write nothing")
     a = ap.parse_args()
-    root = repo_root(a.root)
+    root = checkout_root(a.root)
     tool = a.tool
     source = a.source or os.path.join(root, ".local", "bin", tool)
     if not os.path.isfile(source) or (not a.source and os.path.islink(source)):
@@ -386,7 +386,7 @@ def main():
             source = t.name
         os.chmod(source, os.stat(os.path.join(root, ".local", "bin", tool)).st_mode & 0o777 if os.path.isfile(os.path.join(root, ".local", "bin", tool)) else 0o755)
         try:
-            libs = split(tool, source, mapfile, unmapped, root)
+            libs = write_split(tool, source, mapfile, unmapped, root)
             nf, nl, nt = prove(tool, source, root)
         finally:
             os.unlink(source)
