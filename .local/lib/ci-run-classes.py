@@ -16,6 +16,11 @@ kind's `[rate]` (USD a minute, list price: an upper bound, as a public repo's ho
 and a larger runner has its own rate), none when the minutes are unknown. A kind and its rate must be
 declared together, or the pass exits 2. A rate is
 the file's, so a price change is an edit there and the next pass reprices every record on disk.
+
+A run row carries `cost_min` and `cost_usd`, the sums of `billed_min` and `cost_usd` over the jobs of its
+complete job record. Both are none while the run is not completed, its job record is missing or not
+complete, or any one job of it has no minutes (or, for the dollars, no price): a partial sum would read
+as a whole one.
 """
 import fnmatch
 import math
@@ -144,6 +149,24 @@ class RunClasses:
             j.update(new)
         return changed
 
+    def cost(self, run, rec):
+        """-> {cost_min, cost_usd} of a run row from its job record (None when the record is not the whole run)."""
+        if run.get("status") != "completed" or not rec or not rec.get("complete"):
+            return {"cost_min": None, "cost_usd": None}
+        total = lambda k: None if any(j.get(k) is None for j in rec.get("jobs") or []) else sum(j[k] for j in rec.get("jobs") or [])
+        usd = total("cost_usd")
+        return {"cost_min": total("billed_min"), "cost_usd": None if usd is None else round(usd, 4)}
+
+    def price_runs(self, runs, jlast, key):
+        """-> the rows of `runs` whose cost differs from the one they hold, each a new dict with its cost
+        from its job record in `jlast` (by `key`); a row with no cost keys yet differs."""
+        out = []
+        for r in runs:
+            new = {**r, **self.cost(r, jlast.get(key({**r, "run_id": r["id"]})))}
+            if new != r:
+                out.append(new)
+        return out
+
     def stamp_jobs(self, recs, runs, key, kept):
         """Give each job record its run's class, from `runs` (run rows, any repo spelling). A record
         whose run is not among them (it left the 30-day run ledger) keeps the class `kept` (the job
@@ -170,4 +193,8 @@ class RunClasses:
             changed |= j.get("class") != c
             j["class"] = c
             changed |= self.price(j)
+        for r in last.values():
+            new = self.cost(r, jlast.get(key({**r, "run_id": r["id"]})))
+            changed |= any(k not in r or r[k] != v for k, v in new.items())
+            r.update(new)
         return changed

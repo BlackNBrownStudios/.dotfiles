@@ -129,7 +129,13 @@ matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads 
 exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
 ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
 pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
-Each job of a record also carries `kind`, `billed_min` and `cost_usd` from the same file's [[kind]] and [rate].
+Each job of a record also carries `kind`, `billed_min` and `cost_usd` from the same file's [[kind]] and [rate]:
+`kind` is the first [[kind]] rule its forge, labels or runner name match (else `unknown`), `billed_min` its minutes rounded up
+to a whole one as GitHub bills (0 for a job that never started, null when no end is known), and `cost_usd` those minutes times
+the kind's USD-a-minute [rate], a list price and so an upper bound (null when the minutes or the kind's rate are unknown).
+A run row carries `cost_min` and `cost_usd`, the sums over the jobs of its complete job record, null while the run is not
+completed, its record is missing or incomplete, or any job of it is unpriced. Both are written by this pass and nowhere
+else; a rate edit in the toml reprices the jobs and the runs on disk at the next pass.
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
@@ -363,7 +369,9 @@ def main(argv):
                     and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
-        n, torn = write_ledger(last, n, torn, rows, t, rewrite=redo), False
+        # Cost from the job records as they stand now: this pass's rows, and an older run of the repo whose jobs just landed.
+        mine = {k: r for k, r in {**last, **{run_key(r): r for r in rows}}.items() if (r["forge"], r["repo"]) == (forge, repo)}
+        n, torn = write_ledger(last, n, torn, classes.price_runs(mine.values(), jlast, job_key), t, rewrite=redo), False
         redo = False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
