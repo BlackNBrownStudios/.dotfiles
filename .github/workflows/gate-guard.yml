@@ -1,9 +1,9 @@
 name: gate guard
 
-# A pull request that loosens a gate waits for the human: it edits a file the repo's
+# Reports a pull request that loosens a gate: one that edits a file the repo's
 # .github/gate-files lists, raises a baseline or threshold, drops a CI job, or adds
-# continue-on-error. Such a PR fails here until the human applies the gate-change label;
-# skip-guard denies an agent session applying it. The rules are .local/bin/gate-guard's header.
+# continue-on-error. The check reports such a PR and passes it: the human turned the hold off on
+# 2026-11-29. Adding --hold to the check below makes it fail again until the human's gate-change label. The rules are .local/bin/gate-guard's header.
 #
 # The one definition. This repo runs it on its own pull requests; the private overlay and the
 # BNB repos call it from a thin .github/workflows/gate-guard.yml of their own. Every caller
