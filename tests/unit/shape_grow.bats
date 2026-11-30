@@ -265,6 +265,21 @@ EOF
   assert_output ''
 }
 
+@test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/b.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/c.sh"; rm "$R/b.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output --partial 'copy block of 6 lines'
+}
+
 @test "copy: the checks run only when the base has copy.conf, so a change cannot turn its own off or on" {
   shf lib.sh helper 1; a=$(commit)
   cnf 'block-lines 6'; shf b.sh helper 1; b=$(commit)
@@ -292,6 +307,21 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
+}
+
+@test "copy: a Rust test module moved to its own tests.rs or tests/ file is not checked (negative control: the same block in a code file is)" {
+  cnf 'block-lines 6'
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  mkdir -p "$R/a/tests"
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n'; } >"$R/a.rs"
+  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/tests.rs"
+  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/tests/part.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/code.rs"; cp "$R/a/code.rs" "$R/a/more.rs"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
 }
 
 @test "copy: --conf reads the conf from a file; a bad conf line exits 2" {

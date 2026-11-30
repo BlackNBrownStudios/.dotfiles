@@ -19,7 +19,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
@@ -331,6 +331,12 @@ def parse_copy_conf(text):
     return conf
 
 
+def is_rust_test_file(path):
+    """A Rust file that is a test module of its own (`foo/tests.rs`, `tests/x.rs`): the same test cases
+    `significant` stops at inside a `#[cfg(test)]` module, so splitting that module out of its file adds none."""
+    return path.endswith('.rs') and (path.endswith('/tests.rs') or '/tests/' in path)
+
+
 def code_tree(ref, cwd, skip, stock=False):
     """path -> (lang, text) for every code file at <ref>, read in one `git cat-file --batch`; a blob
     over MAX_BLOB is never read. With stock, a TypeScript, JavaScript or C# file is read too, as lang 'x'."""
@@ -343,7 +349,8 @@ def code_tree(ref, cwd, skip, stock=False):
             continue
         meta, path = rec.split('\t', 1)
         mode, typ, sha, size = meta.split()
-        if typ == 'blob' and mode != '120000' and int(size) <= MAX_BLOB and not any(fnmatch.fnmatchcase(path, g) for g in skip):
+        if typ == 'blob' and mode != '120000' and int(size) <= MAX_BLOB and not is_rust_test_file(path) \
+                and not any(fnmatch.fnmatchcase(path, g) for g in skip):
             entries.append((path, sha))
     out = {}
     if not entries:
@@ -497,24 +504,24 @@ def block_windows(sig, n):
 
 def block_copies(files, tree, added, base, cwd, conf):
     """A run of `block-lines` significant lines, every one added by the change, that also stands
-    anywhere else at <head> (another file, or another place in this one). A run that stands in its
-    file no more often than at <base> was moved or re-indented there, not copied."""
+    anywhere else at <head> (another file, or another place in this one). A run that stands in the
+    files the change touches no more often than at <base> was moved or re-indented there, not copied:
+    a file split in two, its own repeated block now in the new file, adds no copy."""
     n = conf['block']
     news = {}  # path -> (significant lines, [(start index, window)] the change adds)
+    before, now = {}, {}  # window -> times it stands in the files the change touches, at base and at head
+    for was_path, path in files:
+        was = blob(base, was_path, cwd)
+        lang = kind(was_path, was)
+        for _, w in block_windows(significant(lang, was), n) if lang else []:
+            before[w] = before.get(w, 0) + 1
+        for _, w in block_windows(significant(*tree[path]), n):
+            now[w] = now.get(w, 0) + 1
     for was_path, path in files:
         if not added.get(path):
             continue
         sig, adds = significant(*tree[path]), added[path]
-        head_w = block_windows(sig, n)
-        was = blob(base, was_path, cwd)
-        lang = kind(was_path, was)
-        before = {}
-        for _, w in block_windows(significant(lang, was), n) if lang else []:
-            before[w] = before.get(w, 0) + 1
-        now = {}
-        for _, w in head_w:
-            now[w] = now.get(w, 0) + 1
-        news[path] = (sig, [(i, w) for i, w in head_w if now[w] > before.get(w, 0)
+        news[path] = (sig, [(i, w) for i, w in block_windows(sig, n) if now[w] > before.get(w, 0)
                             and all(sig[j][0] in adds for j in range(i, i + n))])
     wanted = {w for _, starts in news.values() for _, w in starts}
     if not wanted:
