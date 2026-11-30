@@ -144,15 +144,18 @@ fn session_record(proc_root: &Path, pid: u32, home: &Path) -> serde_json::Value 
         .unwrap_or(serde_json::Value::Null)
 }
 
-/// An item's `origin:` front-matter value, from the queue's live dirs (queued, running, waiting,
-/// review); a finished or unknown item is an agent's.
+/// An item's `origin:` front-matter value, from every queue state dir but `done` (the live ones);
+/// a finished or unknown item is an agent's.
 fn item_origin(queue_dir: &Path, slug: &str) -> String {
     if slug.is_empty() || slug.contains('/') {
         return String::new();
     }
     let suffix = format!("-{slug}.md");
-    for state in ["queued", "running", "waiting", "review"] {
-        let Ok(rd) = fs::read_dir(queue_dir.join(state)) else {
+    let Ok(states) = fs::read_dir(queue_dir) else {
+        return String::new();
+    };
+    for state in states.flatten().filter(|s| s.file_name() != "done") {
+        let Ok(rd) = fs::read_dir(state.path()) else {
             continue;
         };
         for e in rd.flatten() {

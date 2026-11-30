@@ -135,8 +135,9 @@ impl Writer {
         let some = |v: &str| Some(v.to_string()).filter(|v| !v.is_empty());
         let item = some(&c.item).filter(|_| c.kind != Kind::Human);
         let session = some(&c.session).filter(|_| c.claude);
-        let machine = matches!(c.kind, Kind::Machine | Kind::Unknown)
-            || (matches!(c.kind, Kind::Dispatch | Kind::Land) && !c.claude);
+        let machine = c.kind == Kind::Machine
+            || c.kind == Kind::Unknown
+            || ((c.kind == Kind::Dispatch || c.kind == Kind::Land) && !c.claude);
         let runner = machine.then(|| {
             runner_env
                 .or_else(|| some(&c.unit))
