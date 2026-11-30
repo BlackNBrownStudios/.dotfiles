@@ -572,7 +572,7 @@ cmd_suggest() {
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {held: (.area != "" and $d.tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
+      | . + {held: (.area != "" and $d.tier != 3 and .tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),

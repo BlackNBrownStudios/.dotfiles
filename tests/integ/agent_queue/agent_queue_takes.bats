@@ -1,0 +1,118 @@
+#!/usr/bin/env bats
+# agent-queue `takes:` (ar-6921): an item names every board row it works, on either lane, so the row starts,
+# a second item cannot claim it, return un-starts it, and the landing closes it. The notes stub is the
+# repo's own (board.json is the board; ptask calls land in calls.log).
+
+load 'common'
+
+# The board: a human-lane row on the arena sheet, an agent-lane one, and a closed one.
+taken_board() {
+  jq -n '{rows: [{project: "arena", id: "ar-5324", state: "open", lane: "human", profile: "bnb", priority: "high"},
+                 {project: "arena", id: "ar-5325", state: "open", lane: "agent", profile: "bnb", priority: "low"},
+                 {project: "arena", id: "ar-5326", state: "done", lane: "agent", profile: "bnb"}]}' > "$NOTES_FIXTURE/board.json"
+  jq '.trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
+  : > "$NOTES_FIXTURE/calls.log"
+}
+
+@test "add --takes records the rows as <board>:<id> and starts each on its own lane: the human sheet takes no --agent" {
+  taken_board
+  run "$AQ" add --running --project arena --session hub:arena-agent-1 --slug works-two --takes ar-5324,ar-5325 "Work two rows"
+  assert_success
+  [ "$(field "$(item running works-two)" takes)" = "arena:ar-5324 arena:ar-5325" ]
+  grep -qxF 'notes --profile bnb ptask arena run ar-5324' "$NOTES_FIXTURE/calls.log" || fail "human row not marked on its sheet: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask arena --agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not marked on the agent lane"
+}
+
+@test "add --takes refuses a row no board holds open, and writes nothing" {
+  taken_board
+  run "$AQ" add --running --project arena --session hub:arena-agent-1 --slug bad-take --takes ar-5326 "Work a closed row"
+  assert_failure
+  assert_output --partial "ar-5326: not one open row on any board"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/running 2>/dev/null)" ]
+}
+
+@test "a taken row has one owner: --row, another --takes and set takes= are all refused, naming the item" {
+  taken_board
+  "$AQ" add --running --project arena --session hub:arena-agent-1 --slug first --takes ar-5324 "First"
+  run "$AQ" add --running --project arena --session hub:arena-agent-2 --slug second --takes ar-5324 "Second"
+  assert_failure
+  assert_output --partial "first already works that row"
+  jq '.trackers.arena.code = "ar"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
+  run "$AQ" add --running --project arena --session hub:arena-agent-2 --slug third --row ar-5324 "Third"
+  assert_failure
+  assert_output --partial "first already works that row"
+  "$AQ" add --running --project arena --session hub:arena-agent-2 --slug fourth "Fourth"
+  run "$AQ" set fourth takes=ar-5324
+  assert_failure
+  assert_output --partial "first already works that row"
+  # NEGATIVE CONTROL: a row nobody takes is set without complaint.
+  run "$AQ" set fourth takes=ar-5325
+  assert_success
+  [ "$(field "$(item running fourth)" takes)" = "arena:ar-5325" ]
+}
+
+@test "set takes= starts the rows it adds and un-starts the ones it drops; an empty value clears" {
+  taken_board
+  "$AQ" add --running --project arena --session hub:arena-agent-1 --slug mover "Mover"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" set mover takes=ar-5324
+  assert_success
+  grep -qxF 'notes --profile bnb ptask arena run ar-5324' "$NOTES_FIXTURE/calls.log"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" set mover takes=
+  assert_success
+  grep -qxF 'notes --profile bnb ptask arena unstart ar-5324' "$NOTES_FIXTURE/calls.log" || fail "dropped row stayed started: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ -z "$(field "$(item running mover)" takes)" ]
+}
+
+@test "return un-starts every taken row, never drops one" {
+  taken_board
+  "$AQ" add --project arena --slug queued-two --takes ar-5324,ar-5325 "Queued two"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return queued-two --why "test" --drop
+  grep -qxF 'notes --profile bnb ptask arena unstart ar-5324' "$NOTES_FIXTURE/calls.log" || fail "human row not un-started: $output $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask arena --agent unstart ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not un-started"
+  ! grep -q ' drop ' "$NOTES_FIXTURE/calls.log" || fail "a taken row was dropped"
+}
+
+@test "an add naming an open row it does not link warns; --takes silences it; with no --takes the row stays open" {
+  taken_board
+  run "$AQ" add --running --project arena --session hub:arena-agent-1 --slug mentions "Fix the thing ar-5324 asked about"
+  assert_success
+  assert_output --partial "task names open row ar-5324; pass --takes ar-5324 if this work closes it"
+  # NEGATIVE CONTROL: no --takes, so the row was never marked, and a linked row or a closed one draws no warning.
+  ! grep -qE 'ptask arena( --agent)? (run|start|unstart) ar-5324' "$NOTES_FIXTURE/calls.log" || fail "an unlinked row was marked: $(cat "$NOTES_FIXTURE/calls.log")"
+  run "$AQ" add --running --project arena --session hub:arena-agent-2 --slug linked --takes ar-5324 "Fix the thing ar-5324 asked about, not ar-5326"
+  assert_success
+  refute_output --partial "task names open row"
+}
+
+@test "add --plan writes a phase's taken rows into its item's takes:, and a closed or started row is left out" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
+                 {project: "level", id: "lv-2", state: "open", priority: "low"},
+                 {project: "level", id: "lv-3", state: "done", priority: "low"},
+                 {project: "level", id: "lv-4", state: "open", priority: "low"},
+                 {project: "level", id: "lv-5", state: "doing", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes lv-1\n- [ ] P2 Second (independent), takes lv-2 and takes lv-4\n- [ ] P3 Third (independent), takes lv-3 and takes lv-5\n' > "$SANDBOX/tk.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tk.md" --project level --priority high
+  assert_success
+  [ "$(field "$(item queued tk-p2)" row)" = level:lv-2 ]
+  [ "$(field "$(item queued tk-p2)" takes)" = "level:lv-2 level:lv-4" ]
+  [ "$(field "$(item queued tk-p1)" takes)" = "level:lv-1" ]
+  # NEGATIVE CONTROL: a closed row and one already started take nothing.
+  [ -z "$(field "$(item queued tk-p3)" takes)" ]
+  # A queued phase starts nothing: its extra rows stay open and gated until the phase runs.
+  ! grep -qE 'ptask level( --agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+@test "agent-land closes an item's takes: from the item, never from the plan line (item_taken_rows)" {
+  it='{"slug":"x","row":"arena:ar-1","takes":"arena:ar-1 arena:ar-5324 level:lv-9"}'
+  run bash -c 'it=$1; . "$2/.local/src/agent-land/lib/item.sh" 2>/dev/null; item_taken_rows' _ "$it" "$REPO_ROOT"
+  assert_success
+  assert_output $'ar-5324\nlv-9'
+  # NEGATIVE CONTROL: an item with no takes: closes nothing beside its own row.
+  run bash -c 'it=$1; . "$2/.local/src/agent-land/lib/item.sh" 2>/dev/null; item_taken_rows' _ '{"slug":"x","row":"arena:ar-1"}' "$REPO_ROOT"
+  assert_success
+  assert_output ''
+}

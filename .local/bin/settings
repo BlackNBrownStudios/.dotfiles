@@ -22,6 +22,9 @@
 #                                                 branch, a worktree, a PR; its body ends the override
 #                                                 once merged. A key whose default is its registry row
 #                                                 (private repo) is refused: change that row by PR
+#   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
+#                                                 key with an override or window in force: how a runner
+#                                                 started by its unit takes a live budget or tunable
 #
 # KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
@@ -118,9 +121,9 @@ cmd_list() {
                              elif .from > $now then "upcoming" else "in_force" end)]
                  | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
     else
-        printf '%-28s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
+        printf '%-40s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
         while IFS=$US read -r k v src d; do
-            printf '%-28s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
+            printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
         done <<< "${lines%$'\n'}"
         local r f u by
         r=$(live_rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
@@ -359,6 +362,20 @@ After deploy: settings end $key"
     echo "$key: $name=$val in $rel, $url; settings end $key runs when it merges (its After deploy line)"
 }
 
+# cmd_env GROUP.ID -> an export line for each key of GROUP.ID.* that is not on its default, nothing
+# for the rest (the runner's conf stays the default); exit 1 when a row of one is malformed
+cmd_env() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*\.[A-Za-z0-9_-]+$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local k v rc=0
+    while IFS= read -r k; do
+        [[ "$k" == "$1".* ]] || continue
+        v=$(settings_override "$k") || { rc=1; continue; }
+        [[ -z "$v" ]] || printf 'export %s=%q\n' "${k##*.}" "$v"
+    done < <(settings_keys)
+    return "$rc"
+}
+
 case "${1:-}" in
     ''|--json|--group) cmd_list "$@" ;;
     get) shift; cmd_get "$@" ;;
@@ -367,5 +384,6 @@ case "${1:-}" in
     history) shift; cmd_history "$@" ;;
     stale) shift; cmd_stale "$@" ;;
     promote) shift; cmd_promote "$@" ;;
+    env) shift; cmd_env "$@" ;;
     *) usage ;;
 esac

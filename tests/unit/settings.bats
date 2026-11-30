@@ -17,6 +17,17 @@ setup() {
   DEFAULT=$(sed -n 's/^BURN_OVER_PCT=//p' "$CONF")
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/settings.sh"
+  seed_runner_confs
+}
+
+# A runner row's default is its own runner's conf line, and those confs are private, so a fleet-wide read
+# (settings --json) needs one stub per conf-backed row: the key set to a value of its type.
+seed_runner_confs() {
+  local k id key
+  while IFS= read -r k; do
+    id=${k#runner.}; key=${id#*.}; id=${id%%.*}
+    [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
+  done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
 }
 
 H=3600
@@ -399,4 +410,68 @@ promote_repo() {
   assert_failure 1
   assert_output --partial "private repo"
   [ ! -e "$SANDBOX/wts" ]
+}
+
+# A runner group: one conf per runner id (`confs.runner.dir` + `file`), a row's default being that
+# runner's conf line or, for a runner whose conf lacks it, the row's own.
+runner_registry() {
+  jq '.settings += [
+      {key: "runner.alpha.BUDGET_DAY_USD", type: "float", min: 0, max: 5000, scope: "fleet", conf: "runner", label: "a", reader: "t", description: "t"},
+      {key: "runner.alpha.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", default: "yes", label: "a", reader: "t", description: "t"},
+      {key: "runner.beta.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", conf: "runner", label: "b", reader: "t", description: "t"}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+  mkdir -p "$AGENTCTL_CONF_DIR"
+  printf 'NAME=alpha\nBUDGET_DAY_USD=12\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
+  printf 'NAME=beta\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/beta.conf"
+}
+
+@test "a runner row reads the default from that runner's own conf, and an override lays over it" {
+  runner_registry
+  assert_equal "$(settings_get runner.alpha.BUDGET_DAY_USD)" 12
+  assert_equal "$(settings_get runner.beta.ENABLED)" no
+  assert_equal "$(settings_get runner.alpha.ENABLED)" yes
+  run "$ST" set runner.alpha.BUDGET_DAY_USD 30
+  assert_success
+  assert_equal "$(settings_get runner.alpha.BUDGET_DAY_USD)" 30
+  assert_equal "$(sed -n 's/^BUDGET_DAY_USD=//p' "$AGENTCTL_CONF_DIR/alpha.conf")" 12
+  # negative control: a bound of the row still refuses
+  run "$ST" set runner.alpha.BUDGET_DAY_USD 99999
+  assert_failure 1
+}
+
+@test "settings_override prints only a live override, and settings_runner_enabled lays it over the conf's ENABLED" {
+  runner_registry
+  assert_equal "$(settings_override runner.alpha.BUDGET_DAY_USD)" ''
+  assert_equal "$(settings_runner_enabled beta "$AGENTCTL_CONF_DIR/beta.conf")" no
+  assert_equal "$(settings_runner_enabled alpha "$AGENTCTL_CONF_DIR/alpha.conf")" yes
+  assert_equal "$(settings_runner_enabled nope /nonexistent)" yes
+  "$ST" set runner.beta.ENABLED yes
+  assert_equal "$(settings_runner_enabled beta "$AGENTCTL_CONF_DIR/beta.conf")" yes
+  echo "runner.alpha.ENABLED|maybe|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  assert_equal "$(settings_runner_enabled alpha "$AGENTCTL_CONF_DIR/alpha.conf")" invalid
+}
+
+@test "settings env GROUP.ID exports each key of the runner that has a live override, and nothing else" {
+  runner_registry
+  run "$ST" env runner.alpha
+  assert_success
+  assert_output ''
+  "$ST" set runner.alpha.BUDGET_DAY_USD 30
+  run "$ST" env runner.alpha
+  assert_success
+  assert_output 'export BUDGET_DAY_USD=30'
+  # a window counts while it is in force
+  "$ST" set runner.alpha.ENABLED no --for 1h
+  run "$ST" env runner.alpha
+  assert_line 'export BUDGET_DAY_USD=30'
+  assert_line 'export ENABLED=no'
+  # another runner's override is not this one's
+  run "$ST" env runner.beta
+  assert_output ''
+  # negative control: a malformed row stops it, naming the file
+  echo "runner.alpha.BUDGET_DAY_USD|lots|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" env runner.alpha
+  assert_failure 1
+  [[ "$stderr" == *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
 }
