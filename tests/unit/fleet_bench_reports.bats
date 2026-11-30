@@ -5,6 +5,7 @@
 # fixtures both use are in fleet_bench/common.bash.
 
 load 'fleet_bench/common'
+bats_require_minimum_version 1.5.0
 
 # lead_fixture: on the clean chain, five items the human asked for and two that do not count. game
 # has no release-state row, so its merge is live: 48h and 12h. web has one, so live is the first
@@ -3667,6 +3668,42 @@ loose_fixture() {
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success
+}
+
+# loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
+# is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
+loose_from_item_fixture() {
+  loose_fixture
+  sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+}
+
+@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+  loose_from_item_fixture
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 0
+  # NEGATIVE CONTROL: an open phase nothing carries is unqueued work
+  printf -- '- [ ] P3 three\n' >> "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+}
+
+@test "chain: a ledger plan whose file is gone counts nothing and writes no error to the probe evidence (ar-6523)" {
+  loose_from_item_fixture
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  jq -nc --arg p "$SANDBOX/gone.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  run --separate-stderr "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 0
+  refute [ -n "$(grep -F gone.md <<<"$stderr")" ]
 }
 
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {

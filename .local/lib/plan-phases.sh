@@ -36,10 +36,9 @@ plan_phases() {
   if [ -n "$out" ]; then printf '%s\n' "$out"; else printf -- '-\t-\t-\n'; fi
 }
 
-# plan_has_open_phase <plan file> -> succeeds when the plan still works: an open phase, or no `## Phases` checklist
-# to read (a plan with none is not finished by that). The one test plans_loose and plans_orphaned share.
+# plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
+# checklist (or no file) has none. The one test plans_loose and plans_orphaned share.
 plan_has_open_phase() {
-  grep -Eq '^## Phases([[:space:]]|$)' "$1" 2>/dev/null || return 0
   plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
 }
 
@@ -446,7 +445,8 @@ _plans_loose() {
     [ -n "$epic" ] || jq -e --arg b "$base" '(.by_base[$b] // []) | length > 0' "$tmp/items" >/dev/null || continue
     plan_superseded "$p" && continue
     # a finished plan owns no row of its epic: the epic's later rows are the epic's own work, already on the board
-    open=false; ! plan_has_open_phase "$p" || open=true
+    # (a plan with no `## Phases` checklist is not finished by that, so it keeps its claim)
+    open=true; ! grep -Eq '^## Phases([[:space:]]|$)' "$p" 2>/dev/null || plan_has_open_phase "$p" || open=false
     jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
@@ -640,7 +640,10 @@ plans_orphaned() {
     plan=$(jq -r .plan <<<"$line"); sid=$(jq -r .session <<<"$line")
     mine=""
     if ! plan_has_open_phase "$plan"; then
-      # no open phase: read the loose rows once, on the first plan that needs them
+      # no open phase: a plan file gone since its approval has no checklist to take loose rows, and the grep
+      # below would write its "No such file" into every probe's evidence
+      [ -f "$plan" ] || continue
+      # read the loose rows once, on the first plan that needs them
       if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
       [ -n "$loose" ] || continue
       # plan_phase_append has no section to add to: left to the KPI (plan_rows_loose), not retried every pass
