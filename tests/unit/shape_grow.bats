@@ -309,19 +309,32 @@ EOF
   assert_output ''
 }
 
-@test "copy: a Rust test module moved to its own tests.rs or tests/ file is not checked (negative control: the same block in a code file is)" {
+@test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
   cnf 'block-lines 6'
-  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/a.rs"; a=$(commit)
-  mkdir -p "$R/a/tests"
-  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n'; } >"$R/a.rs"
-  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/tests.rs"
-  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/tests/part.rs"; b=$(commit)
+  mkdir -p "$R/c/src/a/tests" "$R/c/tests"
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | t; blk | t; printf '}\n'; } >"$R/c/src/a.rs"; a=$(commit)
+  printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n' >"$R/c/src/a.rs"
+  { printf 'const LIMIT: &str = "abcdef";\n'; blk | t; blk | t; } >"$R/c/src/a/tests.rs"
+  { blk | t; } >"$R/c/src/a/tests/part.rs"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
-  { blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; } >"$R/a/code.rs"; cp "$R/a/code.rs" "$R/a/more.rs"; c=$(commit)
+  printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/tests/x.rs"; printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/src/lib.rs"; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
+  assert_output --partial 'c/tests/x.rs:1 copy constant LIMIT, also c/src/lib.rs:1'
+}
+
+@test "copy: a block removed from one file does not hide a copy of an untouched file's block pasted into another" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/z.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo gone'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/y.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output --partial 'y.sh:3 copy block of 6 lines, also z.sh:3'
 }
 
 @test "copy: --conf reads the conf from a file; a bad conf line exits 2" {

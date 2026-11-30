@@ -19,7 +19,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
@@ -332,9 +332,14 @@ def parse_copy_conf(text):
 
 
 def is_rust_test_file(path):
-    """A Rust file that is a test module of its own (`foo/tests.rs`, `tests/x.rs`): the same test cases
-    `significant` stops at inside a `#[cfg(test)]` module, so splitting that module out of its file adds none."""
-    return path.endswith('.rs') and (path.endswith('/tests.rs') or '/tests/' in path)
+    """A Rust file that is a test module of a crate's own source (`src/foo/tests.rs`, `src/foo/tests/x.rs`,
+    `src/foo/tests_mod.rs`): the test code `significant` stops at inside a `#[cfg(test)]` module, so
+    splitting that module out of its file adds none. A crate's integration tests (`tests/x.rs`) stay code."""
+    parts = path.split('/')
+    if not path.endswith('.rs') or 'src' not in parts[:-1]:
+        return False
+    below = parts[parts.index('src') + 1:]
+    return below[-1].startswith('tests') or 'tests' in below[:-1]
 
 
 def code_tree(ref, cwd, skip, stock=False):
@@ -505,8 +510,9 @@ def block_windows(sig, n):
 def block_copies(files, tree, added, base, cwd, conf):
     """A run of `block-lines` significant lines, every one added by the change, that also stands
     anywhere else at <head> (another file, or another place in this one). A run that stands in the
-    files the change touches no more often than at <base> was moved or re-indented there, not copied:
-    a file split in two, its own repeated block now in the new file, adds no copy."""
+    files the change touches no more often than at <base> was moved or re-indented there: it is a copy
+    only of a file the change leaves alone, so a file split in two, its own repeated block now in the
+    new file, adds none."""
     n = conf['block']
     news = {}  # path -> (significant lines, [(start index, window)] the change adds)
     before, now = {}, {}  # window -> times it stands in the files the change touches, at base and at head
@@ -521,9 +527,10 @@ def block_copies(files, tree, added, base, cwd, conf):
         if not added.get(path):
             continue
         sig, adds = significant(*tree[path]), added[path]
-        news[path] = (sig, [(i, w) for i, w in block_windows(sig, n) if now[w] > before.get(w, 0)
-                            and all(sig[j][0] in adds for j in range(i, i + n))])
-    wanted = {w for _, starts in news.values() for _, w in starts}
+        news[path] = (sig, [(i, w, now[w] <= before.get(w, 0)) for i, w in block_windows(sig, n)
+                            if all(sig[j][0] in adds for j in range(i, i + n))])
+    touched = {path for _, path in files}
+    wanted = {w for _, starts in news.values() for _, w, _ in starts}
     if not wanted:
         return []
     index = {}  # window -> [(path, first line, last line)]
@@ -536,11 +543,12 @@ def block_copies(files, tree, added, base, cwd, conf):
     for path in sorted(news):
         sig, starts = news[path]
         run_start = prev = match = None
-        for i, w in starts + [(None, None)]:
+        for i, w, moved in starts + [(None, None, None)]:
             m = None
             if i is not None:
                 first, last = sig[i][0], sig[i + n - 1][0]
-                m = next(((p, a) for p, a, b in sorted(index[w]) if p != path or b < first or a > last), None)
+                m = next(((p, a) for p, a, b in sorted(index[w]) if (p != path or b < first or a > last)
+                          and not (moved and p in touched)), None)
             if m and run_start is not None and i == prev + 1:
                 prev = i
                 continue
