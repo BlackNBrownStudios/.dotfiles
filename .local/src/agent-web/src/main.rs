@@ -235,7 +235,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// `/api/phone*`: outside `api`, whose `require_auth` is cookie only, behind `phone::gate`, which
+/// `/api/phone*`: merged beside `api` after its `require_auth` (cookie only) was layered on, so outside it, behind `phone::gate`, which
 /// also takes the HA token from the LAN. Nothing else takes that token.
 fn phone_routes(state: &Shared) -> Router<Shared> {
     Router::new()
@@ -362,8 +362,7 @@ fn router(state: Shared) -> Router {
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
         .route("/widget/setup/new-key", post(setup::new_key))
-        .merge(phone_routes(&state))
-        .merge(api);
+        .merge(api.merge(phone_routes(&state)));
     guard_writes(app, state.oauth.base())
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
