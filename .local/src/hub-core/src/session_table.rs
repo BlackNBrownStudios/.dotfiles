@@ -239,7 +239,9 @@ impl Row for SessionRow {
 pub struct Ended {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    /// The session's words as the row gives them: read here only, to word the row's `task`, so a
+    /// prose string no surface draws.
+    title: String,
     pub account: Option<String>,
     pub harness: Option<String>,
     pub cost_usd: Option<f64>,

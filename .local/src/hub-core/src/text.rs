@@ -215,8 +215,8 @@ pub fn clean(text: &str) -> Clean {
 /// A row's title, what it leaves out, and what [`clean`] took out of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Title {
-    pub title: String,
-    pub summary: String,
+    pub(crate) title: String,
+    pub(crate) summary: String,
     pub kind: Option<String>,
     pub area: Option<String>,
     pub ids: Vec<String>,

@@ -537,7 +537,7 @@ fn a_plan_phase_row_is_titled_by_its_words_and_no_board_text_carries_its_brief()
         .unwrap();
     f.titles(home.to_str().unwrap());
     fn got(r: &Row) -> (&str, &str) {
-        (&r.title, &r.summary)
+        (r.title.text(), r.summary.text())
     }
     assert_eq!(
         got(&f.rows[0]),
@@ -551,7 +551,7 @@ fn a_plan_phase_row_is_titled_by_its_words_and_no_board_text_carries_its_brief()
         got(&f.rows[1]),
         (
             "Briefing, then STATUS",
-            "Structured UI text by default P4+5 (ar-3865)"
+            "Structured UI text by default P4+5, ar-3865"
         ),
         "a joined phase keeps both numbers and the ids the words named"
     );
