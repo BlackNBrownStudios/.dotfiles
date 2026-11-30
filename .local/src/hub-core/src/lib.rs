@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod alertmanager;
 pub mod alerts;
+pub mod app_flags;
 pub mod app_status;
 pub mod areas;
 pub mod artifact_store;
