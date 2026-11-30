@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Sourced by fleet-bench: the ask a spent red gets (ar-6929) and the files that keep it. Uses its say, now,
-# key_watch, TRIAGE_ASK_CMD, TRIAGE_SPENT_FILE, TRIAGE_HELD_FILE, TRIAGE_FIX_DAYS, TRIAGE_ASK_HOLD_SEC,
-# TRIAGE_ESCALATE_MODEL and KPI_BOARD.
+# key_watch, TRIAGE_ASK_CMD, TRIAGE_SPENT_FILE, TRIAGE_HELD_FILE, TRIAGE_FIX_DAYS,
+# TRIAGE_ESCALATE_MODEL, KPI_BOARD and triage_ask_held.
 
 # triage_human_key <keys> -> the first of <keys> (space-separated) that capabilities.md's human-only table
 # lists, as `agent-ask capability-keys` reads it; rc 1 when none does or the table cannot be read, so a final
@@ -68,34 +68,6 @@ What $6 found: $7" \
 }
 
 TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench triage)'
-
-# triage_ask_held <agent-ask show output> <items> -> rc 0 while a returning cause's last ask holds it
-# off the human: still pending, or cancelled by anyone but triage (TRIAGE_CANCEL_WHY) under
-# TRIAGE_ASK_HOLD_SEC ago or while a queue item in <items> or an ask its reason names is still open.
-# An answered ask holds nothing: its answer was tried, so a red back once more is a new question.
-triage_ask_held() {
-  local st at why tok words
-  st=$(sed -n '/^status: /{s///p;q;}' <<<"$1")
-  [ "$st" != pending ] || return 0
-  [ "$st" = cancelled ] || return 1
-  why=$(sed -n '/^closed_reason: /{s///p;q;}' <<<"$1")
-  [ "$why" != "$TRIAGE_CANCEL_WHY" ] || return 1
-  at=$(sed -n '/^closed_at: /{s///p;q;}' <<<"$1")
-  # date -d '' reads as today's midnight, so a cancel with no stamp gets only the hold of its reason.
-  [ -n "$at" ] && at=$(date -d "$at" +%s 2>/dev/null) && [ $(( $(now) - at )) -lt "$TRIAGE_ASK_HOLD_SEC" ] && return 0
-  # A word with a hyphen (hc-1133, fix-ci-runner) is looked up as a slug in <items>, in one jq call; a
-  # six-character word with a capital or a digit (mHHGUX) is asked of agent-ask, so a plain word costs
-  # no call. A word missed here shortens the hold to TRIAGE_ASK_HOLD_SEC, never posts at once.
-  words=$(grep -oE '[A-Za-z0-9]+(-[A-Za-z0-9]+)*' <<<"$why" | sort -u)
-  jq -e --arg w "$words" '($w | split("\n") | map(select(contains("-")))) as $s
-    | any(.[]; (.slug | IN($s[])) and (.state | IN("queued", "running", "review", "waiting")))' <<<"$2" >/dev/null 2>&1 && return 0
-  for tok in $words; do
-    [[ "$tok" =~ ^[A-Za-z0-9]{6}$ && "$tok" =~ [A-Z0-9] ]] || continue
-    at=$($TRIAGE_ASK_CMD show "$tok" 2>/dev/null) || continue
-    grep -qx 'status: pending' <<<"$at" && return 0
-  done
-  return 1
-}
 
 # triage_spent_write <cause TAB key TAB ask lines>: the causes red now whose tries and escalation are
 # spent, one a cause, as TRIAGE_SPENT_FILE; the reds_spent KPI counts it. Every triage pass that reads
