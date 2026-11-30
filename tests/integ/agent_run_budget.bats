@@ -171,6 +171,15 @@ spent() {
   assert_line --index 1 0.5
 }
 
+@test "a malformed budget override row closes the budget, it does not fall back to the conf's looser value" {
+  jq '.settings += [{key: "runner.judge.BUDGET_DAY_USD", type: "float", min: 0, max: 5000, scope: "fleet", conf: "runner", label: "j", reader: "t", description: "t"}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  echo "runner.judge.BUDGET_DAY_USD|lots|1|0|hand" > "$SETTINGS_OVERRIDES"
+  AGENTCTL_NAME=judge run "$RUN" --agent judge -p x
+  assert_failure 75
+}
+
 @test "explain prints the budget and what is spent" {
   spent judge 1.5 "$(date -Iseconds)"
   run "$RUN" --agent judge --explain -p x

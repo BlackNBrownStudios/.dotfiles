@@ -8,11 +8,11 @@
 set -euo pipefail
 
 # A runner's ENABLED is its conf line under a live override of runner.<name>.ENABLED (the settings
-# registry, settings.md). A host without the lib or the registry reads the conf alone: settings_has is
-# false for every key there.
+# registry, settings.md). Without the registry settings_has is false for every key, so a host that lacks
+# it reads the conf alone.
 SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # shellcheck source=../lib/settings.sh
-[ ! -r "$(dirname "$SETTINGS_BIN")/../lib/settings.sh" ] || . "$(dirname "$SETTINGS_BIN")/../lib/settings.sh"
+. "$(dirname "$SETTINGS_BIN")/../lib/settings.sh"
 
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
@@ -867,6 +867,10 @@ set_enabled() {
     settings_has "$key" || die "$key is not a setting in ${SETTINGS_REGISTRY:-the settings registry}: add its row (settings.md)"
     def=$(settings_conf_enabled "$conf")
     src=$(settings_source "$key")
+    # a timed window beats any standing value, so nothing written now would take effect: say so before writing one
+    if [[ "$src" == window* && "$(settings_get "$key")" != "$want" ]]; then
+        die "$key is held at $(settings_get "$key") by a window (settings lists it; settings end $key @<from>), so $want would change nothing"
+    fi
     if [ "${def:-yes}" = "$want" ] && [ "$src" = override ]; then
         "$SETTINGS_BIN" end "$key" >/dev/null || die "could not end the $key override"
     elif [ "${def:-yes}" != "$want" ] || [ "$src" != default ]; then

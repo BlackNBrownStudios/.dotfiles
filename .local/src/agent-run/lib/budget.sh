@@ -98,7 +98,8 @@ budget_conf() {
   local i k o
   i=0
   for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
-    o=$(settings_override "runner.$1.$k") || o=""
+    # a malformed override row closes the budget (0) rather than reverting to the conf's looser value
+    o=$(settings_override "runner.$1.$k") || o=0
     printf '%s\n' "${o:-${v[i]:-}}"
     i=$((i + 1))
   done

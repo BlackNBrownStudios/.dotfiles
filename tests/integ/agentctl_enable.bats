@@ -76,7 +76,7 @@ setup() {
   grep -qx 'ENABLED=no' "$AGENTCTL_CONF_DIR/alpha.conf"
 }
 
-@test "enabled: exit 0 when on, 1 when off, and the unit's ExecCondition reads it" {
+@test "enabled: exit 0 when on, 1 when off with the runner named" {
   run "$AGENTCTL_BIN" enabled alpha
   assert_success
   "$AGENTCTL_BIN" disable alpha
@@ -109,6 +109,8 @@ setup() {
   run "$AGENTCTL_BIN" enable alpha
   assert_failure
   assert_output --partial 'window'
+  # nothing was written first: the standing row is the one disable made, not a yes on top of it
+  assert_equal "$(grep -c '^runner.alpha.ENABLED|yes|' "$SETTINGS_OVERRIDES" || true)" 0
 }
 
 @test "reload replaces a symlinked timer instead of writing through it" {
