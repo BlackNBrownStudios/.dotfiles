@@ -196,7 +196,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
-: "${DISPATCH_RUN_TYPES:=$HOME/.config/fleet-dispatch/run-types.json}"   # one profile per run type (run_types_check, cmd_profiles)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
@@ -516,8 +515,8 @@ def share_doors: map((.share_door // "") as $d
       elif $d == "gated" or $d == "let-go" then {g: "through", d: $d} else {g: "passed", d: $d} end)
   | group_by(.g) | map({key: .[0].g, value: (map(.d) | share_tally)}) | from_entries;'
 
-# shellcheck source=../src/fleet-dispatch/run-types.sh
-. "$HERE/../src/fleet-dispatch/run-types.sh"   # cmd_profiles, run_type_get, run_type_of_harness
+# shellcheck source=../lib/run-types.sh
+. "$HERE/../lib/run-types.sh"   # cmd_profiles, run_type_get, run_type_of_harness, run_type_item_mode
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
 . "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
 

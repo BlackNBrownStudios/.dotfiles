@@ -3,18 +3,19 @@
     "kind": ["harness", "mode", "agent-run"],
     "liveness": ["panel", "process", "none"],
     "judged_by": ["end_classifier", "fleet-bench", "trainee-review", "pr", "none"],
-    "fields": ["kind", "harnesses", "default", "item_match", "liveness", "judged_by"]
+    "end_classifier": ["claude", "codex", "opencode", "agy", "none"],
+    "fields": ["kind", "harnesses", "default", "item_match", "liveness", "judged_by", "end_classifier", "outside_ends"]
   },
   "run_types": {
-    "claude":       {"kind": "harness",   "harnesses": ["claude-lazer", "lazer-reserve"], "default": true,  "item_match": "",                                "liveness": "panel",   "judged_by": "end_classifier"},
-    "claude-cloud": {"kind": "harness",   "harnesses": ["claude-cloud"],                  "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "pr"},
-    "codex":        {"kind": "harness",   "harnesses": ["codex"],                         "default": false, "item_match": "",                                "liveness": "process", "judged_by": "end_classifier"},
-    "opencode":     {"kind": "harness",   "harnesses": ["opencode", "opencode-go"],       "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
-    "ocfree":       {"kind": "harness",   "harnesses": ["ocfree"],                        "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
-    "nim":          {"kind": "harness",   "harnesses": ["nim"],                           "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
-    "agy":          {"kind": "harness",   "harnesses": ["agy", "agy-claude"],             "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
-    "canary":       {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.from // \"\") == \"canary\"",    "liveness": "none",    "judged_by": "fleet-bench"},
-    "trainee":      {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.trainee // \"\") != \"\"",      "liveness": "none",    "judged_by": "trainee-review"},
-    "raw":          {"kind": "agent-run", "harnesses": [],                                "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "none"}
+    "claude":       {"kind": "harness",   "harnesses": ["claude", "claude-lazer", "lazer-reserve"], "default": true,  "item_match": "",                                "liveness": "panel",   "judged_by": "end_classifier", "end_classifier": "claude", "outside_ends": []},
+    "claude-cloud": {"kind": "harness",   "harnesses": ["claude-cloud"],                  "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "pr", "end_classifier": "none", "outside_ends": []},
+    "codex":        {"kind": "harness",   "harnesses": ["codex"],                         "default": false, "item_match": "",                                "liveness": "process", "judged_by": "end_classifier", "end_classifier": "codex", "outside_ends": []},
+    "opencode":     {"kind": "harness",   "harnesses": ["opencode", "opencode-go"],       "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier", "end_classifier": "opencode", "outside_ends": []},
+    "ocfree":       {"kind": "harness",   "harnesses": ["ocfree"],                        "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier", "end_classifier": "opencode", "outside_ends": []},
+    "nim":          {"kind": "harness",   "harnesses": ["nim"],                           "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier", "end_classifier": "opencode", "outside_ends": []},
+    "agy":          {"kind": "harness",   "harnesses": ["agy", "agy-claude"],             "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier", "end_classifier": "agy", "outside_ends": []},
+    "canary":       {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.from // \"\") == \"canary\"",    "liveness": "none",    "judged_by": "fleet-bench", "end_classifier": "none", "outside_ends": ["refused", "limit", "provider", "cut", "handoff", "timeout"]},
+    "trainee":      {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.trainee // \"\") != \"\"",      "liveness": "none",    "judged_by": "trainee-review", "end_classifier": "none", "outside_ends": ["refused", "limit", "provider", "cut", "handoff", "timeout"]},
+    "raw":          {"kind": "agent-run", "harnesses": [],                                "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "none", "end_classifier": "none", "outside_ends": []}
   }
 }
