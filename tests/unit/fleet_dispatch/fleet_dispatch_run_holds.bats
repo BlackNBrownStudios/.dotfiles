@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass against holds: held and idle machines, preemption, parked and busy sessions.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 # One of two files, split so CI shards can spread them (the other is fleet_dispatch_run_holds_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_holds.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch_run_holds.bash beside it.
 
-load 'fleet_dispatch/fleet_dispatch_run_holds'
+load 'fleet_dispatch_run_holds'
 
 # 2026-11-23: a failing cluster-janitor watch turned the k3s domain red and the machine-wide gate held every
 # start, Unity included (ar-4889). Only a DISPATCH_CLUSTER_PROJECTS item waits on it now.

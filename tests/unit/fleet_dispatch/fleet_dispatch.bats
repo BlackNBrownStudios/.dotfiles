@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
 # fleet-dispatch, which rows and queue items are candidates, how the judge rules on them, and how picks rank.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 # One of two files, split so CI shards can spread them (the other is fleet_dispatch_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch/main.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in main.bash beside it.
 
-load 'fleet_dispatch/main'
+load 'main'
 
 @test "candidates: draft and notes-only projects, started rows and judged rows are left out" {
   project game beta "$SANDBOX/repos/game"
@@ -1623,7 +1623,7 @@ game low: fleet, #low, beta, 4d old"
   run judge '{"project":"p","stage":"beta","lane":"agent","key":"k","text":"- [ ] k","prio":2}'
   assert_success
   assert_equal "$(jq -r .area "$FLEET_DISPATCH_DIR/verdicts.jsonl")" wilds
-  jq -e '.properties.verdicts.items.required | index("area")' "$BATS_TEST_DIRNAME/../../.config/fleet-dispatch/verdicts.schema.json" >/dev/null ||
+  jq -e '.properties.verdicts.items.required | index("area")' "$BATS_TEST_DIRNAME/../../../.config/fleet-dispatch/verdicts.schema.json" >/dev/null ||
     fail "the schema does not ask for an area"
 }
 
@@ -2187,7 +2187,7 @@ EOF
 }
 
 @test "dispatch reads room --json: no slack override, no prose parse, and starved asks once for both its reads" {
-  run grep -nE 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT/.local/bin/fleet-dispatch"
+  run grep -nE 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
@@ -2468,7 +2468,7 @@ EOF
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
   [ "$(code_keys | wc -l)" -gt 40 ]
   assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$(code_keys)"
-  run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_output ''
 }
 

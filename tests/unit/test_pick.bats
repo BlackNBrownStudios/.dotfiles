@@ -77,20 +77,20 @@ setup() {
   assert_success
   # The real file: a fleet-bench change leaves fleet_dispatch_reap.bats out, which only loads
   # common.bash and so names fleet-bench in a stub, a comment and a config directory.
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch_reap.bats <"$REPO_ROOT/tests/unit/fleet_dispatch_reap.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap.bats"
   assert_failure
   # The real files: an agentctl change leaves the fleet_dispatch*.bats files out; a fleet-dispatch
   # change, sourced only in the fleet_dispatch/common.bash they load, picks every one.
   local f n=0
-  for f in "$REPO_ROOT"/tests/unit/fleet_dispatch*.bats; do
+  for f in "$REPO_ROOT"/tests/unit/fleet_dispatch/*.bats; do
     n=$((n + 1))
-    run test_picked .local/bin/agentctl "tests/unit/${f##*/}" <"$f"
+    run test_picked .local/bin/agentctl "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_failure
-    run test_picked .local/bin/fleet-dispatch "tests/unit/${f##*/}" <"$f"
+    run test_picked .local/bin/fleet-dispatch "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
-    run test_picked tests/unit/fleet_dispatch/common.bash "tests/unit/${f##*/}" <"$f"
+    run test_picked tests/unit/fleet_dispatch/common.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
-    run test_picked tests/helpers/sandbox.bash "tests/unit/${f##*/}" <"$f"
+    run test_picked tests/helpers/sandbox.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
   done
   [ "$n" -gt 1 ]
@@ -155,7 +155,7 @@ setup() {
   assert_success
   # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
   # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
-  run test_picked .local/bin/fleet-dispatch tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
+  run test_picked .local/src/fleet-dispatch/lib/hosts.sh tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
   assert_success
 }
 
@@ -180,7 +180,7 @@ setup() {
   run test_picked .local/bin/agent-hold tests/x.bats <<<'  stub agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""'
   assert_success
   # The real file: fleet_dispatch.bats only fakes store-sync (fleet_dispatch/common.bash).
-  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
+  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
   assert_failure
 }
 
@@ -204,7 +204,7 @@ setup() {
   run env PICK_CHANGED="$ch" "$REPO_ROOT/tests/pick.sh" unit HEAD
   assert_success
   assert_line unit/comms_lint.bats
-  refute_line unit/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch.bats
   refute_output --partial 'full:'
 }
 
@@ -221,9 +221,9 @@ setup() {
     run test_picked "$ch" tests/x.bats <<<"$t"
     assert_success
   done
-  run test_picked "$ch" tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
+  run test_picked "$ch" tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
   assert_failure
-  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
+  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
   assert_success
 }
 

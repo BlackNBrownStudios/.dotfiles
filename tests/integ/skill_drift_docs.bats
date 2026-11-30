@@ -132,7 +132,7 @@ setup() {
 
 # KNOB reads the defaults from the scripts beside skill-drift, so the test takes the
 # real default from the script rather than restating it.
-knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/bin/fleet-dispatch" | grep -oE '[0-9]+$'; }
+knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" | grep -oE '[0-9]+$'; }
 
 @test "KNOB: a number that is not the knob's effective value is reported, the right one is not" {
   def=$(knob_default PLANNED_REBOOT_WINDOW_S)
