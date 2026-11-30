@@ -1560,7 +1560,7 @@ ask_stub() {
   refute grep -q "belongs to one of the open epics" "$NOTES_FIXTURE/prompt.txt"
   run tasks
   assert_output --regexp 'the save is slow .*#normal.*id:sc-4'
-  assert_output --regexp 'the menu flickers .*#v0.2.0.*#high.*id:sc-5|the menu flickers .*#high.*#v0.2.0.*id:sc-5'
+  assert_output --regexp 'the menu flickers #requested #v0.2.0 #why/requested #high <!-- id:sc-5'
   assert_output --regexp '\[ \] the jump is floaty <!-- id:sc-6 -->'
   assert_equal "$(cat "$HOME/.notes/gig/projects/current/gp/README.md")" "$gig_before"
 }
