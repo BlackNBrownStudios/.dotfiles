@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress at a glance.
 # The bar is the icon, how many projects have work in flight (a session running or an ask
-# waiting), B: with the agent board's open rows (amber when the board grew over 7 days) and S: with
+# waiting), B: with the agent board's open rows (amber when the board grew over 7 days), then one
+# <label>:<rows> per pinned project the config passes as `<project>=<label>`, and S: with
 # the running sprint, its version and delivered/committed (absent with none, +N past one); the
 # hover leads with one line per running sprint, then the projects in flight, each with its running
 # work by category, then one line naming the projects not running, then the Board: its total and
@@ -118,6 +119,19 @@ b="$board"
 [ "$board" != - ] || b=?
 [ "$board" != - ] && [ "$grew" != true ] || b="$(paint "$C_YEL" "$b")"
 text+="  $(paint "$(label_colour)" B:)$b"
+# Pinned projects, the config's `<project>=<label>` arguments: each one's rows on the board after
+# B:, its card's `agent_tiers.board`, amber when hub says it grew (`growing`, the Board row's rule).
+# A name with no card or no board count, or a failed read, reads <label>:? in amber; a pin with no
+# =<label> is labelled with its project name.
+for pin in "$@"; do
+  name="${pin%%=*}" label="${pin#*=}" rows=- up=false
+  read -r rows up < <(jq -r --arg n "$name" '[.cards[] | select(.name == $n)][0]
+    | [(.agent_tiers.board // "-"), (.growing // false)] | @tsv' <<< "$raw")
+  r="$rows"
+  [ "$rows" != - ] || r='?'
+  [ "$rows" != - ] && [ "$up" != true ] || r="$(paint "$C_YEL" "$r")"
+  text+="  $(paint "$(label_colour)" "$(pango_esc "$label"):")$r"
+done
 # With no Sprints figure the bar's sprint is ? while the cards still name one.
 if [ "$running" = - ] && [ -n "$sprints" ]; then
   text+="  $(paint "$(label_colour)" S:)$(paint "$C_YEL" ?)"
