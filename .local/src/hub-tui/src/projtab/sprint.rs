@@ -2,6 +2,8 @@
 
 use super::*;
 
+type OpenLines = (Vec<Line<'static>>, Option<usize>);
+
 /// The Sprint inner tab of an opened project (`hub_core::tasks::SprintRow`, `hub_core::project_sprints`):
 /// its open window, the ones queued behind it, then its scored past, newest first; j/k pick one
 /// and Enter opens its page. The windows come from the board feed, the past from the page
@@ -186,11 +188,7 @@ pub(super) const SPRINT_ROWS: usize = 15;
 
 /// One sprint's page: its dates and counts, the By area table, then every row with its outcome
 /// on the shared table (the same words as agent-web's page).
-pub(super) fn sprint_open(
-    so: &SprintOpen,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
+pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
     let mut out = vec![sec_head(
         &format!("SPRINT {}", so.version),
         "",
