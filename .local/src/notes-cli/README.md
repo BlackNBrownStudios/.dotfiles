@@ -224,7 +224,7 @@ The sweep lays out `## Tasks` in sections, top to bottom. A section heading show
 
 | Section | Rows |
 |---|---|
-| `### Epics` | human sheet only: open `epic(` rows, `#new` ones first, then by system in `project-stage-check <p> --list` order (an area no system names after those, by its word), rank within each; no percent is ever written here |
+| `### Epics` | human sheet only: open `epic(` rows, listed by `ptask <name> epics` and never by `ptask <name> list`, which lists tasks; `#new` ones first, then by system in `project-stage-check <p> --list` order (an area no system names after those, by its word), rank within each; no percent is ever written here |
 | `### Now` | rows whose queue item runs: `[/]` with `run:` in the marker |
 | `### Next up` | rows whose queue item waits its turn: `[/]` with no `run:`, every one of them, so the queue's depth shows |
 | `### Board` | agent sheet only: open `[ ]` rows with no queue item |
@@ -292,7 +292,7 @@ Closing: every close says how. `ptask done --proof <ref>` for something checkabl
 - `done` holds the closed rows, newest first and never a dropped one: each sheet's `### Done` as the sweep left it. `--done-days N` widens it to every row closed in the last N days, the rows already rolled into `agent/versions/` included. `closed_of` is no window: every closed row (the sheets' Done and every rolled version note, never an epic or a dropped row) counted by the epic its `of/<id>` tag names, lower-cased, so a surface counts an epic's done rows from it, not from `done`.
 - `--id <ID>` (repeatable) prints `{today, rows}` instead: only the rows with those ids, from wherever each sits, open in any version or closed (dropped and dup-closed too) on either lane's sheet, then rolled into `agent/versions/` or frozen into `versions/`, live sheets first. A row's `version` is the release it is aimed at. It answers a caller holding an id the open board may not list, such as `quarantine-expiry`.
 - `dup` is the id of a dup close's `dup:<id>`: the row this one was folded into, which owns its work now. Null on any other row.
-- `totals` is `{open, doing, human, agent, playtest}`, the one count every Board number shows: `open` is every open board row, `doing` the started ones, then each lane's.
+- `totals` is `{open, doing, human, agent, playtest}`, the one count every Board number shows: `open` is every open task on every board, `doing` the started ones, then each lane's; an epic is never counted here (Board's `epics` chip counts them).
 - `prio_why` is the slug of the row's `#why/<slug>` (null for a row with none); the tag is not in `tags`.
 - `priority` is `urgent`, `high`, `normal` or `low`. An untagged row reads `normal`, the rank it sorts at, with `untriaged: true`, which `agentctl-inbox-triage --backlog --priority` reads. An open epic's is its most urgent open row's (not an epic itself), and `rank` sorts it there; with no open row it is `empty`, ranked as `low`, and `notes doctor --projects` names it. An epic is never `untriaged`.
 - `automation` is false on every row and project of a profile with `automation = false`.

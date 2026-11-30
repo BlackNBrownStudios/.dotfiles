@@ -342,8 +342,10 @@ deploy_steps() {
 # and a queued item carries this merge only when its Roles cover every role it changed; otherwise a
 # new item names the roles not yet covered. Why: an item naming no role left its session to work out
 # which hosts a merge reaches, and a queued one for role A swallowed a later merge of role B (ar-5918).
+# Each role not covered gets its own item, carrying the command role_targets gives it, so each apply
+# names its hosts and tags and closes on its own (hc-1185); "all" stays one item.
 after_merge_steps() {
-  local text files line paths step p f hit slug project out rc queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}'
+  local text files line paths step p f hit slug project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
@@ -385,21 +387,61 @@ after_merge_steps() {
       # the repo last: agent-queue cuts a slug at 40 characters
       slug=$(cut -f1 <<<"$queued" | grep -m1 -E "^after-merge-$sha-[0-9]+-") && { echo "after-merge: $slug is still queued and carries #$pr too: $step"; continue; }
     fi
-    step=${step//"$ph"/"$roles"}
-    slug="after-merge-$sha-$pr-${repo##*/}"
-    task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths: $step"
-    [ -z "$roles" ] || task+=$'\n'"Roles: $roles"
-    rc=0
-    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
-      "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
-    case "$rc" in
-      0) echo "after-merge: added $slug: $step" ;;
-      5) echo "after-merge: $slug filed on the $project board, the queue takes it from there: $step" ;;
-      4) echo "after-merge: $slug already ran: $step" ;;
-      *) if [[ "$out" == *"already in the queue"* ]]; then echo "after-merge: $slug already queued: $step"
-         else echo "after-merge: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(after-merge): $step (left by $pr_ref)'" >&2; fi ;;
-    esac
+    task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths:"
+    if [ -z "$roles" ] || [ "$roles" = all ]; then
+      # the repo last: agent-queue cuts a slug at 40 characters
+      after_merge_add "after-merge-$sha-$pr-${repo##*/}" "${step//"$ph"/"$roles"}" "$task" "$roles" ''
+      continue
+    fi
+    [ -n "$targets" ] || targets=$(role_targets "$files")$'\n'
+    read -ra words <<<"$roles"
+    for r in "${words[@]}"; do
+      kind='' cmd=''
+      IFS=$'\t' read -r kind cmd < <(awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3; exit }' <<<"$targets") || true
+      [ "$kind" != none ] || { echo "after-merge: $r reaches no host ($cmd), so #$pr adds no item for it"; continue; }
+      # one item a role, its name hashed: the slug is cut at 40 characters, which a role name and the repo pass
+      after_merge_add "after-merge-$sha-$pr-$(printf '%s' "$r" | sha1sum | cut -c1-5)-${repo##*/}" "${step//"$ph"/"$r"}" "$task" "$r" "$cmd"
+    done
   done <<<"$text"
+}
+
+# after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
+# a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+after_merge_add() {
+  local slug=$1 step=$2 task="$3 $2" out rc=0
+  [ -z "$4" ] || task+=$'\n'"Roles: $4"
+  [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
+  out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
+    "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
+  case "$rc" in
+    0) echo "after-merge: added $slug: $step" ;;
+    5) echo "after-merge: $slug filed on the $project board, the queue takes it from there: $step" ;;
+    4) echo "after-merge: $slug already ran: $step" ;;
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "after-merge: $slug already queued: $step"
+       else echo "after-merge: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(after-merge): $step (left by $pr_ref)'" >&2; fi ;;
+  esac
+}
+
+# role_targets <files> -> "<role><TAB>cmd<TAB><command>" or "<role><TAB>none<TAB><why>" a line, from the
+# repo's ROLE_TARGETS_FILE at the merged commit: one command line, run in an archive of that commit with
+# the merge's files on stdin, printing "<command>  # <role>" for each role it can apply, or
+# "# <role>: <why>" for one no host runs. home-config names scripts/hosts/role-apply-targets.py, so
+# its items say the hosts and tags, read from that merge's site.yml (hc-1185). Nothing when the repo
+# has no such file; a failed run, or one past ROLE_TARGETS_TIMEOUT, is said, and its roles' items go out with no command.
+role_targets() {
+  local cmd dir out rc=0
+  cmd=$(git show "$merged:$ROLE_TARGETS_FILE" 2>/dev/null | grep -v -m1 -E '^[[:space:]]*(#|$)') || return 0
+  dir=$(mktemp -d) || return 0
+  if git archive "$merged" | tar -x -C "$dir" 2>/dev/null; then
+    out=$(cd "$dir" && printf '%s\n' "$1" | timeout "$ROLE_TARGETS_TIMEOUT" bash -c "$cmd" 2>"$dir/.role-targets.err") || rc=$?
+    [ "$rc" -eq 0 ] || echo "after-merge: $ROLE_TARGETS_FILE exited $rc ($(lastline "$(cat "$dir/.role-targets.err")")), so its roles' items carry no command" >&2
+  else
+    rc=1; echo "after-merge: could not unpack ${merged:0:12} for $ROLE_TARGETS_FILE, so its roles' items carry no command" >&2
+  fi
+  rm -rf "$dir"
+  [ "$rc" -eq 0 ] || return 0
+  awk '/^# [^:]+: / { r = substr($0, 3); sub(/: .*/, "", r); w = $0; sub(/^# [^:]+: /, "", w); print r "\tnone\t" w; next }
+       match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
 
 # after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
