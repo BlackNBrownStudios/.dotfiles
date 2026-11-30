@@ -455,13 +455,15 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   assert.match(run(`tblTiles(t)`), /<button class="tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
 });
 
-test("an empty view names the chip and search that hide its rows, and Show all clears both", () => {
+test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
   ctx.t = { total: 9, state: "", q: "  area:ui ", states: [{ name: "mine", n: 0 }, { name: "all", n: 9 }] };
   assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
   ctx.t = { total: 0, states: [] };
   assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty">No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
   ctx.t = { total: 3, state: "failed", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 0 }] };
-  assert.match(run(`tblEmpty(t, "")`), /No row on failed\. <button[^>]*data-tall="">/, "with no all chip it goes back to the first");
+  assert.match(run(`tblEmpty(t, "")`), /No row on failed\. <button[^>]*data-tall="">Show active<\/button>/, "with no all chip it goes back to the first, and says so");
+  ctx.t = { total: 3, state: "", q: "x", states: [{ name: "active", n: 0 }] };
+  assert.match(run(`tblEmpty(t, "")`), /data-tall="">Clear search<\/button>/, "on the first chip only the search goes");
   ctx.t = { total: 3, state: "", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 3 }] };
   assert.equal(run(`tblEmpty(t, "")`), '<div class="card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };

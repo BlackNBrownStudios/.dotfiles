@@ -1357,7 +1357,7 @@ fn enter_on_a_window_opens_its_page_with_the_rollup_and_every_row() {
         "Tests, CI and benches",
         "Engine",
         "CARRIED",
-        "ROWS  2",
+        "BOARD  2",
         "red main",
         "carried",
     ] {

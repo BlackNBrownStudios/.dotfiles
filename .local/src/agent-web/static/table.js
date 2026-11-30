@@ -90,7 +90,7 @@ function tblTiles(t, extra = "") {
 }
 
 // A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
-// the chip and the search in force by name, with Show all, which clears both back to every row
+// the chip and the search in force by name, with a button that clears both back to every row
 // (the `all` chip where the table has one), so an empty view is never a dead end.
 function tblEmpty(t, none, cls = "card muted") {
   if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
@@ -99,7 +99,9 @@ function tblEmpty(t, none, cls = "card muted") {
   const what = `No row${chip ? ` on ${chip}` : ""}${q ? ` matches "${q}"` : ""}.`;
   // Show all only where it would show more: not on `all` with no search, nor back to the first chip.
   const more = q || (all ? chip !== "all" : !!t.state);
-  return `<div class="${cls}">${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">Show all</button>` : ""}</div>`;
+  // The button names where it goes: no `all` chip means back to the first chip, or only the search.
+  const go = all ? "Show all" : t.state ? `Show ${t.states[0].name}` : "Clear search";
+  return `<div class="${cls}">${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">${esc(go)}</button>` : ""}</div>`;
 }
 
 // The window buttons a table can carry beside its dropdowns: each writes one URL key (`key`), a blank

@@ -492,7 +492,7 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
         clip_line(
             heading(
                 if v.project.is_some() {
-                    "ROWS"
+                    "BOARD"
                 } else {
                     "ALL PROJECTS"
                 },
@@ -1167,7 +1167,7 @@ pub(crate) mod tests {
         v.table.view.state = "all".into();
         assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
-        assert!(s.contains("ROWS  4 rows on all; Today 1 | Epics 0"), "{s}");
+        assert!(s.contains("BOARD  4 rows on all; Today 1 | Epics 0"), "{s}");
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),

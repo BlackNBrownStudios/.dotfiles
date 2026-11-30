@@ -12,7 +12,7 @@ const sprShown = () => st.tab === "projects" && (pst.open ? pst.inner === "sprin
 const sprScope = () => pst.open || "";
 const sprst = { data: null, err: null, scope: null, across: null, acrossScope: null };
 
-// One window's page: its view keys carry the `sp` prefix, so they never read the Rows tab's.
+// One window's page: its view keys carry the `sp` prefix, so they never read the Board tab's.
 const spgShown = () => st.tab === "projects" && !!pst.open && pst.inner === "sprint" && !!pst.sprint;
 const SPG_COLS = {
   id: ["ID", "", false], type: ["TYPE", "", false], scope: ["SCOPE", "", false], group: ["AREA", "", false], title: ["TITLE", "", false],

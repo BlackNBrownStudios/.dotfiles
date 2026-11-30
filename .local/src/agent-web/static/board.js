@@ -249,7 +249,7 @@ function bBody() {
   const daily = focus.length ? tblLink(hrefTo("tab", "daily"), `Daily ${focus.map((c) => `${c.profile} ${c.open}`).join(", ")}`) : "";
   // One line, one separator: the chip's count, the tiers (hub-core Tiers::words, `|` already), the
   // inboxes, the Daily link.
-  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `Inboxes ${waiting}` : "", daily].filter(Boolean);
+  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
     (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
