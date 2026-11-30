@@ -38,10 +38,11 @@ const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc" });
 const tbl = (rows, keys) => ({ table: { q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }], columns: keys.map(col), facets: [] }, rows });
 const SLOT_KEYS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
 const QUEUED_KEYS = ["job", "pool", "ref", "n", "wait", "needs", "can"];
-const LOCAL_KEYS = ["last", "repo", "branch", "platform", "result", "failed"];
+// Local Unity is one served count line (hub_core::jobs::unity_failed_line) linking to Jobs, never a table.
+const LOCAL_OK = { says: { role: "note", text: "Local Unity: 0 failed in 24h" }, n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
 const tables = (ci) => ({
   machines: tbl([], ["machine", "state"]), pools: tbl([], ["pool"]),
-  runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS), local: tbl(ci.local || [], LOCAL_KEYS),
+  runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS),
 });
 // Runners' three sections as drawInfra stacks them.
 const section = (c) => {
@@ -51,11 +52,11 @@ const section = (c) => {
 
 test("the Runners inner tab lists no runs and no finished table: they are Runs and Pipelines (ci.js)", () => {
   Object.assign(ist, { open: {} });
-  const h = section({ hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: [] });
+  const h = section({ hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK });
   assert.ok(!h.includes("Recent runs"), "the runs are ci.js's");
   assert.doesNotMatch(h, /Finished 24h|Failed, last 24h/, "the finished table is Pipelines', the failed list Runs' red chip");
   assert.doesNotMatch(h, /releases\/builds/, "no link to the retired Releases Builds section");
-  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity [\s\S]*No local Unity gate failed in 24h\./);
+  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity [\s\S]*<div class="cline"><a href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 0 failed in 24h<\/a><\/div>/);
 });
 
 test("Runners' head links the runs that failed in 24h to Runs' red chip, once the Runs read is in", () => {
@@ -63,7 +64,7 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   const bld = run("bld");
   const was = bld.data;
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 2, recent_red: 2 } };
-  const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: [] };
+  const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
   assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
   assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div data-tbl/, "none failed: a plain head and no line");
@@ -86,16 +87,21 @@ test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
   assert.equal(run(`poolSeats({ machines: [] })`), "-");
 });
 
-test("the Local Unity table lists each failed gate by branch and platform, newest first", () => {
+test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
   Object.assign(ist, { open: {} });
-  const local = [{ repo: "unity-core-playground", branch: "feat/yard", platform: "android", result: "failure", n: 3, last: 1762900000 }];
-  const h = section({ hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local });
-  assert.match(h, /<td class="muted">unity-core-playground<\/td><td class="wrap">feat\/yard<\/td><td>android<\/td><td class="bad">failure<\/td><td class="n">3<\/td>/);
+  const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
+  const base = { hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [] };
+  const h = section({ ...base, local });
+  assert.match(h, /id="sec-local">Local Unity <span class="n">3<\/span><\/h3><div class="cline"><a class="bad" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 3 failed in 24h<\/a><\/div>/);
+  assert.doesNotMatch(h, /feat\/yard|<td class="bad">failure/, "no table of failed gates here: the ledger's rows are Jobs'");
+  const unread = section({ ...base, local: undefined });
+  assert.match(unread, new RegExp(`Local Unity: ${run("NOT_READ")}`));
+  assert.doesNotMatch(unread, /0 failed/);
 });
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });
 const queued = (o) => ({ job: "HD tests", pool: "unity", repo: "unity", pr: "", branch: "main", n: 1, wait: 900, needs: ["unity-full", "hd-library"], can: [], missing: ["hd-library"], stuck: true, ...o });
-const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: [], rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: ["HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library"], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, local: 4, local_pass: 0.5, read: true } };
+const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_OK, rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: ["HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library"], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, local: 4, local_pass: 0.5, read: true } };
 
 test("CI runners: a job nobody can take is a red line naming the missing label, and a late run is marked", () => {
   Object.assign(ist, { open: {} });
@@ -458,7 +464,7 @@ test("the OVERALL pill keeps the heart's verdict and counts the warn domains bes
 
 test("the Runners head and the waiting line are hub_core's glance words, drawn as sent", () => {
   Object.assign(ist, { open: {} });
-  const s = section({ rows: [], queue: [], red: [], local: [], glance });
+  const s = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance });
   assert.match(s, /<div class="cline">5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed<\/div>/);
   // The CI POOL block under the head: Rust's head and line beside a bar of the share taken, then
   // TAKEN BY with its cells as sent, a free row last.
@@ -467,7 +473,7 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.match(s, /<tr><td>arc-org-light<\/td><td class="n">2<\/td><td class="n">1\.69<\/td><td class="n">3\.4<\/td><td class="n">5%<\/td><\/tr><tr><td>other<\/td>/);
   assert.match(s, /<td>free<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">59\.6<\/td><td class="n">93%<\/td>/);
   // No CI node read draws no pool.
-  const bare = section({ rows: [], queue: [], red: [], local: [], glance: { ...glance, units: null, head: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } });
+  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, head: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } });
   assert.match(bare, /5 running, 23 queued \(oldest 21m\), -\/- runners up, 759 done/);
   assert.doesNotMatch(bare, /CI POOL/);
   // Pods no CI node has room for: one line under the machines, as Rust says it; none when none wait.
