@@ -4814,6 +4814,45 @@ LIB
   assert_output ''
 }
 
+@test "triage: a kept red row with a priority and no reason gets its own priority's reason, refreshed or reopened" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch load TRIP -25200 normal
+  watch spend TRIP -25200 normal
+  watch heat TRIP -25200 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: old <!-- id:ar-91 -->'
+  board_row ' ' 'check(watch): load tripped since 2026-11-01, expected: old <!-- id:ar-92 -->'
+  board_row ' ' 'check(watch): heat tripped since 2026-11-01, expected: old <!-- id:ar-93 -->'
+  # ar-91 has a priority a person moved to #high and no reason, ar-92 a reason, ar-93 #urgent and no
+  # reason; ar-77 closed with #low and no reason, and a row of another profile shares nothing
+  jq -n '{rows: [
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-91", priority: "high", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-92", priority: "normal", untriaged: false, prio_why: "fault"},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null}],
+    done: [
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
+       text: "check(watch): spend tripped since 2026-11-13, expected: old"},
+      {profile: "bnb", project: "agent-runtime", lane: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
+       text: "other"}]}' > "$SANDBOX/board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
+  chmod +x "$SANDBOX/bin/board-stub"
+  export BENCH_BOARD_CMD=board-stub
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 reopened, 2 given a reason'
+  # each reason is the row's own priority's (ar-6525: a refresh or reopen never gave one)
+  run grep -c -- '^ptask agent-runtime --agent tag ar-91 --why runtime-fault$' "$NLOG"
+  assert_output 1
+  run grep -c -- '^ptask agent-runtime --agent tag ar-77 --why minor-fault$' "$NLOG"
+  assert_output 1
+  # negative control: a row with a reason, or an #urgent one triage has no reason for, is not tagged
+  run grep -Ec -- '--agent tag ar-9[23]' "$NLOG"
+  assert_output 0
+  # each red kept its row: none is filed again
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 0
+}
+
 @test "inflow: every open row has a source, and each source's arrivals say how they ended" {
   local today d2 d3 ev
   today=$(date -d "@$T0" +%F); d2=$(date -d "@$((T0 - 86400))" +%F); d3=$(date -d "@$((T0 - 2 * 86400))" +%F)

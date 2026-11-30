@@ -462,6 +462,10 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// types a sizing tag sets the sizing, and one that types a gate of a kind sets that kind's gates;
 /// a gate comes off with `ptask tag --remove`. Why: fleet-bench's reopen of a red retexts its row,
 /// which dropped `#ask/<id>` and restarted a row still waiting on the human (ar-3624, 2026-11-25).
+/// The row's `#why/<reason>` rides over too when `new` types no reason and no priority: the edit
+/// keeps the priority ([`md::retext_task`]) and the reason is that priority's, so dropping it made
+/// the row a prio_default again on every refresh of a red (ar-6525). A typed priority may need
+/// another reason, so it takes none from `old`.
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
     let typed = md::find_hashtags(new);
@@ -476,9 +480,18 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
             })
     };
     let set: Vec<&str> = typed.iter().filter_map(|t| gate_kind(t)).collect();
-    md::find_hashtags_cased(old)
+    let out = md::find_hashtags_cased(old)
         .into_iter()
         .filter(|t| gate_kind(&t.to_lowercase()).is_some_and(|k| !set.contains(&k)))
+        .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")));
+    if typed
+        .iter()
+        .any(|t| t.starts_with(crate::reasons::TAG) || md::is_priority(t))
+    {
+        return out;
+    }
+    crate::reasons::tags_of(old)
+        .into_iter()
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")))
 }
 
