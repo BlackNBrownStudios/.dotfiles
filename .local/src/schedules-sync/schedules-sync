@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""schedules-sync - the one local writer of CI run facts: GitHub scheduled runs, and every run.
+
+For each GitHub repo in the repo list (`schedules-sync repos`), it records every workflow on the base branch that has an `on.schedule`: its crons, its
+timeout (the longest `needs:` path of job timeouts, GitHub's 360 min where a job sets
+none), its purpose (the comment block right above `on:`, else the file's first comment
+block), its job graph, and its last SCHEDULES_RUNS scheduled runs (id, url, status,
+conclusion, start, end, failed jobs). It also records the repo's night set, config/ci/nightly.json
+on the base (keys are workflow files: `core` the ones the nightly starts first, `wide` the ones
+it starts once those finished, `extended` the ones it holds back; until the playground's rename lands, its old
+`night` and `held` names), as `night: {night, wide, held, sha, etag}`, read through the contents API conditional on
+its ETag and decoded only when its sha moves; a file that is not a JSON object keeps its sha
+with `error` set. A repo without the file has `night_absent` (when it was found missing)
+instead and is asked again a day later. It writes them to one file, SCHEDULES_STATE
+(~/.local/state/schedules/state.json), which the agent-queue `nightly:` hold, fleet-sessions
+and the hub Schedules and Pipelines views read instead of asking gh themselves.
+
+Each pass also appends every run of every event, on GitHub and on the list's Forgejo repos, to
+the run ledger SCHEDULES_RUNS_LEDGER
+(~/.local/state/ci/runs.jsonl), one JSON row per run each time it changes: forge, repo, id,
+attempt (the key), workflow, path, title, branch, event, sha, status, conclusion, created_at,
+started_at, ended_at, queue_wait_s, url, class. A reader dedupes on the key and keeps the last
+row; a torn last line is skipped. Rows whose run was created more than 30 days ago are pruned
+by an atomic rewrite, which also drops superseded rows once they outnumber the live ones.
+Forgejo has no attempt (always 1) and lists jobs, not runs: a run is its jobs grouped by run
+number, failed when one failed. A finished run's end is the run's own `stopped`, read once per
+run: a job's updated_at is no end, since Forgejo's midnight transfer_lingering_logs cron rewrites
+it a day or more after the job stopped. A run whose waiting job Forgejo cancelled unrun (its
+abandoned-job cron, a day on) has the conclusion `abandoned`, which no run time counts. Its
+API is https://<host>/api/v1, the host in the project map's `forges.forgejo` (never here), with the token
+from forgejo-token (FORGEJO_TOKEN, a worker's ~/.config/forgejo/token, else `rbw get forgejo_repo_admin`), sent in curl's stdin config, never argv; with
+neither, a public repo still reads. Forgejo's API has no steps or logs route, so a finished run's jobs
+come from the run page's own JSON (POST <repo>/actions/runs/<run>/jobs/<k>/attempt/1), read with no
+token: a public repo needs none, and none opens a private one (web routes take no token), whose jobs are
+archived from the tasks list alone, as source `forgejo-tasks` with no steps and no url. A pass reads at
+most SCHEDULES_FJ_JOB_CALLS (150) job pages, split evenly across the Forgejo repos so one backlog cannot starve the rest, newest run first, so a backfill
+takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `jobs_error` in sync.json.
+
+  schedules-sync          sync every repo, write the state file and the ledger, print the state path
+  schedules-sync repos    the repo list, a JSON array of {forge, repo, base, host, clone}: the
+                          exporter feed's `repos` (github) and `forgejo_repos` (forgejo), and each
+                          project-map tracker with `prsOnly` (forge prs-only: its PR store alone).
+                          base is the tracker's `branch` (that forge's slug), else main; clone is
+                          the `paths` entry of a tracker with `ciCost`, else null. day-log and
+                          fleet-bench read the list here. Exit 1 when the map is unreadable or no
+                          feed has ever named its repos
+  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks]
+                          the PR store's PRs of one repo (owner/repo on GitHub, host/owner/repo
+                          on Forgejo) or of every repo, a JSON array, newest number first, one
+                          object per PR: forge, repo, number, branch, base, state (OPEN, MERGED,
+                          CLOSED), draft, title, author, created_at, updated_at, closed_at,
+                          merged_at (UTC), merge_sha, head_sha, url, links (the claude.ai/code
+                          session ids its body names), items (the queue items its `Item: <slug>`
+                          lines name), revert (what it says it reverts, or null).
+                          --since keeps PRs updated at or after T; --checks adds ci (NONE,
+                          PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
+                          the run ledger and job archive. The one reader of the store:
+                          fleet-sessions, session-outcomes, day-log, fleet-bench, project-timeline,
+                          credit-backfill and git_open_prs read PRs here, never from gh pr list.
+                          Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
+                          the others still print and stderr names it), 3 when the list does not
+                          sync the repo
+  schedules-sync sync-prs [--wait] <repo>...
+                          refresh those repos' PR stores now: agent-land runs it after a merge, so
+                          a reader never waits a pass to see it. A pass holding the store is an
+                          error at once, or with --wait (fleet-bench review) is waited out
+  schedules-sync job-log <owner/repo> --run N --job K
+                          the log of job index K of Forgejo run index N, read from the run page: the
+                          failed steps' lines, else every step's, each under `== step (result, took) ==`.
+                          Exit 0 with a sentence when there is none (a private repo, a run or log
+                          Forgejo no longer holds), 1 when Forgejo cannot be asked, 2 for bad usage.
+                          The hub's job log reads Forgejo here, never from Forgejo itself
+  schedules-sync jobs <repo> [--run ID] [--since T]
+                          the job archive's records of one repo, a JSON array in
+                          created_at order, one object per run attempt: forge, repo, run_id,
+                          attempt (the key), created_at, source (exporter, github, forgejo or forgejo-tasks), complete,
+                          fetched_at, jobs (id, name, conclusion, runner_name, labels,
+                          created_at, started_at, completed_at, url, steps, kind, billed_min, cost_usd). A run missing here,
+                          or with complete false, has no full job detail yet. ci-cost.py and the
+                          hub's run detail read jobs here, never from actions/jobs
+  schedules-sync pending <repo> [--day YYYY-MM-DD]
+                          what an agent-queue `nightly:<repo>` hold still waits for, one line;
+                          exit 0 and no output when nothing is (repo: owner/name or name). It
+                          waits on the night set's members only (config/ci/nightly.json `core`
+                          and `wide`, by their full runs on the base in the run ledger), never
+                          on a cron; a repo with no night set holds and names it. Without --day,
+                          each member's newest full run; --day judges the full runs created on
+                          that local date, waiting until the day is over for one not yet started
+  schedules-sync runs <repo> [--branch B] [--since T] [--until T]
+                          the ledger's runs of one repo (owner/name, or forgejo:owner/name),
+                          as a JSON array in created_at order, one object per run: its newest
+                          attempt's last row; --branch keeps one branch, --since/--until (ISO,
+                          UTC) bound created_at. The one reader of the ledger: fleet-sessions,
+                          fleet-bench and ci-failures read runs here, never from actions/runs.
+                          Exit 1 when the repo's last sync is over 30 minutes old (a window
+                          that closed before that sync is still complete) or --since is older
+                          than the ledger's 30 days, 3 when the list does not sync the repo (a
+                          caller tells "unknown" from "no runs"), 4 when a past --until is
+                          after the last sync: that window is not yet complete, and the next
+                          pass completes it, 5 when the repo is stale for a cause every repo
+                          of the pass shares (no pass in 30 minutes, the GitHub REST budget, the
+                          exporter feed), its reason `ledger down: <cause>[, resets <ISO>]`
+
+  schedules-sync run-tags <repo> <workflow path>...
+                          backfill: for each finished dispatched run of those workflows whose name
+                          carries no tag, read its log once and append the TAG: (or RUN_ID:, the
+                          run a Steam upload ships) it names to SCHEDULES_RUN_TAGS
+                          (run-tags.jsonl beside the ledger), which the hub's release graph joins;
+                          the ledger is never rewritten. Exit 1 when a log could not be read
+
+Each pass also refreshes the PR store, SCHEDULES_PRS_DIR (~/.agent/prs), one file per repo of the
+list (a prs-only repo is read for this alone: no runs, schedules or quarantine), <owner>__<repo>.jsonl (Forgejo: <host>__<owner>__<repo>.jsonl), one JSON row per PR each time
+it changes, kept forever and compacted like the ledger; a row updated before the newest one the store or the read holds
+(a lagging page) is dropped, never appended. A PR's row is its newest by updated_at, not its last line: store-sync merges
+*.jsonl as a union, which can put a peer's older OPEN row after the MERGED one, and a sync rewrites a file it finds so. It reads pulls?state=all newest update
+first back to the last sync less an hour, the whole history on a cold start or, in a pass (never agent-land's sync-prs), once its row shape (PR_ROW) changed; GitHub's first page
+is conditional on the ETag in the store's sync.json (a 304 when no PR changed), Forgejo's is one
+page; a Forgejo pull mirror, whose PRs are off, is synced with none. A Forgejo PR the store holds OPEN
+that the read missed and the open list lacks is read alone, and a 404 (deleted on the forge) is CLOSED. A store's last sync and
+error per repo are in that sync.json; a pass that read the list drops the entry of a repo no longer on it
+(retired, archived), which a reader would otherwise report as stale forever. A sync that sees a PR it held OPEN read
+MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAIL, wakes a fleet-dispatch kick once
+(dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
+run -> PR is a join against this store, so the ledger's runs carry no PR list.
+
+`class` is the run's class (gate, full, release, store, checks, perf, maintenance, or
+`unclassed`): the first rule of SCHEDULES_RUN_CLASSES (dotfiles .config/ci/run-classes.toml) that
+matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads the rules first and
+exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
+ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
+pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
+Each job of a record also carries `kind`, `billed_min` and `cost_usd` from the same file's [[kind]] and [rate].
+
+Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
+kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
+collects (its feed names them, and is the list's GitHub half) it comes from the exporter's
+changes feed, read through the API server's Service proxy with SCHEDULES_KUBECTL (kubectl):
+the cursor, epoch, repos and last error are in sync.json's "exporter", and a new epoch reads the exporter's
+24h window again. A feed that fails is recorded there and those repos wait; it is never
+covered by asking GitHub. The feed's `runs` (each of its repos' runs each time its state moves)
+go to the run ledger, and are the only GitHub run source: a pass lists a repo's actions/runs only
+by status (queued, in_progress), and only for the runs the ledger holds open since before the
+feed's window (each run's newest attempt); one no longer in its status's list is read by id, and a
+rerun's older attempt still held open is read from actions/runs/<id>/attempts/<n>. Their
+scheduled runs for the state file are the feed's `event: schedule` runs, and their freshness is
+the feed's: while it fails, each such repo keeps what the feed served before failing, with
+`error` set. Job detail for a run older than the feed's window is read per attempt from actions/runs/<id>/attempts/<n>/jobs, every page, newest run
+first, at most SCHEDULES_BACKFILL_CALLS (20) gh calls a pass. A run's failed jobs come from here.
+
+Each GitHub repo whose base carries scripts/test/quarantine.py and quarantine.txt gets a lane in
+SCHEDULES_QUARANTINE (quarantine.json beside the ledger), which the hub's Tests Quarantine draws:
+the base's own `quarantine.py report --json` (entries per owner row, end date, days left, as of
+the local date), run from the two files and the siblings it imports or reads (QUARANTINE_WITH,
+when the base has them), read through the contents API (a conditional listing, a 304 when
+unchanged; blobs re-read only when a sha moves) into a cache laid out as the repo is, and the newest finished `Tests (all)`
+run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "N known red",
+summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it
+marks KNOWN, failed (known_tests), in the test-runs-* artifacts, downloaded once per run attempt (a repo
+whose project-map tracker has an `artifactStore` reads them from the home artifact store through that
+lister in its `paths` clone, never from GitHub, which no longer holds them);
+a quarantined test in neither did not run. A repo without the files is listed under "absent" and asked
+again a day later. A lane whose read fails keeps its last numbers with `error` set; a quarantine
+failure never changes the exit status.
+
+Deterministic, no model. schedules-sync.timer runs it every 10 minutes: GitHub sends this
+machine no event when a run ends, so it samples.
+
+gh cost per GitHub repo per pass: one workflows listing, one conditional nightly.json read (a
+304 when unchanged; none for a day once it is missing), one blob per changed workflow file, a
+status listing per open status its stale open runs hold (paged, 100 a page, at most LIST_PAGES,
+until it has them all) plus a read by id per run that left it, and the job calls above. The last sync and the last error per
+repo are in ci/sync.json beside the ledger; a pass that read the list drops the entry of a repo no
+longer on it, so its last error leaves `hub releases check`, while its runs stay. The previous state is the cache: a workflow whose
+blob sha is unchanged is not re-read, a finished run's failed jobs are not re-asked.
+
+A repo gh cannot read keeps its last good entry, with `error` set and `synced_at` left at
+the last success, so a reader can tell stale from fresh per repo; the exit status is 1, and
+the other repos still land. A repo with no scheduled workflow is an empty list, not an error.
+
+`pending` reads the state file's night set and the run ledger, never a cron: a frequent
+cron (drop-closed-gates.yml) once held a nightly: item all day (ar-1585). How it judges the
+night set's full runs is on pending(). agent-queue passes the date of the item's `at:` tag, so
+a night that finished stays released past midnight (nightly-validate-20261108). A missing
+file, a repo not in it, one not synced in 30 minutes, no night set, or no ledger holds (fails
+closed, like the `pr:` hold when gh cannot answer).
+
+The code is the package `schedules_sync` beside this entry, one part a concern, each importing only
+the ones before it here: config (constants, env knobs), base (errors, time, state-file helpers),
+forge (gh and Forgejo clients), workflows (the repo list, workflow parsing, run rows), forgejo (run
+pages and job reads), ledger (run ledger, job archive, `jobs`, `job-log`), prs (the PR store, `prs`,
+`sync-prs`), nightly (`runs`, run tags, night set, quarantine, `pending`). This entry keeps this
+text and `main`.
+"""
+
+from datetime import datetime
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # the package beside this entry
+from schedules_sync.base import GhDeferred, GhError, GhShared, iso, now, read_sync, write_json
+from schedules_sync.config import (
+    BACKFILL_CALLS,
+    FJ_JOB_CALLS,
+    JOBS_KEEP,
+    JOBS_LEDGER,
+    PROJECT_MAP,
+    PRS_ONLY,
+    STATE,
+    SYNC,
+)
+from schedules_sync.forgejo import forgejo_jobs
+from schedules_sync.ledger import (
+    direct_jobs,
+    import_feed,
+    job_key,
+    job_log,
+    jobs,
+    new_jobs,
+    read_ledger,
+    run_key,
+    stale_open,
+    write_ledger,
+)
+from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, runs, sync_repo
+from schedules_sync.prs import prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
+from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if argv and argv[0] == "pending":
+        day = None
+        if len(argv) == 4 and argv[2] == "--day":
+            try:
+                day = datetime.strptime(argv[3], "%Y-%m-%d").date()
+            except ValueError:
+                day = False
+        if len(argv) not in (2, 4) or day is False or (len(argv) == 4 and day is None):
+            print("schedules-sync: pending <repo> [--day YYYY-MM-DD]", file=sys.stderr)
+            return 2
+        left = pending(argv[1], now(), day)
+        if left:
+            print(", ".join(left))
+        return 1 if left else 0
+    if argv and argv[0] == "runs":
+        rc, out = runs(argv[1:], now())
+        print(out, file=sys.stdout if rc == 0 else sys.stderr)
+        return rc
+    if argv and argv[0] == "prs":
+        rc, out, why = prs(argv[1:], now())
+        if out:
+            print(out)
+        if why:
+            print(why, file=sys.stderr)
+        return rc
+    if argv and argv[0] in ("jobs", "sync-prs"):
+        rc, out = jobs(argv[1:]) if argv[0] == "jobs" else sync_prs_cmd(argv[1:], now())
+        if out:
+            print(out, file=sys.stdout if rc == 0 else sys.stderr)
+        return rc
+    if argv and argv[0] == "job-log":
+        rc, out = job_log(argv[1:])
+        print(out, end="" if rc == 0 else "\n", file=sys.stdout if rc == 0 else sys.stderr)
+        return rc
+    if argv and argv[0] == "repos":
+        try:
+            print(json.dumps(repo_list(), indent=1))
+        except OSError as e:
+            print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
+            return 1
+        return 0
+    if argv and argv[0] == "run-tags":
+        rc, out = run_tags(argv[1:])
+        print(out, file=sys.stdout if rc == 0 else sys.stderr)
+        return rc
+    if argv and argv[0] != "sync":
+        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
+        return 2
+    try:
+        classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
+    except ValueError as e:  # the helper's ClassRules
+        print(f"schedules-sync: class rules: {e}", file=sys.stderr)
+        return 2
+    prev, t, out, bad = read_prev(), now(), [], 0
+    last, n, torn = read_ledger()
+    sync = read_sync() if last is not None else {}  # no ledger: an ETag would hide its rows
+    last = last or {}
+    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key)
+    exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
+    jlast = jlast or {}
+    redo = classes.reclass(last, jlast, job_key)  # rows older than the rules, or than an edit of them: rewritten whole once
+    fed_jobs, fed_runs = import_feed(exporter, t)
+    fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
+    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
+                             JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
+    try:
+        repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
+    except OSError as e:
+        print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
+        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+        return 1
+    prune_prs(repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
+    if prune_sync(sync, repos):
+        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+    budget = [0, BACKFILL_CALLS]
+    fj_share = max(1, FJ_JOB_CALLS // max(1, sum(1 for r in repos if r[0] == "forgejo")))
+    opened = oldest_open(last)
+    for forge, repo, base, host in repos:
+        if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
+            bad += bool(sync_prs("github", repo, None, t))
+            continue
+        rows = []
+        # Case-blind, as sync_prs is: a list that respells a repo (kblack0610 -> Kblack0610) folds
+        # the old key into this one, so `runs` never finds a stale twin first. The newest entry wins.
+        key = f"{forge}:{repo}"
+        twins = [sync.pop(k) for k in [k for k in sync if k.lower() == key.lower()]]
+        entry = dict(max(twins, key=lambda e: e.get("synced_at") or "", default={}))
+        p = prev.get(repo) if forge == "github" else None
+        state = None
+        try:
+            if forge == "forgejo" and not host:
+                raise GhError(f"forgejo:{repo}: no Forgejo host (forges.forgejo in {PROJECT_MAP})")
+            if forge == "forgejo":
+                entry["jobs_error"] = None
+                got, tasks = forgejo_rows(host, repo, entry, opened.get((forge, repo)), t, last)
+                rows.extend(got)
+                seen = {**last, **{run_key(r): r for r in rows}}
+                recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
+                                                         tasks, jlast, [0, fj_share], t)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+            elif forge == "github":
+                got = fed_runs.get(repo.lower(), [])
+                got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
+                rows.extend(gh_row(repo, r) for r in got)
+                seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
+                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+                state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
+                if exporter.get("error"):
+                    # The pages it served before failing are kept above: the cursor is past them.
+                    raise GhShared(f"exporter feed: {exporter['error']}", kind="feed")
+                out.append(state)
+            else:
+                raise GhError(f"unknown forge {forge} (github, forgejo)")
+            entry.update(synced_at=iso(t), error=None)
+            entry.pop("error_shared", None)
+            entry.pop("error_reset", None)
+        except GhError as e:
+            bad += not isinstance(e, GhDeferred)
+            print(f"schedules-sync: {repo}: {e.detail}", file=sys.stderr)
+            repo_failed(e, entry)
+            if forge == "github":
+                kept = dict(state or p or {"repo": repo, "base": base, "synced_at": None, "workflows": []})
+                kept["error"] = str(e)
+                out.append(kept)
+        sync[key] = entry
+        # The heads of the runs seen running before that finished this pass, for the PR store's red-head wake (sync_prs).
+        # A run the ledger did not hold yet (a cold or rebuilt ledger) finished before this pass saw it: no wake.
+        finished = {r.get("sha") for r in rows if r.get("status") == "completed"
+                    and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
+        # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
+        # ledger goes first: a crash between the two re-reads the repo, it never skips it.
+        n, torn = write_ledger(last, n, torn, rows, t, rewrite=redo), False
+        redo = False
+        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+        if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
+            bad += 1
+    write_json(STATE, {"generated_at": iso(t), "repos": out})
+    quarantine_pass(repos, last, t)
+    print(STATE)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

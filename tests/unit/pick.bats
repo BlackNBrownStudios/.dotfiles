@@ -98,6 +98,13 @@ setup() {
   refute_line integ/sessionizer.bats
 }
 
+# A Python tool's package (ar-6827): schedules_sync.bats names `.local/bin/schedules-sync`, never a part.
+@test "a changed part of a tool folder's Python package picks the tests that name its command" {
+  PICK_CHANGED=.local/src/schedules-sync/schedules_sync/ledger.py run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  assert_line unit/schedules_sync.bats
+}
+
 # A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, so main runs it and a
 # change that names it picks it.
 @test "a test file in a tool folder is in the tier and is picked by what it names" {

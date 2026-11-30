@@ -36,6 +36,9 @@ SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 : "${DAYLOG_GROUPS:=$HOME/.config/areas/groups}"
 : "${DAYLOG_WATCH_LOG:=$HOME/.agent/shepherd/watch.log}"
 : "${DAYLOG_BENCH_CMD:=fleet-bench}"
+# Seconds the Sunday gate-changes report may run: it reads every repo's week over the network (ar-6838), and
+# an unbounded read held the nightly past 590 s. A timeout names `gates` as failed, like any failed step.
+: "${DAYLOG_GATES_TIMEOUT:=300}"
 : "${DAYLOG_USAGE_CMD:=agent-usage}"
 : "${DAYLOG_HOLD_CMD:=agent-hold}"
 : "${DAYLOG_UNITY_CMD:=pgrep -cx Unity}"
@@ -420,7 +423,7 @@ nightly() {
   [ -z "$tmp" ] || rm -f "$tmp"
   "$SNAPSHOTS" week --date "$day" --write || failed+=(week)
   # Sunday closes the week: the gate changes it merged go to the inbox as one report (Monday morning).
-  [ "$(date -d "$day" +%u)" != 7 ] || $DAYLOG_BENCH_CMD gates --file --until "$day" >/dev/null || failed+=(gates)
+  [ "$(date -d "$day" +%u)" != 7 ] || timeout "$DAYLOG_GATES_TIMEOUT" $DAYLOG_BENCH_CMD gates --file --until "$day" >/dev/null || failed+=(gates)
   # Each step that failed is named, so the runner's why says where to look.
   [ "${#failed[@]}" = 0 ] || { rc=1; say "nightly $day failed: ${failed[*]}"; }
   why="day-log nightly $day rc=$rc${failed[*]:+, failed: ${failed[*]}}"

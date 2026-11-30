@@ -105,7 +105,7 @@ pub fn login_key() -> Option<String> {
     usable_key(&fs::read_to_string(config_dir().join("login.key")).ok()?)
 }
 
-fn usable_key(text: &str) -> Option<String> {
+pub fn usable_key(text: &str) -> Option<String> {
     let t = text.trim();
     (t.len() >= KEY_MIN_LEN).then(|| t.to_string())
 }
@@ -235,6 +235,18 @@ impl OAuth {
         })
     }
 
+    /// An app for a test of the router: no Forgejo, `kblack0610` the one allowed login.
+    #[cfg(test)]
+    pub(crate) fn for_test(base: &str) -> Self {
+        Self {
+            client_id: "id".into(),
+            client_secret: "secret".into(),
+            forgejo: "https://forgejo.invalid".into(),
+            base: base.into(),
+            allowed: parse_allowed(DEFAULT_ALLOWED),
+        }
+    }
+
     /// The login a key sign-in starts a session for: the first allowed user.
     pub fn key_user(&self) -> Option<&str> {
         self.allowed.first().map(String::as_str)
@@ -342,7 +354,7 @@ impl Sessions {
         Self::at(config_dir().join("sessions.json"))
     }
 
-    fn at(path: PathBuf) -> Self {
+    pub(crate) fn at(path: PathBuf) -> Self {
         let map = fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())

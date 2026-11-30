@@ -1,0 +1,498 @@
+"""schedules-sync, runs and run tags, the night set, the quarantine report and the pending-nightly hold.
+
+A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
+"""
+
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+from datetime import datetime, timedelta, timezone
+
+from .base import GhDeferred, GhError, GhShared, iso, parse_iso, read_sync, when, write_json
+from .config import (
+    FAILED,
+    GH_CALL_TIMEOUT_S,
+    KEEP,
+    KNOWN_FAILS,
+    KNOWN_RED,
+    LEDGER,
+    LOG_NAMES,
+    MAX_PAGES,
+    NIGHT_BROKEN,
+    NIGHT_FILE,
+    NIGHT_LOGS,
+    NIGHT_LOOKS,
+    NIGHT_SUMMARY,
+    NIGHT_TIMEOUT,
+    NIGHT_TITLE,
+    NOW_PASSES,
+    QUARANTINE,
+    QUARANTINE_DIR,
+    QUARANTINE_FILES,
+    QUARANTINE_RECHECK,
+    QUARANTINE_WITH,
+    RUNS_KEPT,
+    RUN_OPTS,
+    RUN_TAGS,
+    STALE,
+    STATE,
+    WIDE_START,
+)
+from .forge import blob_bytes, gh, gh_bytes, gh_page
+from .ledger import budget_reset, ledger_down, newest_attempts, read_ledger, stale_why
+from .workflows import read_map, run_record, scheduled_workflows
+
+
+def runs(argv, t):
+    """`runs <repo> [--branch B] [--since T] [--until T]` -> (exit code, JSON or a reason)."""
+    if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
+        return 2, "runs <repo> [--branch B] [--since T] [--until T]"
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if set(opts) - RUN_OPTS:
+        return 2, f"runs: unknown option {sorted(set(opts) - RUN_OPTS)[0]}"
+    if len(opts) * 2 != len(argv) - 1 or any(v.startswith("--") for v in opts.values()):
+        return 2, "runs: each option once, each with a value"
+    forge, _, name = argv[0].rpartition(":")
+    key = f"{forge or 'github'}:{name}".lower()
+    try:
+        since = parse_iso(opts["--since"]) if "--since" in opts else None
+        until = parse_iso(opts["--until"]) if "--until" in opts else None
+    except ValueError:
+        return 2, "runs: --since and --until are YYYY-MM-DDTHH:MM:SSZ"
+    # Case twins (a respelled repo the pass has not folded yet): the newest entry is the truth.
+    entry = max((e for k, e in read_sync().items() if k.lower() == key), key=lambda e: e.get("synced_at") or "", default=None)
+    if entry is None:
+        return 3, f"{argv[0]} is not in the run ledger (schedules-sync repos)"
+    synced = when(entry.get("synced_at"))
+    if since and since < t - KEEP - STALE:
+        return 1, f"runs: the ledger keeps {KEEP.days} days, --since {opts['--since']} is older"
+    complete = until and synced and synced >= until  # closed before the last sync, however old that is
+    if until and synced and until <= t and not complete:
+        return 4, f"{argv[0]} last synced {entry.get('synced_at')}, not yet past {opts['--until']}"
+    if not complete and (not synced or synced < t - STALE):
+        down = ledger_down(entry, t)
+        return (5, down) if down else (1, stale_why(argv[0], entry))
+    last, _, _ = read_ledger(f'"repo":"{name.lower()}"')
+    if last is None:
+        return 1, f"no ledger at {LEDGER}"
+
+    def wanted(r):
+        c = when(r.get("created_at"))
+        return (f"{r['forge']}:{r['repo']}".lower() == key
+                and ("--branch" not in opts or r.get("branch") == opts["--branch"])
+                and not (since and (not c or c < since)) and not (until and (not c or c > until)))
+
+    newest = newest_attempts(r for r in last.values() if wanted(r))
+    rows = sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"]))
+    return 0, json.dumps(rows, separators=(",", ":"))
+
+
+def log_names(repo, run_id):
+    """-> {"tag": T} or {"of": N} from one run's log zip: the TAG: or tag: its steps echo, else the
+    RUN_ID: of the run a Steam upload ships. A release run that uploads its own build echoes its
+    own RUN_ID, which names nothing. None when the log names neither, or two different ones."""
+    seen = set()
+    with zipfile.ZipFile(io.BytesIO(gh_bytes(f"repos/{repo}/actions/runs/{run_id}/logs"))) as z:
+        for n in z.namelist():
+            seen |= {(k.decode().upper(), v.decode()) for k, v in LOG_NAMES.findall(z.read(n))}
+    seen.discard(("RUN_ID", str(run_id)))
+    for k, field in (("TAG", "tag"), ("RUN_ID", "of")):
+        vals = {v for kk, v in seen if kk == k}
+        if len(vals) > 1:
+            return None
+        if vals:
+            v = vals.pop()
+            if field == "tag":
+                return {"tag": v}
+            return {"of": int(v)} if v.isdigit() else None
+    return None
+
+
+def run_tags(argv):
+    """`run-tags <repo> <workflow path>...` -> (exit code, report). For each finished dispatched
+    run of those workflows the ledger holds, whose name carries no tag (`... of <tag>`) and that
+    RUN_TAGS has no line for, reads the run's log and appends what it names (no tag when it names
+    none, so each log is read once). The ledger is never rewritten. Exit 1 when a log could not be
+    read; the next call asks it again."""
+    if len(argv) < 2 or argv[0].startswith("-"):
+        return 2, "run-tags <repo> <workflow path>..."
+    repo, paths = argv[0], set(argv[1:])
+    last, _, _ = read_ledger(f'"repo":"{repo.lower()}"')
+    if last is None:
+        return 1, f"no ledger at {LEDGER}"
+    have, _, _ = read_ledger(None, RUN_TAGS, key=lambda r: (r["repo"].lower(), r["id"]))
+    todo = sorted({r["id"] for r in last.values()
+                   if r["forge"] == "github" and r["repo"].lower() == repo.lower() and r.get("path") in paths
+                   and r.get("event") == "workflow_dispatch" and r.get("status") == "completed"
+                   and " of " not in (r.get("workflow") or "") and (repo.lower(), r["id"]) not in (have or {})})
+    out, rc = [], 0
+    os.makedirs(os.path.dirname(RUN_TAGS), exist_ok=True)
+    for run_id in todo:
+        try:
+            named = log_names(repo, run_id)
+        except (GhError, zipfile.BadZipFile) as e:
+            out.append(f"{run_id}: log not read: {e}")
+            rc = rc or int(not isinstance(e, GhDeferred))
+            continue
+        # A log that names nothing is kept too, with no tag, so it is read once.
+        with open(RUN_TAGS, "a") as f:
+            f.write(json.dumps({"repo": repo, "id": run_id, **(named or {})}, separators=(",", ":")) + "\n")
+        if not named:
+            out.append(f"{run_id}: the log names no tag")
+        else:
+            out.append(f"{run_id}: {'tag ' + named['tag'] if 'tag' in named else 'uploads run ' + str(named['of'])}")
+    return rc, "\n".join(out) or "nothing to read"
+
+
+def failed_jobs(repo, run, old, jobs_last):
+    """Names of the failed jobs of a failed run, from the job archive; reused from the last pass
+    for the same attempt. None (unknown) until the archive has that attempt whole."""
+    if run["conclusion"] not in FAILED:
+        return []
+    rec = jobs_last.get(("github", repo.lower(), run["id"], run["attempt"]))
+    if rec and rec.get("complete"):
+        return [j["name"] for j in rec["jobs"] if j.get("conclusion") in FAILED]
+    if (old and old.get("attempt") == run["attempt"] and old.get("conclusion") == run["conclusion"]
+            and old.get("failed_jobs") is not None):
+        return old["failed_jobs"]
+    return None
+
+
+def night_set(repo, base, prev, t):
+    """{"night": the nightly.json entry, or "night_absent": when it was last found missing} for the
+    state entry. Asked conditionally on the last ETag and decoded only when its blob sha moves; a
+    repo with no file is asked again after QUARANTINE_RECHECK, like one with no quarantine."""
+    prev = prev or {}
+    old, absent = prev.get("night"), when(prev.get("night_absent"))
+    if absent and t - absent < QUARANTINE_RECHECK:
+        return {"night_absent": prev["night_absent"]}
+    try:
+        got, etag = gh_page(f"repos/{repo}/contents/{NIGHT_FILE}?ref={base}", (old or {}).get("etag"), missing={})
+    except GhError as e:  # an optional file: a failed read keeps the last set and names the miss
+        print(f"schedules-sync: {NIGHT_FILE} of {repo}: {e.detail}", file=sys.stderr)
+        kept = {"night": dict(old, error=str(e))} if old else {}
+        return kept or ({"night_absent": prev["night_absent"]} if absent else {})
+    if got is None or (old and isinstance(got, dict) and got.get("sha") == old.get("sha")):
+        # Unchanged since the last pass: a read error from an earlier pass clears, a broken file's stays.
+        kept = {k: v for k, v in old.items() if k != "error" or v == NIGHT_BROKEN}
+        return {"night": dict(kept, etag=etag or old.get("etag"))}
+    if not isinstance(got, dict) or not got.get("sha"):
+        return {"night_absent": iso(t)}
+    try:
+        doc = json.loads(base64.b64decode(got.get("content", "")))
+        doc = doc if isinstance(doc, dict) else None
+    except ValueError:
+        doc = None
+    if doc is None:  # a broken file is shown as one, never read as an empty night
+        return {"night": {"night": {}, "wide": {}, "held": {}, "sha": got["sha"], "etag": etag, "error": NIGHT_BROKEN}}
+    pick = lambda k: {f: str(n) for f, n in (doc.get(k) or {}).items()} if isinstance(doc.get(k), dict) else {}
+    # The file's tiers are core and extended; night and held are their names before the rename (ucp-3480),
+    # read until it lands. The state keeps night/held, which the hub's Pipelines view reads.
+    tier = lambda new, old: pick(new if new in doc else old)
+    return {"night": {"night": tier("core", "night"), "wide": pick("wide"), "held": tier("extended", "held"),
+                      "sha": got["sha"], "etag": etag}}
+
+
+def sync_repo(repo, base, prev, t, sched, jobs_last):
+    """The state entry of one repo; `sched` is this pass's new scheduled runs."""
+    workflows, unscheduled = scheduled_workflows(repo, base, prev)
+    paths = {w["path"] for w in workflows}
+    old_runs = {r["id"]: (w["path"], r) for w in (prev or {}).get("workflows", []) for r in w.get("runs", [])}
+    merged = {rid: pr for rid, pr in old_runs.items() if pr[0] in paths}
+    for raw in sched:
+        if raw.get("path") in paths:
+            merged[raw["id"]] = (raw["path"], run_record(raw))
+    for w in workflows:
+        mine = [r for p, r in merged.values() if p == w["path"]]
+        w["runs"] = sorted(mine, key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True)[:RUNS_KEPT]
+        for r in w["runs"]:  # only the kept runs are asked about
+            r["failed_jobs"] = failed_jobs(repo, r, old_runs.get(r["id"], (None, None))[1], jobs_last)
+    return {"repo": repo, "base": base, "synced_at": iso(t), "error": None,
+            "workflows": workflows, "unscheduled": unscheduled, **night_set(repo, base, prev, t)}
+
+
+def quarantine_report(repo, base, old, t):
+    """(report, etag, files) of `repo`'s quarantine on `base`: its own `quarantine.py report
+    --json` over its quarantine.txt, both and their QUARANTINE_WITH siblings read through gh and
+    kept beside QUARANTINE at their repo paths, so a pass where the listing is unchanged (a 304,
+    free) asks for nothing more. None for no quarantine."""
+    listing, etag = gh_page(f"repos/{repo}/contents/{QUARANTINE_DIR}?ref={base}", old.get("etag"), missing=[])
+    root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
+    cache = os.path.join(root, QUARANTINE_DIR)
+    files = dict(old.get("files") or {})
+    today = t.astimezone().date().isoformat()
+    if listing is None:  # unchanged since the last pass
+        etag = old.get("etag")
+        if (old.get("report") or {}).get("today") == today:
+            return old["report"], etag, files  # same files, same day: the same report
+    else:
+        shas = {f.get("name"): f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
+        if not all(shas.get(n) for n in QUARANTINE_FILES):
+            return None, None, {}
+        files = {n: shas[n] for n in QUARANTINE_FILES + QUARANTINE_WITH if shas.get(n)}
+    os.makedirs(cache, exist_ok=True)
+    for name, sha in files.items():
+        path = os.path.join(cache, name)
+        if old.get("files", {}).get(name) == sha and os.path.isfile(path):
+            continue
+        with open(path, "wb") as f:
+            f.write(blob_bytes(repo, sha))
+    for name in os.listdir(cache):  # a file the base dropped is never imported from the cache
+        if name not in files and os.path.isfile(os.path.join(cache, name)):
+            os.remove(os.path.join(cache, name))
+    # -E -s, not -I: -I also drops the script's own directory, which holds only `files`, from sys.path
+    p = subprocess.run([sys.executable, "-E", "-s", os.path.join(cache, "quarantine.py"), "report", "--json",
+                        "--today", today, "--file", os.path.join(cache, "quarantine.txt")],
+                       capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S, cwd=root)
+    try:
+        report = json.loads(p.stdout) if p.returncode == 0 else None
+    except ValueError:
+        report = None
+    if not isinstance(report, dict):
+        why = (p.stderr or p.stdout).strip().splitlines()
+        raise GhError(f"quarantine.py report: {why[-1] if why else f'exit {p.returncode}'}")
+    return report, etag, files
+
+
+def store_of(repo):
+    """The lister path of a repo whose project-map tracker declares an `artifactStore` (a path
+    inside the tracker's clone, the `paths` entry naming it), else None."""
+    pmap = read_map()
+    for name, t in (pmap.get("trackers") or {}).items():
+        if isinstance(t, dict) and t.get("artifactStore") and str(t.get("github") or "").lower() == repo.lower():
+            clone = next((p for p, n in (pmap.get("paths") or {}).items() if n == name), None)
+            rel = t["artifactStore"]
+            if not clone or os.path.isabs(rel) or ".." in rel.split("/"):
+                raise GhError(f"{repo}: artifactStore {rel}: needs a path inside a clone listed in `paths`")
+            return os.path.join(clone, rel)
+    return None
+
+
+def store_call(repo, script, *args):
+    p = subprocess.run(["env", f"GITHUB_REPOSITORY={repo}", "python3", script, *args],
+                       capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S)
+    if p.returncode != 0:
+        why = (p.stderr or p.stdout).strip().splitlines()
+        raise GhError(f"artifact store {args[0]}: {why[-1] if why else f'exit {p.returncode}'}")
+    return p.stdout
+
+
+def artifact_files(repo, art):
+    """[(member path, bytes)] of one artifact: its zip from GitHub, or its tar from the home store."""
+    if art.get("store"):
+        with tempfile.TemporaryDirectory() as d:
+            store_call(repo, art["store"], "get", art["name"], "--run", str(art["run"]), "--dir", d)
+            out = []
+            for root, _, names in os.walk(d):
+                for n in names:
+                    full = os.path.join(root, n)
+                    with open(full, "rb") as f:
+                        out.append((os.path.relpath(full, d), f.read()))
+            return out
+    with zipfile.ZipFile(io.BytesIO(gh_bytes(f"repos/{repo}/actions/artifacts/{art['id']}/zip"))) as z:
+        return [(n, z.read(n)) for n in z.namelist()]
+
+
+def run_artifacts(repo, run_id):
+    """The artifacts of one run, expired ones left out, the newest of each name: a re-run's
+    attempt uploads its own under the same name, and the run's newest attempt is the one read.
+    A repo with an `artifactStore` lists the home store alone, never GitHub."""
+    script = store_of(repo)
+    if script:
+        lines = (l.split() for l in store_call(repo, script, "ls", "", "--run", str(run_id)).splitlines())
+        return [{"name": f[0], "store": script, "run": run_id} for f in lines if len(f) == 4]
+    newest, page = {}, 1
+    while True:
+        got = gh(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
+        arts = got.get("artifacts") or []
+        for a in arts:
+            if not a.get("expired") and (a.get("created_at") or "") >= (newest.get(a.get("name"), {}).get("created_at") or ""):
+                newest[a.get("name")] = a
+        if len(arts) < 100 or page >= MAX_PAGES:
+            return list(newest.values())
+        page += 1
+
+
+def night_counts(repo, run, arts):
+    """The nightly's KNOWN count (summary.txt's "N known red", every class's line summed), its
+    quarantined tests that passed (results.py's "known red now passes" lines in the suite
+    output) and those that failed (its "KNOWN <name> (<s>s)" lines); a test seen twice, in a
+    batch and alone, counts once. A quarantined test in neither list did not run."""
+    summary = next(a for a in arts if a.get("name") == NIGHT_SUMMARY)
+    text = "".join(b.decode("utf-8", "replace") for n, b in artifact_files(repo, summary) if n.endswith("summary.txt"))
+    passing, known, logs = set(), set(), 0
+    for a in arts:
+        if not str(a.get("name", "")).startswith(NIGHT_LOGS):
+            continue
+        logs += 1
+        for n, b in artifact_files(repo, a):
+            if n.endswith(".txt"):
+                out = b.decode("utf-8", "replace")
+                passing.update(m.strip() for m in NOW_PASSES.findall(out))
+                known.update(m.strip() for m in KNOWN_FAILS.findall(out))
+    return {"run_id": run["id"], "attempt": run["attempt"], "url": run.get("url"), "sha": run.get("sha"),
+            "created_at": run.get("created_at"), "conclusion": run.get("conclusion"),
+            "known": sum(int(m) for m in KNOWN_RED.findall(text)),
+            "now_passing": len(passing) if logs else None, "now_passing_tests": sorted(passing),
+            "known_tests": sorted(known), "logs": logs}
+
+
+def last_nightly(repo, base, runs_last, old):
+    """(nightly, no_summary): the newest finished `Tests (all)` run on base that uploaded its
+    summary, read once per run attempt; `no_summary` keys the newer ones that did not (a skipped
+    night, a shard that never reported), so they are asked once."""
+    newest = newest_attempts(r for r in runs_last.values()
+                             if r.get("forge") == "github" and r.get("repo") == repo and r.get("branch") == base
+                             and r.get("title") == NIGHT_TITLE and r.get("status") == "completed"
+                             and r.get("conclusion") not in ("cancelled", "skipped"))
+    runs = sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True)
+    had, skip, no_summary = old.get("nightly"), set(old.get("no_summary") or []), []
+    for r in runs[:NIGHT_LOOKS]:
+        key = f"{r['id']}:{r['attempt']}"
+        if had and (had.get("run_id"), had.get("attempt")) == (r["id"], r["attempt"]):
+            return had, no_summary
+        if key in skip:
+            no_summary.append(key)
+            continue
+        arts = run_artifacts(repo, r["id"])
+        if any(a.get("name") == NIGHT_SUMMARY for a in arts):
+            try:
+                return night_counts(repo, r, arts), no_summary
+            except zipfile.BadZipFile as e:  # an artifact that never reads again: asked once
+                print(f"schedules-sync: {repo} nightly {r['id']}: {e}", file=sys.stderr)
+        no_summary.append(key)
+    return had, no_summary
+
+
+def quarantine_pass(repos, runs_last, t):
+    """Write QUARANTINE: one lane per GitHub repo whose base has a quarantine, each with its
+    report and its last nightly's counts. A lane whose read fails keeps its last good numbers with
+    `error` set, as sync.json does for a repo; a failure here never fails the pass."""
+    try:
+        with open(QUARANTINE) as f:
+            prev = json.load(f)
+    except (OSError, ValueError):
+        prev = {}
+    lanes = {l["repo"]: l for l in prev.get("repos") or [] if isinstance(l, dict) and "repo" in l}
+    absent = {r: a for r, a in (prev.get("absent") or {}).items() if isinstance(a, str)}
+    out, gone = [], {}
+    for forge, repo, base, _ in repos:
+        if forge != "github":
+            continue
+        old = lanes.get(repo) or {}
+        if not old and repo in absent and (when(absent[repo]) or t) > t - QUARANTINE_RECHECK:
+            gone[repo] = absent[repo]
+            continue
+        lane = {**old, "repo": repo, "base": base}
+        try:
+            report, etag, files = quarantine_report(repo, base, old, t)
+            if report is None:
+                gone[repo] = iso(t)
+                continue
+            lane.update(report=report, etag=etag, files=files)
+            lane["nightly"], lane["no_summary"] = last_nightly(repo, base, runs_last, old)
+            lane.update(synced_at=iso(t), error=None)
+        except Exception as e:  # any failure stays on its lane: the run facts above are written
+            print(f"schedules-sync: {repo} quarantine: {getattr(e, 'detail', e)}", file=sys.stderr)
+            if "report" not in lane:
+                continue  # not yet known to have a quarantine: asked again next pass, not drawn
+            lane["error"] = str(e)
+        out.append(lane)
+    try:
+        write_json(QUARANTINE, {"generated_at": iso(t), "repos": out, "absent": gone})
+    except OSError as e:
+        print(f"schedules-sync: {QUARANTINE}: {e}", file=sys.stderr)
+
+
+def pending(name, t, day=None):
+    """-> what a nightly:<name> hold still waits for, empty when it releases. It waits only on the
+    repo's night set (NIGHT_FILE), never on a cron like drop-closed-gates.yml: its `night` (core)
+    workflows, then its `wide` ones, which night.sh starts once every core run has finished. Each is
+    judged by its full runs on the base in the run ledger, matched by the set's full-run title, as a
+    PR's run of the same file is not the night. A core member's run is its newest one, or with `day`
+    (a local date) its newest created that day; one with none that day waits until the day is over,
+    then releases, as a night night.sh skipped (already passed) or never started is the nightly
+    watch's to report. A wide member's run is its newest since that pass's first core run; one with
+    none waits WIDE_START past the core step's end. An unfinished run holds until NIGHT_TIMEOUT
+    past its start. No night set holds and names it."""
+    try:
+        with open(STATE) as f:
+            repos = json.load(f).get("repos", [])
+    except (OSError, ValueError, AttributeError):
+        return ["no schedules state"]
+    entry = next((r for r in repos if name in (r.get("repo"), r.get("repo", "").split("/")[-1])), None)
+    if not entry:
+        return [f"{name} not in the schedules state"]
+    if not entry.get("synced_at") or t - parse_iso(entry["synced_at"]) > STALE:
+        return [f"schedules state for {name} stale since {entry.get('synced_at')}"]
+    night = entry.get("night") or {}
+    core, wide = night.get("night") or {}, night.get("wide") or {}
+    if night.get("error"):
+        return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
+    if not core:
+        return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
+    last, _, _ = read_ledger(f'"repo":"{entry["repo"].lower()}"')
+    if last is None:
+        return [f"no run ledger at {LEDGER}"]
+    repo = entry["repo"].lower()
+    full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
+                   and r.get("repo", "").lower() == repo and r.get("branch") == entry.get("base")
+                   and r.get("created_at") and parse_iso(r["created_at"]) <= t),
+                  key=lambda r: (r["created_at"], r["id"]))
+    runs_of = lambda wf, title: [r for r in full if os.path.basename(r.get("path") or "") == wf and r.get("workflow") == title]
+    going = lambda r: r.get("status") != "completed" and t < parse_iso(r["created_at"]) + NIGHT_TIMEOUT
+    if day:  # local time; naive datetimes are local
+        start = datetime(day.year, day.month, day.day).astimezone(timezone.utc)
+        end = (datetime(day.year, day.month, day.day) + timedelta(days=1)).astimezone(timezone.utc)
+    out, picked = [], []
+    for wf, title in sorted(core.items()):
+        mine = [r for r in runs_of(wf, title) if not day or start <= parse_iso(r["created_at"]) < end]
+        if mine:
+            picked.append(mine[-1])
+            if going(mine[-1]):
+                out.append(f"{wf} running")
+        elif not day:
+            out.append(f"{wf} has no full run ({title}) in the ledger")
+        elif t < end:
+            out.append(f"{wf} not started")
+    if out or not picked or not wide:
+        return out  # the wide step starts only once the core one has finished
+    since = min(parse_iso(r["created_at"]) for r in picked)
+    core_end = max(parse_iso(r.get("ended_at") or r["created_at"]) for r in picked)
+    for wf, title in sorted(wide.items()):
+        mine = [r for r in runs_of(wf, title) if parse_iso(r["created_at"]) >= since]
+        if mine and going(mine[-1]):
+            out.append(f"{wf} running")
+        elif not mine and t < core_end + WIDE_START:
+            out.append(f"{wf} not started")
+    return out
+
+
+def oldest_open(last):
+    """-> {(forge, repo): the oldest run the ledger still has open}."""
+    opened = {}
+    for r in last.values():
+        c = when(r.get("created_at")) if r.get("status") != "completed" else None
+        if c:
+            k = (r["forge"], r["repo"])
+            opened[k] = min(opened.get(k, c), c)
+    return opened
+
+
+def repo_failed(e, entry):
+    """Record a repo's GhError on its sync entry -> the reset time of a budget error, if it has one."""
+    entry["error"] = str(e)
+    if isinstance(e, GhShared):
+        entry["error_shared"] = e.kind
+    else:
+        entry.pop("error_shared", None)
+    reset = budget_reset() if getattr(e, "kind", None) == "budget" else None
+    if reset:
+        entry["error_reset"] = reset
+    else:
+        entry.pop("error_reset", None)
