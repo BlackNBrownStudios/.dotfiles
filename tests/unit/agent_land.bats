@@ -351,6 +351,47 @@ load 'agent_land/common'
   moved_again 2 3
 }
 
+@test "two shared files, one near and one far: only the near one is named (ar-6682)" {
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' .local/bin/fleet-dispatch .local/bin/agent-queue >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch .local/bin/agent-queue >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -7000 +7000 @@' >"$NOTES_FIXTURE/hunks.base.fleet-dispatch"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head.fleet-dispatch"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.base.agent-queue"
+  printf '%s\n' '@@ -90,0 +91,3 @@' >"$NOTES_FIXTURE/hunks.head.agent-queue"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (.local/bin/agent-queue); merging it up and re-checking'
+  moved_again 2 3
+}
+
+@test "hunks exactly HUNK_NEAR lines apart are near: merged up and re-checked (ar-6682)" {
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -140 +140 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_output --partial 'merging it up and re-checking'
+}
+
+@test "hunks HUNK_NEAR + 1 lines apart are far: that green head lands behind the move (ar-6682)" {
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -141 +141 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
+  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_output --partial 'landing that green head behind it'
+}
+
+@test "a shared file with no readable hunk (a binary, a failed diff) is near: merged up and re-checked (ar-6682)" {
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' assets/logo.png >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' assets/logo.png >"$NOTES_FIXTURE/head.files"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (assets/logo.png); merging it up and re-checking'
+}
+
 @test "the base moves on again by a commit on the head's files and the re-checked head goes red: never merged" {
   printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' green green 'Checks	fail	1m' >"$NOTES_FIXTURE/checks.seq"
