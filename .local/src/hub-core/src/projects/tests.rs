@@ -783,7 +783,6 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             project: "trader".into(),
             inbox: 2,
             agent_open: 75,
-            agent_backlog: 210,
             epic_open: 3,
             epic_backlog: 9,
             ..Project::default()
@@ -797,7 +796,6 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         totals: Some(crate::tasks::Totals {
             open: 80,
             agent: 75,
-            backlog: 210,
             ..Default::default()
         }),
         ..Feed::default()
@@ -818,10 +816,10 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         (1, 1, 0)
     );
     assert_eq!((trader.inbox, trader.requested), (2, 1));
-    // The agent board, backlog and feature epic counts in the words every surface uses; the
+    // The agent board and feature epic counts in the words every surface uses; the
     // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
-    assert!(counts(trader).ends_with("; Today 75 | Backlog 210 | Epics 3 | Epic backlog 9"));
-    assert_eq!((p.board_open, p.board_backlog), (Some(75), Some(210)));
+    assert!(counts(trader).ends_with("; Today 75 | Epics 3 | Epic backlog 9"));
+    assert_eq!(p.board_open, Some(75));
     assert!(
         !counts(&p.cards[2]).contains("Today"),
         "no feed project, no tiers"
