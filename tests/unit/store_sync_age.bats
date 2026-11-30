@@ -45,6 +45,30 @@ setup() {
   assert_success
 }
 
+@test "a run of NUL bytes from an unclean shutdown does not hide the COMPLETE line it runs into" {
+  {
+    printf '[2026-11-17 09:00:00] [h] COMPLETE: Sync finished\n'
+    # The NULs run into the newest line, as on razer-laptop's sync.log line 5545.
+    head -c 227 /dev/zero
+    printf '[2026-11-17 11:50:00] [h] COMPLETE: Sync finished\n'
+  } > "$LOG"
+  run --separate-stderr "$BIN" "$LOG"
+  assert_success
+  assert_output --partial "10 min ago"
+  assert_equal "$stderr" ""
+}
+
+@test "a stale log with a NUL run still names its last SKIP or ERROR line" {
+  {
+    printf '[2026-11-17 10:00:00] [h] COMPLETE: Sync finished\n'
+    head -c 227 /dev/zero
+    printf '[2026-11-17 11:59:00] [h] ERROR: Fetch failed\n'
+  } > "$LOG"
+  run "$BIN" "$LOG"
+  assert_failure 1
+  assert_output --partial "last problem: [2026-11-17 11:59:00] [h] ERROR: Fetch failed"
+}
+
 @test "a missing log is unreadable, not a pass" {
   run "$BIN" "$BATS_TEST_TMPDIR/none.log"
   assert_failure 1

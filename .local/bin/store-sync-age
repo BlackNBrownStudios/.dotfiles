@@ -48,7 +48,9 @@ local_age() {
   fi
   [ -r "$log" ] || { echo "unreadable: $log is missing"; return 1; }
   # `|| true`: grep exits 1 on no match, and `set -o pipefail` would turn that into a silent abort.
-  line="$(grep -E '^\[[0-9-]+ [0-9:]+\] \[[^]]*\] COMPLETE:' "$log" | tail -n 1 || true)"
+  # tr: an unclean shutdown can leave a run of NUL bytes in the log (razer-laptop, 2026-11-28), and
+  # grep then calls it binary and prints no line after it, so a current sync read as stale.
+  line="$(tr -d '\0' < "$log" | grep -E '^\[[0-9-]+ [0-9:]+\] \[[^]]*\] COMPLETE:' | tail -n 1 || true)"
   [ -n "$line" ] || { echo "unreadable: no COMPLETE line in $log"; return 1; }
 
   stamp="${line#\[}"; stamp="${stamp%%\]*}"
@@ -61,7 +63,7 @@ local_age() {
     echo "${what}store sync current: last COMPLETE $age_min min ago (limit $max_min)"
   else
     # The newest SKIP/ERROR/BACKUP/WARN line says why a sync did not finish.
-    why="$(grep -E '\] (SKIP|ERROR|BACKUP|WARN):' "$log" | tail -n 1 | cut -c1-200 || true)"
+    why="$(tr -d '\0' < "$log" | grep -E '\] (SKIP|ERROR|BACKUP|WARN):' | tail -n 1 | cut -c1-200 || true)"
     echo "${what}store sync stale: last COMPLETE $age_min min ago at $stamp (limit $max_min)${why:+; last problem: $why}"
     return 1
   fi

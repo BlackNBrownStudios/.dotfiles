@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-propose - what an analysis stream proposes to the human, and the only writer of its store.
 #
-#   add --stream s --project p --verb queue|row|mem0|none [--arg text] [--why text] [--evidence path|url]
+#   add --stream s --project p --verb queue|mem0|none [--arg text] [--why text] [--evidence path|url]
 #       [--key k] "title"             file a proposal; print its id (the open one when it repeats)
 #   list [--json] [--status open|asked|accepted|rejected|expired|all] [--stream s]
 #   show <id> | count
@@ -74,9 +74,11 @@ cmd_add() {
   title="$*"
   [ -n "$stream" ] && [ -n "$project" ] && [ -n "$title" ] || die "add needs --stream, --project and a title"
   case "$verb" in
-    queue|row|mem0) [ -n "$arg" ] || die "add: --verb $verb needs --arg" ;;
+    # gate: none
+    queue|mem0) [ -n "$arg" ] || die "add: --verb $verb needs --arg" ;;
     none) ;;
-    *) die "add: --verb must be queue, row, mem0 or none" ;;
+    # gate: none
+    *) die "add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --agent add)" ;;
   esac
   [ -n "$key" ] || key="$stream/$project/$title"
   lock
@@ -128,10 +130,10 @@ record() { # <id>: the record's path, or die
 # The fixed set of verbs, as the command each one runs: apply runs it and the surfaces show it.
 # mem0 is no command: apply posts .arg itself (mem0_post), so the key never reaches an argv.
 AP_ARGV='def argv: if .verb == "queue" then ["agent-queue", "add", "--project", .project, "--priority", "high", "--", .arg]
-  elif .verb == "row" then ["notes", "ptask", .project, "--agent", "add", "--origin", "agent-propose", .arg]
   elif .verb == "none" then [] else null end;'
 AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " + .arg
-  elif (argv // []) == [] then "nothing runs: the decision is recorded"
+  elif argv == null then "nothing can run, the " + .verb + " verb is retired: reject it"
+  elif argv == [] then "nothing runs: the decision is recorded"
   else argv | join(" ") end;'
 
 # mem0_post <fact>: store it in mem0 as written (infer false: the extractor drops a dense fact and

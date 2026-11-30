@@ -265,7 +265,7 @@ set -uo pipefail
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/sentinel-watch.sh" ||   # watch_severity, watch_is_stale: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
@@ -415,6 +415,7 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
+: "${BENCH_BOARD_IDS_CMD:=notes board --json}"     # + `--id <id>`...: those rows wherever each sits, a later release's open rows included
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
@@ -577,8 +578,6 @@ def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (
 # vs_ci($a; $b): where interval $a sits against $b: above, below, or overlap (no rank between them); null without both.
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
 def hold_key: "fix(hold): \(.name) went red";
-# an epic (notes projects rollup) whose every leaf has closed: ready to verify
-def leaves_landed: .open == 0 and .done > 0;
 # agent-ask stamps date +%Y-%m-%dT%H:%M:%S%z; jq has no offset-aware parser
 def ask_epoch: (.[0:19] + "Z" | fromdateiso8601)
   - ((if .[19:20] == "-" then -1 else 1 end) * ((.[20:22] | tonumber) * 3600 + (.[22:24] | tonumber) * 60));
@@ -854,6 +853,7 @@ def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
    within_slow: ($b.last_slow != null and $end <= $b.last_slow)}
   + ($p | flow($m; $end) | {in, ticked, in_per_h: .net_in_per_h, in_per_h_frozen: $b.drain.in_per_h});
 '
+JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
 # sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
@@ -2300,16 +2300,22 @@ ledger_systems() {
 # no active item names. merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the ingest record's newest reopened event, row_reopens): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
-# the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged.
+# the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row an
+# open row names as its #of/ parent is waiting on that child, not a lost close: `ptask done` refuses a
+# row with open children, so the landing's close was refused by design (ar-6771: ucp-1446, hc-918).
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
 # uncaused_close_share: the done items finished in the window that closed failed with no end_reason, over every one
 # finished; end_reason is the one record of why a run ended (lib/end-reasons.sh), so a failed close with none is a
 # cause no reader can find (ar-5427).
-# landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome. doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
+# landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome; not a standing epic, which
+# stays open by design, nor one an open row in another project names as its #of/ parent, which a per-project
+# rollup cannot see (ar-6771: home-config's hc-913 under ar-4938). doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
 # dup_pairs: instructions two homes restate, from the newest nightly docs-cleanup night's dups.json
 # (skill-drift --dups); the bound is dup_pairs_max, the same row skill-drift --dups --check holds.
+# copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
+# `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
@@ -2339,7 +2345,7 @@ ledger_systems() {
 # release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
-KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified release_overdue version_tag_drift doctor_fail dup_pairs plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board playtest_waiting_d done_inline_old prio_default request_to_live_h wants_unstamped admission_held chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review step_age_p90_waiting queue_net_24h estimated_token_share"
+KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board playtest_waiting_d done_inline_old prio_default request_to_live_h wants_unstamped admission_held chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review step_age_p90_waiting queue_net_24h estimated_token_share"
 
 # wants_stats <now> -> {total, unstamped, by_project: {<from>: {total, unstamped}}} over the last
 # CHAIN_DAYS of the notes ingest record; nothing and a failure when the record cannot be read.
@@ -2425,73 +2431,8 @@ playtest_blame() {
     done
 }
 
-# board_links <now> -> one object naming the rows behind five chain KPIs, a field null when its
-# source cannot be read; nothing and rc 1 when the board feed (BENCH_BOARD_CMD) cannot be read.
-# Rows of a project with automation off are never counted.
-#   orphans (orphan_request_rows): open rows with an id whose #of/ parent is no open row, or that a
-#     done item with merge proof (the done items merged_open_rows reads) names as its subject while
-#     it worked another row. The subject is agent-queue named_row's, over the title, else the task's
-#     first line: its first word, or the one id in brackets that ends it (ar-5461); a first word followed by a
-#     phase (`ucp-2145 P3: ...`) names one phase of that row's plan, and an epic closes on its leaves, so
-#     neither is a row the item landed (ar-6522). The item that worked the row itself is
-#     merged_open_rows; a merged PR reaches a row through its item. A row an active item works
-#     (BENCH_ITEMS_CMD) is that item's to move, so it is no orphan of the merged one.
-#   blocked (next_up_blocked): open agent rows the dispatch judge's latest verdict (BENCH_VERDICTS_CMD)
-#     skipped for a split (plan: a DISPATCH_PLAN_RULES rule) over 24h ago, and that split never ran
-#   urgent (stale_urgent_d): the oldest triaged #urgent agent row not yet started (open, or Next up:
-#     its item queued), in whole days since it was filed
-#   urgent_boards (urgent_per_board): the triaged #urgent agent rows not yet started (as urgent), counted
-#     per board, most first; past the cap, urgent no longer says what starts first
-#   playtest (playtest_waiting_d): each game's oldest open playtest check, days since git blame dates it
-#   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off
-board_links() {
-  local t=$1 feed done verdicts blame active
-  feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
-  active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
-  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)" 2>/dev/null | jq -sc .) || done=null
-  verdicts=$($BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
-  blame=$(playtest_blame "$feed" | jq -Rsc 'split("\n") | map(select(. != "") | split("\t"))')
-  jq -c --argjson t "$t" --slurpfile d <(printf '%s' "$done") --slurpfile v <(printf '%s' "$verdicts") \
-     --slurpfile a <(printf '%s' "$active") --argjson blame "${blame:-[]}" "$JQ_LIB"'
-    def subject: [(capture("^\\s*(?<i>[a-z]{2,4}-[0-9]+)(?!\\s+p[0-9]+:)([:\\s]|$)"; "i") | .i), (capture("[(\\[](?<i>[a-z]{2,4}-[0-9]+)[)\\]][\\s.]*$"; "i") | .i)]
-      | map(ascii_downcase) | unique | if length == 1 then .[0] else null end;
-    def live: .state == "open" or .state == "doing";
-    $d[0] as $d | $v[0] as $v | ($a[0] | if . == null then null else map(rowkey | strings) | INDEX(.) end) as $worked
-    | [.rows[] | select(.id != null and live)] as $live
-    | ($live | map({key: "\(.project):\(.id)", value: .}) | from_entries) as $open
-    | ($live | group_by(.id) | map({key: .[0].id, value: .}) | from_entries) as $byid
-    | [.rows[] | select(.automation != false)] as $rows
-    | {orphans: (if $d == null or $worked == null then null else
-         [($rows[] | select(.id != null and live and .parent != null and $open["\(.project):\(.parent)"] == null)
-             | {project, id, why: "its parent \(.parent) is closed"}),
-          ($d[] | select((.merged // "") != "")
-             | ((.title | select(. != "")) // (.task // "" | split("\n")[0]) // "" | subject) as $s | select($s != null) | $byid[$s][]? as $o
-             | select($o.automation != false and $o.type != "epic" and ([rowkey | strings] | index(["\($o.project):\($s)"]) == null)
-                      and $worked["\($o.project):\($s)"] == null)
-             | {project: $o.project, id: $s, why: "\(.slug) landed it"})]
-         | unique_by([.project, .id]) end),
-       blocked: (if $v == null then null else
-         ($v | map(select(.lane == "agent" and .plan == true))
-              | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
-         | [$rows[] | select(.lane == "agent" and .state == "open" and .id != null)
-             | $by["\(.project)\t\(.id)"] as $x | select($x != null)
-             | (($x.at // "") | try iso_epoch catch null) as $at | select($at != null and $at < $t - 86400)
-             | {project, id, rule: $x.rule, at: $x.at}] end),
-       urgent: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
-                   and (.state == "open" or .section == "next") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
-                 | {project, id, since, days: (($t - (.since + "T00:00:00Z" | fromdate)) / 86400 | floor)}]
-                | sort_by(-.days) | first),
-       urgent_boards: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
-                         and (.state == "open" or .section == "next"))]
-                       | group_by(.project) | map({project: .[0].project, n: length}) | sort_by(-.n)),
-       playtest: (if any($blame[]; .[1] == "?") then null else
-         ($blame | map({key: "\(.[0])\t\(.[1])", value: (.[2] | tonumber)}) | from_entries) as $at
-         | [$rows[] | select(.lane == "playtest" and .state == "open") | $at["\(.sheet)\t\(.line)"] as $e | select($e != null)
-             | {project, game: (.game // "-"), days: (($t - $e) / 86400 | floor)}]
-         | group_by([.project, .game]) | map(max_by(.days)) | sort_by(-.days) end),
-       done_old: (.projects // null | if . == null then null
-         else map(select(.automation != false) | .done_old) | if any(. == null) then null else add // 0 end end)}' <<<"$feed"
-}
+# shellcheck source=../src/fleet-bench/board-links.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -2663,6 +2604,7 @@ chain_links() {
     | ($b // [] | map(select(.lane == "agent"))) as $agent
     | ($b // [] | map("\(.project):\(.id)") | INDEX(.)) as $open
     | ($agent | map(select(.automation != false and .type != "epic"))) as $linkable
+    | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
@@ -2670,12 +2612,14 @@ chain_links() {
       "merged_open_rows=\(n(if $d == null or $b == null then null
         else $d | map(select(.merged and .status != "cancelled")
             | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select(any(rowkey | strings; $open[.] != null and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
+            | select(any(rowkey | strings; $open[.] != null and $kidsof[split(":")[-1]] == null
+                and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
       "ownerless_running=\(n(if $a == null then null
         else $a | map(ownerless) | length end))",
       "epic_linked_share=\(n(if $b == null or $p == null then null
         else share($linkable | map(select(.tags | any(startswith("of/")))) | length; $linkable | length) end))",
-      "landed_unverified=\(n(if $p == null then null else [$p[] | (.epics // [])[] | select(leaves_landed)] | length end))",
+      "landed_unverified=\(n(if $p == null or $b == null then null
+        else [$p[] | .name as $n | (.epics // [])[] | select(epic_landed($kidsof; $n))] | length end))",
       "uncaused_close_share=\(n(if $d == null then null
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
           | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (.from // "") != "canary")) | length; $w | length) end))",
@@ -2713,9 +2657,9 @@ chain_prio() {
   if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
 }
 
-# chain_local <now> -> doctor_fail, estimated_token_share and dup_pairs, read from local files
+# chain_local <now> -> doctor_fail, estimated_token_share, dup_pairs and copy_stock_over, read from local files
 chain_local() {
-  local t=$1 dups
+  local t=$1 dups night
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short
   # of its declared stage, and the gap rows the nightly project-index files own it; counted, it would hide a
   # new doctor break behind standing stage gaps (ar-6518)
@@ -2723,8 +2667,9 @@ chain_local() {
   # older than four tries is an estimator that stopped, not today's share
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
-  dups=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -n "$dups" ] && dups=$(jq -er '.pairs | numbers' "${dups}dups.json" 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
+  night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
+  if [ -n "$night" ] && dups=$(jq -er '.pairs | numbers' "${night}dups.json" 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
+  if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
 }
 
 # chain_plans -> plans_unqueued: the orphans with an open phase that no open row or filing record carries
@@ -5413,7 +5358,7 @@ board_upsert() {
   local board closed human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
+  board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
@@ -5927,7 +5872,7 @@ row_open() { awk -F'\t' -v p="${2,,}" 'index(tolower($3), p) == 1 { f = 1 } END 
 # add lands (ar-6265). Closing a twin is the only write.
 triage_twins() {
   local key route sheet have agent kpi
-  agent=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list 2>/dev/null </dev/null) || return 0
+  agent=$(board_key_rows "$KPI_BOARD" 2>/dev/null </dev/null) || return 0
   while IFS=$'\t' read -r key _ _ route _; do
     [ -n "$key" ] || continue
     case "$route" in human:?*) ;; *) continue ;; esac
@@ -6086,7 +6031,7 @@ triage_promote() {
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
     "$JQ_LIB"'[.[] | select(tagged("red") and (tagged("watch") | not) and (tagged("alert") | not) and (.queued // "" | startswith($d)))] | length' <<<"$items")
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { echo 0; return 0; }
+  board=$(board_key_rows "$KPI_BOARD") || { echo 0; return 0; }
   local spent=''
   while IFS=$'\t' read -r key _ _ route cause tags; do
     triage_queues "$key" "$route" || continue
@@ -6746,7 +6691,7 @@ triage_retire() {
   t=$(now)
   # The board is read before the queue: a row dispatch starts between the two reads then shows its
   # item, so row_in_hand never reads a just-started row as one no item holds.
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
+  board=$(board_key_rows "$KPI_BOARD") || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
   board=$(sed 's/^/--agent\t/' <<<"$board")
   # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
   # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
@@ -6950,7 +6895,7 @@ cmd_health() {
 
 FINDING_METRICS='cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h'
 # Only throughput reads cc:pool_done_24h (findings fetches it with the rest and ignores it): it names every pool
-# that ran a job in 24h, github-hosted included, which has no slot row, so an idle hosted pool keeps its line (ar-5963).
+# that ran a job in 24h, one whose jobs ran only on GitHub's runners included, which has no slot row, so it keeps its line (ar-5963).
 # A rule whose series is missing cannot fire, so its absence must not read as healthy. cc:pool_oldest_wait_seconds
 # is left out: it is only there while something waits.
 FINDING_REQUIRED='["cc:host_load1","cc:host_cores","cc:host_cpu_busy_ratio","cc:pool_waiting","cc:pool_busy","cc:pool_slots"]'

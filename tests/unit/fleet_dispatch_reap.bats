@@ -332,6 +332,21 @@ esac; exit 0'
   assert_equal "$output" ''
 }
 
+# 2026-11-29: one find a reap reads every transcript written inside PLAN_QUIET_MIN, where one a plan ran 106 times (ar-6530).
+@test "plans_orphaned skips a plan whose session wrote its transcript inside PLAN_QUIET_MIN, and reports it once the transcript is older" {
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'true'
+  approved_plan orphan quiet-session
+  mkdir -p "$HOME/.claude-x/projects/p"
+  touch "$HOME/.claude-x/projects/p/quiet-session.jsonl"
+  PLAN_QUIET_MIN=30 run plans_orphaned
+  assert_success; assert_output ''
+  touch -d '-2 hours' "$HOME/.claude-x/projects/p/quiet-session.jsonl"
+  PLAN_QUIET_MIN=30 run plans_orphaned
+  assert_success
+  assert_equal "$(jq -r .session <<<"$output")" quiet-session
+}
+
 @test "reap files nothing when the board cannot be read (ar-4900)" {
   plan_reconcile_fixture
   stub notes 'exit 1'
@@ -416,8 +431,12 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
       {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
       {"id": "gm-6", "title": "still building", "system": "ui", "open": 1, "done": 2},
-      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0}]},
+      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0},
+      {"id": "gm-4", "title": "ui to standard", "system": "ui", "open": 0, "done": 5, "standing": true},
+      {"id": "gm-9", "title": "shared login", "system": "ui", "open": 0, "done": 2}]},
     {"name": "game", "profile": "work", "automation": false, "epics": [{"id": "gm-8", "title": "off", "open": 0, "done": 1}]}]'
+  # gm-9's last open leaf sits on another project's board, where its own rollup cannot see it
+  printf 'k\t%s\n' '- [ ] fix(auth): token refresh #of/gm-9 <!-- id:hc-1 -->' > "$NOTES_FIXTURE/rows.home.agent"
   run reconcile_epics
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
@@ -494,7 +513,7 @@ real_epic_board() {
   assert_success
 }
 
-@test "reap queues no verify item when it is off or the epics or the queue cannot be read" {
+@test "reap queues no verify item when it is off or the epics, the board or the queue cannot be read" {
   project game beta "$SANDBOX/repos/game"
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
   DISPATCH_EPIC_VERIFY=0 run reconcile_epics
@@ -504,8 +523,14 @@ real_epic_board() {
   run reconcile_epics
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
-  # negative control: the same fixture readable queues it
+  # an unread board could hide an open leaf in another project
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
+  echo 'not json' > "$NOTES_FIXTURE/board.rows"
+  run reconcile_epics
+  assert_success
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # negative control: the same fixtures readable queue it
+  rm "$NOTES_FIXTURE/board.rows"
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
 }
@@ -1245,6 +1270,43 @@ OUT
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
 }
 
+# 2026-11-29: a headless run parked its item in review on a red PR, its pane the replay viewer, and
+# reap read that live pane as the owner, so no fix-ci came for 4 days (ar-4101, ar-4026, #3557).
+@test "reap: a headless run's red PR parked in review on its replay gets a fix-ci owner and the replay closes; a live pane with no replay mark, or a report with no PR, keeps it" {
+  pr_item OPEN
+  printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
+  HARNESSES="$SANDBOX/harnesses.json"
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub agent-panel 'exit 0'
+  sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # NEGATIVE CONTROL: the same live pane with no replay record or mark is a session that may still own it.
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  mkdir -p "$FLEET_DISPATCH_DIR/replay"
+  printf 'lab\tgame-agent-1\t\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
+  echo fix-crash > "$NOTES_FIXTURE/tmux.option.game-agent-1.@headless"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_called "tmux-close -L lab session game-agent-1"
+  [ ! -e "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1" ] || fail "the replay's record outlived its close"
+  # NEGATIVE CONTROL: a report-only run parked in review (no PR) on its replay waits for its review, never closed ok.
+  started_item rep lab:game-agent-rep '' '' human review
+  sed -i 's/^agent: claude/agent: paid/' "$AGENT_QUEUE_DIR"/review/*-rep.md
+  agent-queue set rep report=/tmp/rep.md >/dev/null
+  printf 'lab\tgame-agent-rep\t\n' > "$FLEET_DISPATCH_DIR/replay/rep@game-agent-rep"
+  echo rep > "$NOTES_FIXTURE/tmux.option.game-agent-rep.@headless"
+  echo game-agent-rep >> "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show rep --json | jq -r .state)" review
+  assert_not_called "tmux-close -L lab session game-agent-rep"
+}
+
 # 2026-11-09: 16 of 20 PRs parked in review were red and nothing restarted them.
 @test "reap: a red PR parked in review gets a fix-ci owner twice per head, then one agent row, no page (ar-4765); a new head starts again" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
@@ -1326,6 +1388,76 @@ OUT
   run cmd_reap
   assert_output --partial "rerun queue item fix-crash (PR o/game#12 red at ${h2:0:12} on runner timeouts, run 104)"
   assert_called "gh run rerun 104 --failed -R o/game"
+}
+
+# 2026-11-29: 21 of the last 40 playground heads given a fix-ci try were red only on the merge gate's
+# "re-gate: main changed" line (#3227 spent 7), which the train's next gate clears and no fix can (ar-6427).
+@test "reap: a PR red only on the merge gate's re-gate waits on the gate with no fix try, read once a head; past the wait, fix-ci" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  regate_gh
+  ann 51 're-gate: main changed Assets/A.cs that EditMode depends on since run 9 tested abc123'
+  fix_ended "$h1" FAIL MERGEABLE 7 51
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries // "", .pr_owner // "", (.regate_wait | split(" ") | [.[0], .[2]] | join(" "))] | join("|")')" "review|||$h1 51"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .note)" "PR o/game#12 waits on the merge gate's re-gate at ${h1:0:12}: red only on main moving under its green gate; fix-ci takes it after 12h"
+  # the next pass reads the stamp, not the annotations, and says nothing again
+  run cmd_reap
+  assert_equal "$(grep -c 'check-runs/51/annotations' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries // ""] | join("|")')" 'review|'
+  # the gate ran again and main had moved again: a new job, the same wait
+  local t; t=$(agent-queue show fix-crash --json | jq -r '.regate_wait | split(" ")[1]')
+  ann 61 're-gate: main changed Assets/B.cs that EditMode depends on since run 10 tested abc124'
+  fix_ended "$h1" FAIL MERGEABLE 8 61
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .regate_wait] | join("|")')" "review|$h1 $t 61"
+  # NEGATIVE CONTROL: a wait past DISPATCH_REGATE_HOURS (a member the train dropped) is fix-ci's
+  agent-queue set fix-crash "regate_wait=$h1 $(($(date +%s) - 13 * 3600)) 61" >/dev/null
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a re-gate red beside a real failure, or a real red alone, still spends a fix-ci try" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  pr_item OPEN
+  run cmd_reap
+  regate_gh
+  # NEGATIVE CONTROL: the gate line is a re-gate, and a test job is red too
+  ann 51 're-gate: main changed Assets/A.cs that EditMode depends on since run 9 tested abc123' 'a Checks job ended failure'
+  ann 52 'Expected 3 but was 4'
+  fix_ended "$h1" FAIL MERGEABLE 7 51,52
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .regate_wait)" "$h1 - 51,52"
+  # NEGATIVE CONTROL: a real test red, no gate line at all
+  ann 53 'Expected 3 but was 4'
+  fix_ended "$h2" FAIL MERGEABLE 8 53
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}"
+}
+
+# ucp-486 and ucp-486-finish-landing both named #2127 (set pr= is never refused) and each got an owner.
+@test "reap: two items parked on one PR get one owner, the one queued first; the other stays in review, said once" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item twin lab:game-agent-1 '' '' human review
+  agent-queue set twin pr=o/game#12 >/dev/null
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  refute_output --partial 'fix-ci queue item twin'
+  assert_equal "$(agent-queue show twin --json | jq -r '[.state, .fix_tries // "", .note] | join("|")')" 'review||PR o/game#12 is worked by queue item fix-crash'
+  run cmd_reap
+  refute_output --partial 'fix-ci queue item twin'
+  assert_equal "$(grep -c 'queue item twin: PR o/game#12 red .*, left to queue item fix-crash' "$LOG")" 1
+  # NEGATIVE CONTROL: on a PR of its own, the twin gets its owner
+  agent-queue set twin pr=o/game#13 >/dev/null
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item twin (PR o/game#13'
 }
 
 @test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {

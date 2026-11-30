@@ -9,11 +9,21 @@
 #                                   a weights table, seconds<TAB><tier>/<file>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
 #                                   bats names a suite by basename and seven exist in both tiers
+#   shard.sh --merge <table>...
+#                                   one table from several, oldest first: a later table's seconds
+#                                   replace an earlier one's for a file both list
 #   shard.sh --matrix <list> <tier>=<max>...
 #                                   the CI fast matrix for <list>, a JSON array of {tier, shard}:
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
-#                                   with no table it gets <max>, since a test count predicts no time
+#                                   with no table it gets <max>, since a test count predicts no time;
+#                                   each shard also names its runner, "pool" (the workflow's own
+#                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX set,
+#                                   the first that many shards of the run are pool and the rest
+#                                   hosted, counted in the order the tiers are given (the first
+#                                   tier's shards first); unset or empty, every shard is pool (today's routing);
+#                                   with $SHARD_FORK non-empty, every shard is hosted (a fork's
+#                                   code never runs on the home pool)
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -21,7 +31,8 @@
 # run 42944347070, so one run's shard walls are runner noise; the budget is a p90.
 # Each file goes whole to one shard: heaviest first, onto the lightest shard so far (LPT), by
 # the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
-# newest green main run's JUnit (.github/workflows/tests.yml, job weights), so it never goes
+# newest full main run's JUnit (the daily schedule or a manual run) with the newer push run's times laid over it (--merge; .github/workflows/tests.yml,
+# job weights), so it never goes
 # stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as
@@ -52,6 +63,19 @@ junit() {
 [ "${1-}" = --junit ] && {
   shift
   junit "$@"
+  exit 0
+}
+
+merge() {
+  [ $# -ge 1 ] || die "--merge needs at least one table"
+  echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
+  awk -F'\t' '!/^#/ && NF == 2 { w[$2] = $1 } END { for (f in w) printf "%s\t%s\n", w[f], f }' "$@" |
+    sort -t$'\t' -k2,2
+}
+
+[ "${1-}" = --merge ] && {
+  shift
+  merge "$@"
   exit 0
 }
 
@@ -92,7 +116,8 @@ weigh() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n i sep=
+  local picked arg tier max files total n i sep= count=0 runner
+  [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
   shift
@@ -115,7 +140,12 @@ matrix() {
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
     for ((i = 1; i <= n; i++)); do
-      printf '%s{"tier":"%s","shard":"%d/%d"}' "$sep" "$tier" "$i" "$n"
+      runner=pool
+      if [ -n "${SHARD_FORK-}" ] || { [ -n "${SHARD_POOL_MAX-}" ] && ((count >= 10#$SHARD_POOL_MAX)); }; then
+        runner=hosted
+      fi
+      count=$((count + 1))
+      printf '%s{"tier":"%s","shard":"%d/%d","runner":"%s"}' "$sep" "$tier" "$i" "$n" "$runner"
       sep=,
     done
   done
@@ -128,7 +158,7 @@ matrix() {
   exit 0
 }
 
-[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ> <i>/<n> [<list>] | --junit <tier> <dir>... | --matrix <list> <tier>=<max>..."
+[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ> <i>/<n> [<list>] | --junit <tier> <dir>... | --merge <table>... | --matrix <list> <tier>=<max>..."
 tier=$1 spec=$2 list=${3-}
 [[ $spec =~ ^([0-9]+)/([0-9]+)$ ]] || die "shard '$spec' is not <i>/<n>"
 i=$((10#${BASH_REMATCH[1]})) n=$((10#${BASH_REMATCH[2]}))

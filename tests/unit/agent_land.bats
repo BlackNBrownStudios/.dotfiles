@@ -22,6 +22,18 @@ load 'agent_land/common'
   assert_output 0
 }
 
+@test "a worktree list longer than the pipe buffer after the match: still names the PR's worktree, not a silent 141 (ar-6685)" {
+  printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
+  printf 'pr-42\n' >"$NOTES_FIXTURE/head.ref"
+  {
+    printf '%s\n' 'worktree /srv/wt/r-pr-42' 'HEAD aaaaaaaabbbbbbbb' 'branch refs/heads/pr-42' ''
+    for i in $(seq 1 4000); do printf '%s\n' "worktree /srv/wt/pad-$i" 'HEAD cccccccc' "branch refs/heads/pad-$i" ''; done
+  } >"$NOTES_FIXTURE/worktree.list"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "run from the PR's checkout: /srv/wt/r-pr-42"
+}
+
 @test "head differs in the PR's own checkout (unpushed or unpulled): says push or pull, not run from here" {
   printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
   printf '%s\n' 'worktree /srv/here' 'HEAD 0123456789abcdef' 'branch refs/heads/pr-42' >"$NOTES_FIXTURE/worktree.list"
@@ -324,6 +336,72 @@ load 'agent_land/common'
   moved_again 2 3
   [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
   [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "the base moves on again by a commit on a file the head changes, far from the head's lines: that green head lands behind it, no re-run (ar-6682)" {
+  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -7000,2 +7000,3 @@ fn' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -120 +120 @@ fn' '@@ -300,0 +301,4 @@ fn' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head; landing that green head behind it (no strict checks on main)'
+  second_wait
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
+}
+
+@test "the base moves on again by a hunk within HUNK_NEAR lines of the head's own: merged up and re-checked (ar-6682)" {
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -150,2 +150,3 @@ fn' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -120 +120 @@ fn' '@@ -170,0 +171,4 @@ fn' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (.local/bin/fleet-dispatch); merging it up and re-checking'
+  refute_output --partial 'landing that green head behind it'
+  moved_again 2 3
+}
+
+@test "two shared files, one near and one far: only the near one is named (ar-6682)" {
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' .local/bin/fleet-dispatch .local/bin/agent-queue >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch .local/bin/agent-queue >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -7000 +7000 @@' >"$NOTES_FIXTURE/hunks.base.fleet-dispatch"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head.fleet-dispatch"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.base.agent-queue"
+  printf '%s\n' '@@ -90,0 +91,3 @@' >"$NOTES_FIXTURE/hunks.head.agent-queue"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (.local/bin/agent-queue); merging it up and re-checking'
+  moved_again 2 3
+}
+
+@test "hunks exactly HUNK_NEAR lines apart are near: merged up and re-checked (ar-6682)" {
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -140 +140 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_output --partial 'merging it up and re-checking'
+}
+
+@test "hunks HUNK_NEAR + 1 lines apart are far: that green head lands behind the move (ar-6682)" {
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -141 +141 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
+  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_output --partial 'landing that green head behind it'
+}
+
+@test "a shared file with no readable hunk (a binary, a failed diff) is near: merged up and re-checked (ar-6682)" {
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' assets/logo.png >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' assets/logo.png >"$NOTES_FIXTURE/head.files"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (assets/logo.png); merging it up and re-checking'
 }
 
 @test "the base moves on again by a commit on the head's files and the re-checked head goes red: never merged" {
@@ -798,6 +876,7 @@ git fetch -q origin
 git rev-list --count HEAD..origin/main
 git rev-parse HEAD
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef
 gh pr view 42 --json state -q .state
 gh pr view 42 --json body -q .body

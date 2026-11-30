@@ -2187,7 +2187,7 @@ mod tests {
 
     #[test]
     fn a_section_starts_open_and_its_key_folds_it_and_the_fold_stays() {
-        let mut v = on("models");
+        let mut v = on("spend");
         let open = sections_screen(&v, 80);
         assert!(open.lines().any(|l| l.starts_with("- SECTIONS")), "{open}");
         assert!(open.contains("All PRs"), "open shows the table: {open}");
@@ -2253,8 +2253,12 @@ mod tests {
         v.inner = "limits";
         assert_eq!(v.fold(KeyCode::Char('y'), None, None), Some(Some("spend")));
         assert!(v.history_open, "it was open, and the switch keeps it open");
+        // On Spend, where Sections now sits, `e` folds it; from another tab it switches and opens.
         v.key(KeyCode::Char('e'));
-        assert!(v.sections_open && v.inner == "models");
+        assert_eq!((v.sections_open, v.inner), (false, "spend"));
+        v.inner = "limits";
+        v.key(KeyCode::Char('e'));
+        assert_eq!((v.sections_open, v.inner), (true, "spend"));
     }
 
     #[test]
@@ -2596,7 +2600,7 @@ mod tests {
 
     #[test]
     fn sections_fold_to_a_headline_on_e_and_open_all_prs_leads_both_caveats_show() {
-        let mut v = on("models");
+        let mut v = on("spend");
         v.key(KeyCode::Char('e'));
         let s = sections_screen(&v, 80);
         assert!(
@@ -2614,7 +2618,6 @@ mod tests {
             s.contains("only the PRs a session claims (339 of 598"),
             "{s}"
         );
-        assert!(!s.contains("window:"), "the spend tiles are on Spend");
     }
 
     #[test]

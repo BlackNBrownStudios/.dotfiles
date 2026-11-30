@@ -40,6 +40,14 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // runner of theirs is registered between jobs, so these hold the labels a waiting job asks
         // for (`ci::Pool`).
         ("pools", format!("{W} (ci_runner_pool)")),
+        // Workflow runs queued and in progress per repo, counted by the exporter past its job lists:
+        // the glance head's runs (`ci::runs`).
+        ("runs", format!("{W} (github_actions_runs)")),
+        // The jobs running on the Forgejo pool now: the one busy read for its pods, which register
+        // no runner (`ci::forgejo_running`).
+        ("pool_running", format!("{W} (github_pool_jobs_running)")),
+        // The jobs GitHub's own runners run now, by repo: the CI glance's github-hosted line.
+        ("hosted", format!("{W} (github_hosted_jobs_running) > 0")),
         // GitHub answering the exporter's runner reads. The per-repo run-list sources are left
         // out: one failed call there leaves every runner row intact, so it is no reason to say
         // runner rows may be missing.
@@ -77,7 +85,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // the exporters publish them.
         ("hourly", format!("sum by (hour, conclusion, scope) ({W} (github_runs_by_hour))")),
         ("local_hourly", format!("sum by (hour, result) (fleet_local_gate_by_hour {LOCAL_FRESH})")),
-        ("local_failed", format!("sum by (hour, repo, branch, platform, result) (fleet_local_gate_failed {LOCAL_FRESH})")),
         // What is red right now, one row per item: the home-config `cc:red_now` recording rule,
         // which the dashboard's "What is red" table and the waybar day chip also read.
         ("red", "cc:red_now".into()),
@@ -107,6 +114,9 @@ pub const OPTIONAL: &[&str] = &[
     "ci_other",
     "node_state",
     "job_usual",
+    "runs",
+    "pool_running",
+    "hosted",
     "uname",
     "boot",
 ];
@@ -199,6 +209,11 @@ pub fn gather() -> Infra {
         (am.join().unwrap_or_else(|_| Err("panicked".into())), out)
     });
     out.alertmanager = Some(am);
+    // The local gates never reach Prometheus or GitHub: the jobs ledger is their one home.
+    out.ci.local = Some(crate::jobs::unity_failed_line(
+        &crate::jobs::Paths::from_env(),
+        crate::jobs::now(),
+    ));
     out
 }
 
@@ -270,7 +285,10 @@ impl Infra {
     pub fn derive(&mut self) {
         self.pods = jobpods::read(self);
         self.down = self.runners_down().into_iter().cloned().collect();
+        // The jobs ledger's count is read beside the answers, not built from them: keep it.
+        let local = self.ci.local.take();
         self.ci = ci::build(self);
+        self.ci.local = local;
         (self.machines, self.pools) = machines::build(self);
         self.space = workload::build(self, &self.machines);
         for m in &mut self.machines {
@@ -777,6 +795,9 @@ mod tests {
                 "ci_other",
                 "node_state",
                 "job_usual",
+                "runs",
+                "pool_running",
+                "hosted",
                 "uname",
                 "boot"
             ]

@@ -739,6 +739,73 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_line 'lowered: tmux-spawn-bbb.scope (pid 106)'
 }
 
+@test "lower takes each agent scope under a pane's pid too, once, and never its own" {
+  lower_setup
+  local u="/user.slice/user-$(id -u).slice/user@$(id -u).service"
+  fake_pid 201 "$u/app.slice/agent-dotfiles--201.scope"
+  fake_pid 202 "$u/app.slice/agent-dotfiles--201.scope"
+  fake_pid 203 "$u/session.slice/kitty-9327-0.scope"
+  fake_pid 204 "$u/session.slice/tmux-spawn-me.scope"
+  mkdir -p "$AGENT_HOLD_PROC/101/task/101" "$AGENT_HOLD_PROC/201/task/201"
+  printf '201 203 204 ' > "$AGENT_HOLD_PROC/101/task/101/children"
+  printf '202 ' > "$AGENT_HOLD_PROC/201/task/201/children"
+  "$HOLD" set unity-tests --by c "hot"
+  run "$HOLD" lower unity-tests 101
+  assert_success
+  assert_line 'lowered: tmux-spawn-aaa.scope (pid 101)'
+  assert_line 'lowered: agent-dotfiles--201.scope (pid 201, under 101)'
+  run systemctl_calls
+  assert_output $'--user set-property --runtime tmux-spawn-aaa.scope CPUWeight=1\n--user set-property --runtime agent-dotfiles--201.scope CPUWeight=1'
+  run "$HOLD" show unity-tests
+  assert_line 'lowered: tmux-spawn-aaa.scope,agent-dotfiles--201.scope'
+}
+
+@test "lower skips the caller's own agent scope under a pane it lowers" {
+  lower_setup
+  local u="/user.slice/user-$(id -u).slice/user@$(id -u).service"
+  fake_pid 201 "$u/app.slice/agent-dotfiles--201.scope"
+  fake_pid self "$u/app.slice/agent-dotfiles--201.scope"
+  mkdir -p "$AGENT_HOLD_PROC/101/task/101"
+  printf '201 ' > "$AGENT_HOLD_PROC/101/task/101/children"
+  "$HOLD" set unity-tests --by c "hot"
+  run "$HOLD" lower unity-tests 101
+  assert_success
+  run systemctl_calls
+  assert_output '--user set-property --runtime tmux-spawn-aaa.scope CPUWeight=1'
+}
+
+@test "a scope systemctl refuses comes off the record, so a re-run tries it again" {
+  lower_setup
+  local u="/user.slice/user-$(id -u).slice/user@$(id -u).service"
+  fake_pid 201 "$u/app.slice/agent-dotfiles--201.scope"
+  mkdir -p "$AGENT_HOLD_PROC/101/task/101"
+  printf '201 ' > "$AGENT_HOLD_PROC/101/task/101/children"
+  "$HOLD" set unity-tests --by c "hot"
+  local real="$SANDBOX/bin/systemctl.real"
+  cp "$SANDBOX/bin/systemctl" "$real"
+  printf '#!/usr/bin/env bash\ncase "$*" in *agent-dotfiles*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" > "$SANDBOX/bin/systemctl"
+  run "$HOLD" lower unity-tests 101
+  assert_failure 1
+  assert_output --partial 'could not set CPUWeight on agent-dotfiles--201.scope'
+  run "$HOLD" show unity-tests
+  assert_line 'lowered: tmux-spawn-aaa.scope'
+  cp "$real" "$SANDBOX/bin/systemctl"
+  run "$HOLD" lower unity-tests 101
+  assert_success
+  assert_line 'lowered: agent-dotfiles--201.scope (pid 201, under 101)'
+}
+
+@test "a pane pid with no children lowers only its own scope (negative control)" {
+  lower_setup
+  local u="/user.slice/user-$(id -u).slice/user@$(id -u).service"
+  fake_pid 201 "$u/app.slice/agent-dotfiles--201.scope"
+  "$HOLD" set unity-tests --by c "hot"
+  run "$HOLD" lower unity-tests 101
+  assert_success
+  run systemctl_calls
+  assert_output '--user set-property --runtime tmux-spawn-aaa.scope CPUWeight=1'
+}
+
 @test "a usage error outranks a refused pid in the exit code" {
   lower_setup
   "$HOLD" set unity-tests --by c "hot"

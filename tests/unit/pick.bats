@@ -81,6 +81,23 @@ setup() {
   refute_line unit/fleet_lease.bats
 }
 
+# A tool-folder lib (ar-6689): agentctl-run sources lib/role.sh, and agent_run_stdin.bats names
+# neither; before, a change to it picked no agent_run test.
+@test "a changed tool-folder lib picks its tool's tests, and a .local/bin link counts as its entry point" {
+  run grep -c 'role\.sh' "$BATS_TEST_DIRNAME/../integ/agent_run_stdin.bats"
+  assert_output 0
+  PICK_CHANGED=.local/src/agent-run/lib/role.sh run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  assert_line integ/agent_run_stdin.bats
+  # tmx links to .local/src/tmux/servers.sh, which sources tmux-pane.sh; tmx_hop.bats runs it. The
+  # picker reading a bare `tmx` as that entry point is in test_pick.bats; sessionizer.bats only
+  # asserts calls the recording tmx stub logged, so it is not picked (ci-pr-shard-demand).
+  PICK_CHANGED=.local/lib/tmux-pane.sh run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  assert_line integ/tmx_hop.bats
+  refute_line integ/sessionizer.bats
+}
+
 @test "rust: main runs every crate; a pull request runs the crates it touches and their path dependents" {
   local all n
   all=$(cd "$BATS_TEST_DIRNAME/../.." && tests/rust-crates.sh)

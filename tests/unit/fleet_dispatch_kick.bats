@@ -285,7 +285,7 @@ running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c
   KICK_STARTS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial "kick: started 2, the kick's cap (KICK_STARTS=2); the rest of the room waits for the next wake or pass"
-  assert_output --partial 'kick steps: gates '
+  assert_output --regexp 'kick steps: pr waits [0-9]+s, gates '
   refute_output --partial 'under-used'
   assert_equal "$(running_n)" 2
   assert_equal "$(queued_n)" 3

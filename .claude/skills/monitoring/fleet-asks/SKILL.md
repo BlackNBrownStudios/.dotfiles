@@ -25,6 +25,8 @@ Not for what is waiting on the human across the fleet (`fleet-bench`), or moving
 
 ## File an ask
 
+Before an ask that hands the human an action (run, click, sign in, label, merge, re-run), look it up in `~/.local/src/docs/capabilities.md`. Do any action outside its human-only table yourself; for one inside it, `--context` carries a line `capability: <key>`.
+
 1. Ask in the conversation AND file it in the same turn:
    `agent-ask post --options 'a=<what a does>|b=<what b does>' --recommend a --why '<why a>' --context '<why>' '<one-line question>?'`
 2. The rules `post` enforces: one line ending in `?`, at most 150 characters (`AGENT_ASK_QUESTION_MAX`); every option is `slug=meaning`; every session term in the question, an option's meaning or `--why` (camelCase, a dotted name or file, snake_case, a `--flag`, an id like `ucp-526`, a backticked span; double-quoted text is exempt) is named in `--context`, which opens with one plain-words line saying what each is; `--why` needs `--recommend`, and the recommendation must be one of the options. `--kind` is question, gate or approval. `--resume '<cmd>'` continues the work once answered: a prompt, or `run: <command>` for a command (a bare fleet command is refused). A queue item waiting on the ask restarts on the answer with no resume; a `run: fleet-dispatch start --item <slug>` of an item a park ended is pointed at the live item of its row. `--preview <image>` (repeatable) shows an image above the answers on the Waiting page; agent-web serves only files inside the outbound ledger (`mkt draft` uses it).
@@ -49,7 +51,7 @@ When the human says "go over my asks", follow the `answer-pass` skill in its `--
 
 ## Review proposals
 
-A proposal is a decision an analysis stream or dream filed with `agent-propose`: accept runs its fixed verb (`mem0` posts `arg` verbatim, `queue` runs `agent-queue add`, `row` runs `notes ptask ... add`, `none` only records), reject records the no and blocks the same key for 90 days. When the human says "go over the suggestions", turn the open pile into one table they approve once.
+A proposal is a decision an analysis stream or dream filed with `agent-propose`: accept runs its fixed verb (`mem0` posts `arg` verbatim, `queue` runs `agent-queue add`, `none` only records; a board row is no verb, it goes through the outbox (`notes ptask <project> --agent add`)), reject records the no and blocks the same key for 90 days. When the human says "go over the suggestions", turn the open pile into one table they approve once.
 
 1. Read `agent-propose list --json`: per record its id, key, stream, project, verb, title, why, arg, evidence and created. A pile over about 25 can be split by project across read-only Explore agents that run step 2 only and return one row each; this session merges the rows, writes the one table and runs every verb.
 2. Check each premise now, not as filed: `git log` since `created` in the repo it cites, the cited file:line at HEAD, the live state (`kubectl`, `systemctl --user`), mem0 `/search` per candidate (`mem0-ops`; a hit near 0.7 stating the same fact is a duplicate), `~/.agent/lessons/<project>.md`, `~/.claude/CLAUDE.md` and the owning skill.
@@ -70,6 +72,9 @@ A proposal is a decision an analysis stream or dream filed with `agent-propose`:
 4. The judge answered wrongly: tell the human, who overrides with `agent-ask answer <id> ...`. A policy or `DELAY_RULES` change is re-applied to the pending queue by `agent-ask sweep --all`.
 5. `ask-judge` or `ask-resume` calls failing on a cap: `fleet-runners`, "budget".
 6. An agent answered an ask only the human answers (an approval, a human-only ask, `judge: human`), so its session reads STALLED instead of NEEDS: `agent-ask return --refused --dry-run` lists them, and `agent-ask return <id>` puts one back to pending, the agent's answer kept as `agent_answer`. `answer` refuses such an answer since ar-5156.
+## Settle an ask by a fact
+
+A fact settles a pending ask (the tool is installed, the PR merged, the run rebuilt), or an agent can do an option that needs no human: `agent-ask recommend <id> <option> '<the fact>'` (it replaces the asker's recommendation and drops its assume deadline), then `agent-ask judge <id>`. Answer with `agent-ask answer --by agent <id> <option> '<the fact>'` only when `agent-ask show <id>` reads `judge: take-recommend`; on `human` the ask stays the human's, and on `error` or a budget stop judge it again on the next pass (8zcL4L, 2026-11-29). Never cancel a decided ask: a cancel says nothing was decided, so the queue items it gates stay held and fleet-dispatch posts it again for its board row (`repose_ask`). Cancel only an ask whose question is dead.
 
 ## The Stop check
 
