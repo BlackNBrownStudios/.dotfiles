@@ -288,6 +288,24 @@ XML
   assert_failure 2
 }
 
+@test "--merge keeps every file of the tables, a later table's seconds winning for a file both list" {
+  printf '# old\n2.0\tunit/a.bats\n5.0\tunit/b.bats\n1.0\tinteg/a.bats\n' > "$BATS_TEST_TMPDIR/old.tsv"
+  printf '# new\n9.0\tunit/b.bats\n3.0\tunit/n.bats\n' > "$BATS_TEST_TMPDIR/new.tsv"
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/new.tsv"
+  assert_success
+  assert_line --index 0 --partial '# seconds'
+  assert_line --index 1 "$(printf '1.0\tinteg/a.bats')"
+  assert_line --index 2 "$(printf '2.0\tunit/a.bats')"
+  assert_line --index 3 "$(printf '9.0\tunit/b.bats')"
+  assert_line --index 4 "$(printf '3.0\tunit/n.bats')"
+  [ "${#lines[@]}" -eq 5 ]
+  # Negative control: the other order lets the older seconds win.
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/new.tsv" "$BATS_TEST_TMPDIR/old.tsv"
+  assert_line --index 3 "$(printf '5.0\tunit/b.bats')"
+  run --separate-stderr "$SUBJECT" --merge
+  assert_failure 2
+}
+
 @test "a list splits only its own tier's files, every one in exactly one shard, and a shard may be empty" {
   for f in a b c; do fixture "unit/$f.bats" "t$f"; done
   printf '3\tunit/a.bats\n2\tunit/b.bats\n1\tunit/c.bats\n' > "$SHARD_WEIGHTS"
