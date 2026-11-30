@@ -176,7 +176,7 @@ cmd_trainee_review() {
   if [ ! -s "$patch" ]; then
     case "$nodiff" in
       already-fixed | blocked) cmd_trainee_reject "$slug" --cause "$nodiff" --why "$(trainee_empty_why "$it" "$trn" "$nodiff")" ;;
-      *) end=$(trainee_end "$it")
+      *) end=$(trainee_end "$it"); run_types_ok || return 1
          # A run that ended outside the model is queued again unrated, never filed as the trainee's redo.
          if run_type_item_outside_end "$it" "$end"; then cmd_trainee_reject "$slug" --end "$end" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"
          else cmd_trainee_reject "$slug" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"; fi ;;
@@ -346,7 +346,7 @@ cmd_trainee_reject() {
     # A run that ended outside the model: no reject of it, so its outcome is unrated with the end as its cause.
     [ -z "$given" ] || { say "trainee-reject: --end and --cause name the same thing: give one"; return 2; }
     ty=$(run_type_by_judge trainee-review) || return
-    run_type_outside_end "$ty" "$end" || { say "trainee-reject: --end is one of $(run_type_get "$ty" outside_ends), not $end"; return 2; }
+    run_type_outside_end "$ty" "$end" || { say "trainee-reject: --end is one of $(run_type_get "$ty" outside_ends | jq -r 'join(" ")'), not $end"; return 2; }
     cause=$end o=unrated
   else
     case " $MOVE_CAUSES " in *" $cause "*) ;; *) say "trainee-reject: --cause is one of $MOVE_CAUSES, not $cause"; return 2 ;; esac

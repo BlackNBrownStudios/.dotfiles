@@ -213,6 +213,7 @@ cmd_canary_close() {
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
+  run_types_ok || return 1
   if run_type_item_outside_end "$it" "$end" && [ "$first" = - ]; then
     unrated_end "$end" || cause=$end   # an UNRATED_ENDS end files itself unrated; a timeout names its cause
     agent-queue move "$slug" queued --end "$end" ${cause:+--cause "$cause"} >/dev/null || return
@@ -251,6 +252,7 @@ cmd_run_log() {
 cmd_backfill_end() {
   local days=${1:-30} it slug why mode n=0
   [[ "$days" =~ ^[0-9]+$ ]] || { say "backfill-end: days is a number, not $days"; return 2; }
+  run_types_ok || return 1   # once here, so the readers in the loop's subshells inherit the check
   while IFS= read -r it; do
     slug=$(jq -r .slug <<<"$it")
     mode=$(run_type_item_mode "$it") || return

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # run-types.sh - the run-type profiles: one entry per kind of run, as data in DISPATCH_RUN_TYPES
 # (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch (whose `profiles` verb is cmd_profiles),
-# fleet-bench and agent-queue source it, so no second parser exists. Schema and the inventory of branches the
+# fleet-bench and agentctl-session-outcomes source it, so no second parser exists. Schema and the inventory of branches the
 # profiles replace: .local/src/fleet-dispatch/docs/run-type-inventory.md.
 # Every function fails loudly: a missing file, an unknown run type, a key outside the schema, or a value
 # outside its enum is a message on stderr and rc 1, never an empty answer. The default file is the one beside
@@ -50,8 +50,8 @@ run_types_check() {
   [ -z "$out" ] || { printf '%s\n' "$out" | sed 's/^/run-types: /' >&2; return 1; }
 }
 
-# run_types_ok -> rc 0 when the file passed run_types_check in this process and has not changed since, so a
-# reader called once per queue item validates once, not once per call.
+# run_types_ok -> rc 0 when the file passed run_types_check in this process and has not changed since. A reader
+# called inside $(...) validates in its own subshell, so a loop calls run_types_ok once first: the subshells inherit it.
 run_types_ok() {
   local sig
   sig="$DISPATCH_RUN_TYPES $(stat -c '%y %s' "$DISPATCH_RUN_TYPES" 2>/dev/null)"
@@ -111,16 +111,19 @@ run_type_bench_scored() { run_types_ok && [ "$(run_type_get "$1" judged_by)" = f
 
 # run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
 # unscored: the end says nothing about the model for that type (its `outside_ends`).
+# rc 1: it does not. rc 2: it cannot tell (a bad profile file or an unknown run type), never read as "not outside".
 run_type_outside_end() {
-  run_types_ok || return 1
-  jq -e --arg t "$1" --arg e "${2:-none}" '.run_types[$t].outside_ends // [] | index($e) != null' "$DISPATCH_RUN_TYPES" >/dev/null 2>&1
+  run_types_ok || return 2
+  jq -e --arg t "$1" '.run_types | has($t)' "$DISPATCH_RUN_TYPES" >/dev/null || { echo "run-types: unknown run type '$1'" >&2; return 2; }
+  jq -e --arg t "$1" --arg e "${2:-none}" '.run_types[$t].outside_ends | index($e) != null' "$DISPATCH_RUN_TYPES" >/dev/null
 }
 
 # run_type_item_outside_end <item json> <end reason> -> rc 0 when the item is a mode's and its type lists that end
 # as outside the model. An item that is no mode's has no such end: rc 1.
 run_type_item_outside_end() {
   local t
-  t=$(run_type_item_mode "$1") && [ -n "$t" ] || return 1
+  t=$(run_type_item_mode "$1") || return 2
+  [ -n "$t" ] || return 1
   run_type_outside_end "$t" "$2"
 }
 
@@ -137,5 +140,5 @@ cmd_profiles() {
   run_types_check || return 1
   if [ "${1:-}" = --json ]; then jq -c '.run_types' "$DISPATCH_RUN_TYPES"; return; fi
   jq -r '.run_types | to_entries[] | .value as $p
-    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\tjudged_by=\($p.judged_by)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
+    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
 }

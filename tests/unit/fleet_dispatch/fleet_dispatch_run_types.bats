@@ -232,5 +232,8 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   done
   run run_type_outside_end canary stopped; assert_failure
   run run_type_outside_end codex limit; assert_failure
+  run run_type_outside_end nosuch limit; assert_failure 2   # cannot tell: never read as "not outside"
+  profile_file '.run_types.canary.outside_ends = "limit"'
+  run run_type_outside_end canary limit; assert_failure 2
   run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
 }
