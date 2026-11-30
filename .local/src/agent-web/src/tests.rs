@@ -781,3 +781,318 @@ async fn answer_err(text: String) -> (StatusCode, String) {
     .await
     .unwrap_err()
 }
+
+/// `/api/phone*` through the whole `router`, with the state `main` builds and a stub for `notes`.
+mod phone_routes {
+    use super::*;
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    use std::sync::OnceLock;
+    use tower::ServiceExt;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    const LAN: &str = "192.168.7.7:5000";
+    const POD: &str = "10.42.0.9:5000";
+
+    /// Stub `notes` programs and the audit log, written once before any test runs one: a script
+    /// written while another test forks cannot be executed ("text file busy"). `ok` answers the
+    /// list with a document and any other verb with its own argv; `miss` exits 3 and `fail` 1.
+    fn stubs() -> &'static Path {
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir =
+                std::env::temp_dir().join(format!("agent-web-phone-{}", auth::random_hex(6).unwrap()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let scripts = [
+                ("ok", "[ \"$2\" = list ] && echo '{\"date\":\"2026-11-30\",\"items\":[{\"uid\":\"a\",\"text\":\"buy milk\",\"done\":false}]}' || echo \"$@\"\n"),
+                ("miss", "echo 'no such item' >&2\nexit 3\n"),
+                ("fail", "echo boom >&2\nexit 1\n"),
+            ];
+            for (name, body) in scripts {
+                use std::os::unix::fs::PermissionsExt;
+                let p = dir.join(name);
+                std::fs::write(&p, format!("#!/bin/sh\n{body}")).unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
+            dir
+        })
+    }
+
+    fn audit_log() -> String {
+        std::fs::read_to_string(stubs().join("audit.jsonl")).unwrap_or_default()
+    }
+
+    /// The router over `new_state`, and a signed-in session's cookie.
+    fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+        let (events, _) = broadcast::channel(16);
+        let (stop, stopping) = watch::channel(false);
+        std::mem::forget(stop);
+        let sessions =
+            auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
+        let cookie = format!("agent_web={}", sessions.create("kblack0610").unwrap());
+        let state = Arc::new(new_state(
+            auth::OAuth::for_test(BASE),
+            sessions,
+            phone::Config::new(
+                token.map(String::from),
+                &stubs().join(notes).to_string_lossy(),
+            ),
+            events,
+            stopping,
+            WatchOff::default(),
+        ));
+        (router(state), cookie)
+    }
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        peer: Option<&str>,
+        body: &str,
+    ) -> (StatusCode, String) {
+        let mut req = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        if !body.is_empty() {
+            req = req.header("content-type", "application/json");
+        }
+        let mut req = req.body(axum::body::Body::from(body.to_string())).unwrap();
+        if let Some(p) = peer {
+            let a: SocketAddr = p.parse().unwrap();
+            req.extensions_mut().insert(ConnectInfo(a));
+        }
+        let res = app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn bearer() -> String {
+        format!("Bearer {TOKEN}")
+    }
+
+    #[tokio::test]
+    async fn the_token_reads_and_writes_the_phone_list_from_the_lan() {
+        let (app, _) = app(Some(TOKEN), "ok");
+        let auth = [("authorization", bearer())];
+        let h: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        for peer in [LAN, POD, "127.0.0.1:1"] {
+            let (code, body) = call(&app, "GET", "/api/phone", &h, Some(peer), "").await;
+            assert_eq!(code, StatusCode::OK, "{peer}");
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["items"][0]["text"], "buy milk");
+        }
+        for (path, body, said) in [
+            ("add", r#"{"text":"  call mum "}"#, "phone add call mum"),
+            (
+                "done",
+                r#"{"line":"buy milk"}"#,
+                "phone done --exact buy milk",
+            ),
+            (
+                "undo",
+                r#"{"line":"buy milk"}"#,
+                "phone undo --exact buy milk",
+            ),
+            ("rm", r#"{"line":"buy milk"}"#, "phone rm --exact buy milk"),
+            (
+                "edit",
+                r#"{"line":"buy milk","new":"buy oat milk"}"#,
+                "phone edit --exact buy milk buy oat milk",
+            ),
+        ] {
+            let (code, out) = call(
+                &app,
+                "POST",
+                &format!("/api/phone/{path}"),
+                &h,
+                Some(LAN),
+                body,
+            )
+            .await;
+            assert_eq!(code, StatusCode::OK, "{path}: {out}");
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(
+                (v["ok"].as_bool(), v["message"].as_str()),
+                (Some(true), Some(said))
+            );
+        }
+        // The token is no session, so each write is recorded under its own actor.
+        let log = audit_log();
+        assert!(
+            log.contains(r#""actor":"ha-token""#) && log.contains("phone.added"),
+            "{log}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_token_opens_nothing_else_and_nothing_else_opens_the_phone_routes() {
+        let (app, cookie) = app(Some(TOKEN), "ok");
+        let b = bearer();
+        let key = [("authorization", b.as_str())];
+        for (method, path) in [
+            ("GET", "/api/focus"),
+            ("GET", "/api/outbox"),
+            ("GET", "/api/agents"),
+            ("GET", "/widget.json"),
+            ("POST", "/api/send"),
+            ("POST", "/widget/push-send"),
+        ] {
+            let (code, _) = call(&app, method, path, &key, Some(LAN), "").await;
+            assert_eq!(
+                code,
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} took the phone token"
+            );
+        }
+        // No token, a wrong one, the widget key's place in the same header, and no cookie.
+        for h in [
+            vec![],
+            vec![("authorization", "Bearer nope")],
+            vec![(
+                "authorization",
+                "Bearer 0123456789abcdef0123456789abcdef0123456789abcdee",
+            )],
+            vec![("authorization", "Basic abc")],
+        ] {
+            let (code, _) = call(&app, "GET", "/api/phone", &h, Some(LAN), "").await;
+            assert_eq!(code, StatusCode::UNAUTHORIZED, "{h:?}");
+        }
+        // With no token set, no bearer is a key, not even the empty one.
+        let (open, _) = app_without_token();
+        for v in ["Bearer ", &bearer()] {
+            let (code, _) = call(
+                &open,
+                "GET",
+                "/api/phone",
+                &[("authorization", v)],
+                Some(LAN),
+                "",
+            )
+            .await;
+            assert_eq!(code, StatusCode::UNAUTHORIZED, "{v:?}");
+        }
+        // A session opens them from anywhere, as it opens every route.
+        let (code, _) = call(
+            &app,
+            "GET",
+            "/api/phone",
+            &[("cookie", &cookie)],
+            Some("8.8.8.8:1"),
+            "",
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let own = [("cookie", cookie.as_str()), ("origin", BASE)];
+        let body = r#"{"text":"x"}"#;
+        let (code, _) = call(&app, "POST", "/api/phone/add", &own, None, body).await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, _) = call(
+            &app,
+            "POST",
+            "/api/phone/add",
+            &[("cookie", &cookie)],
+            None,
+            body,
+        )
+        .await;
+        assert_eq!(code, StatusCode::FORBIDDEN, "a cookie write with no Origin");
+    }
+
+    fn app_without_token() -> (Router, String) {
+        app(None, "ok")
+    }
+
+    #[tokio::test]
+    async fn the_token_is_refused_off_the_lan_and_from_another_origin() {
+        let (app, _) = app(Some(TOKEN), "ok");
+        let b = bearer();
+        let key = [("authorization", b.as_str())];
+        let tunnel = [
+            ("authorization", b.as_str()),
+            ("cf-connecting-ip", "203.0.113.7"),
+        ];
+        for (h, peer) in [
+            (&tunnel[..], Some(LAN)),
+            (&tunnel[..], Some("127.0.0.1:1")),
+            (&key[..], Some("203.0.113.7:5000")),
+            (&key[..], Some("[2606:4700::1]:5000")),
+            (&key[..], None),
+        ] {
+            let (code, _) = call(&app, "GET", "/api/phone", h, peer, "").await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{h:?} {peer:?}");
+        }
+        let body = r#"{"text":"x"}"#;
+        let (code, _) = call(&app, "POST", "/api/phone/add", &tunnel, Some(LAN), body).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        // same_origin runs first: a write naming another site is refused with the right token too.
+        let evil = [
+            ("authorization", b.as_str()),
+            ("origin", "https://evil.example"),
+        ];
+        let (code, _) = call(&app, "POST", "/api/phone/add", &evil, Some(LAN), body).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        let own = [("authorization", b.as_str()), ("origin", BASE)];
+        let (code, _) = call(&app, "POST", "/api/phone/add", &own, Some(LAN), body).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_line_that_moved_is_a_409_and_a_cli_failure_a_502() {
+        let b = bearer();
+        let key = [("authorization", b.as_str())];
+        let line = r#"{"line":"buy milk"}"#;
+        let (miss, _) = app(Some(TOKEN), "miss");
+        let (code, body) = call(&miss, "POST", "/api/phone/done", &key, Some(LAN), line).await;
+        assert_eq!(
+            (code, body.as_str()),
+            (StatusCode::CONFLICT, "no such item")
+        );
+        let (fail, _) = app(Some(TOKEN), "fail");
+        let (code, body) = call(&fail, "POST", "/api/phone/done", &key, Some(LAN), line).await;
+        assert_eq!((code, body.as_str()), (StatusCode::BAD_GATEWAY, "boom"));
+        let (code, _) = call(&fail, "GET", "/api/phone", &key, Some(LAN), "").await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        // A `notes` that is not there is a 502 too, never a panic.
+        let (gone, _) = app(Some(TOKEN), "no-such-notes");
+        let (code, _) = call(&gone, "GET", "/api/phone", &key, Some(LAN), "").await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn a_body_the_route_does_not_take_never_reaches_notes() {
+        let (app, _) = app(Some(TOKEN), "fail");
+        let b = bearer();
+        let key = [("authorization", b.as_str())];
+        for (path, body, want) in [
+            (
+                "add",
+                r#"{"text":"x","extra":1}"#,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            ("add", r#"{"text":"  "}"#, StatusCode::BAD_REQUEST),
+            ("add", r#"{"text":"a\nb"}"#, StatusCode::BAD_REQUEST),
+            ("done", r#"{"text":"x"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+            ("edit", r#"{"line":"a"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+            ("edit", r#"{"line":"a","new":""}"#, StatusCode::BAD_REQUEST),
+        ] {
+            // `fail` would answer 502, so any other answer came before the CLI ran.
+            let (code, out) = call(
+                &app,
+                "POST",
+                &format!("/api/phone/{path}"),
+                &key,
+                Some(LAN),
+                body,
+            )
+            .await;
+            assert_eq!(code, want, "{path} {body}: {out}");
+        }
+    }
+}

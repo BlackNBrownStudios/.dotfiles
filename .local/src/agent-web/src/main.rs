@@ -32,6 +32,7 @@ mod jobs;
 mod outbox;
 mod outcomes;
 mod pace;
+mod phone;
 mod pipelines;
 mod projects;
 mod proposals;
@@ -134,6 +135,8 @@ struct AppState {
     home: cache::EventCache<HomeParts, HOME_SECS>,
     /// Wakes the Tilecast push sender (`push::run`).
     push: push::Pusher,
+    /// What `/api/phone*` reads from the environment: the HA token, and the `notes` it runs.
+    phone: phone::Config,
     /// `/api/watch` as served: the fleet state with its asks, and the shepherd's transitions.
     watch: cache::EventCache<(Bytes, bool), WATCH_SECS>,
 }
@@ -160,21 +163,21 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
     (code, msg.into())
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let oauth = auth::OAuth::load()?;
-    let sessions = auth::Sessions::load();
-    // Transcripts alone write about four events a second; a cache read less often than the
-    // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
-    let (events, _) = broadcast::channel(EVENT_BACKLOG);
-    cache::announce_to(events.clone());
-    let watch_off = WatchOff::default();
-    watch(events.clone(), watch_off.clone())?;
-    let (stop, stopping) = watch::channel(false);
-    let state = Arc::new(AppState {
+/// The state every handler shares, over one event channel. Its own function so a test builds the
+/// same state `main` serves and drives `router` with it.
+fn new_state(
+    oauth: auth::OAuth,
+    sessions: auth::Sessions,
+    phone: phone::Config,
+    events: broadcast::Sender<String>,
+    stopping: watch::Receiver<bool>,
+    watch_off: WatchOff,
+) -> AppState {
+    AppState {
         stopping,
         oauth,
         sessions,
+        phone,
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
@@ -196,7 +199,28 @@ async fn main() -> Result<()> {
         session_table: sessions::Cache::default(),
         briefing: briefing::Cache::default(),
         push: push::Pusher::default(),
-    });
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let oauth = auth::OAuth::load()?;
+    let sessions = auth::Sessions::load();
+    // Transcripts alone write about four events a second; a cache read less often than the
+    // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
+    let (events, _) = broadcast::channel(EVENT_BACKLOG);
+    cache::announce_to(events.clone());
+    let watch_off = WatchOff::default();
+    watch(events.clone(), watch_off.clone())?;
+    let (stop, stopping) = watch::channel(false);
+    let state = Arc::new(new_state(
+        oauth,
+        sessions,
+        phone::Config::load(),
+        events,
+        stopping,
+        watch_off,
+    ));
     tokio::spawn(warm(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -209,6 +233,19 @@ async fn main() -> Result<()> {
     eprintln!("agent-web: listening on {addr}");
     serve_until(listener, app, stop_signal(term), stop, DRAIN).await?;
     Ok(())
+}
+
+/// `/api/phone*`: outside `api`, whose `require_auth` is cookie only, behind `phone::gate`, which
+/// also takes the HA token from the LAN. Nothing else takes that token.
+fn phone_routes(state: &Shared) -> Router<Shared> {
+    Router::new()
+        .route("/api/phone", get(phone::list))
+        .route("/api/phone/add", post(phone::add))
+        .route("/api/phone/done", post(phone::done))
+        .route("/api/phone/undo", post(phone::undo))
+        .route("/api/phone/rm", post(phone::rm))
+        .route("/api/phone/edit", post(phone::edit))
+        .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
 /// Every route, behind the layers each one needs.
@@ -325,6 +362,7 @@ fn router(state: Shared) -> Router {
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
         .route("/widget/setup/new-key", post(setup::new_key))
+        .merge(phone_routes(&state))
         .merge(api);
     guard_writes(app, state.oauth.base())
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
@@ -356,7 +394,12 @@ async fn serve_until(
     drain: Duration,
 ) -> std::io::Result<()> {
     let mut stopped = stop.subscribe();
-    let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
+    // The peer address, which `phone::gate` reads to keep the HA token on the LAN.
+    let serve = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
         signal.await;
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
