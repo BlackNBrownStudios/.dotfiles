@@ -32,11 +32,11 @@ setup() {
   cat > "$SANDBOX/bin/gh2store" <<'STUB'
 #!/usr/bin/env python3
 import json, sys
-from importlib.machinery import SourceFileLoader
-ss = SourceFileLoader("ss", sys.argv[1]).load_module()
+sys.path.insert(0, sys.argv[1])
+from schedules_sync.prs import pr_row
 repo = sys.argv[2]
 forge = "forgejo" if repo.count("/") == 2 else "github"
-rows = [ss.pr_row(forge, repo, {"number": p["number"], "state": "open" if p["state"] == "OPEN" else "closed",
+rows = [pr_row(forge, repo, {"number": p["number"], "state": "open" if p["state"] == "OPEN" else "closed",
                                 "title": p.get("title"), "body": p.get("body"), "merged_at": p.get("mergedAt"),
                                 "merge_commit_sha": (p.get("mergeCommit") or {}).get("oid")},
                    None, p["state"] == "MERGED") for p in json.load(sys.stdin)]
@@ -49,7 +49,7 @@ f="$GH_FIXTURE/prs.\${2//\//-}"
 [ ! -e "\$f.unlisted" ] || { echo "\$2 is not in the repo list" >&2; exit 3; }
 [ ! -e "\$f.fail" ] || { echo "\$2: PR store last synced 2026-10-19T09:00:00Z" >&2; exit 1; }
 [ -f "\$f" ] || { echo '[]'; exit 0; }
-gh2store "$REPO_ROOT/.local/bin/schedules-sync" "\$2" < "\$f"
+gh2store "$REPO_ROOT/.local/src/schedules-sync" "\$2" < "\$f"
 STUB
   chmod +x "$SANDBOX/bin/gh2store"
   # No fleet worker unless a test names one: the real roster is the workstation's.
@@ -118,7 +118,7 @@ lines() { cat "$SO_OUT"/proj/*.jsonl; }
 field() { cat "$SO_OUT"/*/*.jsonl | jq -rs --arg s "sess-$1" "map(select(.session_id == \$s)) | last | $2"; }
 # reverted <number> - so_pr_index over the shared revert fixture, as the store writes it
 reverted() {
-  gh2store "$REPO_ROOT/.local/bin/schedules-sync" o/r < "$BATS_TEST_TMPDIR/revs.json" |
+  gh2store "$REPO_ROOT/.local/src/schedules-sync" o/r < "$BATS_TEST_TMPDIR/revs.json" |
     (. "$REPO_ROOT/.local/lib/session-outcomes.sh"; so_pr_index 7) | jq -r --arg n "$1" '.[$n].reverted'
 }
 
