@@ -6863,7 +6863,7 @@ trainee_floor_start() {
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
   queued=${NEXT_QUEUED-$(next_items --points)}
-  local refused; refused=$(mktemp) || return 1
+  local nb refused; refused=$(mktemp) || return 1
   for h in "${hs[@]}"; do
     [ -n "$(harness_sandbox "$h")" ] || { shut+=("$h runs in no lane sandbox"); continue; }
     why=$(ladder_open_why "$h") || { shut+=("$why"); continue; }
@@ -6872,8 +6872,12 @@ trainee_floor_start() {
       [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
       : >"$refused"
       c=$(trainee_board_pick "$h" "$board" "$refused")
-      [ ! -s "$refused" ] || board=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
-        | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board")
+      if [ -s "$refused" ]; then
+        # a failed filter keeps the board as read: an empty one would mark every later harness dry
+        if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
+          | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
+        else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
+      fi
       [ -n "$c" ] || { shut+=("$h has a slot, and no queued or board row is one it takes"); dry+=("$h"); continue; }
       key=$(jq -r .key <<<"$c")
       board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")

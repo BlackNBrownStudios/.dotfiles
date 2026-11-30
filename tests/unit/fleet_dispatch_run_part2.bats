@@ -515,5 +515,6 @@ load 'fleet_dispatch/run'
   done
   sum=$(grep -oE '[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
   total=$(sed -E 's/.*; ([0-9]+)s in all$/\1/' <<<"$line")
-  [ "$sum" -le "$total" ] && [ $(( total - sum )) -le 2 ] || fail "the steps add to ${sum}s of ${total}s: $line"
+  # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
+  [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"
 }
