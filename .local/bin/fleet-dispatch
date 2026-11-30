@@ -7248,14 +7248,15 @@ short_floor_start() {
 # queue order, each the first no finding holds. Every start after the first reads the gate again, so
 # one pass cannot stack Unity runs past the load pace. Only a stop before anything started
 # is settled; a later one is said, so a pass that started a session still publishes WORKED.
-# A failed launch is that item's own (START_FAILED): it is dropped for the rest of the process and the
-# pass goes on as if it were not queued, rc 0; start_failed_end makes FAILED the outcome again when nothing
-# started. A second failed launch in one process is a fault every start would hit, so it ends the pass. Why: from 00:46 to 03:28 on 2026-11-29
-# every pass and kick ended on one red item tmux would not take ("command too long") and started
-# nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age, ar-4554).
+# A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
+# rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
+# makes FAILED the outcome again when nothing started. rc 3 (usage unreadable) alone ends the pass: no item
+# behind it could be routed either. Why: from 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red
+# item tmux would not take ("command too long") and started nothing, with 21 of 26 runnable, which held the
+# queued age p90 at 667m (watch queue-age, ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
   local items="$1" room="$2" n=0 taken=0 why rc
-  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug != $s)' <<<"$items")
+  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   while [ "$n" -lt "$room" ] && [ -n "$items" ]; do
     if [ "$n" -gt 0 ]; then
       why=$(gate)
@@ -7279,9 +7280,7 @@ start_items() {
     case "$rc" in
       0 | 4 | 5) ;;
       3) return 0 ;;
-      1) [ -z "${START_FAILED:-}" ] || return 1
-        START_FAILED=$(jq -r .slug <<<"$PICKED") ;;
-      *) return "$rc" ;;
+      *) START_FAILED="${START_FAILED:+$START_FAILED }$(jq -r .slug <<<"$PICKED")"; rc=1 ;;
     esac
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
