@@ -1055,7 +1055,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open rows on every sheet, human, agent and playtest (notes board); requested is asked \
+        "open tasks on every sheet, human, agent and playtest (notes board), never an epic; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
