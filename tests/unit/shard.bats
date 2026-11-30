@@ -99,7 +99,7 @@ whole() {
 # runners <matrix json>: the runner of each shard in order, space separated
 runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
 
-@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, the first N pool and the rest hosted when set, all hosted for a fork" {
+@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, the N of least predicted time pool and the rest hosted when set, all hosted for a fork" {
   export SHARD_SECONDS=100
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   fixture integ/x.bats tx
@@ -112,9 +112,18 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
   assert_equal "$(runners "$output")" "pool pool pool pool"
   SHARD_POOL_MAX= run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"
+  # The split puts a (250 s) on unit 1/3, b (120) on 2/3, c (30) on 3/3 and x (10) on integ 1/1:
+  # the pool runs bats on one core, so its N are the lightest, never the first N of the run.
   SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
-  assert_equal "$(runners "$output")" "pool pool hosted hosted"
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
+  SHARD_POOL_MAX=3 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted pool pool pool"
+  # Equal loads: the earlier shard takes the pool (unit 2/3 and integ 1/1 both 100 s).
+  printf '250\tunit/a.bats\n100\tunit/b.bats\n30\tunit/c.bats\n100\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted pool pool hosted"
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
   # N past the matrix is all pool; 0 is all hosted.
   SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"

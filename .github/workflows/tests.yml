@@ -86,8 +86,9 @@ defaults:
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
-# shards' overflow: the repo variable CI_POOL_SHARDS (N) sends the shards past the first N of a run
-# to GitHub-hosted (the matrix `runner` field, tests/shard.sh --matrix), and a fork's shards always
+# shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps the N shards of a run with the least
+# predicted time on the pool and sends the rest to GitHub-hosted, whose four cores take the heavy
+# ones (the matrix `runner` field, tests/shard.sh --matrix), and a fork's shards always
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
 jobs:
