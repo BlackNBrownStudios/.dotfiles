@@ -453,7 +453,7 @@ pr_states() {
   jq -c 'map({number, state, mergedAt: .merged_at})' <<<"$out"
 }
 
-# inflight_done_items: the done items of this pass ($qall) whose recorded PRs (`pr:`, "owner/repo#N ...")
+# inflight_done_items: the done items of this pass ($CACHE/qall) whose recorded PRs (`pr:`, "owner/repo#N ...")
 # include one still OPEN in the PR store, one JSON line each, for the phase holders beside the live items.
 # Its phases are in flight elsewhere: 2026-11-10 agent-land closed urgent-runs-now-p2 on public #1727
 # while P3 rode private #733, done items held no phase, and hub/dotfiles:9 read LANDED "queue P3" (ar-1429).
@@ -463,12 +463,12 @@ inflight_done_items() {
   local refs repo open="" sel='def held: select(.state == "done" and ((.plan // "") != ""
       or ((.task // "") | test("(?i)\\bphases? [^\\s:,]+ of "))));
     def refs: .pr // "" | tostring | split(" ") | map(select(test("^[^#]+#[0-9]+$")));'
-  refs="$(jq -r "$sel"' held | refs[]' <<<"$qall")" || return 1
+  refs="$(jq -r "$sel"' held | refs[]' "$CACHE/qall")" || return 1
   [ -n "$refs" ] || return 0
   while IFS= read -r repo; do
     open+="$(pr_states "$repo" | jq -r --arg r "$repo" '.[] | select(.state == "OPEN") | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
-  jq -c --arg open "$open" "$sel"' ($open | split("\n")) as $o | held | select(refs | any(. as $p | $o | index($p)))' <<<"$qall"
+  jq -c --arg open "$open" "$sel"' ($open | split("\n")) as $o | held | select(refs | any(. as $p | $o | index($p)))' "$CACHE/qall"
 }
 
 # inflight_done: inflight_done_items, read once a run into $CACHE/inflight_done; a failed read is named
@@ -557,10 +557,10 @@ base_red_owner() {
 # it: the validate session lands it itself. With no verdict yet the review is still left here, so a
 # session that died mid-review is not closed as done.
 pr_not_here() {
-  local host="$1" state="$2" qall="$3" islugs="$4"; shift 4
+  local host="$1" state="$2" q="$3" islugs="$4"; shift 4
   case "$state" in
     MERGED | CLOSED) [ "$host" = - ] && [ -s "$5" ] && ! pr_made_here "$@" ;;
-    OPEN) validate_failed_here "$qall" "$islugs" ;;
+    OPEN) validate_failed_here "$q" "$islugs" ;;
     *) return 1 ;;
   esac
 }

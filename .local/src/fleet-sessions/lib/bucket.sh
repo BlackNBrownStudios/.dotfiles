@@ -386,7 +386,7 @@ queue_gate_of() {
   else
     if [ "$pr" != - ] && [[ "$cmd" =~ (^|[[:space:]])--item[[:space:]]([^[:space:]]+) ]]; then
       repo="$(jq -r --arg s "${BASH_REMATCH[2]}" --arg n "$pr" 'first(select(.slug == $s) | (.pr // "" | tostring | split(" ")[]) | select(endswith("#" + $n)) | sub("#.*"; ""))' \
-        <<<"${qall:-}" 2>/dev/null)"
+        < <(q_items "${BASH_REMATCH[2]}") 2>/dev/null)"
     fi
     if [ -z "$repo" ]; then
       repo=-
@@ -744,7 +744,7 @@ pr_owner() {
     | select(.pr // "" | tostring | ascii_downcase | split(" ") | any(. == $p)) | .slug) // empty' <<<"$1" 2>/dev/null
 }
 
-# salvaged_here <qall> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
+# salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
 # checkout's HEAD in its `salvage:` (`<branch>@<sha>`): that sha, or one built on it by a later run's handoff.
 # agent-queue handoff writes it only once that head is on origin, and the item's next start begins from it,
 # so the branch is not this session's to land (ar-2777). A sha this clone lacks holds nothing.
@@ -754,7 +754,7 @@ salvaged_here() {
   [ -n "$sv" ] && git -C "$3" merge-base --is-ancestor HEAD "${sv##*@}" 2>/dev/null
 }
 
-# superseded_here <qall> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on from
+# superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on from
 # this session closed done ok with merged commits (another run of it landed the work), every file this branch
 # holds ahead of the base is one those commits changed, and HEAD (committer time) is no newer than the newest
 # of them: the commits here were a draft the landing came after, so nothing is left to land. An edit made
@@ -778,7 +778,7 @@ superseded_here() {
   [ -z "$(grep -vxFf <(grep . <<<"$changed") <<<"$paths")" ]
 }
 
-# handed_on <host|-> <qall> <slug> <cwd> <clone|-> <worker row> -> exit 0 when a clean, PR-less branch whose item
+# handed_on <host|-> <queue lines: q_row> <slug> <cwd> <clone|-> <worker row> -> exit 0 when a clean, PR-less branch whose item
 # moved on holds nothing to land: on this machine its HEAD is the item's salvage (salvaged_here), or here or
 # on a worker it only drafts what the item's merged commits landed (superseded_here; a worker's row carries
 # ahead_paths and head_at, read against this machine's clone of its repo).
@@ -971,7 +971,7 @@ plan_bucket() {
   esac
 }
 
-# plan_copy_of <plan file> -> the one plan a queue item of this pass names ($qall) that this plan is a
+# plan_copy_of <plan file> -> the one plan a queue item of this pass names ($CACHE/qall) that this plan is a
 # copy of under another file name, its phase names the same (plan_phase_key), or nothing. Plan mode
 # names a plan at random, and a planner chat that queues its phases often writes them to a named plan
 # first, so the items name that one: 2026-11-14 hub/dotfiles:9, :10 and :13 read LANDED with a next
@@ -980,7 +980,7 @@ plan_bucket() {
 plan_copy_of() {
   local keys="$CACHE/plan_keys" own key f b="${1##*/}"
   if [ ! -f "$keys" ]; then
-    jq -r '.plan // empty' <<<"$qall" 2>/dev/null | sort -u | while IFS= read -r f; do
+    jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
       key="$(plan_phase_key "$f" | tr '\n' '\037')"
       printf '%s\t%s\n' "$key" "$f"   # a keyless plan still names its file for the check below
     done > "$keys"

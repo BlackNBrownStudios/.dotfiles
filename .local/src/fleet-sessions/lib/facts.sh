@@ -171,15 +171,20 @@ main_blame() {
 }
 
 store_landed() {
-  local s t
   [ -n "$1" ] || return 1
-  if [ -z "$STORE_TOPS" ]; then
-    STORE_TOPS=:
-    for s in "$AGENT_STORE" "$NOTES_STORE"; do
-      t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
-    done
-  fi
+  store_tops
   [[ "$STORE_TOPS" == *":$1:"* ]]
+}
+
+# store_tops: read the stores' roots into STORE_TOPS once. collect calls it before its row loop, since
+# store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
+store_tops() {
+  local s t
+  [ -z "$STORE_TOPS" ] || return 0
+  STORE_TOPS=:
+  for s in "$AGENT_STORE" "$NOTES_STORE"; do
+    t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
+  done
 }
 
 # edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
