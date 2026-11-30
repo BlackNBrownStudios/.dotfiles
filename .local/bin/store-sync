@@ -10,7 +10,7 @@
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
-#   store-sync --store notes merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
+#   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
@@ -478,6 +478,14 @@ cmd_merge_ids() {
   return "$rc"
 }
 
+# proj_hi <code> <project dir> <rev>...: the highest `id:<code>-<n>` under the project dir at those revs, 0 if none.
+proj_hi() {
+  local code="$1" dir="$2" r hi
+  shift 2
+  hi=$(for r in "$@"; do g grep -h -o -E "id:$code-[0-9]+" "$r" -- "$dir" 2>/dev/null; done | sed 's/.*-//' | sort -n | tail -n 1)
+  echo "${hi:-0}"
+}
+
 # cmd_merge_board <base> <ours> <theirs> <path>: the driver for a project's sheets (`lab/projects/*/*/README.md`,
 # `agent/README.md`) and `outbox.md`, leaving the result in <ours>. A row is its first line, which ends in
 # `<!-- id:<code>-<n> ... -->`, and the indented lines after it. Three steps (ar-6829):
@@ -493,7 +501,7 @@ cmd_merge_ids() {
 # (`--row`, `Task:`) must be pointed at the new one.
 cmd_merge_board() {
   [ $# -eq 4 ] || die "merge-board needs <base> <ours> <theirs> <path>"
-  local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi proj r
+  local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi base_hi mb proj
   tmp=$(mktemp -d) || return 1
   local f
   for f in 1 2 3; do
@@ -507,11 +515,19 @@ cmd_merge_board() {
   while read -r x; do
     [ -n "$x" ] || continue
     code=${x%-*}
-    hi=$({ cat "$tmp/ids.2" "$tmp/ids.3" | cut -f1
-           for r in HEAD $(g for-each-ref --format='%(refname)' "refs/remotes/*/$BRANCH"); do
-             g grep -h -o -E "id:$code-[0-9]+" "$r" -- "$proj" 2>/dev/null | sed 's/^id://'
-           done; cut -f2 "$tmp/pairs"; } | grep -E "^$code-[0-9]+$" | sed 's/.*-//' | sort -n | tail -n 1)
-    y="$code-$(( ${hi:-0} + 1 ))"
+    # Each file's driver runs on its own, so the new id is a function of the old one and of git's two tips,
+    # never of what a sibling file's run picked: hi (the project's highest id of the code at HEAD and the tip
+    # being merged) plus how far the old id sits past the merge base's highest. Two files of one project
+    # that each held a collision get different new ids that way.
+    hi=$(proj_hi "$code" "$proj" HEAD ${STORE_SYNC_MERGE_REF:-$(g for-each-ref --format='%(refname)' "refs/remotes/*/$BRANCH")})
+    base_hi=0
+    [ -z "${STORE_SYNC_MERGE_REF:-}" ] || {
+      mb=$(g merge-base HEAD "$STORE_SYNC_MERGE_REF" 2>/dev/null) && base_hi=$(proj_hi "$code" "$proj" "$mb"); }
+    if [ "${base_hi:-0}" -gt 0 ] && [ "${x##*-}" -gt "$base_hi" ]; then
+      y="$code-$(( hi + ${x##*-} - base_hi ))"
+    else
+      y="$code-$(( hi + 1 + $(wc -l < "$tmp/pairs") ))"
+    fi
     printf '%s\t%s\n' "$x" "$y" >> "$tmp/pairs"
     QUIET=1 log "merge-board: $4: $x was taken on both hosts; this side's row is now $y (a queue item that names $x needs $y)"
   done < "$tmp/clash"
@@ -536,7 +552,7 @@ cmd_merge_board() {
     [ $? -lt 128 ] || { rm -rf "$tmp"; return 1; }
   fi
   awk -v re="$rowid" -F'\t' '
-    FILENAME == bf { basefirst[$1] = $2; next }
+    FILENAME == bf { basefirst[$1] = $2; bc[$1]++; next }
     { L[++n] = $0
       if (match($0, re)) {
         cur = substr($0, RSTART + 8, RLENGTH - 8); k[cur]++; curk = k[cur]
@@ -546,10 +562,10 @@ cmd_merge_board() {
       } else if ($0 ~ /^[ \t]/ || $0 == "") { who[n] = cur; ord[n] = curk; if ($0 != "" && cur != "") hascont[cur, curk] = 1 }
       else cur = "" }
     END {
-      for (id in k) if (k[id] > 1) { keep[id] = 1; for (j = 1; j <= k[id]; j++) if ((id, j) in changed) { keep[id] = j; break } }
+      for (id in k) if (k[id] > 1 && bc[id] <= 1) { keep[id] = 1; for (j = 1; j <= k[id]; j++) if ((id, j) in changed) { keep[id] = j; break } }
       for (i = 1; i <= n; i++) {
         id = who[i]
-        if (id == "" || k[id] < 2) { print L[i]; continue }
+        if (id == "" || !(id in keep)) { print L[i]; continue }
         if (ord[i] != keep[id]) { if (isrow[i] && !(id in said)) { said[id] = 1; print id > "/dev/stderr" } continue }
         print L[i]
         # A union of two edits of one row puts its note after the last copy, which may be the dropped one.
@@ -559,7 +575,7 @@ cmd_merge_board() {
             break
           }
       }
-    }' bf="$tmp/ids.1" "$tmp/ids.1" "$tmp/out" > "$tmp/final" 2> "$tmp/dups"
+    }' bf="$tmp/ids.1" "$tmp/ids.1" "$tmp/out" > "$tmp/final" 2> "$tmp/dups" || { rm -rf "$tmp"; return 1; }
   while read -r x; do QUIET=1 log "merge-board: $4: $x stood twice after the merge; kept one copy"; done < "$tmp/dups"
   cat "$tmp/final" > "$2"
   local rc=$?
@@ -883,6 +899,8 @@ sync_one() {
     return 1
   fi
   ref=$(ref_of "$r")
+  # The tip being merged, for the board driver: it picks a renumbered id from this and HEAD alone.
+  export STORE_SYNC_MERGE_REF="$ref"
   if [ -n "$ref" ] && ! g merge-base --is-ancestor "$ref" HEAD; then
     # Every file the remote changed since the merge base that is dirty here goes into a commit
     # first, so the merge sees both sides instead of refusing to touch the working tree.

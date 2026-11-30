@@ -130,3 +130,18 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   assert_failure
   assert_output --partial "conflicts in today.md"
 }
+
+@test "two board files of one project that each hold a collision get different new ids" {
+  mkdir -p "$SANDBOX/a/$P" && printf '# agent-runtime\n\n## Inbox\n- [ ] h base <!-- id:ar-6800 -->\n' > "$SANDBOX/a/$P/README.md"
+  git -C "$SANDBOX/a" add -A && git -C "$SANDBOX/a" commit -qm sheet && git -C "$SANDBOX/a" push -q origin master
+  git -C "$SANDBOX/b" pull -q --no-rebase origin master
+  add_rows a $BOARD '- [ ] a board <!-- id:ar-6819 -->'
+  printf -- '- [ ] a sheet <!-- id:ar-6820 -->\n' >> "$SANDBOX/a/$P/README.md"
+  add_rows b $BOARD '- [ ] b board <!-- id:ar-6819 -->'
+  printf -- '- [ ] b sheet <!-- id:ar-6820 -->\n' >> "$SANDBOX/b/$P/README.md"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  local ids; ids=$({ origin_file "$BOARD"; origin_file "$P/README.md"; } | grep -o 'id:ar-68[0-9]*' | sort)
+  assert_equal "$ids" "$(printf 'id:ar-6800\nid:ar-6818\nid:ar-6819\nid:ar-6820\nid:ar-6821\nid:ar-6822')"
+}
