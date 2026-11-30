@@ -3467,6 +3467,8 @@ front_log() { cat "$SANDBOX/gh.log"; }
   assert_success
   assert_output --partial "ci-front not put on Org/game#8"
   [ -z "$(field "$(item running own)" front)" ]
+  # An error that is not about the label never rewrites the repo's label (negative control for the create below).
+  ! front_log | grep -q "label create"
   run "$AQ" bump own urgent
   assert_success
   [ "$(field "$(item running own)" front)" = "Org/game#8" ]

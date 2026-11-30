@@ -3899,10 +3899,10 @@ front_sync() {
 front_label() {
   local verb="$1" repo="${2%#*}" n="${2##*#}" out
   out="$(gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" 2>&1)" && return 0
-  if [ "$verb" = --remove-label ]; then
-    [[ "$out" == *"not found"* ]] && return 0
-    return 1
-  fi
+  # Only gh's "'ci-front' not found" is about the label: any other failure (a 502, a deleted PR) is the next sync's retry,
+  # never a label rewrite or a record that the label is gone.
+  [[ "$out" == *"$FRONT_LABEL"*"not found"* ]] || return 1
+  [ "$verb" = --remove-label ] && return 0
   gh label create "$FRONT_LABEL" -R "$repo" --color FBCA04 --description "an urgent queue item's PR: its CI run goes to GitHub-hosted runners (agent-queue writes it)" --force >/dev/null 2>&1 &&
     gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" >/dev/null 2>&1
 }
