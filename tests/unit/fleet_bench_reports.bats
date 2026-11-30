@@ -4262,7 +4262,7 @@ STUB
   run "$SUBJECT" canary verdict canary-greet-m1
   assert_success
   assert_output instrument
-  # The row is pass null, so the run may score again once the task names its real path.
+  # The row is pass null, so a second score of the run is not refused (exit 3).
   run jq -r 'select(.run == "canary-greet-m1") | .pass' "$FLEET_BENCH_DIR/canary.jsonl"
   assert_output null
   # Negative control: the path the merge commit holds lays and scores the same work as a pass.
