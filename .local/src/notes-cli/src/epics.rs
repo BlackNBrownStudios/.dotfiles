@@ -438,6 +438,26 @@ impl Index {
             .min()
     }
 
+    /// Does `line` sit, at any depth, under an epic aimed at release `v` or an earlier one: the
+    /// cut of `v` owes that epic, so the row blocks the release. An untagged epic spans releases
+    /// and a later-tagged one is not due yet, so neither makes its rows blockers. What a sprint
+    /// lock ranks right after its pinned rows (`window::lock`); the epic's tag is the one source,
+    /// so no blocker tag exists to drift from it.
+    pub(crate) fn blocks_release(&self, line: &str, v: V) -> bool {
+        let mut seen = HashSet::new();
+        let mut at = parent_of(line).filter(|_| !is_epic_check(line));
+        while let Some(p) = at.filter(|p| seen.insert(p.clone())) {
+            let Some(n) = self.node(&p) else {
+                return false;
+            };
+            if n.title.is_some() && n.target.is_some_and(|t| t <= v) {
+                return true;
+            }
+            at = n.parent.clone();
+        }
+        false
+    }
+
     /// Where each open row under `id` is, at any depth, for a refusal to close it: an open
     /// grandchild under a closed child holds it open as much as an open child does.
     pub(crate) fn open_under(&self, id: &str) -> Vec<String> {

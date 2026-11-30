@@ -271,6 +271,47 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A sprint lock ranks the release's blockers, rows under an epic aimed at the version at any
+/// depth, ahead of `#requested`; rows under an untagged epic or one aimed later rank as the rest.
+#[test]
+fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
+    let today = chrono::Local::now().date_naive();
+    let human = "- [ ] epic(a): the release's promise #v0.2.0 <!-- id:db-80 -->\n\
+                 - [ ] epic(a): spans releases <!-- id:db-81 -->\n\
+                 - [ ] epic(a): a later promise #v0.3.0 <!-- id:db-82 -->\n";
+    let board = format!(
+        "- [ ] fix(a): asked for #requested #size/s <!-- id:db-83 -->\n\
+             - [ ] fix(a): under the untagged epic #size/s #of/db-81 <!-- id:db-87 -->\n\
+             - [ ] fix(a): under the later epic #size/s #of/db-82 <!-- id:db-88 -->\n\
+             - [ ] fix(a): owed to the cut #size/s #of/db-80 <!-- id:db-84 -->\n\
+             - [ ] fix(a): story owed to the cut #of/db-80 <!-- id:db-85 -->\n\
+             - [ ] fix(a): subtask owed to the cut #size/s #of/db-85 <!-- id:db-86 -->\n\
+             ### Done\n\
+             - [x] fix(z): shipped #size/xl <!-- id:db-89 pr:9 done:{today} -->\n"
+    );
+    let dir = project("lock-blockers", "", human, &board);
+    let ix = Index::of(&dir, Some((0, 2, 0)));
+    let row = |id: &str| board.lines().find(|l| l.contains(id)).unwrap().to_string();
+    assert!(
+        ix.blocks_release(&row("db-86"), (0, 2, 0)),
+        "a subtask under a story under the epic"
+    );
+    // NEGATIVE CONTROL: an untagged epic is due by no cut; a later one only by its own.
+    assert!(!ix.blocks_release(&row("db-87"), (0, 2, 0)));
+    assert!(!ix.blocks_release(&row("db-88"), (0, 2, 0)));
+    assert!(ix.blocks_release(&row("db-88"), (0, 3, 0)));
+    // 21 shipped over the week: 16 hours hold 2.
+    assert_eq!(sprint_capacity(&dir, 16 * 60), 2);
+    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    let l = lock_sprint(&dir, "demo", (0, 2, 0), now, 16 * 60, &ix).unwrap();
+    assert_eq!(l.rows, 2);
+    // NEGATIVE CONTROL: ranked as before, `asked for` (#requested) took the first slot.
+    let mut keys: Vec<String> = read(&dir, (0, 2, 0)).unwrap().keys.into_iter().collect();
+    keys.sort();
+    assert_eq!(keys, ["db-84", "db-86"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The next version's sprint queues behind the open one: only rows tagged for it, starting at
 /// the open window's cut, a row waiting on one the open window committed not waiting. It is
 /// refused with no open window, and a roll opens it as it was locked.

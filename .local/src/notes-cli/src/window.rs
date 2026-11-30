@@ -419,8 +419,9 @@ fn waiting(
 /// (`--commit <name> --hours <h>`), so unlike [`record`] it replaces an earlier snapshot, and a
 /// week-long window can be cut down to what lands by the cut. The capacity is the agent lane's
 /// shipped weight for that many hours ([`sprint_capacity`]), and every row spends it, pinned
-/// rows included: `#urgent` first, then rows in progress, then `#requested`, then the rest,
-/// smallest first within each, so a short sprint fills with rows that land by the cut; a row too
+/// rows included: `#urgent` first, then rows in progress, then the release's blockers (rows under
+/// an epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested`, then the
+/// rest, smallest first within each, so a short sprint fills with rows that land by the cut; a row too
 /// heavy for what is left is skipped. No floor, since a short sprint promises only what fits. A
 /// row still waiting cannot land by the cut and is left out: one behind `#after/<id>` of a row
 /// open on either sheet, or held by an `#at/` gate that opens at or after the cut, or that it
@@ -560,10 +561,12 @@ fn lock(
             0
         } else if md::is_in_progress(l) {
             1
-        } else if crate::rank::of(l, today).req == 0 {
+        } else if ix.blocks_release(l, cur) {
             2
-        } else {
+        } else if crate::rank::of(l, today).req == 0 {
             3
+        } else {
+            4
         }
     };
     let mut order: Vec<usize> = (0..agent.len()).collect();
