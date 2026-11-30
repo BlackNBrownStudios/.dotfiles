@@ -11,6 +11,7 @@ setup() {
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../secret-scan.sh"
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mkdir -p "$HOME"
   O="$BATS_TEST_TMPDIR/origin" C="$BATS_TEST_TMPDIR/clone"
   git init -q -b main "$O"
@@ -25,14 +26,14 @@ setup() {
 # token: a fresh GitHub personal access token shape, which gitleaks's github-pat rule matches
 token() { printf 'ghp_%s' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; }
 
-commit() { git -C "$O" add -A && git -C "$O" -c user.name=t -c user.email=t@t commit -qm "$1"; }
+commit() { git -C "$O" add -A && git -C "$O" commit -qm "$1"; }
 
 # merge_and_scan: main moves on, merges pr with a merge commit, and the script scans a depth-2 clone
 merge_and_scan() {
   git -C "$O" checkout -q main
   printf 'main\n' >>"$O/a.txt"
   commit main2
-  git -C "$O" -c user.name=t -c user.email=t@t merge -q --no-ff pr -m merge
+  git -C "$O" merge -q --no-ff pr -m merge
   git clone -q --depth 2 "file://$O" "$C"
   cd "$C"
   run "$SUBJECT"

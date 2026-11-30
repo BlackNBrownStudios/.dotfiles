@@ -926,9 +926,8 @@ jobs:
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
             | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
           tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD
-      # gitleaks over the lines the pull request adds: the merge commit against the base tip
-      # (tests/secret-scan.sh, whose header holds the rule), with the image's pinned copy. A pull request
-      # only: a push to main is the squash of a head this step already scanned.
+      # gitleaks over the lines the pull request adds (tests/secret-scan.sh, whose header holds the rule).
+      # A pull request only: a push to main is the squash of a head this step already scanned.
       - name: secret scan (gitleaks)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: tests/docker.sh --run tests/secret-scan.sh
