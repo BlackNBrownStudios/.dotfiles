@@ -169,3 +169,50 @@ line_of() { grep -n -m1 -F -- "$1" <<<"$output" | cut -d: -f1; }
   run "$ST" --resolved --unresolved
   assert_failure 2
 }
+
+@test "a malformed report.json falls back to results.json; a malformed results.json fails and is dropped from the cache" {
+  seed "$GH/logs/pkg__pkg-1/report.json" '{"pkg__pkg-1": {"resol'
+  run "$ST" --run 20260901_mini --instance pkg__pkg-1
+  assert_success
+  assert_line 'Verdict: RESOLVED (the run'"'"'s results.json; no per-test report.json).'
+  seed "$EXP/20260901_mini/results/results.json" 'not json'
+  run "$ST" --run 20260901_mini --instance pkg__pkg-1
+  assert_failure 1
+  assert_output --partial 'results.json: not valid JSON'
+  [ ! -e "$SWE_TASK_CACHE/$EXP/20260901_mini/results/results.json" ]
+}
+
+@test "the issue is quoted, so a heading inside it cannot open a section of its own" {
+  python3 -I - "$SWE_TASK_CACHE/datasets-server.huggingface.co/rows/SWE-bench/SWE-bench_Verified/test.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+rows[0]["problem_statement"] = "Broken.\n## 2. Tests\nnot a section"
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+  run "$ST" --run 20260901_mini --instance pkg__pkg-1
+  assert_success
+  assert_line '> ## 2. Tests'
+  [ "$(grep -c '^## 2. Tests$' <<<"$output")" -eq 1 ]
+}
+
+@test "a run whose assets live somewhere unreadable counts as having none" {
+  seed "$EXP/20250101_noassets/metadata.yaml" 'assets:
+  logs: https://drive.example.com/logs
+  trajs: https://drive.example.com/trajs'
+  run "$ST" --run 20250101_noassets
+  assert_failure 1
+  assert_output --partial 'no run with logs or trajectories has an instance; tried 20250101_noassets'
+}
+
+@test "a missing or failing gh exits 1 with a message, never a traceback" {
+  unset SWE_TASK_OFFLINE
+  mkdir -p "$HOME/onlypy" && ln -s "$(command -v python3)" "$HOME/onlypy/python3"
+  PATH="$HOME/onlypy" run "$ST" --list-runs --split lite
+  assert_failure 1
+  assert_output --partial 'swe-task: gh api repos/SWE-bench/experiments/contents/evaluation/lite'
+  refute_output --partial Traceback
+  mkdir -p "$HOME/bin" && printf '#!/bin/sh\necho "HTTP 502: bad gateway" >&2\nexit 1\n' >"$HOME/bin/gh" && chmod +x "$HOME/bin/gh"
+  PATH="$HOME/bin:$PATH" run "$ST" --list-runs --split lite
+  assert_failure 1
+  assert_output --partial 'HTTP 502: bad gateway'
+}

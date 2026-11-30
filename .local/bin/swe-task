@@ -30,7 +30,9 @@ the run list is re-read after a day, everything else is immutable. SWE_TASK_OFFL
 cache only (the tests' seam). Exit 0 rendered, 1 a source failed or nothing matched, 2 usage.
 """
 import argparse
+import datetime
 import email.utils
+import http.client
 import json
 import os
 import random
@@ -49,6 +51,10 @@ DATASETS = {  # --split -> (experiments dir, Hugging Face dataset)
     "full": ("test", "SWE-bench/SWE-bench"),
 }
 ROWS_PAGE = 100  # datasets-server's largest /rows page
+# Seconds between /rows pages. The dataset-viewer docs publish no /rows limit (read 2026-11-30); the
+# Hub's anonymous API limit is 500 requests per 5 minutes per IP (huggingface.co/docs/hub/rate-limits,
+# read 2026-11-30). The full split is 23 pages, fetched once and cached.
+PAGE_GAP = 1.0
 TIMEOUT = 60  # seconds per request
 RETRIES = 4  # attempts per request on 429, 5xx or a network error
 LIST_TTL = 86400  # seconds the run list stays cached; runs are added a few times a month
@@ -112,31 +118,44 @@ def http_get(url):
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
-            if e.code in (403, 404):  # S3 answers 403 for a key that is not there
+            if e.code == 404 or (e.code == 403 and is_s3(url)):  # S3 answers 403 for a missing key
                 raise Missing(url) from None
-            if e.code != 429 and e.code < 500:
+            if e.code not in (403, 429) and e.code < 500:  # a 403 elsewhere is a rate limit
                 raise Failed(f"{url}: HTTP {e.code}") from None
             wait = max(wait, retry_after(e.headers.get("Retry-After")))
             last = f"HTTP {e.code}"
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (http.client.HTTPException, OSError) as e:  # URLError, timeouts, resets, TLS
             last = str(getattr(e, "reason", e))
         if attempt + 1 < RETRIES:
             time.sleep(min(wait, 60))  # backoff between retries, not a wait for an event
     raise Failed(f"{url}: {last} after {RETRIES} tries")
 
 
+def is_s3(url):
+    return urllib.parse.urlsplit(url).netloc.endswith(".s3.amazonaws.com")
+
+
 def retry_after(value):
+    """Seconds a Retry-After header asks for (delta seconds or an HTTP date); 0 when unreadable."""
     if not value:
         return 0
     if value.strip().isdigit():
         return int(value)
-    when = email.utils.parsedate_to_datetime(value)
-    return max(0, int(when.timestamp() - time.time())) if when else 0
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return 0
+    if when.tzinfo is None:  # a "-0000" date parses naive; it is UTC
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return max(0, int(when.timestamp() - time.time()))
 
 
 def gh_api(endpoint):
     """A GitHub API read through gh, the one GitHub client here (its auth carries the rate limit)."""
-    out = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=TIMEOUT)
+    try:
+        out = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed(f"gh api {endpoint}: {e}") from None
     if out.returncode != 0:
         if "Not Found" in out.stderr or "404" in out.stderr:
             raise Missing(endpoint)
@@ -144,18 +163,35 @@ def gh_api(endpoint):
     return out.stdout.encode()
 
 
+def json_of(key, data):
+    """data parsed as JSON; a bad cached copy is dropped so the next run fetches it again."""
+    try:
+        return json.loads(data)
+    except ValueError:
+        try:
+            os.remove(cache_file(key))
+        except OSError:
+            pass
+        raise Failed(f"{key}: not valid JSON") from None
+
+
+def fetch_json(url, ttl=None):
+    return json_of(url, fetch_url(url, ttl))
+
+
 def fetch_url(url, ttl=None):
     return read_through(url, lambda: http_get(url), ttl)
 
 
-def experiments_raw(path):
-    return fetch_url(f"https://raw.githubusercontent.com/{EXPERIMENTS}/main/{path}")
+def experiments_url(path):
+    return f"https://raw.githubusercontent.com/{EXPERIMENTS}/main/{path}"
 
 
 def list_runs(split_dir):
     endpoint = f"repos/{EXPERIMENTS}/contents/evaluation/{split_dir}"
-    data = read_through("https://api.github.com/" + endpoint, lambda: gh_api(endpoint), LIST_TTL)
-    return sorted((e["name"] for e in json.loads(data) if e.get("type") == "dir"), reverse=True)
+    key = "https://api.github.com/" + endpoint
+    entries = json_of(key, read_through(key, lambda: gh_api(endpoint), LIST_TTL))
+    return sorted((e["name"] for e in entries if e.get("type") == "dir"), reverse=True)
 
 
 def dataset_rows(dataset):
@@ -163,9 +199,12 @@ def dataset_rows(dataset):
     def fetch():
         rows, offset, total = [], 0, None
         while total is None or offset < total:
+            if offset:
+                time.sleep(PAGE_GAP)  # pacing under the provider's limit, not a wait for an event
             query = urllib.parse.urlencode({"dataset": dataset, "config": "default", "split": "test",
                                             "offset": offset, "length": ROWS_PAGE})
-            page = json.loads(http_get(f"https://datasets-server.huggingface.co/rows?{query}"))
+            url = f"https://datasets-server.huggingface.co/rows?{query}"
+            page = json_of(url, http_get(url))
             total = page["num_rows_total"]
             got = [r["row"] for r in page["rows"]]
             if not got:
@@ -174,7 +213,7 @@ def dataset_rows(dataset):
             offset += len(got)
         return json.dumps(rows).encode()
     key = f"https://datasets-server.huggingface.co/rows/{dataset}/test.json"
-    return {r["instance_id"]: r for r in json.loads(read_through(key, fetch))}
+    return {r["instance_id"]: r for r in json_of(key, read_through(key, fetch))}
 
 
 def parse_assets(text):
@@ -204,6 +243,14 @@ def file_url(location, rel):
     raise Failed(f"unknown asset location {location}")
 
 
+def known_location(location):
+    try:
+        file_url(location, "x")
+        return True
+    except Failed:
+        return False
+
+
 def optional(fetch):
     try:
         return fetch()
@@ -215,12 +262,12 @@ class Run:
     def __init__(self, split_dir, name):
         self.name = name
         base = f"evaluation/{split_dir}/{name}"
-        try:
-            self.assets = parse_assets(experiments_raw(f"{base}/metadata.yaml").decode())
-        except Missing:
-            self.assets = {}
-        results = optional(lambda: experiments_raw(f"{base}/results/results.json"))
-        self.results = json.loads(results) if results else None
+        meta = optional(lambda: fetch_url(experiments_url(f"{base}/metadata.yaml")))
+        assets = parse_assets(meta.decode("utf-8", "replace")) if meta else {}
+        # Only locations this tool can read: a Drive link or the like counts as no assets.
+        self.assets = {k: v for k, v in assets.items() if k in ("logs", "trajs") and known_location(v)}
+        results = optional(lambda: fetch_json(experiments_url(f"{base}/results/results.json")))
+        self.results = results if isinstance(results, dict) else None
 
     def usable(self):
         return bool(self.assets.get("logs") or self.assets.get("trajs"))
@@ -275,12 +322,23 @@ def cut(text, limit):
 
 
 def message_text(content):
-    """Message content as text: a string, or the text parts of a list of content parts."""
+    """Content as text: a string, or a list of content parts (text, tool_use, tool_result)."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+        return "\n".join(part_text(p) for p in content)
     return "" if content is None else json.dumps(content)
+
+
+def part_text(part):
+    if not isinstance(part, dict):
+        return str(part)
+    kind = part.get("type")
+    if kind == "tool_use":
+        return f"[tool_use {part.get('name', '')}] {json.dumps(part.get('input'), indent=1)}"
+    if kind == "tool_result":
+        return "[tool_result]\n" + message_text(part.get("content"))
+    return part.get("text", "") if "text" in part else json.dumps(part)
 
 
 def tool_command(call):
@@ -320,13 +378,13 @@ def render_steps(steps, limit):
     out = []
     for n, step in enumerate(steps, 1):
         out.append(f"#### Step {n}")
-        thought = (step.get("thought") or "").strip()
+        thought = message_text(step.get("thought")).strip()
         if thought:
             out.append(quote(cut(thought, limit)))
-        if step.get("action"):
-            out.append("Action:\n" + fence(cut(step["action"], limit)))
-        if step.get("observation"):
-            out.append("Observation:\n" + fence(cut(step["observation"], limit)))
+        for field in ("action", "observation"):
+            body = message_text(step.get(field))
+            if body.strip():
+                out.append(f"{field.capitalize()}:\n" + fence(cut(body, limit)))
     return out
 
 
@@ -366,19 +424,30 @@ def submission_of(data):
 
 def bullet_list(names, cap):
     shown = names if cap is None else names[:cap]
-    lines = [f"- `{n}`" for n in shown]
+    lines = [f"- {code(n)}" for n in shown]
     if len(names) > len(shown):
         lines.append(f"- ... {len(names) - len(shown)} more; --full lists all")
     return lines or ["- (none)"]
 
 
+def code(text):
+    """Inline code whose backtick run outruns any inside text."""
+    text = str(text)
+    bar = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{bar}{pad}{text}{pad}{bar}"
+
+
 def as_list(value):
+    """A test list: the dataset gives a list, or (in the original release) a JSON string of one."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except json.JSONDecodeError:
             return [value]
-    return list(value or [])
+    if isinstance(value, list):
+        return value
+    return [] if value is None else [value]
 
 
 def render_task(split, run, row, patch, patch_source, traj_name, traj, report, full):
@@ -393,10 +462,10 @@ def render_task(split, run, row, patch, patch_source, traj_name, traj, report, f
            "",
            "## 1. Issue",
            "",
-           row.get("problem_statement", "").strip()]
+           quote(row.get("problem_statement") or "(empty)")]
     hints = (row.get("hints_text") or "").strip()
     if hints:
-        out += ["", "### Hints (issue comments from before the fix)", "", hints]
+        out += ["", "### Hints (issue comments from before the fix)", "", quote(hints)]
     out += ["", "## 2. Tests", "",
             f"The grader applies the test patch below, then runs {len(fail_to_pass)} FAIL_TO_PASS tests "
             f"(fail before the fix, must pass after) and {len(pass_to_pass)} PASS_TO_PASS tests "
@@ -427,7 +496,7 @@ def answer_key(run, iid, report):
             failed = (status.get(group) or {}).get("failure") or []
             passed = (status.get(group) or {}).get("success") or []
             lines.append(f"- {group}: {len(passed)} passed, {len(failed)} failed")
-            lines += [f"  - failed `{n}`" for n in failed]
+            lines += [f"  - failed {code(n)}" for n in failed]
         return lines
     if run.results is not None:
         ok = iid in set(run.results.get("resolved", []))
@@ -444,9 +513,17 @@ def pick(args, split_dir, rows, rng):
         runs = list_runs(split_dir)
         names = rng.sample(runs, min(RUN_TRIES, len(runs)))
     ids = [args.instance] if args.instance else list(rows)
+    skipped = []
     for name in names:
-        run = Run(split_dir, name)
+        try:
+            run = Run(split_dir, name)
+        except Failed as e:
+            if args.run:
+                raise
+            skipped.append(f"{name} ({e})")  # a random pick moves on to the next run
+            continue
         if not run.usable():
+            skipped.append(name)
             continue
         # A named run and instance is rendered as asked, even with no generation recorded.
         pool = ids if args.run and args.instance and not want else run.candidates(ids, want)
@@ -454,7 +531,7 @@ def pick(args, split_dir, rows, rng):
             return run, rng.choice(pool)
     what = f"instance {args.instance}" if args.instance else "an instance"
     narrowed = f" ({want})" if want else ""
-    tried = ", ".join(names) if names else "no runs"
+    tried = ", ".join(skipped) if skipped else "no runs"
     raise Failed(f"no run with logs or trajectories has {what}{narrowed}; tried {tried}")
 
 
@@ -486,7 +563,10 @@ def main(argv):
         if not (patch and patch.strip()):
             patch, patch_source = submission_of(traj), f"the submission recorded in {traj_name}"
         report = run.log(iid, "report.json")
-        report = json.loads(report) if report else None
+        try:
+            report = json.loads(report) if report else None
+        except ValueError:
+            report = None  # a malformed report.json: the answer key falls back to results.json
         sys.stdout.write(render_task(args.split, run, rows[iid], patch, patch_source, traj_name, traj,
                                 report, args.full))
         return 0
