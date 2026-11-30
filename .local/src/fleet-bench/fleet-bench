@@ -66,7 +66,7 @@
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;
-#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
+#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old and since SENTINEL_RECHECK_AT (its chain-<key> watch)
 #   fleet-bench prio-defaults [--json]
 #                                the open rows that rank by default (no priority tag or no #why/<reason>) that the last
 #                                priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI
@@ -451,7 +451,7 @@ CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe w
 # events before its fix; a row with no readable time still counts, so a watermark never hides it. The step
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check
 # pools keeps its whole window: it shares a watch with the stall check, and a sessions fix must not clear it.
-FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi
+FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi; RECHECK_AT=0; if [[ "${SENTINEL_RECHECK_AT:-}" =~ ^[0-9]+$ ]]; then RECHECK_AT=$SENTINEL_RECHECK_AT; fi
 : "${BENCH_LEAD_DAYS:=28}"            # request_to_live_h: days of done items read back, so a merge released this week counts
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
@@ -850,7 +850,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held); a daily cap's plans are left out (chain_capped).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -895,6 +895,8 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
+# shellcheck source=../src/fleet-bench/chain-plans.sh
+. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, chain_capped: the plan KPIs
 
 # The work chain's steps, in order: an untriaged line, an open agent-board row, a row held out of
 # the queue (admission), a queue item queued, the start dispatch makes (dispatch), running, on its PR

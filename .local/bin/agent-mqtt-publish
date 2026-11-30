@@ -252,9 +252,9 @@ bar_lines() {
         printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
 }
 
-# cards_lines <fd> -> the summary/cards lines for agent-web's `/widget.json?figures=true` read from <fd>:
-# Home's cards as the widget document plus `figures`, their whole numbers by name, so every figure on a
-# snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
+# cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
+# snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
+# figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
 # (about 0.1s); a cold `hub cards --json --figures` took 43s and 67 CPU-s at load 45, past
 # READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
 # send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
@@ -262,8 +262,7 @@ bar_lines() {
 # mqtt_figures_<tab>_<label>, which the waybar agents and health chips read; the queue chip reads the
 # document itself. No sections, no lines.
 cards_lines() {
-    local fd="$1" cards
-    cards="$(cat <&"$fd")"; exec {fd}<&-
+    local cards="$1"
     jq -e '.sections | arrays' <<< "$cards" >/dev/null 2>&1 &&
         emit summary cards mdi:view-grid "$cards"
 }
@@ -278,6 +277,28 @@ feed_lines() {
     local held=false
     fleet-lease held >/dev/null 2>&1 && held=true
     printf '%s\t{"lease_holder":%s}\n' "agents/$HOST_ID/summary/feed" "$held"
+}
+
+# read_cards <fd> -> the cards document on <fd>, read to the end and closed; says so on stderr when empty.
+read_cards() {
+    local fd="$1" cards
+    cards="$(cat <&"$fd")"; exec {fd}<&-
+    [ -n "$cards" ] || echo "agent-mqtt-publish: agent-web cards gave nothing; the sessions figures are null this run" >&2
+    printf '%s' "$cards"
+}
+
+# sessions_summary <buckets json> <cards json> (the pane rows on stdin) -> the summary sessions payload.
+# state, working and attention are hub-core's Sessions figures from the cards document (every host, less
+# the fleet's own), null on a host that reads no cards (not the lease holder), never a pane count; `buckets`
+# are the state document's own `counts`. The pane rows are per-pane detail only.
+sessions_summary() {
+    local figs
+    figs="$(jq -c '.figures // {}' <<< "${2:-null}" 2>/dev/null)" || figs='{}'
+    jq -c --argjson f "$1" --argjson n "$figs" '
+        {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
+         attention: ($n.sessions_need_you // null),
+         buckets: ({unknown: 0} + $f.zero + ($f.counts // {})),
+         fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}'
 }
 
 snapshot() {
@@ -395,7 +416,10 @@ snapshot() {
 
     [ -n "$ofd" ] && overview_lines "$ofd"
     [ -n "$bfd" ] && bar_lines "$bfd"
-    [ -n "$cfd" ] && cards_lines "$cfd"
+    # The cards document is read once: it is a summary of its own and the Sessions figures below.
+    local cards=''
+    [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
+    [ -n "$cards" ] && cards_lines "$cards"
 
     # Interactive sessions: live Claude panes from `agent-panel list`. Glyphs are agent-panel's
     # own: `~` working, `!` needs you, anything else idle. One summary sensor, plus one sensor
@@ -412,7 +436,7 @@ snapshot() {
         # shepherd: the fleet-shepherd pass's pane (label shepherd), which is not an agent session.
         buckets="$(jq -c '{at: .generated_at, by: (.sessions | map({key: .target, value: .bucket}) | from_entries),
                            shepherd: [.sessions[] | select((.labels // []) | index("shepherd")) | .target],
-                           main_red: [.main[]?.repo], zero: (.counts // {} | map_values(0))}' \
+                           main_red: [.main[]?.repo], counts: (.counts // {}), zero: (.counts // {} | map_values(0))}' \
             "$fleet" 2>/dev/null)" || buckets='{"at":null,"by":{},"shepherd":[],"main_red":[]}'
         sessions="$(agent-panel list 2>/dev/null | jq -cR -s --argjson f "$buckets" '
             [split("\n")[] | select(length > 0) | split("\t")
@@ -420,11 +444,7 @@ snapshot() {
              | {target: .[0], glyph: .[1], project: .[2], title: .[3],
                 status: (if .[1] == "~" then "working" elif .[1] == "!" then "attention" else "idle" end),
                 bucket: ($f.by[.[0]] // null)}]')"
-        emit summary sessions mdi:console "$(jq -c --argjson f "$buckets" '
-            {state: length, working: map(select(.status == "working")) | length,
-             attention: map(select(.status == "attention")) | length,
-             buckets: ({unknown: 0} + $f.zero + (map(.bucket // "unknown") | group_by(.) | map({(.[0]): length}) | add // {})),
-             fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}' <<< "$sessions")" \
+        emit summary sessions mdi:console "$(sessions_summary "$buckets" "$cards" <<< "$sessions")" \
             '{"state_class":"measurement"}'
         # State is the group's most urgent status, so a widget or automation can key on it.
         while IFS= read -r proj; do

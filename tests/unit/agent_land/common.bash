@@ -282,8 +282,16 @@ second_wait() {
   [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
 }
 
-# moved_again <pushes> <checks>: the base moved on again during the merged-up head's checks; a strict
-# base merges up and waits again (2 pushes, 3 waits), any other lands the green head (1 push, 2 waits)
+# own_lines_move: the base's move changes a file the head changes, with no readable hunk (which counts
+# as near), so base_touches_head holds and a moved base is merged up and re-checked on any base: the
+# cases about the merge-up itself use it, since a non-strict base lands any other move behind (ar-6934)
+own_lines_move() {
+  printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
+}
+
+# moved_again <pushes> <checks>: the base moved on during the checks (after any merge-up before them)
+# and the head landed; <pushes> catch-up pushes and <checks> check waits in all
 moved_again() {
   assert_success
   assert_line 'landed #42'

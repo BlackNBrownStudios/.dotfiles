@@ -327,7 +327,8 @@ textfile_fixture() {
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_local_gate{session="agent-7",worktree="unity-core-playground-agent-7",branch="feat/dodge-feel",platform="PlayMode",repo="-"} 2160'
   refute_output --partial '} 30'
-  assert_line 'fleet_agent_sessions 14'
+  # The session count is hub-core's, from state.json: no textfile gauge of it.
+  refute_output --partial 'fleet_agent_sessions'
 }
 
 @test "textfile: no git branch reads -, and quotes in a label are escaped" {
@@ -363,14 +364,16 @@ textfile_fixture() {
   assert_output 0
 }
 
-@test "textfile: no gates still publishes the session count, so 0 gates reads 0, not stale" {
+@test "textfile: no gates still publishes the file, so 0 gates reads 0, not stale" {
   textfile_fixture
   gate_rows() { :; }
   write_textfile "$OUT"
   run grep -c '^fleet_local_gate{' "$OUT/fleet_local.prom"
   assert_output 0
-  run grep -c '^fleet_agent_sessions 14$' "$OUT/fleet_local.prom"
+  run grep -c '^# TYPE fleet_local_gate_finished ' "$OUT/fleet_local.prom"
   assert_output 1
+  run grep -c '^fleet_agent_sessions' "$OUT/fleet_local.prom"
+  assert_output 0
 }
 
 # --- run units: fleet_run_units and fleet_run_units_max ---
@@ -429,8 +432,8 @@ EOF
   write_textfile "$OUT"
   run grep -c '^fleet_run_units' "$OUT/fleet_local.prom"
   assert_output 0
-  run grep -c '^fleet_agent_sessions 14$' "$OUT/fleet_local.prom"
-  assert_output 1
+  run grep -c '^fleet_agent_sessions' "$OUT/fleet_local.prom"
+  assert_output 0
 }
 
 @test "run units: a pass document without the two numbers, or corrupt, publishes no series, never null" {
@@ -990,7 +993,7 @@ gate_ledger() {
   mkdir -p "$k3s"
   run "$REPO_ROOT/.local/bin/fleet-assess" --textfile
   assert_success
-  run grep -c '^fleet_agent_sessions ' "$k3s/fleet_local.prom"
+  run grep -c '^# TYPE fleet_local_gate_finished ' "$k3s/fleet_local.prom"
   assert_output 1
 }
 

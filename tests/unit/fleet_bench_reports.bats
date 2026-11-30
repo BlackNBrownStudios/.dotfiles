@@ -3735,6 +3735,44 @@ epics_fixture() {
   refute_output --partial 'reconcile_plans is off'
 }
 
+@test "chain: plans_unqueued leaves out a plan whose board's daily cap refused its phases today and names that board under the table (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
+  printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/open.md"
+  printf '## Phases\n\n- [ ] one\n' > "$SANDBOX/other.md"
+  jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  jq -nc --arg p "$SANDBOX/other.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "site", session: "gone"}' >> "$PLAN_LEDGER"
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # game's cap refused it today (twice, as two passes would mark it), old's on an earlier day
+  printf 'game\t%s\nold\t2020-01-01\ngame\t%s\n' "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_line --partial 'plans_unqueued 1 (max 0)'
+  run "$SUBJECT" chain
+  assert_line "plans_unqueued: leaves out the plans of game: the board's daily cap (intake_daily_cap) refused their phases today, so reconcile_plans files them tomorrow"
+  refute_output --partial 'plans of game, '
+  # both boards capped today: nothing is left to count, and the probe passes
+  printf 'game\t%s\nsite\t%s\n' "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts   # the probe reuses its hour's count; this one is after the record changed
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  run "$SUBJECT" chain
+  assert_line --partial 'leaves out the plans of game, site:'
+  # NEGATIVE CONTROL: a cap spent on an earlier day holds nothing now (plan_cap_mark keeps only its day), so
+  # both plans count and no board is named
+  printf 'game\t2020-01-01\nsite\t2020-01-01\n' > "$FLEET_DISPATCH_DIR/plans-capped"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_line --partial 'plans_unqueued 2 (max 0)'
+  run "$SUBJECT" chain
+  refute_output --partial 'leaves out the plans'
+}
+
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {

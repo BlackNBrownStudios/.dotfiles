@@ -1859,6 +1859,25 @@ tok_fixture() {
   assert_success
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
+@test "triage: a TRIP this host no longer polls files no row and, unknown like ERROR, retires none; a fresh one files (hc-1376)" {
+  triage_setup
+  watch kcert TRIP -25200 high
+  printf 'interval: 6h\n' >> "$TRIAGE_WATCHES/kcert.yaml"
+  printf '%s' $((T0 - 3 * 21600 - 60)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"   # past 3 polls: frozen
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'check(watch): kcert'
+  board_row ' ' 'check(watch): kcert tripped since 2026-11-19, expected: kcert is healthy.'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): kcert'
+  # negative control: the same trip polled an hour ago is a live red
+  sed -i '/kcert tripped since/d' "$BOARD"
+  printf '%s' $((T0 - 3600)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): kcert tripped since '
+}
 @test "triage: one row per broken runner, failed unit and long trip; a second run only lists" {
   triage_setup
   printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
@@ -4614,6 +4633,17 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
+  # a recheck reads the sources now, never a count taken before it started (ar-6517), and a later
+  # watch of the same recheck reads the count it took; a daemon pass still reads the hour's count
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_success
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_failure 1
+  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" $((T0 + 60))
+  : > "$DONE"
+  BENCH_NOW=$((T0 + 90)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_failure 1
   # a source that cannot be read leaves the KPI unknown, never past and never clear (ar-5413), and is
   # counted again on the next probe
   rm "$FLEET_BENCH_DIR/chain.0.counts"; mv "$BENCH_DOCTOR_LAST" "$BENCH_DOCTOR_LAST.off"

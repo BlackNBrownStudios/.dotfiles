@@ -2298,8 +2298,17 @@ GH
   # The human asked for one timer: typing in a window keeps it from going quiet, so presence is not
   # read, and critical work is queued, not watched. These facts no longer change a verdict.
   [ "$(verdict '{human_ago_min: 5, on_screen: true}')" = "now: quiet 90m, nothing to land" ]
-  [ "$(verdict '{manual_mode: true}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{bucket: "DONE", blockers: ["coordinating its plan while its phases run as items: p2"]}')" = "now: quiet 90m, nothing to land" ]
+}
+
+@test "close verdict: a session in manual permission mode is kept as the manual label is, however quiet (2026-11-30)" {
+  [ "$(verdict '{in_manual_mode: true}')" = "keep: manual: the human keeps it" ]
+  [ "$(verdict '{bucket: "LANDED", in_manual_mode: true, idle_min: 5000, age_min: 6000}')" = "keep: manual: the human keeps it" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", idle_min: 0, in_manual_mode: true}')" = "keep: manual: the human keeps it" ]
+  [ "$(verdict '{labels: ["manual"]}')" = "keep: manual: the human keeps it" ]
+  # Negative control: out of the mode, the same rows close on the 60-minute timer.
+  [ "$(verdict '{in_manual_mode: false}')" = "now: quiet 90m, nothing to land" ]
+  [ "$(verdict '{bucket: "LANDED", in_manual_mode: false, idle_min: 5000, age_min: 6000}')" = "now: quiet 5000m, nothing to land" ]
 }
 
 @test "close verdict: a session labelled chat stays until quiet FLEET_CHAT_CLOSE_H, then closes like any other (2026-11-18)" {

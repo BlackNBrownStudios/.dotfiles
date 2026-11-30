@@ -105,7 +105,7 @@ chain_notes() {
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
     (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few)),
     (.playtest // [] | select(. != []) | "playtest_waiting_d: oldest open check per game: " + (map("\(.project) \(.game) \(.days)d") | few))' 2>/dev/null
-  chain_held "$2"
+  chain_held "$2"; chain_capped
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
   prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
@@ -292,25 +292,6 @@ chain_local() {
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
   if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
-}
-
-# chain_plans -> plans_unqueued: the orphans with an open phase that no open row or filing record carries
-# (plan_carried), so the count is what reconcile_plans could not file, not the plans it already put on the
-# board (ar-6523). An orphan returned for its loose rows alone (a `loose` field, no open phase) is not one:
-# plan_rows_loose counts those rows until reconcile_plans gives each a phase. plan_rows_loose: the rows
-# plans_loose finds, over every approved plan, a plan with a session too
-chain_plans() {
-  local orphans rows c n=0 loose
-  # no orphan needs no board: 0 stands even when the board cannot be read
-  if orphans=$(plans_orphaned) && orphans=$(jq -c 'select(has("loose") | not)' <<<"$orphans") \
-    && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
-    while IFS= read -r c; do
-      [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
-    done <<<"$orphans"
-    echo "plans_unqueued=$n"
-  else echo "plans_unqueued=?"; fi
-  if loose=$(plans_loose 2>/dev/null); then echo "plan_rows_loose=$(jq -s 'map(.row) | unique | length' <<<"$loose")"
-  else echo "plan_rows_loose=?"; fi
 }
 
 # chain_routes -> routes_unresolved
@@ -587,19 +568,19 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was
-# counted under CHAIN_SNAPSHOT_MAX_S before <now> and read a number for <key>, else counted now and
-# written there. Each chain KPI has its own watch probing one key, and one count takes about 3 min,
-# so under the lock the first probe of an hourly pass counts and the rest read it (ar-3966). Only the
-# counts are kept: the caller grades them (kpi_json), so a thresholds edit holds at once. The file is
-# per fix watermark (FIX_SINCE, from the watch's SENTINEL_SINCE), since the counts honor it, and a key
-# whose source could not be read (`<key>=?`) is counted again rather than read as clear for an hour.
+# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was counted under
+# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
+# daemon pass), and read a number for <key>, else counted now and written there. Each chain KPI has its own watch probing
+# one key, and one count takes about 3 min, so under the lock the first probe of a pass or recheck counts and the rest read
+# it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. The file is per fix watermark (FIX_SINCE, from
+# SENTINEL_SINCE), since the counts honor it, and a key it could not read (`<key>=?`) is counted again, never read as clear.
 chain_snapshot() {
   local f="$DIR/chain.$FIX_SINCE.counts" at counts
   command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
-    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
+    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
        && grep -qE "^$2=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f"; then
       tail -n +2 "$f"; return 0
     fi
