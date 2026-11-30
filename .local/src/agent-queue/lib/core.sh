@@ -1,0 +1,213 @@
+# shellcheck shell=bash
+# agent-queue lib/core.sh: Small helpers every verb shares: die, the caller's session, account and host identity (hand_start, hand_host), the item frontmatter and row readers (fm_body, item_row, item_event, mark_row), slugs, priority ranks, the memo cache and project resolution.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+die() { echo "agent-queue: $*" >&2; exit 1; }
+
+# The caller's own session as an item records it: <tmux server>:<session>, the shape reap reads.
+own_session() {
+  [ -n "${TMUX:-}" ] || return 1
+  local name
+  name="$(tmux display-message -p '#{session_name}' 2>/dev/null)"
+  [ -n "$name" ] || return 1
+  printf '%s:%s\n' "$(basename "${TMUX%%,*}")" "$name"
+}
+
+# The Claude session id of the caller, which every reader of a session (outcomes, fleet-bench,
+# day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
+claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
+
+# The caller's Claude account as fleet-dispatch start records it (the config dir's basename, `main`
+# when unset). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# session's outcome row, the other way to one, lands only when the session ends.
+claude_account() { basename "${CLAUDE_CONFIG_DIR:-main}"; }
+
+# The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
+# hub or work records itself as it does on lab. An item's session is what cancel and the reap act
+# on, so a checkout session (hub:dotfiles, hub:tools: one session, many conversations) never
+# lends itself to one, declared or not.
+agent_session() {
+  local own
+  own="$(own_session)" || return 1
+  case "${own#*:}" in *-agent-[0-9]*) ;; *) return 1 ;; esac
+  printf '%s\n' "$own"
+}
+
+# qualified <session> -- `session:` is always <server>:<session>; a bare name is on the agent world.
+qualified() {
+  local world
+  case "$1" in '' | *:*) printf '%s\n' "$1"; return ;; esac
+  world="$(tmux-world agents)"
+  [ -n "$world" ] || die "no world declares @agents: give the session as <server>:$1"
+  printf '%s:%s\n' "$world" "$1"
+}
+
+# The caller's own window id (@N), which cancel closes: a hand-started item runs in a window of
+# a session it did not make, so the session is never its to close.
+own_window() {
+  [ -n "${TMUX:-}" ] || return 1
+  tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{window_id}' 2>/dev/null
+}
+
+# hand_start -- "<session>\t<window>" a session that starts an item itself (add --running, its own
+# claim) records on it; nothing outside a worktree session.
+hand_start() {
+  local session window
+  session="$(agent_session)" || return 0
+  window="$(own_window)" || window=''
+  printf '%s\t%s\n' "$session" "$window"
+}
+
+# this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
+this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
+
+# hand_host <session> -- this machine's fleet name when a session was recorded here, this machine is a
+# fleet worker (in the roster) and not the lease holder; else nothing. The session hand_start records
+# lives in this machine's tmux, and the holder's fleet-dispatch reap checks a session on its own tmux
+# unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
+# worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
+# exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
+# none. The roster test keeps a host the reap cannot reach (the workstation is no roster worker) off
+# the item, since reap reads an unlisted host as a gone session.
+hand_host() {
+  local rc=0 me
+  [ -n "${1:-}" ] || return 0
+  fleet-lease held >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] || return 0
+  me="$(this_host)"
+  # shellcheck source=../lib/fleet-hosts.sh
+  declare -F fleet_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
+  fleet_host "$me" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$me"
+}
+
+# --- the file format ---
+# `key: value` lines, a `---` line, then the task as typed.
+# fm_get and fm_set are frontmatter.sh's. fm_body reads the file by redirect for the same reason (ar-3455).
+fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
+
+# item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
+# `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
+# item file's row goes through it, so a `--from board:` item added by hand marks and closes its row
+# like a `row:` one.
+item_row() {
+  local row
+  row="$(fm_get "$1" row)"
+  [ -n "$row" ] || case "$(fm_get "$1" from)" in board:*) row="$(fm_get "$1" from)" row="${row#board:}" ;; esac
+  printf '%s' "$row"
+}
+
+# item_event <action> <file> [record flags...] -> the item's write on the chain log (stage queue),
+# naming the item, its project, its row's key (item_row), its PR and merge commit.
+item_event() {
+  local action=$1 f=$2 row title to="" i
+  shift 2
+  # One wake for the fleet-dispatch kick (dispatch_wake) on the two transitions an event should act on:
+  # an item queued (an add) and an item closed (its slot is free). An item started, set or claimed
+  # is no event, so a kick's own starts never wake the next kick.
+  local -a rec=("$@")
+  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
+  case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
+  row="$(item_row "$f")" title="$(fm_get "$f" title)"
+  chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
+    --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
+    --sha "$(fm_get "$f" merged)" "$@"
+}
+
+slugify() {
+  printf '%s' "${1%%$'\n'*}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' \
+    | sed 's/^-//; s/-$//' | cut -c1-40 | sed 's/-$//'
+}
+
+# urgent|high|normal|low, as on the sheets (priority.md). A bare add by hand is high: the human's own, so it is not demoted.
+prio_rank() { case "$1" in urgent) echo 0 ;; high) echo 1 ;; normal) echo 2 ;; low) echo 3 ;; *) return 1 ;; esac; }
+
+# memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
+# and each project's weight once. Without one it just runs the command, so a check after a
+# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
+# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
+# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
+# writer timed out (2026-11-16, the first rbw call after a boot).
+memo() {
+  local k="$1"; shift
+  if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
+  [ -n "${LIST_MEMO[$k]+x}" ] || LIST_MEMO[$k]="$("$@" 8>&-)"
+  MEMO_V="${LIST_MEMO[$k]}"
+}
+
+# since_day <value> -> the local day a --since names: YYYY-MM-DD as given, Nd or N that many days
+# ago (up to 4 digits: date reads a longer run, like 20261114, as a time of day); anything else
+# dies. list_files compares days as strings, so an unparsed `7d` sorted after every day and read
+# no done item: stats said done_24h 0 against 274 (ar-2430).
+since_day() {
+  if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; then
+    printf '%s\n' "$1"
+  elif [[ "$1" =~ ^([0-9]{1,4})d?$ ]]; then
+    date -d "$((10#${BASH_REMATCH[1]})) days ago" +%F || die "--since $1: date could not count back"
+  else
+    die "--since is a day (YYYY-MM-DD) or days back (7d or 7), not '$1'"
+  fi
+}
+
+# header_del <file> <key>... -> drop those header fields in place, atomically.
+header_del() {
+  local f="$1" tmp; shift
+  item_write_ok "$f"
+  tmp="$(mktemp "$(dirname "$f")/.del.XXXXXX")" || die "cannot write in $(dirname "$f")"
+  awk -v ks="$*" '
+    BEGIN { n = split(ks, k, " ") }
+    !done && $0 == "---" { done = 1 }
+    !done { for (i = 1; i <= n; i++) if (index($0, k[i] ":") == 1) next }
+    { print }' "$f" > "$tmp" && mv -- "$tmp" "$f"
+}
+
+# project_resolve <name> -> the project an item is filed under, or nothing when dispatch could not
+# start it: another spelling becomes its project (project_lookup; an unknown name stays as given), a repo key with an `owner` in
+# the registry becomes that lab project (dotfiles has no sheet; its work counts on agent-runtime's),
+# and the project must reach a checkout through the registry (project-name.sh's project_repo_path).
+# A game inside a repo is runnable; a notes-only project is not. With no map there is nothing to ask.
+project_resolve() {
+  [ -f "$AQ_MAP" ] || { printf '%s\n' "$1"; return 0; }
+  local name owner
+  name="$(project_lookup "$1")" || name="$1"
+  owner="$(project_field "$name" owner)"
+  name="${owner:-$name}"
+  [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
+}
+
+project_of_cwd() {
+  local top
+  top="$(main_checkout .)" || return 0
+  [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
+}
+
+# aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
+# go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
+# (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
+# Profile and code are empty when that board has no sheet.
+aq_project_board() {
+  jq -r --arg p "$1" '((.trackers[$p] | objects | (.owner // .board)) // $p) as $b
+    | (.trackers[$b] | objects) // {} | [$b, .lab // "", .code // ""] | @tsv' "$AQ_MAP" 2>/dev/null
+}
+
+# bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
+bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
+
+# mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
+# one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).
+# The item is the state and the row its view, so a row the write cannot reach warns and the move stands.
+mark_row() {
+  local row prof flag=()
+  row="$(item_row "$1")" prof="$(fm_get "$1" profile)"
+  [ -n "$row" ] && command -v notes >/dev/null || return 0
+  case "$(fm_get "$1" lane)" in '' | agent) flag=(--agent) ;; esac
+  notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$2" "${row#*:}" >/dev/null 2>&1 ||
+    echo "agent-queue: board row ${row#*:} on ${row%%:*} not marked $2: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $2 ${row#*:}" >&2
+}
+
+# word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
+# the form `tags:` and `after:` store.
+word_list() {
+  printf '%s' "$1" | tr ',' ' ' | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) o = o (o == "" ? "" : " ") $i } END { print o }'
+}

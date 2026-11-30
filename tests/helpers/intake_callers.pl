@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # intake_callers.pl <root>: the files under <root> that run `agent-queue add` or `notes ptask ... add`,
-# one path a line, relative to <root>. tests/unit/queue_doc.bats holds each one to a row of
+# one path a line, relative to <root>. tests/unit/agent_queue/queue_doc.bats holds each one to a row of
 # QUEUE.md "Intake channels". A hit is a call, not text about one: a comment, a message in quotes
 # and a hint with a <placeholder> argument are skipped, and so is notes-cli, which implements the writer.
 use strict;
