@@ -167,6 +167,15 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" "ms-a2"
 }
 
+@test "a warning before a no is still a no: apply skips without an error" {
+  touch "$SANDBOX/nswarn" "$SANDBOX/noperm"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_equal "$(off_nodes)" ""
+}
+
 @test "a taint a racing apply already lifted is not an error when this one lifts it" {
   "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
   run "$CN" apply
