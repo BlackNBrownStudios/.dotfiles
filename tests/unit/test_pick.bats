@@ -75,9 +75,9 @@ setup() {
   assert_failure
   run test_picked rootcmd tests/x.bats <<<'bash "$REPO_ROOT/rootcmd"'
   assert_success
-  # The real file: a fleet-bench change leaves fleet_dispatch_reap.bats out, which only loads
+  # The real file: a fleet-bench change leaves fleet_dispatch_reap_settle.bats out, which only loads
   # common.bash and so names fleet-bench in a stub, a comment and a config directory.
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats"
   assert_failure
   # The real files: an agentctl change leaves the fleet_dispatch*.bats files out; a fleet-dispatch
   # change, sourced only in the fleet_dispatch/common.bash they load, picks every one.
@@ -195,8 +195,8 @@ setup() {
   # A passthrough fake runs the real script by path, so it is a use.
   run test_picked .local/bin/agent-hold tests/x.bats <<<'  stub agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""'
   assert_success
-  # The real file: fleet_dispatch.bats only fakes store-sync (fleet_dispatch/common.bash).
-  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  # The real file: fleet_dispatch_judge.bats only fakes store-sync (fleet_dispatch/common.bash).
+  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch_judge.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_judge.bats"
   assert_failure
 }
 
@@ -216,11 +216,11 @@ setup() {
   # sandbox_init seeds every sandbox from basic by default, so it still picks every file.
   run test_picked tests/fixtures/basic/notes.md tests/x.bats <<<'run true'
   assert_success
-  # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch.bats out, and no full run.
+  # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch_candidates.bats out, and no full run.
   run env PICK_CHANGED="$ch" "$REPO_ROOT/tests/pick.sh" unit HEAD
   assert_success
   assert_line unit/comms_lint.bats
-  refute_line unit/fleet_dispatch/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   refute_output --partial 'full:'
 }
 
@@ -237,9 +237,9 @@ setup() {
     run test_picked "$ch" tests/x.bats <<<"$t"
     assert_success
   done
-  run test_picked "$ch" tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  run test_picked "$ch" tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats"
   assert_failure
-  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats"
   assert_success
 }
 
