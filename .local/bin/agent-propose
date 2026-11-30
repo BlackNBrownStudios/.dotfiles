@@ -74,8 +74,10 @@ cmd_add() {
   title="$*"
   [ -n "$stream" ] && [ -n "$project" ] && [ -n "$title" ] || die "add needs --stream, --project and a title"
   case "$verb" in
+    # gate: none
     queue|mem0) [ -n "$arg" ] || die "add: --verb $verb needs --arg" ;;
     none) ;;
+    # gate: none
     *) die "add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --agent add)" ;;
   esac
   [ -n "$key" ] || key="$stream/$project/$title"
