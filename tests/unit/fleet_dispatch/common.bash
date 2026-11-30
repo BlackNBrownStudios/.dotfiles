@@ -130,6 +130,7 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
