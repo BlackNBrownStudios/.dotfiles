@@ -40,6 +40,8 @@ name: shell tests
 #          under its 10-minute guard, so the stage was never pushed (ar-5740).
 #   gated  first, on a push to main only: whether a green pull_request run already tested this
 #          tree (tests/gated.sh). When it did, every job below skips and gate passes on that.
+#   fail-before  a fix pull request's new or changed bats tests, on the merge base: one must fail
+#          there for the bug's reason (tests/fail-before.sh).
 #   gate   the one required check: red unless every gating job ran and passed.
 #   report the fast and ui tiers' JUnit, drawn on the run's Summary page: a row per file
 #          and every failed test, so a red reads without opening the logs.
@@ -557,7 +559,7 @@ jobs:
   # rest must all have skipped, and the PR run named on the Summary page is the test run.
   gate:
     name: gate
-    needs: [gated, image, fast, ui, rust, notes, skills, lint]
+    needs: [gated, image, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 2
@@ -858,3 +860,56 @@ jobs:
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
             | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
           tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD
+
+  # A fix's new or changed bats tests must fail on the merge base for the bug's reason
+  # (tests/fail-before.sh, whose header holds the rule). It checks a pull request whose title type
+  # is fix and whose diff adds or changes a tests/unit or tests/integ file; any other run passes at
+  # the step that finds nothing to check, since the gate reads a skipped job as red. The title comes
+  # from the API when the step runs, so a re-run after a retitle sees it.
+  fail-before:
+    name: fix tests fail on the base
+    needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    runs-on: *pool
+    timeout-minutes: 10
+    env:
+      TEST_IMAGE_KIND: lean   # bats and git, as the fast tier
+    steps:
+      - name: A fix pull request?
+        id: fix
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          title=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') ||
+            { echo "::warning::could not read the PR title, so the event's is used"; title=$EVENT_TITLE; }
+          if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then echo run=true >>"$GITHUB_OUTPUT"; else echo "not a fix pull request, nothing to check: $title"; fi
+      - if: steps.fix.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          # The merge commit and its first parent, the base tip; the script makes a worktree of that.
+          fetch-depth: 2
+      - name: The new or changed test files
+        id: files
+        if: steps.fix.outputs.run == 'true'
+        run: |
+          files=$(tests/fail-before.sh --files HEAD^1)
+          if [ -n "$files" ]; then echo run=true >>"$GITHUB_OUTPUT"; printf '%s\n' "$files"; else echo "no new or changed test file under tests/unit or tests/integ, nothing to check"; fi
+      - if: steps.files.outputs.run == 'true'
+        uses: ./.github/actions/test-image
+        with:
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - if: steps.files.outputs.run == 'true'
+        uses: ./.github/actions/bats-vendor
+      # The verdict lines go on the Summary page; each base run's TAP stays in the log.
+      - name: Each new or changed test on the merge base
+        if: steps.files.outputs.run == 'true'
+        run: |
+          rc=0
+          tests/docker.sh --run tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
+          cat "$RUNNER_TEMP/verdict"
+          grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true
+          exit $rc
