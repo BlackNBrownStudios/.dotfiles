@@ -586,7 +586,8 @@ struct ProjectsArgs {
     commit: Option<String>,
     /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
-    /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
+    /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
+    /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
     /// end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
