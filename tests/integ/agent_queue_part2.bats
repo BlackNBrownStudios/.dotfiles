@@ -3470,3 +3470,26 @@ EOS
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
 }
+
+@test "a listing that reads done/ lets the shared lock go before it reads the done index, so a writer is not held off by done/'s size (ar-5532)" {
+  "$AQ" add --project game --slug live "one item"
+  # A done file that is a fifo: the index (queue_index done) blocks at it until this test writes, so the test knows
+  # where the reader is and never sleeps. --date lists one other day's done file, which makes the listing read the index.
+  d="$AGENT_QUEUE_DIR/done/2026-11-07"
+  mkdir -p "$d" "$AGENT_QUEUE_DIR/done/2026-11-05"
+  printf 'slug: shown\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
+  mkfifo "$d/20261107-000000-old.md"
+  "$AQ" list --json --state all --date 2026-11-05 > "$SANDBOX/all.json" &
+  lister=$!
+  exec {w}> "$d/20261107-000000-old.md"
+  # The reader has the fifo open, so it is past the lock it takes for the active states: an exclusive taker gets in.
+  # A failure waits for the end, so the reader is fed and exits: a killed lister would leave its awk at the fifo.
+  held=0
+  flock -n -x "$AGENT_QUEUE_DIR/.lock" true || held=1
+  printf 'slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\nold\n' >&"$w"
+  exec {w}>&-
+  wait "$lister"
+  [ "$held" = 0 ] || fail "the shared lock was held while the done index was read"
+  run jq -rs 'map(.slug) | sort | join(",")' "$SANDBOX/all.json"
+  assert_output live,shown
+}
