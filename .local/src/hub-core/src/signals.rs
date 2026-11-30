@@ -367,6 +367,8 @@ mod tests {
         assert_eq!(s["holds"][0]["held"], "held 2d by human");
         assert_eq!(s["unreadable"], json!([]));
 
+        // A missing surface dir is no unreadable source either: nothing reads it.
+        std::fs::remove_dir_all(comms.join("surface")).unwrap();
         let mut s = json!({"unreadable": []});
         join(&mut s, &p, &Notes(Err("notes: not found".into())), now);
         assert_eq!(s["janitor"], json!([]));

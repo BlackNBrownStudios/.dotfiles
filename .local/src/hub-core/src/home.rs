@@ -970,7 +970,7 @@ fn decided(state: &Value, items: &[&Item]) -> HashSet<String> {
 /// infra (None until read), ranked: the asks, sessions and queue items only the human can act on
 /// by what their wait costs (`Score::value`), then the `#urgent` sheet to-dos, then the `#high`
 /// ones, each by the same value, then those the judge said a machine could answer, then the conditions:
-/// budget stops, failed night items, janitor lines, critical mail, nightly reds and red-now items. A Stopped row, when dispatch is stopped, comes before all of them.
+/// budget stops, failed night items, janitor lines, nightly reds and red-now items. A Stopped row, when dispatch is stopped, comes before all of them.
 /// This is every kind, unsplit; `build` partitions it by `Kind::owner`. Ages are by the state's own clock, so the order is pure.
 pub fn needs(
     state: &Value,
