@@ -12,6 +12,7 @@ setup() {
   export SHARD_DIR="$BATS_TEST_TMPDIR/t"
   export SHARD_WEIGHTS="$SHARD_DIR/w.tsv"
   mkdir -p "$SHARD_DIR/unit" "$SHARD_DIR/integ"
+  : > "$SHARD_DIR/editors.txt"
 }
 
 # fixture <file> <test name>...: a bats file with those @test names
@@ -30,8 +31,8 @@ fast_shards() {
 
 @test "every real file of each tier is in exactly one shard, for 1 to the CI's most shards" {
   unset SHARD_DIR SHARD_WEIGHTS
-  local tests="$BATS_TEST_DIRNAME/.." top
-  for tier in unit integ; do
+  local tests="$BATS_TEST_DIRNAME/.." top want
+  for tier in unit integ editors; do
     top=$(fast_shards "$tests/../.github/workflows/tests.yml" | awk -v t="$tier" '$1 == t { print $2 }')
     [[ $top =~ ^[0-9]+$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
     for ((n = 1; n <= top; n++)); do
@@ -41,7 +42,13 @@ fast_shards() {
         assert_success
         mapfile -t -O "${#all[@]}" all <<< "$output"
       done
-      [ "$(printf '%s\n' "${all[@]}" | sort)" = "$(cd "$tests" && printf '%s\n' "$tier"/*.bats)" ]
+      # unit and integ are their directory's files but editors.txt's; editors is exactly those.
+      if [ "$tier" = editors ]; then
+        want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
+      else
+        want=$(cd "$tests" && printf '%s\n' "$tier"/*.bats | grep -vxFf <(grep -vE '^#|^$' editors.txt))
+      fi
+      [ "$(printf '%s\n' "${all[@]}" | sort)" = "$want" ]
     done
   done
 }
@@ -151,9 +158,9 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
   assert_success
 }
 
-@test "CI sizes the fast matrix with --matrix from the weights job, for both tiers" {
+@test "CI sizes the fast matrix with --matrix from the weights job, for each tier" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  assert_equal "$(fast_shards "$wf" | awk '{ print $1 }' | sort | tr '\n' ' ')" "integ unit "
+  assert_equal "$(fast_shards "$wf" | awk '{ print $1 }' | sort | tr '\n' ' ')" "editors integ unit "
   grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
   grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
   ! grep -qE '^ *- *\{ *tier: *[a-z]+, *shard:' "$wf" || fail "a hand-listed shard is back in the matrix"
@@ -320,4 +327,64 @@ XML
   run --separate-stderr "$SUBJECT" unit 1/1 - <<<'integ/x.bats'
   assert_success
   assert_output ''
+}
+
+@test "the editors tier takes the files editors.txt names from both tiers, and unit and integ leave them out" {
+  printf '# why\nunit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  fixture unit/h.bats th
+  fixture integ/n.bats tn
+  fixture integ/y.bats ty
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/h.bats\ninteg/n.bats\ninteg/y.bats\n' > "$list"
+  unset SHARD_WEIGHTS
+  run --separate-stderr "$SUBJECT" unit 1/1 "$list"
+  assert_output 'unit/a.bats'
+  run --separate-stderr "$SUBJECT" integ 1/1 "$list"
+  assert_output 'integ/y.bats'
+  run --separate-stderr "$SUBJECT" editors 1/1 "$list"
+  assert_output --regexp '^(unit/h.bats|integ/n.bats)'
+  [ "$(sort <<<"$output")" = "$(printf 'integ/n.bats\nunit/h.bats')" ] || fail "editors: $output"
+  # With no list, each tier is its directory's files minus the editors', editors the listed ones.
+  run --separate-stderr "$SUBJECT" unit 1/1
+  assert_output 'unit/a.bats'
+  run --separate-stderr "$SUBJECT" editors 1/1
+  [ "$(sort <<<"$output")" = "$(printf 'integ/n.bats\nunit/h.bats')" ] || fail "editors whole: $output"
+  # A list holding none of the tier's files gives an empty shard.
+  printf 'unit/a.bats\n' > "$list"
+  run --separate-stderr "$SUBJECT" editors 1/1 "$list"
+  assert_success
+  assert_output ''
+}
+
+@test "--matrix names each shard's image kind: editors for the editors tier, lean for the others, and the editors files weigh by the table" {
+  export SHARD_SECONDS=100
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  fixture unit/h.bats th
+  fixture integ/n.bats tn
+  printf '150\tunit/a.bats\n90\tunit/h.bats\n130\tinteg/n.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/h.bats\ninteg/n.bats\n' > "$list"
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2 editors=3
+  assert_success
+  # unit: a alone, 150 s is 2; integ: nothing left, 1 empty shard; editors: 90 + 130 = 220 s is 3.
+  assert_equal "$(jq -c 'map([.tier, .shard, .kind])' <<<"$output")" '[["unit","1/2","lean"],["unit","2/2","lean"],["integ","1/1","lean"],["editors","1/3","editors"],["editors","2/3","editors"],["editors","3/3","editors"]]'
+  [[ $stderr == *"editors: 3 of at most 3 shards for 220s predicted"* ]] || fail "stderr: $stderr"
+  # The editors tier's weights come from the whole table: no file of its own prefix, so a table of
+  # integ times only still sizes it by those, and a header-only table gives it its max.
+  printf '# header only\n' > "$SHARD_WEIGHTS"
+  run --separate-stderr "$SUBJECT" --matrix "$list" editors=2
+  assert_equal "$(jq -c 'map(.shard)' <<<"$output")" '["1/2","2/2"]'
+}
+
+@test "--junit editors maps a suite's basename to its editors.txt path, and leaves out a file the list does not name" {
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  mkdir -p "$BATS_TEST_TMPDIR/j"
+  printf '<testsuite name="h.bats" tests="1" time="2.5">\n<testsuite name="n.bats" tests="1" time="4.0">\n<testsuite name="z.bats" tests="1" time="9.0">\n' > "$BATS_TEST_TMPDIR/j/report.xml"
+  run --separate-stderr "$SUBJECT" --junit editors "$BATS_TEST_TMPDIR/j"
+  assert_success
+  assert_line --index 1 $'4.0\tinteg/n.bats'
+  assert_line --index 2 $'2.5\tunit/h.bats'
+  refute_output --partial z.bats
 }
