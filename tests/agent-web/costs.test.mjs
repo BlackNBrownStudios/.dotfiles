@@ -877,6 +877,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
       ] },
       { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
         { name: "github", kind: "github", cap: "-", spent: "-", month: "-", note: sh("unread, gh: no answer"), status: "unread" },
+        { name: "do", kind: "digitalocean", cap: "$100", spent: "$150", month: "$150", note: sh("over"), status: "over" },
         { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
@@ -891,6 +892,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
   assert.ok(b.indexOf("Needs a look 1") < b.indexOf("<table"), "what needs a look leads the bills");
   assert.match(b, /<tr><td class="warn">github<\/td>/, "a bill off ok is amber");
+  assert.match(b, /<tr><td class="warn">do<\/td><td class="muted">digitalocean<\/td><td class="n">\$100<\/td><td class="n warn">\$150<\/td>/, "a bill over its cap is amber");
   assert.doesNotMatch(b, /lazer/, "a bill someone else pays is a Limits row, not a Budget bill");
   assert.match(b, /<tr><td class="">max4<\/td>.*<td class="n ">\$200<\/td>/, "an ok bill is not amber");
   assert.match(b, /<b>By project<\/b> unity-core-playground \$334, unattributed \$91/);

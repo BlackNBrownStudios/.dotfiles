@@ -183,17 +183,7 @@ fn shares(cuts: &[Cut]) -> Vec<Share> {
 /// The block from the file.
 pub fn build(f: &File, now: i64) -> Budget {
     let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
-    let theirs = |name: &str| {
-        f.lines
-            .iter()
-            .any(|l| l.paid_by.is_some() && l.name == name)
-    };
-    let mut needs: Vec<String> = f
-        .needs
-        .iter()
-        .filter(|n| !n.split_whitespace().next().is_some_and(theirs))
-        .cloned()
-        .collect();
+    let mut needs = f.needs.clone();
     let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
     // A line off `ok` that the file's reasons do not name: a reader that failed under a day ago
     // (the watch waits a day; the tab says it now).
@@ -459,24 +449,15 @@ mod tests {
     }
 
     #[test]
-    fn a_bill_someone_else_pays_is_no_bill_and_needs_no_look_here_even_when_the_file_names_it() {
-        let b = build(
-            &file(&[
-                "lazer over its $50 cap ($228)",
-                "github unread: gh: no answer",
-            ]),
-            NOW,
-        );
-        assert_eq!(
-            b.needs,
-            ["github unread: gh: no answer"],
-            "the file's own reason for lazer is dropped"
-        );
+    fn a_bill_someone_else_pays_is_no_bill_and_needs_no_look_here() {
+        // the file never names it in `needs` (agent-usage budget skips paid_by); the line alone is dropped
+        let b = build(&file(&[]), NOW);
         assert!(b
             .groups
             .iter()
             .flat_map(|g| &g.bills)
             .all(|x| x.name != "lazer"));
+        assert!(b.needs.iter().all(|n| !n.contains("lazer")));
         // negative control: the same line with no payer is our bill, over its cap, and needs a look
         let mut f = file(&[]);
         f.lines.iter_mut().for_each(|l| l.paid_by = None);

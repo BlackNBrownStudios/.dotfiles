@@ -21,8 +21,8 @@ usd_month is `-` on a metered line (its system holds the cap) and `?` on a bill 
 A reader that fails makes its line `unread`, and an unknown price makes it `unpriced`: both leave the
 total partial and are never counted as $0. Subscription fees count whole in the month they are paid.
 
-Options after the price: ref= (above), paid_by= (someone else pays this bill: it is shown, and left out
-of our totals, the split and `check`), project= and lane= (where a metered bill's cash goes in the split;
+Options after the price: ref= (above), paid_by= (someone else pays this bill: `show` lists it, and it is left out
+of our totals, the split, `check` and the hub's Budget tab; the hub shows the Lazer pool in Limits), project= and lane= (where a metered bill's cash goes in the split;
 by default project `unattributed` and lane the kind; github splits by repo, through the project-map name index).
 
 The split: each subscription's fee goes to projects and lanes by its account's share of this month's
@@ -450,7 +450,7 @@ def print_budget(d):
             tail = f"{x['status']}: {tail}" if tail else x["status"]
         print(f"  {x['name']:<12} {x['kind']:<13} {money(x['cap']):>8} {money(x['spent']):>8} {money(x['projected']):>8}  {tail}")
     for o in d.get("others_pay") or []:
-        print(f"  {o['name']} is paid by {o['paid_by']}: shown, not in our total")
+        print(f"  {o['name']} is paid by {o['paid_by']}: not in our total, not in the hub Budget tab")
     for axis in ("by_project", "by_lane"):
         rows = d.get(axis) or []
         print(f"  {axis.replace('_', ' ')}: " + ", ".join(f"{r['name']} {money(r['usd'])}" for r in rows[:8])
