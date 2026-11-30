@@ -82,7 +82,7 @@ case "${1:-}" in
       --prios) emit prios ;;
       --version-of) emit "version-of.${3:-}" ;;
       # `notes projects --front-page <dir>` -> the front-page.<project> fixture, else the sheet
-      # cases of projects.rs::sheet_path (a README with a `Version:` line, else any tasks.md),
+      # cases of projects/versions.rs::sheet_path (a README with a `Version:` line, else any tasks.md),
       # else summary.md. The version-parent case is the registry's, so a test of it seeds the fixture.
       --front-page)
         d="${3%/}"
