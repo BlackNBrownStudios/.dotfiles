@@ -1353,7 +1353,27 @@ close_run() {
     refute_output --partial '<<<<<<<'
   done
   run cat "$SANDBOX/b/.git/info/attributes"
-  assert_line 'lessons/**/*.md merge=union'
+  assert_line 'lessons/**/*.md merge=lesson'
+}
+
+@test "a lesson one host moved out stays out when another appended beside it, from either side (ar-6684)" {
+  # Union would keep the moved bullet, which the appending host's side still held beside its append.
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "m$1$2"; peer "n$1$2"
+    on "m$1$2" >/dev/null; on "n$1$2" >/dev/null
+    mover="$SANDBOX/m$1$2"; appender="$SANDBOX/n$1$2"
+    printf '# P Lessons\n\n<!-- archived 2026-11-29 by lessons supersede: replaced by: x -->\n' > "$mover/lessons/p.md"
+    echo '- **2026-11-29** appended' >> "$appender/lessons/p.md"
+    # the one that syncs second is this side's merge: both directions are tried
+    if [ "$1" = a ]; then on "m$1$2" >/dev/null; run on "n$1$2"; else on "n$1$2" >/dev/null; run on "m$1$2"; fi
+    assert_success
+    run show "$ORIGIN" lessons/p.md
+    assert_line '- **2026-11-29** appended'
+    assert_line '<!-- archived 2026-11-29 by lessons supersede: replaced by: x -->'
+    refute_line '- **2026-11-01** base'
+    refute_output --partial '<<<<<<<'
+  done
 }
 
 @test "a clone set up with the old close driver moves to the item driver" {
