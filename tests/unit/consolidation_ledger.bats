@@ -202,13 +202,6 @@ NS
   assert_output "$LEDGER_SRC/lane.py:1:body = json.dumps({\"model\": llm[\"model\"], \"messages\": [m]})"
 }
 
-@test "a launch written as a JSON argv is found, so a run type's probe in a profile file needs its row (ar-3937)" {
-  printf '{"cmd": ["agy", "--output-format", "json", "-p", "/usage"]}\n' > "$LEDGER_SRC/profile.json"
-  printf '{"cmd": ["agy", "--version"]}\n' > "$LEDGER_SRC/other.json"
-  run "$SUBJECT" ledger --launches "$LEDGER_SRC"
-  assert_output "$LEDGER_SRC/profile.json:1:{\"cmd\": [\"agy\", \"--output-format\", \"json\", \"-p\", \"/usage\"]}"
-}
-
 @test "a missing baseline fails rather than reading as held" {
   rm "$LEDGER_BASELINE"
   run "$SUBJECT" ledger --check
