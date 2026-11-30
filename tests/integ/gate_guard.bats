@@ -314,9 +314,9 @@ JSON
   echo '[{"context":"review","state":"success"},{"context":"ci","state":"success"},{"context":"review","state":"failure"}]' > "$FIX/status-h11.json"
   cat > "$B/gh" <<STUB
 #!/usr/bin/env bash
-case "\$1 \$2" in
-  "pr list") cat "$FIX/prs.json" ;;
-  api) sha="\${3#repos/o/r/commits/}"; cat "$FIX/status-\${sha%%/*}.json" 2>/dev/null || echo '[]' ;;
+case "\$1" in
+  pr) cat "$FIX/prs.json" ;;
+  api) sha="\${2#repos/o/r/commits/}"; cat "$FIX/status-\${sha%%/*}.json" 2>/dev/null || echo '[]' ;;
   *) exit 9 ;;
 esac
 STUB

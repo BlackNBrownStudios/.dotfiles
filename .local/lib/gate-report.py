@@ -119,9 +119,9 @@ def read_repo(gg, repo, path, since, until):
                 reasons = gg.holds(mb, sha, rules)
                 names = gg.run_git("diff", "--no-renames", "--name-only", mb, sha).splitlines() if reasons else []
             except RuntimeError as e:
-                if all(subprocess.run(["git", "rev-parse", "-q", "--verify", r], capture_output=True).returncode == x
+                if all(subprocess.run(["git", "rev-parse", "-q", "--verify", r + "^{commit}"], capture_output=True).returncode == x
                        for r, x in ((sha, 0), (mb, 1))):
-                    continue  # a root commit has no base to compare with
+                    continue  # a root commit has no base to compare with; ^{commit}, since --verify of a bare hex sha passes for an object that is not there
                 unread["%s#%d" % (repo, p["number"])] = str(e)[:200]
                 continue
             if not reasons:
