@@ -57,10 +57,12 @@ CALL_TIMEOUT = 8
 # neighbourhood makes the finding right, and one that changes an unflagged merged line is a miss. A
 # finding is pending until the window closes. Revisit when misses land later than this.
 REVIEW_WINDOW_D = 14
-# A commit subject that fixes or reverts: conventional `fix:`/`fix(x):`, `Fixes`/`Fixed`, `revert`, and git's `Revert "..."`.
-FIX_SUBJECT = re.compile(r"^(fix(e[sd])?|revert(s|ed)?)\b|^Revert \"", re.I)
-# A line shorter than this, stripped (a brace, a blank), names no code: it is never flagged text and
-# never a miss, so a fix that also touches the brace next to a flagged line is not charged.
+# A commit subject that fixes or reverts: conventional `fix:`/`fix(x):`, `Fixes`, `Fixed`, `Fixing`,
+# `hotfix`, `bugfix`, `revert` and git's `Revert "..."`.
+FIX_SUBJECT = re.compile(r"^(fix(e[sd]|ing)?|hotfix|bugfix|revert(s|ed)?)\b", re.I)
+# A line shorter than this, stripped, or with no letter or digit (a brace, a blank, `});`), names no
+# code: it is never flagged text and never a miss, so a fix that also touches the brace next to a
+# flagged line is not charged. Revisit when misses on keyword-only lines (else, done) show up.
 MIN_CODE = 3
 DEADLINE_S = 20
 _DEADLINE = time.monotonic() + DEADLINE_S
@@ -168,6 +170,11 @@ def ctx_hash(lines):
     """The neighbourhood's identity: its lines with trailing space dropped, joined. label reads
     every window of a later version of the file the same way."""
     return hashlib.sha1("\n".join(s.rstrip() for s in lines).encode()).hexdigest()[:16]
+
+
+def is_code(s):
+    """Whether a stripped line names code: MIN_CODE long and holding a letter or a digit."""
+    return len(s) >= MIN_CODE and any(c.isalnum() for c in s)
 
 
 def as_line(v):
@@ -395,7 +402,7 @@ class Repo:
 
     def __init__(self, root):
         self.root = root
-        self.files = {}
+        self.files, self.renames, self.seen_to = {}, {}, None
         self.ref = out("bash", "-c", '. "$1" && merge_proof_ref "$2"', "review-findings",
                        os.path.join(LIB, "agent-merge-proof.sh"), root)
 
@@ -425,12 +432,26 @@ class Repo:
         return self.files[key]
 
     def renamed(self, old, new, path):
-        """path as it is at `new`, following a rename from `old`."""
-        for ln in self.git("diff", "--name-status", "-M", old, new).splitlines():
-            f = ln.split("\t")
-            if f[0].startswith("R") and len(f) == 3 and f[1] == path:
-                return f[2]
-        return path
+        """path as it is at `new`, following a rename from `old`; one diff per pair, kept."""
+        key = (old, new)
+        if key not in self.renames:
+            self.renames[key] = {f[1]: f[2] for f in (ln.split("\t") for ln in
+                                 self.git("diff", "--name-status", "-M", old, new).splitlines())
+                                 if f[0].startswith("R") and len(f) == 3}
+        return self.renames[key].get(path, path)
+
+    def observed(self):
+        """The newest time the clone's default branch is known to hold: its tip's commit time or the
+        last fetch, whichever is later. A window ending after it is not read yet. 0 when unknown."""
+        if self.seen_to is None:
+            ct = bounded(["git", "-C", self.root, "log", "-1", "--format=%ct", self.ref or "HEAD"])
+            gd = git_out(self.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            try:
+                fetched = os.path.getmtime(os.path.join(gd, "FETCH_HEAD")) if gd else 0
+            except OSError:
+                fetched = 0
+            self.seen_to = max(int((ct or "0").strip() or 0), fetched)
+        return self.seen_to
 
     def after(self, merge, until):
         """[(sha, epoch, subject, [(status, old, new)])] of the default branch's first-parent
@@ -451,12 +472,13 @@ class Repo:
             commits.append((sha, int(ct or 0), subject, changes))
         return commits
 
-    def blamed(self, commit, old, new, merge, seen, flagged=frozenset()):
+    def blamed(self, commit, old, new, merge, read):
         """Whether `commit` changes a line of `old` (`new` after a rename) that `merge` added and the
-        reviewer saw: blame --first-parent of its parent, the line's text in `seen` and not in
-        `flagged`, the text of the reviewer's own findings' neighbourhoods, and MIN_CODE long."""
+        reviewer saw: blame --first-parent of its parent, the line code (is_code), its text in the
+        file the reviewer read and not in the text it flagged, both from read() -> (text, flagged),
+        called only once a line blames to `merge`."""
         diff = self.git("diff", "-U0", "-M", f"{commit}^", commit, "--", old, new)
-        seen = {ln.strip() for ln in seen.split("\n")}
+        seen = flagged = None
         for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M):
             n = 1 if count == "" else int(count)
             if n == 0:
@@ -466,9 +488,12 @@ class Repo:
             for ln in b.splitlines():
                 if re.match(r"^[0-9a-f]{40} ", ln):
                     sha = ln.split(" ")[0]
-                elif (ln.startswith("\t") and sha == merge and len(ln[1:].strip()) >= MIN_CODE
-                      and ln[1:].strip() in seen and ln[1:].strip() not in flagged):
-                    return True
+                elif ln.startswith("\t") and sha == merge and is_code(ln[1:].strip()):
+                    if seen is None:
+                        text, flagged = read()
+                        seen = {x.strip() for x in text.split("\n")}
+                    if ln[1:].strip() in seen and ln[1:].strip() not in flagged:
+                        return True
         return False
 
 
@@ -534,7 +559,9 @@ def label_finding(f, p, repo, commits, now):
             # finding, and no later fix can be of it.
             return finding_row(f, "unscorable", unscorable=f"rewritten by {sha[:7]}, no fix or revert"), None
         path = new
-    if now - (at_epoch(p.get("merged_at")) or now) < win:
+    # Untouched counts only once the window has passed, in time and in what the clone has fetched.
+    end = (at_epoch(p.get("merged_at")) or now) + win
+    if end > now or end > repo.observed():
         return finding_row(f, "pending"), None
     return finding_row(f, "fp", "untouched in the window"), None
 
@@ -556,7 +583,7 @@ def flagged_text(repo, f, final):
     for sha, path in tries:
         for rows in line_runs(repo.show(sha, path), f["ctx_n"]):
             if ctx_hash(rows) == f["ctx"]:
-                return {s.strip() for s in rows if len(s.strip()) >= MIN_CODE}
+                return {s.strip() for s in rows if is_code(s.strip())}
     return set()
 
 
@@ -578,10 +605,11 @@ def label_misses(r, p, repo, unit, flagged):
         for c in changes:
             if c[0].startswith("A"):
                 continue
-            # The file as the reviewer read it, back across any rename since its head.
-            at_head = repo.renamed(f"{sha}^", head, c[1])
-            if repo.blamed(sha, c[1], c[2], p["merge_sha"], repo.show(head, at_head),
-                           flagged.get(at_head, frozenset())):
+            def read(c=c, sha=sha):
+                # The file as the reviewer read it, back across any rename since its head.
+                at_head = repo.renamed(f"{sha}^", head, c[1])
+                return repo.show(head, at_head), flagged.get(at_head, frozenset())
+            if repo.blamed(sha, c[1], c[2], p["merge_sha"], read):
                 hit = True
                 break
         if hit:
@@ -677,13 +705,16 @@ def reviews_by_unit(reviews, pr_of):
     return rids_of, p_of
 
 
-def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now):
-    """The cache to keep: every key whose window closed with every read good and no row pending, as
-    {rids, rows}. A kept key this run could not reach (its store unread) stays; one whose reviews
-    changed is replaced or dropped."""
-    keep = {k: v for k, v in kept.items() if k not in rids_of or k in reuse}
+def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos, rids):
+    """The cache to keep: every key whose window closed, in time and in what its clone has fetched
+    (Repo.observed), with every read good and no row pending, as {rids, rows}. A kept key this run
+    could not reach (its store unread) stays while its reviews are in the record (`rids`); one whose
+    reviews changed is replaced or dropped."""
+    keep = {k: v for k, v in kept.items() if k in reuse or (k not in rids_of and set(v["rids"]) <= rids)}
     for k, idx in rows_of.items():
-        closed = (at_epoch(p_of[k].get("merged_at")) or now) + REVIEW_WINDOW_D * 86400 <= now
+        end = (at_epoch(p_of[k].get("merged_at")) or now) + REVIEW_WINDOW_D * 86400
+        repo = repos.get(k.split("\t")[0])
+        closed = repo is not None and end <= now and end <= repo.observed()
         if closed and k not in transient and all(labelled[i]["outcome"] != "pending" for i in idx):
             keep[k] = {"rids": sorted(rids_of[k]), "rows": [labelled[i] for i in idx]}
     return keep
@@ -782,7 +813,8 @@ def label(now, cache=True):
                 if labelled[i]["outcome"] in ("tp", "fp"):
                     labelled[i].update(outcome="unscorable", human="", answered_at=None, unscorable=f"misses unread: {e}")
     if cache:
-        keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now)
+        keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos,
+                           {str(r.get("rid")) for r in reviews})
         if keep != kept:
             write_cache(version, keep)
     for v in reuse.values():

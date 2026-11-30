@@ -424,11 +424,11 @@ JQ_EVAL="$JQ_EPOCH"'
         calls: {n: ($cl | length), errors: ($cl | map(select((.exit // 0) != 0 or .is_error == true)) | length),
                 p50_ms: ([$cl[].duration_ms | numbers] | quantile(0.5)), p95_ms: ([$cl[].duration_ms | numbers] | quantile(0.95)),
                 cost_usd: (($cl | map(.cost_usd // 0) | add // 0) * 10000 | round / 10000)},
-        total: ($mine | stats),
-        # A miss belongs to no category (rule unflagged), so the recall of a review lane is its total only.
+        # Recall shows for a review lane only (judge misses are not counted); kappa needs true negatives,
+        # which a review lane has none of. A miss belongs to no category, so only the total has recall.
+        total: ($mine | stats | if $sc == "review-fixed" then .kappa = null else .recall = null end),
         rules: ($mine | group_by(.rule) | map(.[0].rule as $rl | stats + {rule: $rl,
-                  live: any($lv[]; . == "*" or startswith($rl + "@"))}
-                  | if $sc == "review-fixed" then .recall = null else . end)
+                  live: any($lv[]; . == "*" or startswith($rl + "@"))} | .recall = null)
                 | sort_by(-.verdicts)),
         misses: ($mine | map(select(.outcome == "fp")) | sort_by(-(.answered_at // .at | epoch // 0)) | .[0:$nmiss]
                  | map({id, project, question, judge: .want, reason, answer: .human, rule,

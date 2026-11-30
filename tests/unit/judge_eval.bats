@@ -1008,13 +1008,13 @@ PY
   run -2 "$REPO_ROOT/.local/bin/review-findings" label --now
 }
 
-@test "review-fixed: Fixes and Fixed subjects are fixes, and a PR the review named that the store lacks says so" {
+@test "review-fixed: Fixes, Fixed, hotfix and bugfix subjects are fixes, and a PR the review named that the store lacks says so" {
   run -0 timeout 20 python3 - "$REPO_ROOT/.local/bin/review-findings" <<'PY'
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
 loader.exec_module(m)
-for s in ("fix: a", "fix(x): a", "Fixes #12", "fixed the thing", 'Revert "x"', "revert: x", "reverts a"):
+for s in ("fix: a", "fix(x): a", "Fixes #12", "fixed the thing", "Fixing x", "hotfix: a", "bugfix: a", 'Revert "x"', "revert: x", "reverts a"):
     assert m.FIX_SUBJECT.search(s), s
 for s in ("fixture: a", "prefix: a", "feat: fix a", "reverting soon"):
     assert not m.FIX_SUBJECT.search(s), s
