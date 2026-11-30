@@ -99,11 +99,11 @@ not_landed() {
   | while IFS=$'\t' read -r kind sha p; do
       if [ "$kind" = G ] && [ -e "$top/$p/.git" ] \
         && bpin="$(git -C "$top" rev-parse -q --verify "$base:$p" 2>/dev/null)" \
-        && git -C "$top/$p" merge-base --is-ancestor "$sha" "$bpin" 2>/dev/null; then
+        && GIT_NO_LAZY_FETCH=1 git -C "$top/$p" merge-base --is-ancestor "$sha" "$bpin" 2>/dev/null; then
         # A pin moved back to an older commit is the branch's change, though the base descends from it.
         fwd=1
         while read -r mb; do
-          git -C "$top/$p" merge-base --is-ancestor "$sha" "$(git -C "$top" rev-parse -q --verify "$mb:$p" 2>/dev/null)" 2>/dev/null && fwd=0
+          GIT_NO_LAZY_FETCH=1 git -C "$top/$p" merge-base --is-ancestor "$sha" "$(git -C "$top" rev-parse -q --verify "$mb:$p" 2>/dev/null)" 2>/dev/null && fwd=0
         done <<<"$mbs"
         [ "$fwd" = 0 ] || continue
       fi
@@ -126,7 +126,7 @@ submodule_pin() {
   base="$("$read_base" "$sup")"
   [ -n "$base" ] || return 0
   pin="$(git -C "$sup" ls-tree "$base" -- "$rel" 2>/dev/null | awk '$2 == "commit" { print $3; exit }')"
-  [ -n "$pin" ] && git -C "$d" cat-file -e "$pin^{commit}" 2>/dev/null && echo "$pin"
+  [ -n "$pin" ] && GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file -e "$pin^{commit}" 2>/dev/null && echo "$pin"
   return 0
 }
 
