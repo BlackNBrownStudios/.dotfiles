@@ -240,7 +240,7 @@ cmd_start() {
         # A harness that resumes takes up its last thread, the one id resume_thread names.
         resumes "$rh" || { say "start: $item ran on $rh, which cannot resume; --resume is for claude or a harness that resumes"; return 2; }
         [ "$(resume_thread "$it" "$rh" | cut -d' ' -f1)" = "$resume" ] || { say "start: $resume is not the last $rh thread of $item with a rollout, and no PR on the item; nothing to resume"; return 1; }
-        ! codex_run_live "$item" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
+        ! process_run_live "$item" "$rh" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
       fi
     else
       [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
