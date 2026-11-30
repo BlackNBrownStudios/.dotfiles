@@ -13,7 +13,14 @@
 #                                   the CI fast matrix for <list>, a JSON array of {tier, shard}:
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
-#                                   with no table it gets <max>, since a test count predicts no time
+#                                   with no table it gets <max>, since a test count predicts no time;
+#                                   each shard also names its runner, "pool" (the workflow's own
+#                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX set,
+#                                   the first that many shards of the run are pool and the rest
+#                                   hosted, counted in the order the tiers are given (the first
+#                                   tier's shards first); unset or empty, every shard is pool (today's routing);
+#                                   with $SHARD_FORK non-empty, every shard is hosted (a fork's
+#                                   code never runs on the home pool)
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -92,7 +99,8 @@ weigh() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n i sep=
+  local picked arg tier max files total n i sep= count=0 runner
+  [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
   shift
@@ -115,7 +123,12 @@ matrix() {
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
     for ((i = 1; i <= n; i++)); do
-      printf '%s{"tier":"%s","shard":"%d/%d"}' "$sep" "$tier" "$i" "$n"
+      runner=pool
+      if [ -n "${SHARD_FORK-}" ] || { [ -n "${SHARD_POOL_MAX-}" ] && ((count >= 10#$SHARD_POOL_MAX)); }; then
+        runner=hosted
+      fi
+      count=$((count + 1))
+      printf '%s{"tier":"%s","shard":"%d/%d","runner":"%s"}' "$sep" "$tier" "$i" "$n" "$runner"
       sep=,
     done
   done
