@@ -678,7 +678,7 @@ pub fn health(i: &crate::infra::Infra) -> Card {
     c.first(machines.chain(domains).collect::<Vec<_>>())
 }
 
-/// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI r:N q:N`
+/// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
 /// (`Glance::alert`'s rule plus Alerts' stuck runs), never queue depth. It opens Infra's Runners tab.

@@ -160,3 +160,19 @@ prs_stub() {
   assert_success
   assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would stop at o/game#17: the queue is at its cap')"
 }
+
+@test "adopt-prs: an off project's stranded PR gets no owner item (DISPATCH_OFF_PROJECTS)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#1 SUCCESS MERGEABLE
+  prs_stub
+  DISPATCH_OFF_PROJECTS=game run cmd_adopt_prs
+  assert_success
+  refute_output --partial 'adopted'
+  [ -z "$(item_state pr-o-game-1)" ]
+  run grep -c 'adopt-prs: PR o/game#1 is stranded, but no worker covers game' "$LOG"
+  assert_output 1
+  # Negative control: back on, the same PR is adopted.
+  DISPATCH_OFF_PROJECTS='' run cmd_adopt_prs
+  assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
+}
