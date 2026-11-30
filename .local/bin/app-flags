@@ -32,21 +32,21 @@ export SO_FORGEJO_HOSTS=$HOST
 die() { echo "app-flags: $*" >&2; exit 1; }
 usage() { sed -n '/^#   app-flags/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
-# api PATH [CURL ARG...] -> the Forgejo answer for the repo, or die with its words
-api() {
+# repo_api PATH [CURL ARG...] -> the Forgejo answer for the repo, or die with its words
+repo_api() {
     local out
     out=$(so_forgejo_get "$HOST/$REPO" "$@") || die "Forgejo refused ${1%%\?*}: $(jq -r '.message // empty' <<< "$out" 2> /dev/null || true) ${out:0:200}"
     printf '%s' "$out"
 }
 
-auth() { so_forgejo_auth "$HOST/$REPO" || die "$SO_FORGEJO_ERR"; }
+repo_auth() { so_forgejo_auth "$HOST/$REPO" || die "$SO_FORGEJO_ERR"; }
 
 # app_names -> the apps with a flags.properties on master, one a line: the repo tree is paged (its
 # answer is cut at 1000 entries), so a search of it is the one read that sees every app
 app_names() {
     local page=1 out total
     while :; do
-        out=$(api "git/trees/$REF?recursive=true&per_page=1000&page=$page")
+        out=$(repo_api "git/trees/$REF?recursive=true&per_page=1000&page=$page")
         jq -r '.tree[] | .path | capture("^apps/(?<a>[^/]+)/flags[.]properties$") | .a' <<< "$out"
         total=$(jq -r '.total_count // 0' <<< "$out")
         ((page * 1000 >= total)) && break
@@ -79,11 +79,11 @@ live_flags() {
 cmd_list() {
     local json=0 a f sha live apps="" rows=""
     case "${1:-}" in --json) json=1 ;; "") ;; *) usage ;; esac
-    auth
+    repo_auth
     live=$(live_flags)
     while IFS= read -r a; do
-        f=$(api "contents/apps/$a/flags.properties?ref=$REF")
-        sha=$(api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
+        f=$(repo_api "contents/apps/$a/flags.properties?ref=$REF")
+        sha=$(repo_api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
         rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --argjson ask "$(jq -c .confirm "$CONF")" --arg app "$a" --arg path "apps/$a/flags.properties" --argjson commit "$sha" --argjson live "$live" '
             [split("\n")[] | select(. != "") | split("\t") | {name: .[0], value: .[1], gates: (.[2] // ""), confirm: (($app + "/" + .[0]) as $k | $ask | index($k) != null)}] as $flags
             | {app: $app, path: $path, commit: $commit, flags: $flags,
@@ -106,8 +106,8 @@ cmd_set() {
     [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$name' is not a flag name"
     [[ "$value" == true || "$value" == false ]] || die "$name takes true or false, not '$value'"
     path=apps/$app/flags.properties
-    auth
-    f=$(api "contents/$path?ref=$REF") || exit 1
+    repo_auth
+    f=$(repo_api "contents/$path?ref=$REF") || exit 1
     sha=$(jq -er .sha <<< "$f")
     cur=$(jq -r .content <<< "$f" | base64 -d)
     old=$(sed -n "s/^$name=//p" <<< "$cur")
@@ -124,7 +124,7 @@ cmd_set() {
     body=$(jq -nc --arg c "$(printf '%s\n' "$new" | base64 -w0)" --arg sha "$sha" --arg ref "$REF" \
         --arg msg "flags($app): $name $old -> $value (by $by)" '{content: $c, sha: $sha, branch: $ref, message: $msg}')
     local out
-    out=$(api "contents/$path" -X PUT -H 'Content-Type: application/json' --data-binary "$body") || exit 1
+    out=$(repo_api "contents/$path" -X PUT -H 'Content-Type: application/json' --data-binary "$body") || exit 1
     echo "$app $name $old -> $value: commit $(jq -r '.commit.sha[0:9]' <<< "$out") on $REF; Flux applies it and rolls $app"
 }
 
