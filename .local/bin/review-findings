@@ -43,7 +43,7 @@ REVIEW_CMD = re.compile(r"<command-name>/?([a-z-]*review)</command-name>")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
 
-def git(root, *args):
+def git_out(root, *args):
     r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else ""
 
@@ -133,17 +133,17 @@ def store_head(repo, pr):
     return next((p.get("head_sha") or "" for p in rows if p.get("number") == pr), "")
 
 
-def record(findings, cwd, reviewer, pr=None, level=None, ref=None, other=False):
+def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=False):
     """Append the review and its findings. `pr` names the PR; with `other` it is also the target,
     a PR other than this checkout, read at the PR store's head."""
-    top = git(cwd, "rev-parse", "--show-toplevel")
+    top = git_out(cwd, "rev-parse", "--show-toplevel")
     if not top:
         raise RuntimeError(f"{cwd} is not a git checkout")
     repo, root = lib("origin_repo", top), lib("main_checkout", top) or top
-    branch, head = git(top, "rev-parse", "--abbrev-ref", "HEAD"), git(top, "rev-parse", "HEAD")
+    branch, head = git_out(top, "rev-parse", "--abbrev-ref", "HEAD"), git_out(top, "rev-parse", "HEAD")
     # A review of another target read its files at that target's head, not this working tree.
-    if ref and git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
-        branch, head = ref, git(top, "rev-parse", ref + "^{commit}")
+    if ref and git_out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
+        branch, head = ref, git_out(top, "rev-parse", ref + "^{commit}")
     elif other and pr is not None:
         branch, head = "", store_head(repo, pr) if repo else ""
     from_tree = not ref and not (other and pr is not None)
@@ -206,7 +206,7 @@ def cmd_record(argv):
         raise SystemExit("review-findings: stdin holds no findings list")
     if any(isinstance(f, dict) and f.get("outcome") for f in findings):
         return
-    record([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other)
+    append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other)
 
 
 def main():
