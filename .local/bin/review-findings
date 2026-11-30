@@ -8,8 +8,9 @@
       directory at its HEAD. kb-reviewer runs it with --reviewer kb-reviewer.
   review-findings record --hook
       the PostToolUse hook on ReportFindings (settings.json): stdin is the hook payload. The
-      reviewer is the newest review command in the transcript (/code-review by default), and a PR
-      number, PR URL or branch in its arguments is the review's target. A re-report after fixes
+      reviewer is the newest review slash command or Skill call in the transcript after the last
+      ReportFindings call (/code-review of this checkout when there is none), and a PR number, PR
+      URL or a ref in its arguments is the review's target. A re-report after fixes
       (a finding with an `outcome`) records nothing. Never fails the tool call: an error goes to
       stderr and exits 0.
 
@@ -36,24 +37,34 @@ LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
 # them changes. Wider over-counts an unrelated edit nearby as a fix; narrower misses a fix one
 # line over. Revisit when the lane's precision moves on a change that touched no flagged line.
 CTX_LINES = 3
+# Seconds one git, lib or PR-store call may take: the hook's own timeout (settings.json) is 30.
+CALL_TIMEOUT = 8
 # The transcript tail read for the review command: a review's turn is far smaller than this.
 TAIL_BYTES = 2_000_000
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
+# A review command's name: each reviewer that reports through ReportFindings is its own lane.
+REVIEW_SKILL = re.compile(r"[a-z-]*review")
 REVIEW_CMD = re.compile(r"<command-name>/?([a-z-]*review)</command-name>")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
 
-def git_out(root, *args):
-    r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+def run(*cmd):
+    """A subprocess's stdout, stripped, or "" when it fails, is missing or runs past CALL_TIMEOUT."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def git_out(root, *args):
+    return run("git", "-C", root, *args)
 
 
 def lib(func, arg):
     """One call of a shell lib's function: origin_repo and main_checkout (origin-repo.sh) are the one
     parse of a checkout's repo and main checkout (fleet-states.md Owners)."""
-    r = subprocess.run(["bash", "-c", '. "$1" && "$2" "$3"', "review-findings",
-                        os.path.join(LIB, "origin-repo.sh"), func, arg], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return run("bash", "-c", '. "$1" && "$2" "$3"', "review-findings", os.path.join(LIB, "origin-repo.sh"), func, arg)
 
 
 def ctx_hash(lines):
@@ -62,19 +73,30 @@ def ctx_hash(lines):
     return hashlib.sha1("\n".join(s.rstrip() for s in lines).encode()).hexdigest()[:16]
 
 
+def as_line(v):
+    """A finding's line as an int: kb-reviewer's hand-written JSON may give "10" or 10.0; a bool is none."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)) and v == int(v):
+        return int(v)
+    return int(v) if isinstance(v, str) and v.strip().isdigit() else None
+
+
 def neighbourhood(text, line):
     """(ctx, ctx_n) of the CTX_LINES lines each side of 1-based `line` in `text`, or (None, 0)."""
     rows = text.split("\n")
     if text.endswith("\n"):
         rows.pop()
-    if not isinstance(line, int) or line < 1 or line > len(rows):
+    if line is None or line < 1 or line > len(rows):
         return None, 0
     win = rows[max(0, line - 1 - CTX_LINES):line + CTX_LINES]
     return ctx_hash(win), len(win)
 
 
-def review_command(transcript):
-    """(reviewer, args) of the newest review slash command in the transcript, else (None, "")."""
+def review_command(transcript, this_call=""):
+    """(reviewer, args) of the review that made this ReportFindings call: the newest review slash
+    command or Skill call in the transcript, or (None, "") when an earlier ReportFindings call
+    comes first, since that one closed the review before it."""
     try:
         with open(transcript, "rb") as f:
             f.seek(0, 2)
@@ -83,18 +105,25 @@ def review_command(transcript):
     except OSError:
         return None, ""
     for raw in reversed(tail):
-        if "<command-name>" not in raw:
+        if "review" not in raw and "ReportFindings" not in raw:
             continue
         try:
             msg = (json.loads(raw).get("message") or {}).get("content")
-        except ValueError:
+        except (ValueError, AttributeError):
             continue
-        text = msg if isinstance(msg, str) else " ".join(
-            c.get("text", "") for c in msg or [] if isinstance(c, dict))
-        m = REVIEW_CMD.search(text)
-        if m:
-            a = ARGS.search(text)
-            return m.group(1), (a.group(1).strip() if a else "")
+        parts = [{"type": "text", "text": msg}] if isinstance(msg, str) else [c for c in msg or [] if isinstance(c, dict)]
+        for c in reversed(parts):
+            if c.get("type") == "tool_use" and c.get("name") == "ReportFindings" and c.get("id") != this_call:
+                return None, ""
+            if c.get("type") == "tool_use" and c.get("name") == "Skill":
+                i = c.get("input") or {}
+                name = (i.get("skill") or "").split(":")[-1]
+                if REVIEW_SKILL.fullmatch(name):
+                    return name, (i.get("args") or "").strip()
+            m = REVIEW_CMD.search(c.get("text") or "") if c.get("type") == "text" else None
+            if m:
+                a = ARGS.search(c["text"])
+                return m.group(1), (a.group(1).strip() if a else "")
     return None, ""
 
 
@@ -125,10 +154,12 @@ def target(args):
 
 def store_head(repo, pr):
     """The PR store's head sha of PR `pr` (schedules-sync prs is its one reader), or ""."""
-    r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True)
+    # A store over 30 minutes old exits 1 and still prints; its head is the best there is.
     try:
+        r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True,
+                           timeout=CALL_TIMEOUT)
         rows = json.loads(r.stdout or "[]")
-    except ValueError:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return ""
     return next((p.get("head_sha") or "" for p in rows if p.get("number") == pr), "")
 
@@ -142,18 +173,18 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
     repo, root = lib("origin_repo", top), lib("main_checkout", top) or top
     branch, head = git_out(top, "rev-parse", "--abbrev-ref", "HEAD"), git_out(top, "rev-parse", "HEAD")
     # A review of another target read its files at that target's head, not this working tree.
+    from_tree = True
     if ref and git_out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
-        branch, head = ref, git_out(top, "rev-parse", ref + "^{commit}")
+        branch, head, from_tree = ref, git_out(top, "rev-parse", ref + "^{commit}"), False
     elif other and pr is not None:
-        branch, head = "", store_head(repo, pr) if repo else ""
-    from_tree = not ref and not (other and pr is not None)
+        branch, head, from_tree = "", store_head(repo, pr) if repo else "", False
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     base = {"at": at, "reviewer": reviewer, "repo": repo, "root": root, "branch": branch,
-            "head": head, "pr": pr}
+            "head": head, "pr": pr, "level": level}
     rid = hashlib.sha1(json.dumps(base, sort_keys=True).encode()).hexdigest()[:12]
-    lines = [{"kind": "review", "rid": rid, **base, "level": level, "findings": len(findings)}]
+    lines = [{"kind": "review", "rid": rid, **base, "findings": len(findings)}]
     for f in findings:
-        path, line = f.get("file") or "", f.get("line")
+        path, line = f.get("file") or "", as_line(f.get("line"))
         text = None
         if path and from_tree:
             try:
@@ -196,7 +227,7 @@ def cmd_record(argv):
     ref, cwd, other = None, os.getcwd(), False
     if hook:
         cwd = data.get("cwd") or cwd
-        name, args = review_command(data.get("transcript_path") or "")
+        name, args = review_command(data.get("transcript_path") or "", data.get("tool_use_id") or "")
         level, pr, ref = target(args)
         other = pr is not None
         reviewer = name or "code-review"

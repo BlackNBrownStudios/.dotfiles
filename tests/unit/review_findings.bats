@@ -62,6 +62,30 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
   run -0 jq -c 'select(.kind == "finding") | [.pr, .branch, .head == "'"$HEAD_SHA"'", .ctx_n]' "$REVIEW_FINDINGS"
   assert_output '[42,"",true,7]'
+  # The hash is of the committed lines 7..13, not the working tree's one line.
+  want="$(git -C "$REPO" show HEAD:a.sh | sed -n '7,13p' | head -c -1 | sha1sum | cut -c1-16)"
+  assert_equal "$(jq -r 'select(.kind == "finding") | .ctx' "$REVIEW_FINDINGS")" "$want"
+}
+
+@test "hook: a review run through the Skill tool is found, and one before an earlier ReportFindings call is not" {
+  jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "s1", name: "Skill",
+    input: {skill: "code-review", args: "medium 42"}}]}}' > "$HOME/t.jsonl"
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+  assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr]' "$REVIEW_FINDINGS")" '["code-review","medium",42]'
+  # That review reported already: a later ReportFindings call with no new command is of this checkout.
+  jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "r1", name: "ReportFindings", input: {}}]}}' >> "$HOME/t.jsonl"
+  : > "$REVIEW_FINDINGS"
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING" | jq -c '. + {tool_use_id: "r2"}')'"
+  assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr, .branch]' "$REVIEW_FINDINGS")" '["code-review",null,null,"main"]'
+}
+
+@test "hook: a PR store that cannot be read still records the review, with no neighbourhood" {
+  rm "$SANDBOX/bin/schedules-sync"
+  transcript "high 42"
+  run -0 env PATH="$SANDBOX/bin:/usr/bin:/bin" bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+  run -0 jq -c '[.kind, .pr, .head, .ctx_n]' "$REVIEW_FINDINGS"
+  assert_line --index 0 '["review",42,"",null]'
+  assert_line --index 1 '["finding",42,"",0]'
 }
 
 @test "hook: a re-report after fixes records nothing" {
@@ -78,9 +102,9 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   run -1 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer <<<'not json'"
 }
 
-@test "kb-reviewer: a findings list on stdin, a finding with no line keeps no neighbourhood" {
+@test "kb-reviewer: a findings list on stdin, a line given as text is read, one with no line keeps no neighbourhood" {
   cd "$REPO"
-  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":1,\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"}]}'"
+  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":\"1\",\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"}]}'"
   run -0 jq -c '[.kind, .reviewer, .pr, .line, .ctx_n]' "$REVIEW_FINDINGS"
   assert_line --index 0 '["review","kb-reviewer",7,null,null]'
   # Line 1 has no lines above it: its neighbourhood is lines 1..4.
