@@ -29,15 +29,15 @@ command -v jq >/dev/null 2>&1 || exit 0
 [ -n "$STDIN_JSON" ] || exit 0
 [ "$(echo "$STDIN_JSON" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && exit 0
 
-SID=$(echo "$STDIN_JSON" | jq -r '.session_id // empty' 2>/dev/null)
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "80-session-register: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_context "$STDIN_JSON"
 TRANSCRIPT=$(echo "$STDIN_JSON" | jq -r '.transcript_path // empty' 2>/dev/null)
 [ -n "$SID" ] || exit 0
 [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || exit 0
 
 # --- project ---
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"
-. "$HOME/.config/shared-hooks/project-name.sh"
-PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
+hook_project_name
 # A worktree reaped before this Stop (`wt done`) cannot be collapsed to its repo any more,
 # so its basename would mint a namespace; the project an earlier Stop recorded stands.
 if [ ! -d "$PROJECT_DIR" ]; then
