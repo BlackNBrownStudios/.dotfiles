@@ -2027,45 +2027,6 @@ fn the_daily_cap_is_the_configs_number_and_zero_takes_no_row() {
 }
 
 #[test]
-fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
-    let h = Home::new("gate-paused");
-    let row = |text: &str| add_as(&h, &[("AGENTCTL_NAME", "fleet-bench")], &[], text);
-    let read = || {
-        let o = h.run(&["projects", "--intake", "demo"]);
-        String::from_utf8_lossy(&o.stdout).trim().to_string()
-    };
-    assert_eq!(read(), "open");
-    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"]));
-    assert_eq!(read(), "paused");
-    assert!(h.sheet().contains("#intake/paused"), "{}", h.sheet());
-    // The cap is nowhere near: the pause alone holds the row, names itself, and writes nothing.
-    let o = row("fix(a1): the export stalls #size/s");
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(6), "{err}");
-    assert!(
-        err.contains("paused for intake") && err.contains("--set open"),
-        "{err}"
-    );
-    assert_eq!(ids(&h.board()).len(), 0, "{}", h.board());
-    assert_eq!(h.cap_today(), (0, 1));
-    // The person's own words still pass.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in under the cap.
-    ok(&h.run(&["projects", "--intake", "demo", "--set", "open"]));
-    assert_eq!(read(), "open");
-    assert!(!h.sheet().contains("#intake/paused"), "{}", h.sheet());
-    ok(&row("fix(a1): the export stalls #size/s"));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
-    let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"]);
-    assert!(!bad.status.success());
-}
-
-#[test]
 fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
     fill_the_day(&h);

@@ -63,6 +63,16 @@ impl App {
         }
     }
 
+    /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
+    /// capital letter is a command (P focus, I intake).
+    fn list_keys_free(&self) -> bool {
+        self.pv.table.typing.is_none()
+            && !self.pv.sfocus
+            && !self.pv.dfocus
+            && !self.pv.cfocus
+            && !self.pv.lfocus
+    }
+
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
     /// (tasktab.rs), where Esc clears a filter first and then, like Backspace, goes back.
     pub(super) fn projects_key(&mut self, k: KeyEvent) -> bool {
@@ -81,35 +91,14 @@ impl App {
         }
         if !self.pv.open {
             let cards = self.cards().cards;
-            if k.code == KeyCode::Char('P')
-                && self.pv.table.typing.is_none()
-                && !self.pv.sfocus
-                && !self.pv.dfocus
-                && !self.pv.cfocus
-                && !self.pv.lfocus
-            {
+            if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
                 if let Some(c) = self.pv.selected(&cards) {
-                    self.prio_act(
-                        c.profile.clone(),
-                        c.name.clone(),
-                        hub_core::projects::next_prio(&c.prio),
-                    );
-                }
-                return true;
-            }
-            if k.code == KeyCode::Char('I')
-                && self.pv.table.typing.is_none()
-                && !self.pv.sfocus
-                && !self.pv.dfocus
-                && !self.pv.cfocus
-                && !self.pv.lfocus
-            {
-                if let Some(c) = self.pv.selected(&cards) {
-                    self.intake_act(
-                        c.profile.clone(),
-                        c.name.clone(),
-                        hub_core::projects::next_intake(&c.intake),
-                    );
+                    let (profile, name) = (c.profile.clone(), c.name.clone());
+                    if key == 'P' {
+                        self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
+                    } else {
+                        self.intake_act(profile, name, hub_core::projects::next_intake(&c.intake));
+                    }
                 }
                 return true;
             }
