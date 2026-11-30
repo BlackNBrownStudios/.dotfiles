@@ -515,7 +515,13 @@ cmd_lower() {
     # A claude started from a pane's shell runs in its own agent-* scope (claude-acct scope), so
     # the pane's pid alone left the session and all its work at full weight: on 2026-11-29 the cpu
     # hold's hand sessions had to be lowered by hand (ar-6765). Each batch unit under the pid goes too.
+    # A pane running a build has hundreds of processes in a few cgroups, and this runs under load,
+    # so each cgroup is resolved once and the reads fork nothing.
+    local seen=$'\n' cg kid
     while read -r kid; do
+      cg=; read -r cg 2>/dev/null <"$PROC_ROOT/$kid/cgroup"
+      [ -n "$cg" ] && [[ "$seen" != *$'\n'"$cg"$'\n'* ]] || continue
+      seen+="$cg"$'\n'
       unit="$(unit_of "$kid")" || continue
       { agent_batch_unit "$unit" && [ "$unit" != "$self" ]; } || continue
       in_list "$unit" "$lowered" && continue
@@ -527,26 +533,32 @@ cmd_lower() {
 
 # lower_unit <unit> <what>: record <unit> on cmd_lower's hold file (its f and lowered), then set
 # its CPUWeight. Recorded before it is applied, so no interrupted run leaves a unit lowered that
-# the release does not know about; restoring a unit that was never lowered is harmless. rc 1 when
-# systemctl refuses.
+# the release does not know about; restoring a unit that was never lowered is harmless. A unit
+# systemctl refuses comes off the record again, so a re-run tries it rather than reading
+# "already"; rc 1.
 lower_unit() {
+  local before="$lowered"
   lowered="${lowered:+$lowered,}$1"
   fm_set "$f" lowered "$lowered" || exit 1
-  systemctl --user set-property --runtime "$1" "CPUWeight=$LOW_CPU_WEIGHT" ||
-    { echo "agent-hold lower: systemctl could not set CPUWeight on $1" >&2; return 1; }
-  echo "lowered: $1 ($2)"
+  systemctl --user set-property --runtime "$1" "CPUWeight=$LOW_CPU_WEIGHT" && { echo "lowered: $1 ($2)"; return 0; }
+  echo "agent-hold lower: systemctl could not set CPUWeight on $1" >&2
+  lowered="$before"
+  fm_set "$f" lowered "$lowered" || exit 1
+  return 1
 }
 
 # descendants <pid> -> every pid under <pid>, one a line, from the kernel's children lists.
 descendants() {
   local -a todo=("$1") kids
-  local p
+  local p c
   while [ ${#todo[@]} -gt 0 ]; do
     p=${todo[0]}; todo=("${todo[@]:1}")
-    read -ra kids <<<"$(cat "$PROC_ROOT/$p"/task/*/children 2>/dev/null)"
-    [ ${#kids[@]} -gt 0 ] || continue
-    printf '%s\n' "${kids[@]}"
-    todo+=("${kids[@]}")
+    for c in "$PROC_ROOT/$p"/task/*/children; do
+      kids=(); read -ra kids 2>/dev/null <"$c"
+      [ ${#kids[@]} -gt 0 ] || continue
+      printf '%s\n' "${kids[@]}"
+      todo+=("${kids[@]}")
+    done
   done
 }
 
