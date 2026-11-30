@@ -7,7 +7,7 @@ use axum::response::{Html, IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};
-use crate::{auth, cookie_header, signed_in, Shared};
+use crate::{auth, cookie_header, signed_in, AppState, Shared};
 
 /// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
 #[derive(Deserialize)]
@@ -176,21 +176,26 @@ pub(crate) async fn callback(
             next,
         );
     }
-    let id = match s.sessions.create(&login) {
+    start_session(&s, &login, None, next)
+}
+
+/// Both ways in end here: a session for `user`, recorded with its `method`, and the browser back
+/// on `next`; or the sign-in page saying no session could start.
+fn start_session(s: &AppState, user: &str, method: Option<&str>, next: &str) -> Response {
+    match s.sessions.create(user) {
         Ok(id) => {
-            record_signin(&login, "signin.started", None);
-            id
+            record_signin(user, "signin.started", method);
+            signed_in_to(&id, next)
         }
         Err(e) => {
             eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
+            denied(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not start a session.",
                 next,
-            );
+            )
         }
-    };
-    signed_in_to(&id, next)
+    }
 }
 
 #[derive(Deserialize)]
@@ -212,19 +217,7 @@ pub(crate) async fn login_key(State(s): State<Shared>, Form(f): Form<KeyForm>) -
         record_signin("login-key", "signin.refused", Some("key"));
         return denied(StatusCode::FORBIDDEN, "That key is not right.", next);
     }
-    let id = match s.sessions.create(user) {
-        Ok(id) => id,
-        Err(e) => {
-            eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not start a session.",
-                next,
-            );
-        }
-    };
-    record_signin(user, "signin.started", Some("key"));
-    signed_in_to(&id, next)
+    start_session(&s, user, Some("key"), next)
 }
 
 pub(crate) async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
