@@ -151,7 +151,7 @@ verdict_errors() {
 # nice-to-have: `notes improve --check` says so with exit 3, and a person must act on it (ar-5401).
 human_exit() {
   local prof="$1" p="$2" body="$3" req="$4" gated="$5" rc=0
-  if [ "$req" = true ] || [ "$(prio_text_rank "$body")" -le 2 ] || [ -n "$gated" ]; then echo sheet; return; fi
+  if [ "$req" = true ] || [ "$(prio_text_rank "$body")" -le "$PRIO_DEFAULT_RANK" ] || [ -n "$gated" ]; then echo sheet; return; fi
   body=$(sheet_body "$body")
   np "$prof" improve "$p" --check -- "$body" >/dev/null 2>&1 || rc=$?
   if [ "$rc" = 3 ]; then echo sheet; else echo improve; fi

@@ -16,9 +16,11 @@ CALLS_RAW_MAX=4096
 # A call that stopped at its per-call cap (--max-budget-usd; the result's subtype
 # error_max_budget_usd) exits this, so a caller can shrink its batch on the code, never on text.
 CALLS_RC_CAPPED=76
-# A call budget_stop refused exits this: it was not made at all.
+
 # shellcheck source=../../../lib/exit-codes.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/exit-codes.sh"   # EX_CONFIG, EX_TEMPFAIL
+
+# A call budget_stop refused exits this: it was not made at all.
 # shellcheck disable=SC2034 # read by budget.sh and each caller of a named call
 EX_BUDGET=$EX_TEMPFAIL
 

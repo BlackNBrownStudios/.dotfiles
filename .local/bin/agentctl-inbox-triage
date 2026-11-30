@@ -432,7 +432,7 @@ main() {
       --backlog) BACKLOG=1; shift ;;
       --priority) PRIORITY=1; shift ;;
       --reasons) REASONS=1; shift ;;
-      --retag) case "${2:-}" in urgent|high|normal|low) RETAG="$2"; shift 2 ;; *) say "--retag takes urgent, high, normal or low"; return 2 ;; esac ;;
+      --retag) if prio_valid "${2:-}"; then RETAG="$2"; shift 2; else say "--retag takes $PRIO_LIST"; return 2; fi ;;
       --link) LINK=1; shift ;;
       --size) SIZE=1; shift ;;
       --report) REPORT=1; shift ;;

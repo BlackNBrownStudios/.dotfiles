@@ -480,13 +480,13 @@ row_lane() {
 # row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
   PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}
-  [ "$PRIORITY" != low ] || [ "$2" != 0 ] || PRIORITY=high
+  [ "$1" != "$((${#PRIO_WORDS[@]} - 1))" ] || [ "$2" != 0 ] || PRIORITY=high   # the last word, #low, is high on a cleanup row
 }
 
 row_priority_set() {
   local c=1
   prio_text_rank_set "$1"
-  if [ "$PRIO" = 3 ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
+  if [ "$PRIO" = "$((${#PRIO_WORDS[@]} - 1))" ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
   prio_word_set "$PRIO" "$c"
 }
 
