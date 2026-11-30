@@ -2,10 +2,10 @@
 //! from (`settings --json`, which is `settings_get`'s own answer, so the value shown is the value
 //! claude-acct and dispatch use), and the one way to set or end an override from a page (`settings
 //! set` and `settings end` are the only writers). This module checks what a request may carry against
-//! the setting's registry type and bounds before it reaches their argv, and words the pace view (the
-//! burn allowance in force with the schedule of its windows, and the `pace.*` keys) once for the hub
-//! TUI and agent-web. Spare and allowed points come from claude-acct's textfile through
-//! `burn::Fleet`, so no formula is repeated here.
+//! the setting's registry type and bounds before it reaches their argv, and words the burn
+//! allowance in force once for Costs > Limits on the hub TUI and agent-web. The settings page itself
+//! (every key, its schedule and history) is `settings_page`. Spare and allowed points come from
+//! claude-acct's textfile through `burn::Fleet`, so no formula is repeated here.
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -14,11 +14,9 @@ use serde_json::Value;
 use crate::burn::{Allowance as Named, Burn};
 use crate::session_actions::{argv as argv_of, Runner};
 
-/// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits sets.
+/// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits
+/// shows and Settings > Fleet sets.
 pub const ALLOWANCE_KEY: &str = "pace.BURN_OVER_PCT";
-
-/// The group Costs > Limits lists.
-pub const PACE_GROUP: &str = "pace";
 
 /// What the allowance loosens, said once under the section.
 pub const NOTE: &str =
@@ -70,6 +68,8 @@ pub struct Row {
 pub struct Settings {
     pub now: i64,
     pub window_max_days: Option<u32>,
+    /// Days after which a standing override is stale (`settings.sh`'s `SETTINGS_STALE_DAYS`).
+    pub stale_days: Option<u32>,
     pub settings: Vec<Setting>,
     pub schedule: Vec<Row>,
 }
@@ -116,7 +116,7 @@ fn pct_text(v: &Value) -> String {
 }
 
 /// `window to Tue 22:00`, `override` or `default`: where a value came from.
-fn source_text(k: &Setting) -> String {
+pub fn source_text(k: &Setting) -> String {
     match (k.source.as_str(), k.until) {
         ("window", Some(u)) => format!("window to {}", at(u)),
         ("" | "malformed", _) => "unreadable".into(),
@@ -281,24 +281,6 @@ pub fn end(runner: &dyn Runner, e: &End) -> Result<String, String> {
     runner.run(&argv)
 }
 
-/// One row of the allowance's schedule, worded.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Schedule {
-    pub value: String,
-    /// `Mon 14:02`, or `-` for the default.
-    pub from: String,
-    /// `Tue 22:00`, or `-` for a standing value and the default.
-    pub until: String,
-    /// `agent-web`, `hand` or `config file`.
-    pub by: String,
-    /// `In force`, `Upcoming`, `Shadowed` (a standing value under a window) or `Default`.
-    pub state: &'static str,
-    /// What `end` takes: the window's start. None for a standing value or the default.
-    pub start: Option<i64>,
-    /// The row can be ended: a window, or a standing override.
-    pub can_end: bool,
-}
-
 /// The burn allowance in force, what it lets through and when it changes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Allowance {
@@ -313,27 +295,13 @@ pub struct Allowance {
     pub level: &'static str,
     /// claude-acct's figures predate the value in force (`burn::Allowance::lagging`).
     pub lagging: bool,
-    pub max: Option<f64>,
     pub allowed: Option<f64>,
     pub sustain: Option<f64>,
     pub burn: Option<f64>,
     pub spare: Option<u32>,
     /// When claude-acct wrote the spare and allowed figures: they lag a change by its timer.
     pub as_of: Option<i64>,
-    pub window_max_days: Option<u32>,
     pub note: &'static str,
-    pub rows: Vec<Schedule>,
-}
-
-/// One pace setting: its value, where it came from, its default and the range a set takes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct KeyRow {
-    pub key: String,
-    pub value: String,
-    pub source: String,
-    pub default: String,
-    /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
-    pub range: String,
 }
 
 /// What a surface draws; `error` says so when `settings` could not be read.
@@ -341,7 +309,6 @@ pub struct KeyRow {
 pub struct View {
     pub error: Option<String>,
     pub allowance: Option<Allowance>,
-    pub keys: Vec<KeyRow>,
 }
 
 fn level(allowed: Option<f64>, sustain: f64, burn: Option<f64>) -> &'static str {
@@ -349,19 +316,6 @@ fn level(allowed: Option<f64>, sustain: f64, burn: Option<f64>) -> &'static str 
         Some(b) if allowed.is_some_and(|a| b > a) => "bad",
         Some(b) if sustain > 0.0 && b > sustain => "warn",
         _ => "ok",
-    }
-}
-
-/// The range a set of `k` takes, as the pace table words it.
-fn range(k: &Setting) -> String {
-    let n = |v: Option<f64>| v.map_or("any".into(), |v| format!("{v}"));
-    match k.kind.as_str() {
-        "int" | "float" if k.min.is_some() || k.max.is_some() => {
-            format!("{} to {}", n(k.min), n(k.max))
-        }
-        "bool" => "true, false".into(),
-        "enum" | "list" => k.values.clone().unwrap_or_default().join(", "),
-        _ => String::new(),
     }
 }
 
@@ -386,42 +340,7 @@ impl Settings {
     }
 }
 
-fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
-    let mut rows: Vec<Schedule> = s
-        .schedule
-        .iter()
-        .filter(|r| r.key == k.key)
-        .map(|r| Schedule {
-            value: text(&r.value),
-            from: r.from.map_or("-".into(), at),
-            until: r.until.map_or("-".into(), at),
-            by: r.by.clone(),
-            state: match r.state.as_str() {
-                "upcoming" => "Upcoming",
-                "shadowed" => "Shadowed",
-                _ => "In force",
-            },
-            start: r.until.and(r.from),
-            can_end: true,
-        })
-        .collect();
-    rows.push(Schedule {
-        value: text(&k.default),
-        from: "-".into(),
-        until: "-".into(),
-        by: "config file".into(),
-        state: if k.source == "default" {
-            "In force"
-        } else {
-            "Default"
-        },
-        start: None,
-        can_end: false,
-    });
-    rows
-}
-
-/// The pace view from one read and the Burn section it sits beside.
+/// The allowance view from one read and the Burn section it sits beside.
 pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
     let s = match s {
         Ok(s) => s,
@@ -440,31 +359,16 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
         default: pct_text(&k.default),
         level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
-        max: k.max,
         allowed: f.allowed,
         sustain: (f.sustain > 0.0).then_some(f.sustain),
         burn: burn.stale.is_none().then_some(f.burn),
         spare: f.spare,
         as_of: f.as_of,
-        window_max_days: s.window_max_days,
         note: NOTE,
-        rows: schedule(&s, k),
     });
     View {
         error: None,
         allowance,
-        keys: s
-            .settings
-            .iter()
-            .filter(|k| k.group == PACE_GROUP)
-            .map(|k| KeyRow {
-                key: k.key.clone(),
-                value: text(&k.value),
-                source: source_text(k),
-                default: text(&k.default),
-                range: range(k),
-            })
-            .collect(),
     }
 }
 
@@ -702,41 +606,28 @@ mod tests {
     }
 
     #[test]
-    fn the_view_lists_the_pace_group_each_source_and_the_schedule_ends_on_the_default() {
+    fn the_view_words_the_allowance_in_force_and_what_it_lets_through() {
         let mut burn = Burn::default();
         burn.fleet.burn = 5.1;
         burn.fleet.sustain = 2.1;
         burn.fleet.allowed = Some(6.3);
         burn.fleet.spare = Some(3);
         let v = view(Ok(conf()), &burn);
-        assert_eq!(v.keys.len(), 3, "only the pace group");
-        assert_eq!(v.keys[2].source, format!("window to {}", at(1795586400)));
-        assert_eq!(
-            (v.keys[1].value.as_str(), v.keys[2].range.as_str()),
-            ("0.07", "0 to 1000")
-        );
         let a = v.allowance.unwrap();
         assert_eq!((a.in_force.as_str(), a.default.as_str()), ("300%", "400%"));
-        assert_eq!((a.level, a.lagging, a.max), ("warn", false, Some(1000.0)));
+        assert_eq!(a.source, format!("window to {}", at(1795586400)));
+        assert_eq!((a.level, a.lagging), ("warn", false));
         assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
-        let states: Vec<_> = a.rows.iter().map(|r| r.state).collect();
-        assert_eq!(states, ["In force", "Upcoming", "Default"]);
-        assert_eq!(a.rows[0].start, Some(1795516000));
-        assert!(a.rows[0].can_end && !a.rows[2].can_end);
     }
 
     #[test]
-    fn a_default_in_force_is_the_last_row_and_in_force() {
+    fn a_default_in_force_names_the_default_as_its_source() {
         let c: Settings = serde_json::from_str(
             r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":400,"default":400,"source":"default","max":1000}]}"#,
         )
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!(a.rows.len(), 1);
-        assert_eq!(
-            (a.rows[0].state, a.rows[0].by.as_str()),
-            ("In force", "config file")
-        );
+        assert_eq!(a.source, "default");
         let n = c.named().unwrap();
         assert_eq!((n.pct, n.source.as_str()), (400.0, "default"));
     }
@@ -747,11 +638,8 @@ mod tests {
             r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":null,"default":400,"source":"malformed"}]}"#,
         )
         .unwrap();
-        let v = view(Ok(c.clone()), &Burn::default());
-        assert_eq!(
-            (v.keys[0].value.as_str(), v.keys[0].source.as_str()),
-            ("-", "unreadable")
-        );
+        let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
+        assert_eq!((a.in_force.as_str(), a.source.as_str()), ("-", "unreadable"));
         assert!(c.named().is_none());
     }
 
@@ -759,7 +647,7 @@ mod tests {
     fn a_failed_read_is_the_views_error_and_never_an_empty_all_clear() {
         let v = view(Err("settings: boom".into()), &Burn::default());
         assert_eq!(v.error.as_deref(), Some("settings: boom"));
-        assert!(v.allowance.is_none() && v.keys.is_empty());
+        assert!(v.allowance.is_none());
     }
 
     #[test]

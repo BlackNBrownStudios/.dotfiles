@@ -1,0 +1,80 @@
+//! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
+//! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
+//! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
+//! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
+//! per key, when a row opens.
+
+use axum::extract::Query;
+use axum::http::StatusCode;
+use axum::Json;
+use hub_core::session_actions::System;
+use hub_core::settings::{self, End, Set};
+use hub_core::settings_page::{self, Event, Page};
+use serde::Deserialize;
+use std::sync::Arc;
+
+use crate::cache::{off, ReadCache};
+use crate::queue::act;
+use crate::{bad, ApiResult};
+
+/// A change arrives as an event (the watcher follows the overrides file) and a write drops the
+/// read at once, so this only bounds the stale-days clock: a standing override turns stale by time.
+const SETTINGS_SECS: u64 = 120;
+
+static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
+
+/// The overrides file changed, or a write was made: the next read is afresh.
+pub fn outdate() {
+    LAST.outdate();
+}
+
+/// The page, unless it is the error page: that is answered and tried again on the next request.
+pub async fn read() -> Result<Arc<Page>, String> {
+    let read = off(|| settings_page::read(&System));
+    LAST.get_if((), read, |p| p.error.is_none()).await
+}
+
+pub async fn get() -> ApiResult<Json<Page>> {
+    let p = read()
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json((*p).clone()))
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    pub key: String,
+}
+
+/// Every set and end of one key, newest first.
+pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>>> {
+    off(move || settings_page::history(&System, &q.key))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .map(Json)
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+}
+
+/// A standing override or a window for a registry key.
+pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
+    let r = act(move || settings::set(&System, &b)).await;
+    if r.is_ok() {
+        written();
+    }
+    r
+}
+
+/// End a window (by its start) or the standing override.
+pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
+    let r = act(move || settings::end(&System, &b)).await;
+    if r.is_ok() {
+        written();
+    }
+    r
+}
+
+/// The page, and Costs' allowance line, read afresh.
+fn written() {
+    LAST.clear();
+    crate::costs::outdate();
+}

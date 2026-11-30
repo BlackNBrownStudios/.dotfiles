@@ -91,6 +91,18 @@ impl App {
         }
     }
 
+    /// The Settings tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SETTINGS_REFRESH` has passed: a setting is changed by hand and no file is watched.
+    pub fn read_settings(&mut self) {
+        if self.settings_read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let page = hub_core::settings_page::read(runner.as_ref());
+                let _ = tx.send(Msg::Settings(Box::new(page)));
+            });
+        }
+    }
+
     /// fleet-bench reds writes no file to watch, so Alerts reads it on entering, on `r` and on
     /// the tick while it is shown, at most every `REDS_REFRESH`.
     pub fn read_reds(&mut self) {

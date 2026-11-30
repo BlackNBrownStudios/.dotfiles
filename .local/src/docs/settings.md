@@ -22,6 +22,9 @@ settings set pace.BURN_OVER_PCT 200                       # a standing override,
 settings end pace.BURN_OVER_PCT @1795586400               # end the window that starts then (settings lists each one's)
 settings end pace.BURN_OVER_PCT                           # end the standing override
 settings history pace.BURN_OVER_PCT                       # every set and end, oldest first, with who made it
+settings stale                                            # standing overrides older than stale_days; exit 1 when there is one
+settings promote pace.BURN_OVER_PCT --dry-run             # the conf change and PR a promote would make
+settings promote pace.BURN_OVER_PCT                       # make the standing override the default, by PR
 ```
 
 Times are anything `date -d` reads. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
@@ -48,13 +51,23 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 
 The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
 
+The claude-acct textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula.
+
 `claude-acct status` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula. The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own.
+
+## A standing override is not a default
+
+A standing override has no end, so one left alone becomes a second default that no PR reviewed. `SETTINGS_STALE_DAYS` (14, in `lib/settings.sh`, the only copy: `settings --json` carries it as `stale_days`) is how long one may stand. Past it, `settings stale` names it and exits 1, the Settings tab marks the row, and the `settings-stale` Sentinel watch trips. A window is never stale: it ends by itself.
+
+There are two ways out. `settings end KEY` drops the override and the default is back. `settings promote KEY` makes the override the default: it cuts a branch from the trunk in its own worktree (`~/.worktrees/<repo>-promote-<key>`), writes the value on the key's line in its conf, pushes, and opens a PR whose body ends with `After deploy: settings end KEY`, so `agent-land` drops the override when the PR merges. A key whose default is a registry row (the private repo) is refused with that pointer: change the row's `default` by a PR there, then end the override. `--dry-run` prints the change and writes nothing. Promote takes only a standing override that differs from the default.
 
 ## Where to see and set it
 
-Costs > Limits in agent-web and the hub shows the allowance in force and where it came from, what it lets through (the fleet burn against the sustainable and allowed rates, and the spare sessions), the schedule of windows, and every pace setting with its value, source, default and range (`hub_core::settings`, one read of `settings --json` shared by both). The Burn headline names the allowance beside "sustainable", and the fleet is red when its burn passes the allowed rate (dispatch holds there), amber over sustainable within the allowance; one `level` field from `hub_core::settings` gives both surfaces that verdict. While claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force), both surfaces say so (`lagging`).
+The Settings tab, Fleet group (agent-web and the hub) lists every registry key by group with its value in force, source, default, range and reader, the schedule (each override and window, who set it and until when), a stale mark, and each key's history (`hub_core::settings_page`, one read of `settings --json` and `settings history` shared by both). The Pace group leads: it shows the allowance in force and what it lets through (the fleet burn against the sustainable and allowed rates, and the spare sessions) as Costs > Limits does, which keeps that read-only picture and links here.
 
-agent-web alone sets and ends: the form on the Allowance section and each row's End button post to `/api/pace/set` and `/api/pace/end`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only. The page repaints when the overrides file changes; a window that ends with no write shows as ended within the 120 seconds the Costs read is kept.
+agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
+
+`claude-acct status` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own. A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
 ## Troubleshooting
 
@@ -65,5 +78,8 @@ agent-web alone sets and ends: the form on the Allowance section and each row's 
 | `settings set` says "'KEY' is not a setting in ..." | a typo, or a key with no row (the names carry their group: `pace.WAKE_BUDGET`) | `settings` lists every key; a new one is a registry row by PR |
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
 | The hub's spare or allowed figure lags a set or an end | those two come from the claude-acct textfile, written every 15 minutes; dispatch and room read the value in force on each call | wait for the timer (claude-acct-usage); `settings` and `claude-acct status` show the new value at once |
-| The Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| The Settings tab or the Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| `settings stale` exits 1, or the `settings-stale` watch is red | a standing override has stood past `stale_days` | `settings promote KEY` for a value worth keeping, `settings end KEY` for one that is not; `settings stale` names each |
+| `settings promote` says "its row ... lives in the private repo" | the key's default is its registry row; only a conf line can be promoted | change the row's `default` by a PR to `~/.dotfiles-private`, then `settings end KEY` |
+| `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |

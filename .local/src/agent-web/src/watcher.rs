@@ -91,6 +91,7 @@ pub(super) fn retry_targets(
 pub(super) fn resync(tx: &broadcast::Sender<String>) {
     for outdate in [
         costs::outdate,
+        settings::outdate,
         builds::outdate,
         pipelines::outdate,
         stages::outdate,
@@ -143,8 +144,14 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                 // Costs and Builds keep their read, so the task below drops it before it tells
                 // the page; a refresh that raced ahead would get the old snapshots back.
                 Some(msg)
-                    if [COSTS_EVENT, BUILDS_EVENT, PIPELINES_EVENT, STAGES_EVENT]
-                        .contains(&msg.as_str()) =>
+                    if [
+                        COSTS_EVENT,
+                        BUILDS_EVENT,
+                        PIPELINES_EVENT,
+                        STAGES_EVENT,
+                        SETTINGS_EVENT,
+                    ]
+                    .contains(&msg.as_str()) =>
                 {
                     let _ = cached_events.send(msg);
                 }
@@ -187,7 +194,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         std::fs::create_dir_all(dir)?;
         targets.push((dir.to_path_buf(), flat));
     }
-    // schedules-sync's state.json (Infra's Pipelines) and the settings overrides (Costs' Limits), each a rename.
+    // schedules-sync's state.json (Infra's Pipelines) and the settings overrides (Settings), each a rename.
     for dir in renamed_state_dirs() {
         std::fs::create_dir_all(&dir)?;
         targets.push((dir, flat));
@@ -272,6 +279,9 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                         pipelines::outdate();
                     } else if msg == STAGES_EVENT {
                         stages::outdate();
+                    } else if msg == SETTINGS_EVENT {
+                        settings::outdate();
+                        costs::outdate();
                     } else {
                         costs::outdate();
                     }
@@ -299,13 +309,15 @@ pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
 /// A new token snapshot: the Costs tab reads afresh.
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
+/// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
+pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
 pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;
 
 pub(super) fn schedules_state() -> PathBuf {
     hub_core::schedules::state_path(&session::home().to_string_lossy())
 }
-/// `settings` wrote the overrides file, so Costs' Limits reads afresh. It replaces the file by a
+/// `settings` wrote the overrides file, so the Settings tab reads afresh. It replaces the file by a
 /// rename in `~/.agent/settings`, which is watched for this one path.
 pub(super) fn settings_overrides() -> PathBuf {
     std::env::var_os("SETTINGS_OVERRIDES").map_or_else(
@@ -353,7 +365,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(PIPELINES_EVENT.to_string());
     }
     if p == settings_overrides() {
-        return Some(COSTS_EVENT.to_string());
+        return Some(SETTINGS_EVENT.to_string());
     }
     if p == *STAGES_FILE {
         return Some(STAGES_EVENT.to_string());

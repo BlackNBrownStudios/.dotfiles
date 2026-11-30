@@ -32,6 +32,14 @@ impl App {
                 {
                     self.read_stack();
                 }
+                if self.tab == Tab::Settings
+                    && !self.settings_read.busy
+                    && self
+                        .settings_at
+                        .is_none_or(|t| t.elapsed() >= SETTINGS_REFRESH)
+                {
+                    self.read_settings();
+                }
                 if self.tab == Tab::Home {
                     self.read_night();
                     self.read_pipeline();
@@ -129,6 +137,13 @@ impl App {
                 }
                 if self.stack_read.done() && self.tab == Tab::Stack {
                     self.read_stack();
+                }
+            }
+            Msg::Settings(s) => {
+                self.settings = Some(*s);
+                self.settings_at = Some(std::time::Instant::now());
+                if self.settings_read.done() && self.tab == Tab::Settings {
+                    self.read_settings();
                 }
             }
             Msg::Reds(r) => {
@@ -586,6 +601,9 @@ impl App {
                 }
                 if self.tab == Tab::Stack {
                     self.read_stack();
+                }
+                if self.tab == Tab::Settings {
+                    self.read_settings();
                 }
                 if self.tab == Tab::Releases {
                     self.read_releases();

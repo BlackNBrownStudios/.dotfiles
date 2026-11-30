@@ -30,6 +30,9 @@ impl App {
         if t == Tab::Stack {
             self.read_stack();
         }
+        if t == Tab::Settings {
+            self.read_settings();
+        }
         if t == Tab::Releases {
             self.read_releases();
         }

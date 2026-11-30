@@ -64,6 +64,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("ci.js", JS, include_bytes!("../static/ci.js")),
     ("schedules.js", JS, include_bytes!("../static/schedules.js")),
     ("stack.js", JS, include_bytes!("../static/stack.js")),
+    ("settings.js", JS, include_bytes!("../static/settings.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -810,6 +811,10 @@ mod tests {
                 include_str!("../static/projects.js").to_string(),
             ),
             ("stack", include_str!("../static/stack.js").to_string()),
+            (
+                "settings",
+                include_str!("../static/settings.js").to_string(),
+            ),
             ("reports", include_str!("../static/reports.js").to_string()),
         ];
         for t in hub_core::layout::TABS

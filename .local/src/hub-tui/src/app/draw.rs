@@ -276,6 +276,7 @@ impl App {
             Tab::Releases => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
+            Tab::Settings => format!("j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
             Tab::Stack if self.stv.typing() => {
                 "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
             }
@@ -615,6 +616,12 @@ impl App {
                 let at = at.flatten().map(|at| (DETAIL, at.saturating_sub(2)));
                 (l, at.into_iter().collect())
             }
+            // Every operator-tunable value and where it came from (settingstab.rs, the same read
+            // agent-web draws).
+            (Tab::Settings, ..) => (
+                crate::settingstab::lines(self.settings.as_ref(), "", self.p, w),
+                vec![],
+            ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => reading("the costs"),

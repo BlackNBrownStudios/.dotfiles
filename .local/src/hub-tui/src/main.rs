@@ -35,6 +35,7 @@ mod queuetab;
 mod releases;
 mod reportstab;
 mod schedules;
+mod settingstab;
 mod stacktab;
 mod tabreq;
 mod tasktab;
@@ -1057,6 +1058,13 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
         }
         return i32::from(!s.errors.is_empty());
     }
+    if tab == Some(Tab::Settings) {
+        let page = hub_core::settings_page::read(&hub_core::session_actions::System);
+        for l in crate::settingstab::lines(Some(&page), "", a.p, w) {
+            let _ = writeln!(out, "{}", plain(&l));
+        }
+        return i32::from(page.error.is_some());
+    }
     if tab == Some(Tab::Schedules) {
         let paths = hub_core::fleet::Paths::from_env();
         let s = hub_core::schedules::read(&paths, &hub_core::session_actions::System);
@@ -1252,6 +1260,9 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     }
     if app.tab == Tab::Stack {
         app.read_stack();
+    }
+    if app.tab == Tab::Settings {
+        app.read_settings();
     }
     if app.tab == Tab::Releases {
         app.read_releases();

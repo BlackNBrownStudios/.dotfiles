@@ -1,0 +1,205 @@
+// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js), run by `node --test`
+// from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
+// DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
+// Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
+// server's writers expect.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
+
+const el = () => new Proxy({}, {
+  get: (t, k) => (k in t ? t[k] : k === "classList" ? { add() {}, remove() {}, toggle() {} } : k === "dataset" ? {} : k === "style" ? {} : () => el()),
+  set: (t, k, v) => { t[k] = v; return true; },
+});
+const on = {};
+const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
+const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
+const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
+const doc = { getElementById: (id) => (id === "settings" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+let asked = [];
+const done = { ok: true, status: 204, headers: { get: () => "" } };
+// Every write is followed by a read of the page, which answers with the page as it stands.
+let now = null;
+const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : write(url, init));
+let answer = () => done;
+const ctx = vm.createContext({
+  console,
+  document: doc,
+  window: { addEventListener() {} },
+  URLSearchParams,
+  setInterval: () => 0,
+  clearInterval() {},
+  location: { pathname: "/", hash: "" },
+  history: { url: "", replaceState(a, b, u) { this.url = u; } },
+  fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
+});
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+const run = (src) => vm.runInContext(src, ctx);
+const tick = () => new Promise((r) => setImmediate(r));
+const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
+const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
+
+const sched = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "In force", start: null, can_end: true, ...o });
+const item = (o) => ({
+  key: "pace.PACE_SLACK_PCT", label: "Pace slack", kind: "int", value: 9, value_text: "9", default: 5, default_text: "5", source: "override", source_text: "override since Mon 09:00",
+  until: null, by: "hand", since: "Mon 09:00", min: 0, max: 50, values: [], range: "0 to 50", description: "How far past the line a session may start.", reader: "claude-acct room", scope: "fleet",
+  level: "ok", note: "", overridden: true, stale: false, schedule: [sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })], ...o,
+});
+const page = (items, o = {}) => ({
+  error: null,
+  tally: { total: items.length, overridden: 1, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  groups: [{ id: "pace", title: "Pace", items }], ...o,
+});
+const KEY = "pace.PACE_SLACK_PCT";
+const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
+const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
+const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
+
+test("the page opens on the Fleet strip and says what is changed, with its group head and one fold per key", () => {
+  const h = show(page([item()]));
+  assert.match(h, /data-itab="fleet"[^>]*>Fleet</);
+  assert.match(h, /1 settings, 1 changed from the default/);
+  assert.match(h, /id="sec-settings-pace">Pace <span class="n">1<\/span>/);
+  assert.match(h, /<details class="cfold" data-k="set:pace\.PACE_SLACK_PCT"><summary><span class="sname">Pace slack<\/span> <span class="muted">pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span>/);
+  assert.match(h, /pace\.PACE_SLACK_PCT.*<code>settings promote pace\.PACE_SLACK_PCT<\/code>/s, "a standing override says how to promote it");
+});
+
+test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
+  const stale = item({ stale: true, level: "warn", note: "a standing override since Mon 09:00 is a second default" });
+  const bad = item({ key: "pace.RESERVE_PCT", label: "Reserve", source: "unreadable", source_text: "unreadable", level: "bad", note: "unreadable: a bad row stops its readers" });
+  const h = show(page([stale, bad], { tally: { ...page([]).tally, total: 2, stale: 1, unreadable: 1 } }));
+  assert.match(h, /1 standing override older than 14 days: promote or end it/);
+  assert.match(h, /1 unreadable: a bad row stops its readers/);
+  assert.match(h, /<span class="pill warn">stale<\/span>/);
+  assert.match(h, /<div class="bad">unreadable: a bad row stops its readers<\/div>/);
+  assert.doesNotMatch(show(page([item()])), /pill warn">stale/, "a fresh override is not flagged");
+});
+
+test("each key is edited by its registry type: a number in its range, a bool or enum pick, a list as text", () => {
+  const h = show(page([
+    item(),
+    item({ key: "runner.shepherd.ENABLED", kind: "bool", value: true, value_text: "true", range: "true, false" }),
+    item({ key: "x.MODE", kind: "enum", value_text: "fast", values: ["fast", "slow"], range: "fast, slow" }),
+    item({ key: "x.LIST", kind: "list", value_text: "a,b", range: "" }),
+    item({ key: "x.RATE", kind: "float", value_text: "0.07", min: 0, max: 1 }),
+  ]));
+  assert.match(h, /<input type="number" min="0" max="50" step="1" data-sk="pace\.PACE_SLACK_PCT" data-sf="value" value="9">/);
+  assert.match(h, /<select data-sk="runner\.shepherd\.ENABLED" data-sf="value"><option selected>true<\/option><option>false<\/option><\/select>/);
+  assert.match(h, /<select data-sk="x\.MODE" data-sf="value"><option selected>fast<\/option><option>slow<\/option><\/select>/);
+  assert.match(h, /<input type="text" data-sk="x\.LIST" data-sf="value" value="a,b" placeholder="comma-separated">/);
+  assert.match(h, /<input type="number" min="0" max="1" step="any" data-sk="x\.RATE"/);
+  assert.match(h, /Range: 0 to 50\. Times are on this browser's clock/);
+  assert.match(h, /A window is at most 7 days\./);
+});
+
+test("the schedule lists each window with an End by its start, the standing override with none, and the default with no End", () => {
+  const w = item({ schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
+  const h = show(page([w]));
+  assert.match(h, /<td class="n">400<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000">End<\/button>/);
+  assert.match(h, /<td class="n">9<\/td>.*?<button class="btn" data-end="pace\.PACE_SLACK_PCT">End<\/button>/s);
+  assert.match(h, /<td>config file<\/td><td class="muted">Default<\/td><td><\/td>/);
+});
+
+test("Set posts the typed value as a standing override, and the draft is dropped", async () => {
+  show(page([item()]));
+  answer = () => done;
+  now = page([item({ value: 13, value_text: "13" })]);
+  asked = [];
+  edit("value", "12");
+  click({ set: KEY });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: KEY, value: "12", from: "", until: "" })]);
+  assert.ok(asked.some(([u]) => u === "/api/settings"), "the page reads the settings again");
+  assert.match(box.innerHTML, /data-sf="value" value="13"/, "the field is the fresh value, not the typed draft");
+});
+
+test("a span sends the epoch that many seconds from now, and from-until sends the browser's own minutes as epochs", async () => {
+  show(page([item()]));
+  answer = () => done;
+  asked = [];
+  edit("value", "12"); edit("lasts", "3600");
+  const before = Math.floor(Date.now() / 1000);
+  click({ set: KEY });
+  await tick(); await tick(); await tick();
+  const sent = JSON.parse(asked[0][1]);
+  assert.equal(sent.from, "");
+  const until = Number(sent.until.slice(1));
+  assert.ok(sent.until.startsWith("@") && until >= before + 3600 && until <= before + 3605, sent.until);
+  asked = [];
+  edit("value", "30"); edit("lasts", "until");
+  assert.match(box.innerHTML, /type="datetime-local" data-sk="pace\.PACE_SLACK_PCT" data-sf="from"/, "from-until shows its two fields");
+  edit("from", "2026-11-24T22:00"); edit("until", "2026-11-25T06:00");
+  click({ set: KEY });
+  await tick(); await tick(); await tick();
+  const epoch = (m) => `@${new Date(m).getTime() / 1000}`;
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: KEY, value: "30", from: epoch("2026-11-24T22:00"), until: epoch("2026-11-25T06:00") })]);
+});
+
+test("Set with an empty value asks for it and sends nothing; a list may be empty", async () => {
+  show(page([item(), item({ key: "x.LIST", kind: "list", value_text: "", range: "" })]));
+  asked = [];
+  edit("value", "");
+  click({ set: KEY });
+  await tick();
+  assert.deepEqual(asked, []);
+  assert.match(box.innerHTML, /Type the value\./);
+  answer = () => done;
+  click({ set: "x.LIST" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "x.LIST", value: "", from: "", until: "" })]);
+});
+
+test("End posts the window's start, or no start for the standing override, and a refusal shows the server's words on the key", async () => {
+  show(page([item()]));
+  answer = (url, init) => (init?.body?.includes("1793990001") ? refuse("settings: no window starts at 1793990001") : done);
+  asked = [];
+  click({ end: KEY, from: "1793990000" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/end", JSON.stringify({ key: KEY, from: 1793990000 })]);
+  asked = [];
+  click({ end: KEY });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/end", JSON.stringify({ key: KEY })]);
+  click({ end: KEY, from: "1793990001" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /id="set-msg-pace\.PACE_SLACK_PCT">Could not send to settings \(HTTP 400\): settings: no window starts at 1793990001/);
+});
+
+test("History is read on demand, for the key asked, and drawn newest first as the server words it", async () => {
+  show(page([item()]));
+  assert.match(box.innerHTML, /<button class="btn" data-hist="pace\.PACE_SLACK_PCT">History<\/button>/);
+  answer = (url) => json([{ when: 2, at: "Tue 10:00", op: "set", by: "agent-web", what: "set 12" }, { when: 1, at: "Mon 09:00", op: "end", by: "hand", what: "ended the standing override" }]);
+  asked = [];
+  click({ hist: KEY });
+  await tick(); await tick(); await tick();
+  assert.equal(asked[0][0], "/api/settings/history?key=pace.PACE_SLACK_PCT");
+  const h = box.innerHTML;
+  assert.match(h, /<td class="n">Tue 10:00<\/td><td class="muted">agent-web<\/td><td class="wrap">set 12<\/td>/);
+  assert.ok(h.indexOf("set 12") < h.indexOf("ended the standing override"));
+  answer = () => refuse("'x' is not a setting key");
+  run("delete sset.hist[Object.keys(sset.hist)[0]]");
+  click({ hist: KEY });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /is not a setting key/);
+});
+
+test("an unreadable registry draws the error and no editor, and the tab refreshes on its event only while open", async () => {
+  const h = show(page([], { error: "settings: cannot read the settings registry" }));
+  assert.match(h, /settings: cannot read the settings registry/);
+  assert.doesNotMatch(h, /data-sk=/);
+  now = page([item()]);
+  asked = [];
+  run("TABS.settings.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings"));
+  asked = [];
+  run("TABS.settings.onEvent({ kind: 'queue' })");
+  run("st.tab = 'stack'");
+  run("TABS.settings.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.deepEqual(asked, []);
+  run("st.tab = 'settings'");
+});
