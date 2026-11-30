@@ -47,6 +47,18 @@ version() {
   [[ "$stderr" == *"cannot read fleet-sessions at no-such-rev"* ]]
 }
 
+@test "fleet-close-diff: a version split into its tool folder is read at the folder's entry, the single file beside it at .local/bin" {
+  version "$BATS_TEST_TMPDIR/a" "$KEEP" 60
+  version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
+  # b is the split layout: the entry holds the flow and .local/bin/fleet-sessions links to it.
+  mkdir -p "$BATS_TEST_TMPDIR/b/.local/src/fleet-sessions"
+  mv "$BATS_TEST_TMPDIR/b/.local/bin/fleet-sessions" "$BATS_TEST_TMPDIR/b/.local/src/fleet-sessions/fleet-sessions"
+  ln -s ../src/fleet-sessions/fleet-sessions "$BATS_TEST_TMPDIR/b/.local/bin/fleet-sessions"
+  run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
+  assert_failure 1
+  assert_output $'lab/a:1\tDONE\tkeep -> now\tquiet -> done'
+}
+
 @test "fleet-close-diff: each version is read with its own threshold default" {
   version "$BATS_TEST_TMPDIR/a" "$KEEP" 60
   version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
