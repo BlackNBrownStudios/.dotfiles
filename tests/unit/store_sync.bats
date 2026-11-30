@@ -886,6 +886,23 @@ SH
   assert_output --partial "store sync stale"
 }
 
+@test "rotating a log with a NUL run keeps the newest COMPLETE line and drops the NULs" {
+  peer a
+  local log="$SANDBOX/a/.sync/sync.log" pad
+  pad=$(printf '%01000d' 0)
+  { head -c 227 /dev/zero
+    echo "[2026-01-01 00:00:00] [h] COMPLETE: origin at abc1234 (backup at abc1234)"
+    for _ in $(seq 1050); do echo "[2026-01-01 00:00:01] [h] ERROR: could not commit . $pad"; done
+    head -c 227 /dev/zero
+    for _ in $(seq 50); do echo "[2026-01-01 00:00:02] [h] ERROR: could not commit . $pad"; done; } > "$log"
+  : > "$SANDBOX/a/.git/index.lock"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a
+  assert_failure 3
+  assert_equal "$(grep -ac '\] COMPLETE:' "$log")" 1
+  assert_equal "$(tr -cd '\0' < "$log" | wc -c)" 0
+}
+
 # close_item <machine> <status> -- the machine closes queue item x: queue/done/<day>/x.md, as agent-queue
 # writes it, with a merged: line for an ok close that had a PR.
 close_item() {
