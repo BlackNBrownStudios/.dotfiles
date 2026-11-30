@@ -8292,8 +8292,9 @@ mod inbox_tests {
         let before = v.read();
         let err = go("sc-3", None).unwrap_err().to_string();
         assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
+        // a missing id is refused before the children are read (refuse_dup_of_dropped, ar-5747)
         let err = go("sc-9", None).unwrap_err().to_string();
-        assert!(err.contains("sc-9 is no open row"), "{err}");
+        assert!(err.contains("sc-9 has no row"), "{err}");
         assert_eq!(v.read(), before, "a refusal writes nothing");
 
         assert_eq!(go("sc-4", None).unwrap(), 0);
