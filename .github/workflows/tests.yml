@@ -122,7 +122,10 @@ jobs:
   # The table and the pick are computed once, here, because two shards splitting by two tables
   # or two picks can each leave a file out. The table comes from a full run (the schedule or a manual
   # run), since a push's JUnit holds only its pick and every file it left out would weigh the tier
-  # median. No table (no full run on main within the artifacts' 14 days, an API error)
+  # median; the newest push run since then lays its times over it (shard.sh --merge), so a file
+  # added since the full run weighs what it took, not the median: the 6-day-old table of PR #3972's
+  # first run left 37 files of one shard at the median, and that shard ran into its timeout.
+  # No table (no full run on main within the artifacts' 14 days, an API error)
   # means every shard weighs its files by @test count, said on the Summary
   # page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
@@ -174,18 +177,40 @@ jobs:
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
-          d=$RUNNER_TEMP/junit table= runs=
-          for e in schedule workflow_dispatch; do
-            r=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e "$e" -s completed -L 10 \
-              --json databaseId,createdAt,conclusion \
-              --jq 'first(.[] | select(.conclusion == "success" or .conclusion == "failure")) | "\(.createdAt) \(.databaseId)"') ||
-              { echo "::warning::could not list the $e runs on main"; continue; }
-            runs+=$r$'\n'
-          done
-          id=$(sort -r <<<"$runs" | awk 'NF {print $2; exit}')
-          if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -D "$d" &&
-            table=$(tests/shard.sh --junit unit "$d"/junit-unit-* && tests/shard.sh --junit integ "$d"/junit-integ-*); then
-            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from main run $id" | tee -a "$GITHUB_STEP_SUMMARY"
+          d=$RUNNER_TEMP/junit table=
+          # newest <event>...: found= the newest finished main run of those events, green or red,
+          # never cancelled; empty when there is none, or gh cannot list them (a warning).
+          newest() {
+            local e r runs=
+            for e in "$@"; do
+              r=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e "$e" -s completed -L 10 \
+                --json databaseId,createdAt,conclusion \
+                --jq 'first(.[] | select(.conclusion == "success" or .conclusion == "failure")) | "\(.createdAt) \(.databaseId)"') ||
+                { echo "::warning::could not list the $e runs on main"; continue; }
+              runs+=$r$'\n'
+            done
+            found=$(sort -r <<<"$runs" | awk 'NF {print $2; exit}')
+          }
+          # table_of <run> <dir>: that run's table, for each tier it has JUnit of
+          table_of() {
+            local t
+            gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -D "$2" || return
+            for t in unit integ; do
+              ! compgen -G "$2/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" "$2"/junit-$t-* || return
+            done
+          }
+          newest schedule workflow_dispatch
+          id=$found
+          if [ -n "$id" ] && full=$(table_of "$id" "$d/full") && [ -n "$full" ]; then
+            table=$full src="main run $id"
+            # A push run since then has newer times for what it picked, the files added since among them.
+            newest push
+            if [ -n "$found" ] && [ "$found" -gt "$id" ] && newer=$(table_of "$found" "$d/push") && [ -n "$newer" ] &&
+              printf '%s\n' "$full" >"$d/full.tsv" && printf '%s\n' "$newer" >"$d/push.tsv" &&
+              merged=$(tests/shard.sh --merge "$d/full.tsv" "$d/push.tsv"); then
+              table=$merged src+=", newer times from push run $found"
+            fi
+            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from $src" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             table=
             echo "::warning::no JUnit from a full main run${id:+ (run $id)}; every shard weighs its files by @test count"

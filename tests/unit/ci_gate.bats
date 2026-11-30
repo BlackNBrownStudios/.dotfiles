@@ -505,15 +505,23 @@ print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
 
 # run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh whose `run list` filters
 # STUB_RUNS (a JSON array, newest first) by -e and -s and applies the step's own --jq, as gh does, and
-# fails when STUB_LIST_RC is set (every other gh call fails); a stub git whose fetch exits
-# STUB_FETCH_RC; and tests/pick.sh and shard.sh stubs. GITHUB_SHA is head0000. Every call is logged to
-# calls.log.
+# fails when STUB_LIST_RC is set; whose `run download <id>` writes one unit report.xml with a suite
+# for each file in STUB_SUITES_<id>, each taking <id> seconds (no such list, or STUB_DL_RC: it fails);
+# a stub git whose fetch exits STUB_FETCH_RC; and tests/pick.sh and shard.sh stubs, the real
+# shard.sh for the junit step. GITHUB_SHA is head0000. Every call is logged to calls.log.
 run_weights() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
   cat >"$d/bin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >>"$W/calls.log"
+if [ "$1 $2" = "run download" ]; then
+  v=STUB_SUITES_$3 dir=${*: -1}
+  [ -z "${STUB_DL_RC:-}" ] && [ -n "${!v:-}" ] || exit 1
+  mkdir -p "$dir/junit-unit-0"
+  for f in ${!v}; do echo "<testsuite name=\"$f\" tests=\"1\" time=\"$3\">"; done >"$dir/junit-unit-0/report.xml"
+  exit 0
+fi
 [ "$1 $2" = "run list" ] || exit 1
 [ -z "${STUB_LIST_RC:-}" ] || exit "$STUB_LIST_RC"
 e= s= q=
@@ -528,6 +536,7 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  [ "$2" != junit ] || cp "$BATS_TEST_DIRNAME/../shard.sh" "$d/tests/shard.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
   weights_step "$1" "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
@@ -578,27 +587,40 @@ EOF
   assert_output 'pick unit head0000'
 }
 
-@test "the shard weights come from the newest full main run, red or green, never a push's partial JUnit" {
+@test "the shard weights come from the newest full main run, red or green, with the newer push run's times laid over" {
   # Newest first: a push, a cancelled manual run, a red manual run, a green schedule run. The red
-  # manual run is the newest full one; the download fails, so no table.
+  # manual run is the newest full one, and the push run since then gives b its time and adds n.
   export STUB_RUNS='[{"event":"push","conclusion":"success","databaseId":33,"createdAt":"2026-11-29T23:00:00Z"},
     {"event":"workflow_dispatch","conclusion":"cancelled","databaseId":23,"createdAt":"2026-11-29T12:00:00Z"},
     {"event":"workflow_dispatch","conclusion":"failure","databaseId":22,"createdAt":"2026-11-29T10:00:00Z"},
     {"event":"schedule","conclusion":"success","databaseId":11,"createdAt":"2026-11-28T04:17:00Z"}]'
+  export STUB_SUITES_22='a.bats b.bats' STUB_SUITES_33='b.bats n.bats'
+  local w=$BATS_TEST_TMPDIR/w
   run run_weights "$WF" junit push
   assert_success
+  assert_output --partial 'Shard weights: 3 files from main run 22, newer times from push run 33'
+  run grep -v '^#' "$w/weights.tsv"
+  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats\n33.0\tunit/n.bats')"
+  # A push run with no JUnit leaves the full run's table; no full run's JUnit, no table.
+  STUB_SUITES_33= run run_weights "$WF" junit push
+  assert_output --partial 'Shard weights: 2 files from main run 22'
+  STUB_DL_RC=1 run run_weights "$WF" junit push
+  assert_success
   assert_output --partial '::warning::no JUnit from a full main run (run 22)'
-  run grep -c -- '-e push' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output 0
   # A gh that cannot list the runs says so, and the shards weigh by @test count.
   STUB_LIST_RC=1 run run_weights "$WF" junit push
   assert_success
   assert_output --partial '::warning::could not list the schedule runs on main'
   assert_output --partial '::warning::no JUnit from a full main run; every shard'
-  # Negative control: a step that reads push runs again takes the push's partial table.
-  sed 's/for e in schedule workflow_dispatch; do/for e in push; do/' "$WF" >"$BATS_TEST_TMPDIR/push.yml"
-  run run_weights "$BATS_TEST_TMPDIR/push.yml" junit push
+  # Negative controls: a step that takes the push run as the full one reads its partial table,
+  # and one that lays no push run over the full one weighs n, added since, at the median.
+  sed 's/^          newest schedule workflow_dispatch$/          newest push/' "$WF" >"$BATS_TEST_TMPDIR/push.yml"
+  STUB_DL_RC=1 run run_weights "$BATS_TEST_TMPDIR/push.yml" junit push
   assert_output --partial '(run 33)'
+  sed 's/^            newest push$/            found=/' "$WF" >"$BATS_TEST_TMPDIR/nolay.yml"
+  run run_weights "$BATS_TEST_TMPDIR/nolay.yml" junit push
+  run grep -c 'unit/n.bats' "$w/weights.tsv"
+  assert_output 0
 }
 
 @test "main's full suite runs daily, and a push cannot cancel the pending schedule run" {
