@@ -7,9 +7,10 @@
 bats_require_minimum_version 1.5.0
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/tool_text'
+  load '../../helpers/sandbox'
   sandbox_init basic
   ACCT="$REPO_ROOT/.local/bin/claude-acct"
   ALT="$HOME/.claude-alt"
@@ -317,7 +318,7 @@ ratelimit_curl() {
   [[ "$(jq -c . "$SANDBOX/real.json")" == '{"numStartups":1,"hasCompletedOnboarding":true}' ]]
   [[ "$(jq -c . "$ALT/.claude.json")" == '{"hasCompletedOnboarding":true}' ]]
 }
-# --- move: the decisions, sourced. The flow itself is tests/integ/claude_acct_move.bats. ---
+# --- move: the decisions, sourced. The flow itself is tests/integ/claude_acct/claude_acct_move.bats. ---
 
 src() { CLAUDE_ACCT_PROC="$SANDBOX/proc" source "$ACCT"; }
 
@@ -1493,7 +1494,7 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_failure 1
   [[ "$(field main .room.slack <<< "$output")" == 5 ]]
   [[ "$(field main .room.reserve <<< "$output")" == 10 ]]
-  run grep -nE 'CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT:-' "$ACCT"
+  run grep -nE 'CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT:-' "$(tool_file claude-acct)"
   assert_failure
 }
 
@@ -1580,11 +1581,11 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
 
 @test "no second copy: the pace numbers and the room rule are written once, in pace.conf and usage_json" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
-  run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$ACCT"
+  run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
   assert_failure
-  [[ "$(grep -cE '\$u > \$g \+ \$slack' "$ACCT")" == 1 ]]
+  [[ "$(grep -cE '\$u > \$g \+ \$slack' "$(tool_file claude-acct)")" == 1 ]]
   # the plain used-past-gone flag is gone: it called an account over that dispatch still starts on
-  run grep -n 'over_pace' "$ACCT"
+  run grep -n 'over_pace' "$(tool_file claude-acct)"
   assert_failure
   [[ "$(grep -c 'RESERVE_PCT=' "$REPO_ROOT/.config/claude-acct/pace.conf")" == 1 ]]
 }
@@ -3110,7 +3111,7 @@ EOS
   assert_failure 2
   run "$ACCT" check expiry
   assert_failure 2
-  ! grep -vE '^[[:space:]]*#' "$REPO_ROOT/.local/bin/claude-acct" | grep -qF credentials.json
+  ! grep -vE '^[[:space:]]*#' "$(tool_file claude-acct)" | grep -qF credentials.json
 }
 
 # --- long-lived tokens (setup-token) ---------------------------------------------------

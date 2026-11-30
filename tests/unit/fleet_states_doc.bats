@@ -19,10 +19,11 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/private'
+  load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
-  SESSIONS="$REPO_ROOT/.local/bin/fleet-sessions"
-  SHEPHERD="$REPO_ROOT/.local/bin/fleet-shepherd"
+  SESSIONS="$(tool_file fleet-sessions)"
+  SHEPHERD="$(tool_file fleet-shepherd)"
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -296,10 +297,10 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial "How old the state document may be"
   assert_output --partial "$t/stale:1:"
   assert_output --partial "$t/stale:2:"
-  sed '/^| Who parked/ s/`.local\/bin\/claude-acct:park_flow`/`.local\/bin\/claude-acct:park_flown`/' "$DOC" > "$t/no-writer.md"
+  sed '/^| Who parked/ s/`.local\/src\/claude-acct\/lib\/park.sh:park_flow`/`.local\/src\/claude-acct\/lib\/park.sh:park_flown`/' "$DOC" > "$t/no-writer.md"
   run check_owner_cells "$t/no-writer.md"
   assert_failure
-  assert_output --partial '.local/bin/claude-acct has no function park_flown'
+  assert_output --partial '.local/src/claude-acct/lib/park.sh has no function park_flown'
   sed '/^| Who parked/ s/| `park_lock` |/| `park_unlock` |/' "$DOC" > "$t/no-lock.md"
   run check_owner_cells "$t/no-lock.md"
   assert_failure
