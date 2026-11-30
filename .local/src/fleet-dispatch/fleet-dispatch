@@ -44,6 +44,7 @@
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
 #   fleet-dispatch hosts [--json]    who holds the fleet lease; each fleet worker: placed or not, run units, load, and why it takes no session; then (text only) each project with queued items no worker can take, and why
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
+#   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
 #   fleet-dispatch lane-sandbox CWD    a claude session's lane sandbox env, then its --settings flags, built here under DISPATCH_SANDBOX_PROFILE (start --host asks it on the worker)
 #   fleet-dispatch harness-prep H SID CWD  make a sandboxed run's config_dir, run dir and srt settings here; prints "config<TAB>run dir<TAB>config_dir" (start --host asks it on the worker)
@@ -194,6 +195,7 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
+: "${DISPATCH_RUN_TYPES:=$HOME/.config/fleet-dispatch/run-types.json}"   # one profile per run type (run_types_check, cmd_profiles)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
@@ -218,17 +220,8 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit 78; }
 LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
-# Tier-3 rows fill never promotes, whatever the judge says (decide rows and the release kind are off in
-# kinds.json): the human-merge list, release cuts, secrets and auth and production data migrations (ask BwiKfB, 2026-11-21), plus
-# money (the go hard gate), anything needing a device or the human's own machine, and wishes. Case-insensitive ERE.
-: "${DISPATCH_T3_SKIP:=\b(device|pads?|headset|playtest)\b|\b(waybar|hypr[a-z]*|ananicy|sysctl|sudo|wi-?fi)\b|\b(secrets?|passwords?|credentials?|rbw|sops|o?auth(entication|enticate|orization|orize|n|z)?[0-9]*|(api|access|signing|ssh|deploy) (keys?|tokens?))\b|\b(bank(ing)?|payments?|billing)\b|\b(prod|production|dns)\b|\b(data|schema|database|db) migrations?\b|\bmigrate (the )?(data|database|db|schema)\b|\brelease cuts?\b|\bcut (a |the )?release\b|would be cool|should i\b|\bmaybe\b|\bideally\b|investigate whether}"
-# Observer rows: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding
-# retro and triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
-: "${DISPATCH_T3_OBSERVER:=#kpi/|^[a-z]+\((kpi|lesson|watch|runner|unit|logs)\):}"
-# A row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup, whatever
-# its kind: a `chore(deps): bump X` or a `fix: the deploy step` is an upgrade or a pipeline change,
-# not a deletion, so it does not rank as cleanup (review of #1222, 2026-11-06). Matched case-blind.
-: "${DISPATCH_CLEANUP_NOT:=\b(deps?|dependenc(y|ies)|bump(s|ed)?|pin(s|ned)?|upgrade[sd]?|version|migrat(e|es|ion|ions)|schema|deploy(s|ment)?|release|ci|workflows?)\b}"
+# The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
+[ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
 VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
@@ -265,8 +258,6 @@ AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #af
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day
 unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
 NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could take; NO_ROOM, the account reason
-
-SAY_PREFIX='fleet-dispatch'; . "$HERE/../lib/say.sh"   # say
 
 # --- facts ---------------------------------------------------------------------------
 
@@ -342,10 +333,10 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
-# shellcheck source=../lib/plan-phases.sh
-. "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/live-sessions.sh
 . "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
+# shellcheck source=../lib/plan-phases.sh
+. "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/session-outcomes.sh
 . "$HERE/../lib/session-outcomes.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -523,6 +514,8 @@ def share_doors: map((.share_door // "") as $d
       elif $d == "gated" or $d == "let-go" then {g: "through", d: $d} else {g: "passed", d: $d} end)
   | group_by(.g) | map({key: .[0].g, value: (map(.d) | share_tally)}) | from_entries;'
 
+# shellcheck source=../src/fleet-dispatch/run-types.sh
+. "$HERE/../src/fleet-dispatch/run-types.sh"   # cmd_profiles, run_type_get, run_type_of_harness
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
 . "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
 
