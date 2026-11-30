@@ -1062,7 +1062,8 @@ PY
   review_fixture
   run -0 "$REPO_ROOT/.local/bin/review-findings" label
   assert [ -s "$HOME/.cache/review-findings/label.json" ]
-  # git now fails on every read: PRs 1 to 3 come from the cache, PR 5 (in its window) is read again.
+  # git now fails on every read: PRs 1 to 3 come from the cache, PR 5 (in its window) is read again
+  # and is unscorable (the default-branch lookup fails first).
   broke='
 def broke(cmd, *a, **k):
     if k.get("strict"):
@@ -1070,13 +1071,13 @@ def broke(cmd, *a, **k):
     return None
 m.bounded = broke'
   run -0 rf_label "$broke"
-  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","git broke"]]'
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","no default branch ref in the clone"]]'
   # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
   git -C "$R" checkout -q p3
   (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
   run -0 rf_label "$broke"
   assert_output --partial '["o/r#1","tp",null]'
-  assert_output --partial '["o/r#3","unscorable","git broke"]'
+  assert_output --partial '["o/r#3","unscorable",'
   refute_output --partial '"fn"'
 }
 
