@@ -58,6 +58,8 @@ set -uo pipefail
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
+# Seconds before a review-findings label run that ignored its own budget is killed.
+REVIEW_LABEL_KILL_S=60
 # How long a runner's write stands before it counts as right: a filed row untouched, a skipped row
 # not started by hand.
 SETTLE_H=48
@@ -97,7 +99,7 @@ lane_shas() {
 # The scored lanes, the registry: every runner conf that names a SCORE, and every reviewer in the
 # findings record, scored review-fixed (a conf of the same name wins).
 # SCORES is {lane: its conf's SCORE, the truth source it is scored by (judges.md)}.
-SCORES="$({ $JUDGE_EVAL_REVIEW_CMD lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
+SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
   for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
     [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done; } |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
@@ -118,7 +120,9 @@ eval_collect() {
     | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
   # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
   if jq -e 'any(.[]; . == "review-fixed")' <<<"$SCORES" >/dev/null; then
-    $JUDGE_EVAL_REVIEW_CMD label 2>/dev/null > "$d/reviews" &
+    # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
+    # A killed run leaves no rows, and the lanes then show no verdicts.
+    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
   fi
   # {lane: [each sha its PROMPT files have now]}, one jq for every lane.
   for f in $AGENTS; do lane_shas "$f" | awk -v a="$f" 'length { print a "\t" $0 }'; done |
