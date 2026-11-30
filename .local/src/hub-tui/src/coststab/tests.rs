@@ -27,7 +27,8 @@ fn costs() -> Costs {
         spend_days: vec![day],
         evals: vec![Eval {
             model: "opus".into(),
-            harness: "claude".into(),
+            run_type: "claude".into(),
+            harnesses: vec!["claude".into()],
             done: 5,
             landed: 3,
             landed_n: 4,
@@ -335,7 +336,8 @@ fn with_budget(age: i64) -> Costs {
                  "projected": 228.12, "status": "over", "note": "past its $50 cap"},
                 {"name": "do", "kind": "digitalocean", "lane": "infra", "spent": 77.71, "projected": 224.0, "status": "ok", "note": ""},
                 {"name": "aws", "kind": "aws", "lane": "ci", "cap": 600.0, "spent": 112.95, "projected": 379.86,
-                 "status": "ok", "note": "AWS's own forecast"}
+                 "status": "ok", "note": "AWS's own forecast"},
+                {"name": "github", "kind": "github", "lane": "ci", "status": "unread", "note": "gh: no answer"}
             ]
         }))
         .unwrap();
@@ -374,7 +376,7 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
         "{screen}"
     );
     assert!(
-        lines[needs + 1].contains("lazer over its $50 cap ($228)"),
+        lines[needs + 1].contains("github unread: gh: no answer"),
         "{screen}"
     );
     assert!(
@@ -382,8 +384,12 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
         "the agents group leads: {screen}"
     );
     assert!(
-        lines[bills + 2].starts_with("  lazer"),
-        "off ok leads its group: {screen}"
+        lines[bills + 2].starts_with("  max4"),
+        "a bill someone else pays is no bill here: {screen}"
+    );
+    assert!(
+        !screen.contains("lazer"),
+        "lazer over its cap is a Limits row: {screen}"
     );
     let (ci, infra) = (at("CI "), at("INFRA "));
     assert!(

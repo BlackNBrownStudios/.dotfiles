@@ -1,5 +1,6 @@
-//! Sessions' Runners table: every agentctl runner, what it is doing and why it is deployed (what
-//! each runner spent is `crate::costs`). Each row has a KIND: `lead` for the supervisors (a
+//! Sessions' Runners table: every agentctl runner with no timer of its own, plus the leads (a
+//! scheduled runner is a Schedules row, which opens its runner page), what each is doing and why
+//! it is deployed (what each runner spent is `crate::costs`). Each row has a KIND: `lead` for the supervisors (a
 //! runner whose conf says `TIER=1`, tier 1), the conf's `LANE` for every other runner (tier 2).
 //! FOR is why it is there, the conf's `DESCRIPTION`. The legend above the table is agentctl's
 //! `lanes.tsv` (`legend`), so no meaning is written here. It is a [`Row`], so both surfaces get
@@ -188,13 +189,24 @@ fn clock(t: i64) -> String {
         .map_or_else(String::new, |d| d.format("%H:%M").to_string())
 }
 
-/// Every runner as one list, in the table's own order: tier, then the states that need a look,
-/// then name. `state` is `state.json` (null when unreadable, which leaves the leads' counts
+/// Whether a runner is a row here. A runner with a timer is a Schedules row and shows only
+/// there (its page stays one link away); a lead stays, because its UNDER counts the live
+/// sessions it oversees, which Schedules has no column for.
+fn listed(w: &Worker) -> bool {
+    w.tier == 1 || w.schedule.is_empty()
+}
+
+/// Every runner not on Schedules, as one list, in the table's own order: tier, then the
+/// states that need a look, then name. `state` is `state.json` (null when unreadable, which leaves the leads' counts
 /// out). A tier 1 runner whose conf says `OVERSEES=dispatched` counts the live sessions
 /// fleet-dispatch started and one with `OVERSEES=sessions` counts the rest (all of them when no
 /// lead takes the dispatched ones).
 pub fn build(workers: &[Worker], state: &Value, at: i64) -> Vec<Who> {
-    let mut rows: Vec<Who> = workers.iter().map(|w| runner(w, at)).collect();
+    let mut rows: Vec<Who> = workers
+        .iter()
+        .filter(|w| listed(w))
+        .map(|w| runner(w, at))
+        .collect();
     let (counts, _) = leads(workers, state);
     for r in &mut rows {
         if let Some((_, n)) = counts.iter().find(|(n, _)| *n == r.who) {
@@ -337,6 +349,18 @@ mod tests {
             &state(),
             1000,
         )
+    }
+
+    #[test]
+    fn a_scheduled_runner_is_a_schedules_row_not_a_runners_one_but_a_lead_stays() {
+        let mut timed = worker("nightly", 0, "");
+        timed.schedule = "*-*-* 03:00:00".into();
+        let mut lead = worker("shepherd", 1, "sessions");
+        lead.schedule = "*:0/15".into();
+        let r = build(&[timed, lead, worker("on-demand", 0, "")], &state(), 1000);
+        let names: Vec<&str> = r.iter().map(|r| r.who.as_str()).collect();
+        assert_eq!(names, ["shepherd", "on-demand"]);
+        assert_eq!(r[0].under, "3 sessions", "a lead still counts its sessions");
     }
 
     #[test]
