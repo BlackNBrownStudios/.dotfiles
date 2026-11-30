@@ -2330,7 +2330,8 @@ ledger_systems() {
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board, playtest_waiting_d and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
-# normal still applies to them), by the filer that wrote each (prio_defaults); 0 when every row has both.
+# normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
+# (prio_defaults); 0 when every row it saw has both.
 # request_to_live_h: the p50 hours from request to live (lead_time_json), ? until every
 # BENCH_LEAD_TRUST KPI holds its bound (lead_untrusted).
 # wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS
@@ -2444,6 +2445,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
 # shellcheck source=../src/fleet-bench/upsert-rows.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
+# shellcheck source=../src/fleet-bench/prio-defaults.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/prio-defaults.sh"   # prio_origins, prio_defaults: the rows behind prio_default
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -2548,36 +2551,6 @@ chain_counts() {
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
-}
-
-# prio_origins -> {<row id>: its filer}, the first added or filed event of each id in the ingest record: its
-# origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
-# (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not recorded.
-# rc 1 when the record cannot be read.
-# prio_defaults -> {total, origins: [{origin, n, ids}]}: the open agent and human rows that carry no
-# priority tag or no #why/<reason> (the board feed's untriaged and prio_why), grouped by the writer of the
-# row's first added or filed event in the ingest record, most first, ids sampled (PRIO_SAMPLE). An origin
-# is the event's origin, else its writer, "human" for a hand write; a row with no event is "unrecorded".
-# Nothing and rc 1 when the board feed cannot be read; an unreadable ingest record leaves every origin
-# "unrecorded", the count unchanged. Rows of a project with automation off are not counted, and nor is
-# an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
-# never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).
-prio_origins() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed)"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
-    reduce (inputs | fromjson? | select((.id // "") != "")) as $e ({};
-      if has($e.id) then . else .[$e.id] = row_source($e; null; 0; $e.id) end)'
-}
-
-prio_defaults() {
-  local origins
-  origins=$(bench_read prio_origins) || origins=null
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" '
-    select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
-        | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
-        | {id, origin: ((($o // {})[.id // ""]) // "unrecorded")}] as $r
-    | {total: ($r | length),
-       origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when

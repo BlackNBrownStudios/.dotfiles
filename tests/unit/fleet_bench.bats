@@ -4791,6 +4791,35 @@ LIB
   refute_line --partial 'kpi="prio_default",subject='
 }
 
+@test "chain: prio_default counts only the rows filed before the last nightly priority pass, the ones it missed" {
+  chain_fixture
+  printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
+  # the pass last tagged at 04:30Z on the 30th; d-2 was added before it, d-3 after; d-4 has no event and
+  # was written on the 29th (a since day counts from its end), d-5 on the 30th, d-6 says neither
+  jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
+    {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
+    {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
+    {project: "game", id: "d-6", lane: "agent", state: "open", untriaged: true, tags: []}]' "$BJSON" > "$BJSON.new"
+  mv "$BJSON.new" "$BJSON"
+  {
+    jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-30T09:00:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-30T04:30:00-00:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" prio-defaults
+  assert_success
+  assert_output "$(printf '%s\n' 'prio_default 3' '  unrecorded 2  d-4 d-6' '  agent-queue 1  d-2')"
+  # negative control: with no pass in the record every row counts, as before
+  sed -i '/inbox-priority/d' "$BENCH_INGEST"
+  run "$SUBJECT" prio-defaults
+  assert_success
+  assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 3  d-4 d-5 d-6' '  agent-queue 2  d-2 d-3')"
+}
+
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$BATS_TEST_DIRNAME/../../.config/inbox-triage/rules/priority-reasons.tsv" key pri why
   source "$SUBJECT"
