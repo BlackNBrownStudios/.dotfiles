@@ -2433,6 +2433,8 @@ playtest_blame() {
 
 # shellcheck source=../src/fleet-bench/board-links.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
+# shellcheck source=../src/fleet-bench/alert-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -5580,21 +5582,6 @@ triage_reset_gone() {
   done
 }
 
-# triage_alerts -> "<alertname> TAB <id>" for each alert the aggregate watch (TRIAGE_ALERT_WATCH) lists
-# in its evidence, one probe line each: the alert name, then its host or other label, then an optional
-# kind (joined to the id with "/"). Nothing unless the watch is TRIP and its evidence names an alert.
-# The id is cut to a token a board title can carry.
-triage_alerts() {
-  local o="$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.out" name id rest
-  [ "$(cat "$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.state" 2>/dev/null)" = TRIP ] && [ -r "$o" ] || return 0
-  # the first line is the verdict, the "fleet=fix firing:" line the probe's own summary
-  sed '1d; /^fleet=fix firing: /,$d' "$o" | while read -r name id rest; do
-    [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "$id" ]] || continue
-    id=${id}${rest:+/${rest// //}}
-    printf '%s\t%s\n' "$name" "${id//[^A-Za-z0-9._\/-]/_}"
-  done | sort -u
-}
-
 # triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
 # watch lists, so each firing alert (name and host) has a row, a cause and
 # a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
@@ -6045,6 +6032,12 @@ triage_promote() {
       fi
     fi
     trip=$(watch_trip "$key")
+    # an alert counts its tries from its firing; with no firing start it gets no item, since counting over
+    # the window spends it on earlier firings' fixes and asks the human (alert_trip)
+    if [[ "$key" == 'check(alert): '* ]]; then
+      trip=$(alert_trip "$key")
+      [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
+    fi
     # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_tries), so
     # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
     # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
