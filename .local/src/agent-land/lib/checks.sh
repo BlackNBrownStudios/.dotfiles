@@ -101,12 +101,52 @@ checks_by_conclusion() {
   esac
 }
 
+# wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
+# next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
+# landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
+# holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
+# session once the checks finish. A hand session, a dry run, an item that is not this session's launch
+# item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
+# a refusal turns the handoff off, so it is asked once.
+wait_handoff() {
+  [ "$HANDOFF_AFTER" -gt 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
+  local note out
+  note="$HOME/.agent/handoffs/$item-land-${pr_ref//[\/#]/-}.md"
+  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { HANDOFF_AFTER=0; return 0; }
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
+    HANDOFF_AFTER=0
+    echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
+    return 0
+  }
+  echo "$out"
+  echo "agent-land: waited $((SECONDS - LAND_T0))s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  exit 6
+}
+
+# handoff_note: what the next session reads: the landing to re-run, as this one was started.
+handoff_note() {
+  local a argv=''
+  for a in "${LAND_ARGV[@]}"; do argv+=" $(printf '%q' "$a")"; done
+  cat <<EOT
+# $item: landing #$pr (${pr_ref}) handed off while its checks ran
+
+The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
+The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), the landing it was running:
+
+    agent-land$argv
+
+It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
+EOT
+}
+
 wait_checks() {
   [ -z "$fj" ] || { fj_wait_checks; return; }
   local try out rc left failed listed cancelled names queued rollup read_err stale skipping deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   unlisted=0
   for ((try = 1; ; try++)); do
     left=$((deadline - SECONDS))
+    wait_handoff
     [ "$left" -gt 0 ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
     rc=0
     out=$(timeout "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1) || rc=$?
@@ -299,6 +339,7 @@ fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   head=$(git rev-parse HEAD)
   for ((try = 1; ; try++)); do
+    wait_handoff
     [ "$SECONDS" -lt "$deadline" ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
     st=$(so_forgejo_checks "$fj" "$head" 2>&1) || {
       net_error "$st" || fail checks "Forgejo status read: $(lastline "$st")"
