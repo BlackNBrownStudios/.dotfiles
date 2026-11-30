@@ -1,0 +1,132 @@
+#!/usr/bin/env bats
+# store-sync's notes-store merge drivers (ar-6829): two hosts that each take a board id inside one sync
+# window must sync clean. `board` merges the sheets and outbox.md, `ids` takes the higher n of each code.
+# Each "machine" is a clone of a local bare origin, synced in the foreground with its own state dir.
+
+setup() {
+  bats_require_minimum_version 1.5.0
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  sandbox_init
+  BIN="$REPO_ROOT/.local/bin/store-sync"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  export STORE_SYNC_SSH_KEY=/nonexistent
+  ORIGIN="$SANDBOX/origin.git"
+  git init -q --bare -b master "$ORIGIN"
+  local seed="$SANDBOX/seed"
+  git init -q -b master "$seed"
+  P=lab/projects/current/agent-runtime
+  mkdir -p "$seed/$P/agent"
+  printf 'id:ar-6818\n' > "$seed/$P/.ids"
+  printf '# agent-runtime - agent board\n\n## Inbox\n\n## Tasks\n### Now\n- [ ] base row #c1 <!-- id:ar-6818 -->\n  its note\n\n## Later\n- [ ] tail row <!-- id:ar-6700 -->\n' > "$seed/$P/agent/README.md"
+  printf '# Outbox\n\n## Outbox\n- [ ] first\n' > "$seed/outbox.md"
+  git -C "$seed" add -A && git -C "$seed" commit -q -m seed
+  git -C "$seed" push -q "$ORIGIN" master
+  git clone -q "$ORIGIN" "$SANDBOX/a"; git clone -q "$ORIGIN" "$SANDBOX/b"
+  BOARD=$P/agent/README.md
+}
+
+# sync <name>: run the notes store's sync as that machine, with its own state dir.
+sync_on() { local m="$1"; shift; HOME="$SANDBOX/home-$m" NOTES_DIR="$SANDBOX/$m" "$BIN" --store notes "$@"; }
+
+# add_rows <name> <file> <line>...: append lines after the base row's note, as a host filing rows does.
+add_rows() {
+  local m="$1" f="$SANDBOX/$1/$2"; shift 2
+  printf '%s\n' "$@" > "$f.rows"
+  awk -v rows="$f.rows" '{ print } /^  its note$/ { while ((getline l < rows) > 0) print l }' "$f" > "$f.n" && mv "$f.n" "$f" && rm -f "$f.rows"
+}
+
+origin_file() { git -C "$ORIGIN" show "master:$1"; }
+
+@test "two hosts that each took ar-6819 and ar-6820 sync clean: the local rows are renumbered with their #after refs" {
+  add_rows a $BOARD '- [ ] a one #c2 <!-- id:ar-6819 -->' '- [ ] a two #after/ar-6819 <!-- id:ar-6820 -->'
+  printf 'id:ar-6820\n' > "$SANDBOX/a/$P/.ids"
+  add_rows b $BOARD '- [ ] b one #c2 <!-- id:ar-6819 -->' '- [ ] b two #after/ar-6819 <!-- id:ar-6820 -->'
+  printf 'id:ar-6820\n' > "$SANDBOX/b/$P/.ids"
+  run sync_on a
+  assert_success
+  run sync_on b
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  run origin_file "$BOARD"
+  assert_line --partial "- [ ] a one #c2 <!-- id:ar-6819 -->"
+  assert_line --partial "- [ ] a two #after/ar-6819 <!-- id:ar-6820 -->"
+  assert_line --partial "- [ ] b one #c2 <!-- id:ar-6821 -->"
+  assert_line --partial "- [ ] b two #after/ar-6821 <!-- id:ar-6822 -->"
+  [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6819')" = 1 ]
+  [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6820')" = 1 ]
+  assert_equal "$(origin_file $P/.ids)" "id:ar-6820"
+  grep -q "ar-6819 was taken on both hosts; this side's row is now ar-6821" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # The clean merge pushed, and a is at origin's tip after its own next sync.
+  run sync_on a
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/a" rev-parse HEAD)" "$(git -C "$ORIGIN" rev-parse master)"
+}
+
+@test "the new id is past an id only origin's .ids holds, a row already archived" {
+  printf 'id:ar-6825\n' > "$SANDBOX/b/$P/.ids"
+  add_rows b $BOARD '- [ ] b one <!-- id:ar-6819 -->'
+  sync_on b >/dev/null
+  add_rows a $BOARD '- [ ] a one <!-- id:ar-6819 -->'
+  run sync_on a
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "- [ ] b one <!-- id:ar-6819 -->"
+  assert_line --partial "- [ ] a one <!-- id:ar-6826 -->"
+  assert_equal "$(origin_file $P/.ids)" "id:ar-6825"
+}
+
+@test "two different rows added at one spot with different ids both stay" {
+  add_rows a $BOARD '- [ ] a only <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] b only <!-- id:ar-6830 -->'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "<!-- id:ar-6819 -->"
+  assert_line --partial "<!-- id:ar-6830 -->"
+}
+
+@test "one row edited on both sides stays one row, the side that changed it from the base" {
+  sed -i 's/^- \[ \] base row #c1/- [\/] base row #c1/' "$SANDBOX/a/$BOARD"
+  sed -i 's/^- \[ \] base row #c1/- [x] base row #c1/' "$SANDBOX/b/$BOARD"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6818')" = 1 ]
+  assert_line --partial "its note"
+  [ "$(printf '%s\n' "$output" | grep -c 'its note')" = 1 ]
+}
+
+@test "the same new row on both sides is one row, not a collision" {
+  add_rows a $BOARD '- [ ] same <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] same <!-- id:ar-6819 -->'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  [ "$(printf '%s\n' "$output" | grep -c 'same')" = 1 ]
+  refute_output --partial "ar-6820"
+}
+
+@test "two hosts appending to outbox.md keep both lines" {
+  printf -- '- [ ] from a\n' >> "$SANDBOX/a/outbox.md"
+  printf -- '- [ ] from b\n' >> "$SANDBOX/b/outbox.md"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file outbox.md
+  assert_line "- [ ] from a"
+  assert_line "- [ ] from b"
+}
+
+@test "a conflict in another notes file still stops the sync: the drivers cover the board files only" {
+  echo 'x from a' > "$SANDBOX/a/today.md"
+  echo 'x from b' > "$SANDBOX/b/today.md"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_failure
+  assert_output --partial "conflicts in today.md"
+}
