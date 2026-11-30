@@ -428,30 +428,49 @@ red_titles() {
     { say "reds: notes row parse answered short, or jq failed (its error is above)"; return 1; }
 }
 
-# alert_titles <items> -> the titles of the red items whose row TRIAGE_ROUTES sends to alert, as a
-# JSON array: their watch pages the human on a KPI past its bound, so no merge can clear it.
-alert_titles() {
+# routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
+# alert ("alert route": its watch pages the human on a KPI past its bound) or to owned:<row> ("owned":
+# that row is the red's owner, as triage reads both, triage.sh cause_tries), so no merge can clear it.
+routed_titles() {
   jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
     while IFS= read -r title; do
-      if triage_line "$title" && [ "$route" = alert ]; then printf '%s\n' "$title"; fi
-    done | jq -Rsc 'split("\n") | map(select(. != ""))'
+      triage_line "$title" || continue
+      case "$route" in
+        alert) printf '%s\talert route\n' "$title" ;;
+        owned:?*) printf '%s\towned\n' "$title" ;;
+      esac
+    done | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'
+}
+
+# quarantined_watches -> the watches a live quarantine holds now (watch_quarantined: open, and
+# covering every red line), as a JSON array: their red waits on the owner the quarantine names.
+quarantined_watches() {
+  local f n
+  for f in "$TRIAGE_WATCH_STATE"/*.quarantine; do
+    [ -e "$f" ] || continue
+    n=${f##*/} n=${n%.quarantine}
+    ! watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "${BENCH_NOW:-}" || printf '%s\n' "$n"
+  done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
-# after the merge is "came back", red the whole time is "still red", and red now with its row routed
-# to alert is "alert route" (its watch pages, and the KPI it trips on is not a merge's to clear).
+# after the merge is "came back", red the whole time is "still red", red now with its row routed
+# to alert is "alert route" (its watch pages, and the KPI it trips on is not a merge's to clear), and
+# red now with its row routed to owned:<row> or its watch held by a live quarantine is "owned" (its
+# owner is that row or the quarantine's, so no merge of this item clears it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
 # which the overviews read as past its ETA (hub_core::alerts). Counted, never judged.
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
-  local t="$1" items holds live watches='{}' f n parsed alerted partial=0
+  local t="$1" items holds live watches='{}' f n parsed alerted quarantined partial=0
   items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
-  alerted=$(alert_titles "$items") || return 1
+  alerted=$(routed_titles "$items") || return 1
+  quarantined=$(quarantined_watches) || return 1
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
   for f in "$TRIAGE_WATCH_STATE"/*.since; do
@@ -462,9 +481,10 @@ reds_json() {
   jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
     --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
     --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
+    --slurpfile quarantined <(printf '%s\n' "$quarantined") \
     --argjson h "$((HOLD_HOURS * 3600))" --argjson n "$REDS_ETA_SAMPLES" "$JQ_LIB"'
     # each grows with the queue or the watches, past the 128 KB one argument can carry: they come in as files
-    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted
+    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted | $quarantined[0] as $quarantined
     | def title: .title // .task // "";
     # the board row the item works as, its id alone (ar-5133): its row:, else the row it was promoted from (agent-queue item_row)
     def rowid: (.row // "") as $r | (.from // "") as $f
@@ -491,7 +511,8 @@ reds_json() {
          elif .state == "running" or .state == "review" or .state == "waiting" then "fixing"
          elif .merged != null then
            (if $red | not then "fixed"
-            elif $t | gsub("\n"; " ") | IN($alerted[]) then "alert route"
+            elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]
+            elif $r.area == "watch" and ($r.name | IN($quarantined[])) then "owned"
             elif $r.area == "watch" and $fin != null and ($w[$r.name] // 0) > $fin then "came back"
             else "still red" end)
          elif .status == "cancelled" then "cancelled"

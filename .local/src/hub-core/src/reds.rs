@@ -31,13 +31,15 @@ pub const OPEN: [&str; 7] = [
     "queued",
 ];
 /// The outcomes that need nothing: the fix held, the red cleared itself, the item was dropped, its
-/// red is routed to alert (its watch pages the human on a KPI no merge clears), or a cleanup merge
-/// held, is inside its hold window, or broke and the red is over.
-pub const SETTLED: [&str; 7] = [
+/// red is routed to alert (its watch pages the human on a KPI no merge clears), an owner holds it (an
+/// `owned:` route's row or a live quarantine's owner), or a cleanup merge held, is inside its hold
+/// window, or broke and the red is over.
+pub const SETTLED: [&str; 8] = [
     "fixed",
     "cleared",
     "cancelled",
     "alert route",
+    "owned",
     "held",
     "holding",
     "recovered",

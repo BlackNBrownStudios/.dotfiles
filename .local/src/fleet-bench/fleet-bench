@@ -147,7 +147,9 @@
 #                                of it: fixing, needs merge, fixed (merged, not red now), still red,
 #                                came back (red again after the merge), alert route (red, but
 #                                TRIAGE_ROUTES sends it to alert: its watch pages on a KPI no merge
-#                                clears, so reds_unfixed leaves it out), cancelled (closed cancelled
+#                                clears, so reds_unfixed leaves it out), owned (red, but its route is
+#                                owned:<row> or a live quarantine covers it: that owner holds it, and
+#                                reds_unfixed leaves it out too), cancelled (closed cancelled
 #                                with no merge, as when handed to an owner), cleared (ok with no PR)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
@@ -870,7 +872,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (reds_json),
-# leaving out a red TRIAGE_ROUTES sends to alert, which no merge can clear; ? when a cleanup hold cannot be read.
+# leaving out a red TRIAGE_ROUTES sends to alert or owned:<row>, or a live quarantine covers, which no merge
+# can clear; ? when a cleanup hold cannot be read.
 # admission_held: adds the queue cap held in the last 7 days (agent-queue admit).
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,
