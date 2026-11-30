@@ -185,6 +185,10 @@ load 'fleet_dispatch/fleet_dispatch_run_trainee'
   assert_line --index 0 'fix the menu'
   assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
   assert_output --partial 'If the task needs another file, change nothing and write blocked in .no-diff.'
+  # The end-of-run contract: edits or a .no-diff, a final message counts for nothing, and a command is run in the foreground (ar-4265).
+  assert_output --partial 'Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed'
+  assert_output --partial 'Your final message is thrown away'
+  assert_output --partial 'Run each command in the foreground and wait for it'
   pub 'the .fact in state.json'; assert_success
   # Words with one slash and no dot, or no letter, are no path (ar-5747), and a :line suffix names its file.
   pub 'scripts/setup and/or 0/5 of 11-20/21 per /86400, see /wind-down and ar-60/#3320'; assert_success
