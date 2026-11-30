@@ -63,7 +63,9 @@ _test_pick_aliases() {
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "$1" ] && return 0
   _TEST_PICK_EXT_FOR="$1" _TEST_PICK_EXT="$1"
-  local libs seen="" new f
+  local libs seen="" new f pkg
+  pkg="$(_test_pick_pkg_entries "$1")"
+  [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
   local _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+/lib)/[^/]+\.sh$'
   new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" | sed 's#.*/##')" || true
   while [ -n "$new" ]; do
@@ -89,6 +91,18 @@ _test_pick_expand() {
     # The next round: dependents that are libs themselves and were not looked up yet.
     new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$libs" | sed 's#.*/##' | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
   done
+}
+
+# _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder
+# a changed .py file sits under, for a Python tool split into a package beside its entry (schedules-sync,
+# ar-6827): a test names the command, not the part, so a change to a part picked none of its tests.
+_test_pick_pkg_entries() {
+  local f t
+  while read -r f; do
+    t="$(sed -nE 's#^\.local/src/([^/]+)/.*\.py$#\1#p' <<<"$f")"
+    [ -n "$t" ] && [ -f "$_TEST_PICK_REPO/.local/src/$t/$t" ] && echo ".local/src/$t/$t"
+  done <<<"$1"
+  return 0
 }
 
 # _test_pick_links <paths>: each .local/bin symlink whose target is one of the .local/src paths

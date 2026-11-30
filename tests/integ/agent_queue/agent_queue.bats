@@ -1195,6 +1195,31 @@ load 'common'
   assert_failure; assert_output --partial 'a needs tag is needs:cluster'
 }
 
+@test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
+  run "$AQ" add --project game --slug bg-a --tags "at/2026-11-30/0900" "x"
+  assert_failure; assert_output --partial "use at:2026-11-30T09:00"
+  run "$AQ" add --project game --slug bg-b --tags "rbw/infra/key" "x"
+  assert_failure; assert_output --partial "use rbw:infra/key"
+  run "$AQ" add --project game --slug bg-e --tags "pr/o/r/7" "x"
+  assert_failure; assert_output --partial "use pr:o/r#7"
+  run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
+  assert_failure; assert_output --partial "use at:2026-11-30T00:00,nightly:repo"
+  run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
+  assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-h --tags "after/some-row" "x"
+  assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-c "x"
+  assert_success
+  run "$AQ" set bg-c tags="at/0900"
+  assert_failure; assert_output --partial "use at:09:00"
+  run "$AQ" set bg-c tags="size/s"
+  assert_success
+  # Negative control: an item filed before the refusal, past check_tags, is held and never starts.
+  legacy bg-d "tags: at/2026-11-30/0900" --project game "d"
+  run bash -c "'$AQ' show bg-d --json | jq -r .hold"
+  assert_output --partial "at/2026-11-30/0900 (not in the queue form"
+}
+
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   for t in "hold:" "hold:../x" "hold:a/b" "hold:.."; do
@@ -1321,6 +1346,19 @@ load 'common'
   run "$AQ" gate rbw/infra/x at/1100 size/s
   assert_success
   assert_line "clear    rbw/infra/x"
+}
+
+# The board's "held until" label (notes-cli at_gate::held_until) reads the same fixture, so a row
+# the board shows held is one this gate holds, and the label clears when the gate does.
+@test "gate holds each #at/ row of the shared fixture exactly while the board would label it held" {
+  local tag now want state n=0
+  while IFS=$'\t' read -r tag now want; do
+    [[ -z "$tag" || "$tag" == \#* ]] && continue
+    state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
+    [ "$state" = "$([ "$want" = - ] && echo clear || echo pending)" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
+    n=$((n + 1))
+  done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
+  [ "$n" -ge 6 ]
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {

@@ -123,6 +123,7 @@
 # config/ci/nightly.json, has finished its full runs on its at: date, else its newest ones; never a cron; see nightly_pending) and ask:<id>[=<option>[+<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
 # with one of those options when named, or in free text; see ask_pending) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see rbw_pending). A start on a later day is the dated form, never a held session.
+# The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).
 #
 # One file per item under $AGENT_QUEUE_DIR/<state>/. Design: ~/.config/agentctl/QUEUE.md.

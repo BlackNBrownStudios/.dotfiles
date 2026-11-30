@@ -570,7 +570,6 @@ mod tests {
             condition(Kind::Budget, "budget:dream"),
             condition(Kind::Night, "night-1"),
             condition(Kind::Janitor, "janitor:pvc"),
-            condition(Kind::Mail, "mail:a:b"),
             condition(Kind::Nightly, "repo"),
             condition(Kind::Red, "watch x"),
         ];

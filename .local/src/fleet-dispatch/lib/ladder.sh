@@ -204,7 +204,7 @@ cmd_record_end() {
 
 # cmd_canary_close <slug> -- the canary tail's last step, after the score: the item closes by the oracle's verdict
 # (fleet-bench canary verdict): ok when the oracle passed, failed when it did not, ok for a run the score reads not run
-# or instrument (the model did not fail it). A run that ended outside the model (OUTSIDE_ENDS: a provider fault, a
+# or instrument (the model did not fail it). A run that ended outside the model (its profile's outside_ends: a provider fault, a
 # refusal, a limit, a cut, a timeout) is queued again with that end, filed unrated, so a later run scores the task.
 # Once: an item already queued again (first_started) closes ok on a second such end, whose score row reads not run, so
 # a task that always times out holds no slot for ever. A run with no score row stays open.
@@ -213,7 +213,8 @@ cmd_canary_close() {
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
-  if outside_end "$end" && [ "$first" = - ]; then
+  run_types_ok || return 1
+  if run_type_item_outside_end "$it" "$end" && [ "$first" = - ]; then
     unrated_end "$end" || cause=$end   # an UNRATED_ENDS end files itself unrated; a timeout names its cause
     agent-queue move "$slug" queued --end "$end" ${cause:+--cause "$cause"} >/dev/null || return
     say "canary-close: $slug's run ended outside the model ($end), so it is queued again"
@@ -246,17 +247,21 @@ cmd_run_log() {
 # cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
-# is gone, or that says nothing, leaves the item as it is. Prints one line per item it wrote and the count.
+# is gone, or that says nothing, leaves the item as it is. An item of a run type fleet-bench judges is left out: its
+# failure is the oracle's verdict. Prints one line per item it wrote and the count.
 cmd_backfill_end() {
-  local days=${1:-30} it slug why n=0
+  local days=${1:-30} it slug why mode n=0
   [[ "$days" =~ ^[0-9]+$ ]] || { say "backfill-end: days is a number, not $days"; return 2; }
+  run_types_ok || return 1   # once here, so the readers in the loop's subshells inherit the check
   while IFS= read -r it; do
     slug=$(jq -r .slug <<<"$it")
+    mode=$(run_type_item_mode "$it") || return
+    [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
     [ -n "$why" ] || continue
     agent-queue set "$slug" "end_reason=$why" >/dev/null || continue
     echo "$slug end_reason=$why"; n=$((n + 1))
-  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == "") and (.from // "") != "canary")')   # a failed canary is the oracle's verdict
+  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
 }
 
@@ -439,7 +444,7 @@ rollup_done() {
 
 # ladder_back <slug> <note> [cause] -- a ladder run's row back to the normal queue on claude, the note saying
 # why; agent-queue move reads the running -> queued step as a redo on the run, which model-lane counts, with
-# that cause (MOVE_CAUSES; requeue when none). An [end] (OUTSIDE_ENDS) is recorded on the item, and an UNRATED_ENDS
+# that cause (MOVE_CAUSES; requeue when none). An [end] (an outside_ends one) is recorded on the item, and an UNRATED_ENDS
 # one files the run unrated by itself.
 ladder_back() {
   agent-queue set "$1" agent=claude model= routed= "note=$2" >/dev/null && agent-queue move "$1" queued ${3:+--cause "$3"} ${4:+--end "$4"} >/dev/null
@@ -513,11 +518,16 @@ direct_back() {
 }
 
 # harness_end_classifier <harness> -> which classifier reads why its runs ended: its `end_classifier` in the map
-# (codex, opencode, agy or claude), nothing when it names none. claude is the baseline every bar compares
-# against, so it is not in the map (model-lane no_end_reason): its classifier is claude. harness_contract.bats
-# holds the key and `reports.end_reason` to each other.
+# (codex, opencode, agy or claude); for a harness the map has no entry for (claude is the baseline every bar
+# compares against, so it is not in the map: model-lane no_end_reason) the `end_classifier` of its run type
+# (run-types.json). Nothing when the map names none, or when no run type takes the harness. harness_contract.bats
+# holds the map's key and `reports.end_reason` to each other, fleet_dispatch_run_types.bats the map and the profiles.
 harness_end_classifier() {
-  if [ "$1" = claude ]; then echo claude; else jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null || true; fi
+  if jq -e --arg h "$1" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1; then
+    jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null || true
+  else
+    run_type_end_classifier "$1" 2>/dev/null | grep -vx none || true
+  fi
 }
 
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the

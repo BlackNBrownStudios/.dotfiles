@@ -395,11 +395,11 @@ pub(super) fn cancelled_line(i: &Inputs) -> Option<String> {
     ))
 }
 
-/// Overnight: critical mail, product work that failed, and product watches still red. The
-/// fleet's own failures are the agent briefing's.
+/// Overnight: product work that failed, and product watches still red. The fleet's own failures
+/// are the agent briefing's; a critical mail is a sheet row, so Needs you has it.
 pub(super) fn overnight(i: &Inputs) -> Vec<String> {
     // Each kind shows its first `OVERNIGHT_EACH`, then one line for the rest, so a night of
-    // eleven alarm mails does not push the failed work off the page.
+    // eleven failed items does not push the red watches off the page.
     fn capped(mut lines: Vec<String>, what: &str, out: &mut Vec<String>) {
         let more = lines.len().saturating_sub(OVERNIGHT_EACH);
         lines.truncate(OVERNIGHT_EACH);
@@ -409,14 +409,6 @@ pub(super) fn overnight(i: &Inputs) -> Vec<String> {
         }
     }
     let mut out = vec![];
-    let mail = i
-        .home
-        .needs
-        .iter()
-        .filter(|n| n.kind == Kind::Mail)
-        .map(|n| need_line(n, i.now))
-        .collect();
-    capped(mail, "critical mail threads", &mut out);
     // A source that could not be read is said so, never folded into "Nothing broke overnight".
     let mut unread = vec![];
     if i.done.is_none() {

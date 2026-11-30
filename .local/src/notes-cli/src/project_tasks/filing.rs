@@ -88,7 +88,7 @@ pub struct Writer {
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
     /// A person at a terminal: no session, queue item, runner or `--origin` names the writer; a
-    /// command that files for itself (`Writer::human`, the playtest pass) is not one. It gates who
+    /// test writer (`Writer::human`) is not one. It gates who
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
     /// its tags alone (`window::route`), whoever writes it.
     pub(super) person: bool,
@@ -129,9 +129,7 @@ impl Writer {
         let some = |v: &str| Some(v.to_string()).filter(|v| !v.is_empty());
         let item = some(&c.item).filter(|_| c.kind != Kind::Human);
         let session = some(&c.session).filter(|_| c.claude);
-        let machine = matches!(c.kind, Kind::Machine | Kind::Unknown)
-            || (matches!(c.kind, Kind::Dispatch | Kind::Land) && !c.claude);
-        let runner = machine.then(|| {
+        let runner = c.is_runner().then(|| {
             runner_env
                 .or_else(|| some(&c.unit))
                 .unwrap_or_else(|| c.kind.as_str().to_string())
@@ -187,8 +185,9 @@ impl Writer {
         }
     }
 
-    /// A writer that always files on the sheet and is no person: a command filing for itself
-    /// (the playtest pass), not an agent write.
+    /// A writer that always files on the sheet and is no person: a test filing for itself,
+    /// not an agent write.
+    #[cfg(test)]
     pub fn human() -> Writer {
         Writer {
             automated: false,

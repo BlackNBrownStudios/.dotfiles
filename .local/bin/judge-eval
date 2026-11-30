@@ -3,8 +3,9 @@
 #
 #   judge-eval [lane|--all] [--any-prompt] [--days N] [--json]
 #       one scored lane (a runner conf with SCORE=) or all of them (the default): per lane and rule the
-#       verdicts, errors, coverage, scored, precision with its 95% interval, false-defer %, kappa,
-#       p95 and cost per verdict, and which rules are live.
+#       verdicts, errors, coverage, scored, precision with its 95% interval, recall, false-defer %,
+#       kappa, p95 and cost per verdict, and which rules are live. Each reviewer in the findings
+#       record (review-findings lanes) is a review-fixed lane too, with no conf.
 #       --any-prompt counts verdicts under every prompt; --days keeps the last N days.
 #   judge-eval prompts [lane|--all]
 #       what each lane is told and held to, in full: for every runner conf with a SCORE= or PROMPT=
@@ -55,6 +56,11 @@ set -uo pipefail
 # The notes ingest record: what became of each row a runner wrote (its 7 days are all it keeps, KEEP_DAYS in notes-cli ingest.rs).
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
+# One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
+: "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
+# Seconds before a review-findings label run that ignored its own budget is killed.
+REVIEW_LABEL_KILL_S=60
 # How long a runner's write stands before it counts as right: a filed row untouched, a skipped row
 # not started by hand.
 SETTLE_H=48
@@ -91,10 +97,12 @@ lane_shas() {
   for p in "${files[@]+"${files[@]}"}"; do prompt_sha "$p" 2>/dev/null || true; done
 }
 
-# The scored lanes, the registry: every runner conf that names a SCORE.
+# The scored lanes, the registry: every runner conf that names a SCORE, and every reviewer in the
+# findings record, scored review-fixed (a conf of the same name wins).
 # SCORES is {lane: its conf's SCORE, the truth source it is scored by (judges.md)}.
-SCORES="$(for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
-  [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done |
+SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
+  for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
+    [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done; } |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
@@ -111,6 +119,12 @@ eval_collect() {
   $JUDGE_EVAL_INGEST_CMD 2>/dev/null | jq -sc --arg sweepre "$SWEEP_ROW_RE" '[.[] | objects | select(.id != null) | select((.action | IN("filed", "planned", "edited",
     "dropped", "rehomed", "tagged")) or (.action == "added" and ((.text // "") | contains("#of/") or test($sweepre))))
     | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
+  # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
+  if jq -e 'any(.[]; . == "review-fixed")' <<<"$SCORES" >/dev/null; then
+    # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
+    # A killed run leaves no rows, and the lanes then show no verdicts.
+    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
+  fi
   # {lane: [each sha its PROMPT files have now]}, one jq for every lane.
   for f in $AGENTS; do lane_shas "$f" | awk -v a="$f" 'length { print a "\t" $0 }'; done |
     jq -Rsc --arg a "$AGENTS" '[split("\n")[] | select(length > 0) | split("\t")] as $l
@@ -118,7 +132,7 @@ eval_collect() {
   wait
   # An unread prompt set would score every lane as running none, quietly wrong: fail instead.
   [ -s "$d/shas" ] || { say "could not read the lane prompts"; return 1; }
-  for f in asks calls verdicts queue ingest; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
+  for f in asks calls verdicts queue ingest reviews; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
   answer_picks "$(jq -c '.[]' "$d/asks")" > "$d/picks"
 }
 
@@ -130,7 +144,7 @@ eval_jq() {
   src="$(jq -c --arg a "$AGENTS" '. as $m | $a | split(" ") | map({(.): ($m[.] // "")}) | add // {}' <<<"$SCORES")"
   jq -n --slurpfile A "$d/asks" --slurpfile C "$d/calls" --slurpfile V "$d/verdicts" \
     --slurpfile Q "$d/queue" --slurpfile P "$d/picks" --slurpfile S "$d/shas" \
-    --slurpfile I "$d/ingest" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
+    --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
     --arg sweepre "$SWEEP_ROW_RE" --argjson live "$(live_rules | jq -Rsc 'split("\n") | map(select(length > 0))')" \
     --arg want "$want" --argjson any "$any" --arg days "$days" --argjson now "$(date +%s)" --argjson wm "$WATERMARK" \
     --arg hard "$JUDGE_HARD_STOPS" --argjson unrated "$(unrated_json)" --argjson levels "$LEVELS_JSON" \
@@ -330,7 +344,7 @@ JQ_EVAL="$JQ_EPOCH"'
               outcome: (if $v.verdict == "skip" then
                   (if ($now - $skip0) < $settle then "pending" elif $hand != null then "fn" else "tn" end)
                 elif $fail or ($st | test("^done/(failed|cancelled)")) then "fp"
-                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $priorows + $sweeprows)
+                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $priorows + $sweeprows + $R[0])
   | map(select(.agent != null) | . + {e: (.at | epoch)}) as $all | ($all | bykey(.agent)) as $lane
 
   | ($all | map(select(.judge_call != "")) | group_by(.judge_call) | map({(.[0].judge_call): length}) | add // {}) as $share
@@ -344,15 +358,19 @@ JQ_EVAL="$JQ_EPOCH"'
          assumed: ($r | map(select(.assumed == true)) | length),
          assumed_overridden: ($r | map(select(.assumed == true and .outcome == "fp")) | length),
          deferred: ($r | map(select(.kind == "defer")) | length),
+         # A miss of a review lane: a fix the reviewer never flagged, its false negative and no verdict of its own,
+         # so no false defer either.
+         missed: ($r | map(select(.kind == "miss")) | length),
          pending: ($r | map(select(.outcome == "pending")) | length),
          unscorable: ($r | map(select(.outcome == "unscorable")) | length),
          unscorable_by: ($r | map(select(.outcome == "unscorable") | .unscorable) | group_by(.)
            | map({(.[0]): length}) | add // {}),
          tp: ($r | map(select(.outcome == "tp")) | length), fp: ($r | map(select(.outcome == "fp")) | length),
          fn: ($r | map(select(.outcome == "fn")) | length), tn: ($r | map(select(.outcome == "tn")) | length)}
-      | . + {scored: (.tp + .fp + .fn + .tn), coverage: pct(.answered; .verdicts - .errors),
-             unscorable_pct: pct(.unscorable; .verdicts - .errors),
-             live_pct: pct(.live_answered; .verdicts - .errors), precision: pct(.tp; .tp + .fp), false_defer_pct: pct(.fn; .fn + .tn), kappa: kappa}
+      | . + {scored: (.tp + .fp + .fn + .tn), coverage: pct(.answered; .verdicts - .errors - .missed),
+             unscorable_pct: pct(.unscorable; .verdicts - .errors - .missed),
+             live_pct: pct(.live_answered; .verdicts - .errors), precision: pct(.tp; .tp + .fp), recall: pct(.tp; .tp + .fn),
+             false_defer_pct: pct(.fn - .missed; .fn - .missed + .tn), kappa: kappa}
       | . + (wilson(.tp; .tp + .fp) | {precision_lo: .[0], precision_hi: .[1]})
       # Each verdict carries its share of its call: one dispatch call judges many rows.
       | . + ([$r[] | select($call[.judge_call] != null)] as $j | [$j[] | $call[.judge_call].duration_ms | numbers] as $d
@@ -378,7 +396,9 @@ JQ_EVAL="$JQ_EPOCH"'
       | ($since == null or ($e != null and $e >= $since))
         and ($any == 1 or current($agent; ($call[.judge_call // ""] // {}).prompt_sha // "")
              or ((.judge_call // "") == "" and (($src[$agent] // "") | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
-                 and $since_sha[$agent] != null and $e != null and $e >= $since_sha[$agent]));
+                 and $since_sha[$agent] != null and $e != null and $e >= $since_sha[$agent])
+             # A reviewer has no prompt of ours to cut at: every finding counts.
+             or ($src[$agent] // "") == "review-fixed");
   {at: $now, scope: {prompt: (if $any == 1 then "any" else "current" end), days: (if $days == "" then null else ($days | tonumber) end)},
    agents: [($want | split(" "))[] as $ag
      | ($lane[$ag] // [] | map(select(inscope($ag)))) as $mine
@@ -388,7 +408,8 @@ JQ_EVAL="$JQ_EPOCH"'
      | (if $sc == "ask-answers" then $live elif $sc == "dispatch-queue" then ["*"] else [] end) as $lv
      # The word a score cell puts after its percent; a lane with no counted outcome has none.
      | ({"ask-answers": "agree", "dispatch-queue": "merged", "triage-untouched": "untouched",
-         "plan-dispatched": "dispatched", "priority-kept": "kept", "sweep-untouched": "untouched"}[$sc]) as $lb
+         "plan-dispatched": "dispatched", "priority-kept": "kept", "sweep-untouched": "untouched",
+         "review-fixed": "fixed"}[$sc]) as $lb
      | {agent: $ag, prompt_sha: ($shas[$ag] // [] | join(" ")), score: $sc,
         truth: ({"ask-answers": "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)",
                  "dispatch-queue": "the queue item a dispatched row became: done ok landed, failed or cancelled did not; a skip is a false defer when the row is then started by hand",
@@ -396,15 +417,18 @@ JQ_EVAL="$JQ_EPOCH"'
                  "plan-dispatched": "the ingest record and the queue: a planned row is right when it starts before anyone re-splits it",
                  "sweep-untouched": "the ingest record: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
                  "priority-kept": "the ingest record: a priority the pass set is right when nobody else changes the priority of the row for \($settle / 3600)h",
+                 "review-fixed": "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss",
                  "unrecorded": "not recorded: the lane leaves no counted outcome, so only its calls show"}[$sc]
                // "unknown SCORE \($sc | tojson): judges.md lists the truth sources"),
         live: $lv,
         calls: {n: ($cl | length), errors: ($cl | map(select((.exit // 0) != 0 or .is_error == true)) | length),
                 p50_ms: ([$cl[].duration_ms | numbers] | quantile(0.5)), p95_ms: ([$cl[].duration_ms | numbers] | quantile(0.95)),
                 cost_usd: (($cl | map(.cost_usd // 0) | add // 0) * 10000 | round / 10000)},
-        total: ($mine | stats),
+        # Recall shows for a review lane only (judge misses are not counted); kappa needs true negatives,
+        # which a review lane has none of. A miss belongs to no category, so only the total has recall.
+        total: ($mine | stats | if $sc == "review-fixed" then .kappa = null else .recall = null end),
         rules: ($mine | group_by(.rule) | map(.[0].rule as $rl | stats + {rule: $rl,
-                  live: any($lv[]; . == "*" or startswith($rl + "@"))})
+                  live: any($lv[]; . == "*" or startswith($rl + "@"))} | .recall = null)
                 | sort_by(-.verdicts)),
         misses: ($mine | map(select(.outcome == "fp")) | sort_by(-(.answered_at // .at | epoch // 0)) | .[0:$nmiss]
                  | map({id, project, question, judge: .want, reason, answer: .human, rule,
@@ -448,21 +472,24 @@ report() {
     def lpad($w): tostring | if length >= $w then . else " " * ($w - length) + . end;
     def row($name): "  " + ($name | pad(15)) + (.verdicts | lpad(6)) + (.errors | lpad(5)) + (.coverage | p | lpad(7))
       + (.scored | lpad(7)) + ((.precision | p) + (if .precision == null then "" else " [\(.precision_lo)-\(.precision_hi)]" end) | lpad(18))
-      + (.false_defer_pct | p | lpad(8)) + (.kappa | n | lpad(7)) + (.p95_ms | ms | lpad(7)) + (.cost_per_verdict | money(3) | lpad(7));
+      + (.recall | p | lpad(7)) + (.false_defer_pct | p | lpad(8)) + (.kappa | n | lpad(7)) + (.p95_ms | ms | lpad(7)) + (.cost_per_verdict | money(3) | lpad(7));
     "scope: \(.scope.prompt) prompt\(if .scope.days then ", last \(.scope.days) days" else "" end)",
     (.agents[] | "",
-      "\(.agent)  prompt \(.prompt_sha | if . == "" then "none" else split(" ") | map(.[0:7]) | join(",") end)  live: \(if .live == ["*"] then "every rule" elif .live == [] then "none" else .live | join(", ") end)",
+      # A reviewer runs on no prompt of ours and goes live nowhere: it reports, a human acts.
+      (.score == "review-fixed") as $rv
+      | if $rv then "\(.agent)  reviewer" else
+      "\(.agent)  prompt \(.prompt_sha | if . == "" then "none" else split(" ") | map(.[0:7]) | join(",") end)  live: \(if .live == ["*"] then "every rule" elif .live == [] then "none" else .live | join(", ") end)" end,
       "  truth: \(.truth)",
       "  calls \(.calls.n), \(.calls.errors) failed, p50 \(.calls.p50_ms | ms), p95 \(.calls.p95_ms | ms), \(.calls.cost_usd | money(2))",
       (if .total.assumed > 0 then "  assumed \(.total.assumed), \(.total.assumed_overridden) overridden" else empty end),
       (if .total.verdicts == 0 then "  no verdicts in scope" else
         "  " + ("rule" | pad(15)) + ("verd" | lpad(6)) + ("err" | lpad(5)) + ("cover" | lpad(7)) + ("scored" | lpad(7))
-          + ("precision [95%]" | lpad(18)) + ("f-defer" | lpad(8)) + ("kappa" | lpad(7)) + ("p95" | lpad(7)) + ("$/v" | lpad(7)) + "  live",
+          + ("precision [95%]" | lpad(18)) + ("recall" | lpad(7)) + ("f-defer" | lpad(8)) + ("kappa" | lpad(7)) + ("p95" | lpad(7)) + ("$/v" | lpad(7)) + (if $rv then "" else "  live" end),
         (.rules[] | row(if .rule == "" then "(no rule)" else .rule end)
-           + "  " + (if .live then "live" else "shadow" end)),
+           + (if $rv then "" elif .live then "  live" else "  shadow" end)),
         (.total | row("all")),
         # The share no human answer can label, and why: a lane mostly unscorable never earns a score.
-        (.total | select(.unscorable > 0) | "  unscorable \(.unscorable) of \(.verdicts - .errors) (\(.unscorable_pct)%): "
+        (.total | select(.unscorable > 0) | "  unscorable \(.unscorable) of \(.verdicts - .errors - .missed) (\(.unscorable_pct)%): "
            + (.unscorable_by | to_entries | sort_by(-.value, .key) | map("\(.value) \(.key)") | join(", "))) end),
       (if (.misses | length) > 0 then "  wrong answers, newest first:",
         (.misses[] | "    \(.id | .[0:24])  \(.project)  judge \(.judge | .[0:24])  truth \(.answer | .[0:24])  \(.question | .[0:60])") else empty end))' <<<"$1"
@@ -498,6 +525,11 @@ JQ_KPI='
               | (.rules | map(select(.rule == "unclear-ask") | .verdicts) | add // 0) as $u
               | if $t.verdicts - $t.errors > 0 then ($u * 1000 / ($t.verdicts - $t.errors) | round) / 10 else null end),
             dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0])}
+         # Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many they flagged.
+         + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
+            | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
+            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else null end),
+               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else null end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
          + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
              | {("runner_score_" + (.agent | gsub("-"; "_"))): (if (.total.tp + .total.fp) >= $need then .total.precision else null end)}]

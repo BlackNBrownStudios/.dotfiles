@@ -42,8 +42,8 @@ pub const NEEDS_SHOWN: usize = 5;
 /// Decisions names at most this many, then a "more" line, then the one-reply line
 /// (`channels.toml [channel.briefing]` caps the section at 8).
 pub const DECISIONS_SHOWN: usize = 6;
-/// How long one line of Landed, Builds, Overnight (but its mail) and Money may be (the same
-/// channel's cap). A Needs you item and an overnight mail line take the `next` role's cap instead.
+/// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
+/// Needs you item takes the `next` role's cap instead.
 pub const ITEM_MAX: usize = 160;
 /// How long one Areas line may be.
 pub const AREA_MAX: usize = 200;
@@ -66,7 +66,7 @@ const SELF: &str = "briefing";
 pub const DEFAULT_WINDOW_SECS: i64 = 12 * 3600;
 /// Landed yesterday names at most this many changes, then one line for the fleet's own.
 pub const LANDED_SHOWN: usize = 8;
-/// Overnight names at most this many of each kind (mail, failed work, red watches).
+/// Overnight names at most this many of each kind (failed work, red watches).
 pub const OVERNIGHT_EACH: usize = 3;
 /// Builds and releases names at most this many changes, then one line for the rest.
 pub const BUILDS_SHOWN: usize = 12;
@@ -279,7 +279,6 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
                 " (agentctl budget <name> raise <usd>)",
             );
         }
-        Kind::Mail => format!("Read {n} critical mail threads"),
         _ => format!("{n} more like this"),
     };
     next_line(&format!("{lead}; top: {}", top.text), &id_tail(top))

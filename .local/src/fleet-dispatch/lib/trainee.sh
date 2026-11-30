@@ -176,9 +176,9 @@ cmd_trainee_review() {
   if [ ! -s "$patch" ]; then
     case "$nodiff" in
       already-fixed | blocked) cmd_trainee_reject "$slug" --cause "$nodiff" --why "$(trainee_empty_why "$it" "$trn" "$nodiff")" ;;
-      *) end=$(trainee_end "$it")
+      *) end=$(trainee_end "$it"); run_types_ok || return 1
          # A run that ended outside the model is queued again unrated, never filed as the trainee's redo.
-         if outside_end "$end"; then cmd_trainee_reject "$slug" --end "$end" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"
+         if run_type_item_outside_end "$it" "$end"; then cmd_trainee_reject "$slug" --end "$end" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"
          else cmd_trainee_reject "$slug" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"; fi ;;
     esac
     return
@@ -330,11 +330,11 @@ EOF
 # (its outcome a redo on the trainee's run, ladder_back), with the reason as its note; its `trainee:`
 # stays, so no trainee takes it again (trainee_why). --cause is the requeue's cause (MOVE_CAUSES, reject
 # when absent); an UNRATED_CAUSES one (already-fixed, blocked: a no-diff run that says why) files the run
-# unrated, so it is no reject for first-attempt approval or the rollup. --end <reason> (OUTSIDE_ENDS) is a run that
+# unrated, so it is no reject for first-attempt approval or the rollup. --end <reason> (the trainee profile's outside_ends) is a run that
 # ended outside the model (a provider fault, a refusal, a limit, a cut, a timeout): recorded on the item, its run
 # filed unrated with that end as the cause, never a redo.
 cmd_trainee_reject() {
-  local slug="${1:?trainee-reject: needs a slug}" why='' it trn run cause=reject o=redo end='' back=''
+  local slug="${1:?trainee-reject: needs a slug}" why='' it trn run ty cause=reject o=redo end='' back=''
   shift
   local given=''
   while [ "${1:-}" = --cause ] || [ "${1:-}" = --end ]; do
@@ -345,7 +345,8 @@ cmd_trainee_reject() {
   if [ -n "$end" ]; then
     # A run that ended outside the model: no reject of it, so its outcome is unrated with the end as its cause.
     [ -z "$given" ] || { say "trainee-reject: --end and --cause name the same thing: give one"; return 2; }
-    outside_end "$end" || { say "trainee-reject: --end is one of $OUTSIDE_ENDS, not $end"; return 2; }
+    ty=$(run_type_by_judge trainee-review) || return
+    run_type_outside_end "$ty" "$end" || { say "trainee-reject: --end is one of $(run_type_get "$ty" outside_ends | jq -r 'join(" ")'), not $end"; return 2; }
     cause=$end o=unrated
   else
     case " $MOVE_CAUSES " in *" $cause "*) ;; *) say "trainee-reject: --cause is one of $MOVE_CAUSES, not $cause"; return 2 ;; esac

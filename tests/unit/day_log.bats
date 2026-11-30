@@ -37,7 +37,7 @@ case "$1" in
   headline) echo "bench 24h: 2 sessions, 3 phases ticked" ;;
   sessions) echo '{"session_id":"a","target":"lab/game-agent-3:1","plan":"glad-otter","phase":"2/4","working_h":1.5,"waiting_h":0.2,"prs_merged":2,"ci_reds":0,"cost_usd":4.5}' ;;
   flow) echo '{"ticked":5,"added":2,"removed":1,"started":3,"hours":24}' ;;
-  gates) echo "$*" >> "${GATES_ARGS:-/dev/null}"; exit "${GATES_RC:-0}" ;;
+  gates) echo "$*" >> "${GATES_ARGS:-/dev/null}"; [ -z "$GATES_HANG" ] || exec sleep 30; exit "${GATES_RC:-0}" ;;
 esac
 EOF
   # usage-stub: `fleet-cost` logs its args to $SANDBOX/fleet-cost-args and serves $SANDBOX/fleet-cost,
@@ -807,6 +807,14 @@ ci pass --since $since --until $until --branch trunk"
   [ ! -e "$GATES_ARGS" ]
   run "$SUBJECT" nightly --date 2026-10-25   # a Sunday
   assert_equal "$(cat "$GATES_ARGS")" "gates --file --until 2026-10-25"
+}
+
+@test "a Sunday's gates report is bounded by DAYLOG_GATES_TIMEOUT, and a timeout names gates as failed" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  GATES_HANG=1 DAYLOG_GATES_TIMEOUT=1 run "$SUBJECT" nightly --date 2026-10-25
+  assert_failure 1
+  assert_output --partial 'failed:'
+  assert_output --partial 'gates'
 }
 
 @test "negative control: a failed gates report on a Sunday is named, and the nightly fails" {
