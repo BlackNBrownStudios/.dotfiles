@@ -387,7 +387,7 @@ pub struct Card {
     /// The department inner tabs its page has (`layout::dept_tabs` over its project-map type): all
     /// nine for a game or app, engineering and ops for infra, none for an untyped project.
     pub dept_tabs: Vec<&'static str>,
-    /// The agent sheet's open rows on its board and on the backlog tier and the human sheet's
+    /// The agent sheet's open rows on its board and the human sheet's
     /// feature epics (`tasks::Project::tiers`); None until the feed joins in.
     pub agent_tiers: Option<crate::tasks::Tiers>,
     /// The targeted version against its net-rate ETA; None when no target is set.
@@ -590,8 +590,6 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
-    /// `totals.backlog`, the agent rows still carrying the retired backlog token, shown beside it.
-    pub board_backlog: Option<usize>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
@@ -1055,7 +1053,6 @@ pub fn build(
     });
     out.cards = cards;
     out.board_open = feed.and_then(|f| f.totals).map(|t| t.agent);
-    out.board_backlog = feed.and_then(|f| f.totals).map(|t| t.backlog);
     out
 }
 
@@ -1125,7 +1122,7 @@ pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
 }
 
 /// The opened card's In flight counts: the queue, then rows #requested and the inbox, then its
-/// agent board, backlog and feature epic counts once the feed joined in.
+/// agent board and feature epic counts once the feed joined in.
 pub fn counts(c: &Card) -> String {
     let mut s = format!(
         "{}; {} rows #requested, {} in the inbox",

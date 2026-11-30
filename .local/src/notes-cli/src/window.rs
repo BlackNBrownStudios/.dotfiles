@@ -371,18 +371,6 @@ pub(crate) const CUT_FORMAT: &str = "%Y-%m-%dT%H:%M";
 /// The longest sprint `--hours` takes: a month. A longer window is a cut window, not a sprint.
 pub(crate) const MAX_SPRINT_MINUTES: u32 = 30 * 24 * 60;
 
-/// When a row's `#at/` gate opens: `#at/<YYYY-MM-DD>/<HHMM>`, or `#at/<HHMM>` on `today` (the
-/// forms agent-queue's gate reads). None for a token that is not a gate it can read.
-fn at_gate(tag: &str, today: NaiveDate) -> Option<chrono::NaiveDateTime> {
-    let at = tag.strip_prefix("#at/")?;
-    let (day, hhmm) = match at.split_once('/') {
-        Some((d, t)) => (NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?, t),
-        None => (today, at),
-    };
-    let time = chrono::NaiveTime::parse_from_str(hhmm, "%H%M").ok()?;
-    Some(day.and_time(time))
-}
-
 /// The end of day `d`: the first moment of the next.
 fn day_end(d: NaiveDate) -> chrono::NaiveDateTime {
     (d + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN)
@@ -420,7 +408,8 @@ fn waiting(
 ) -> bool {
     let head = line.split("<!--").next().unwrap_or(line);
     head.split_whitespace().any(|w| {
-        (w.starts_with("#at/") && at_gate(w, today).is_none_or(|at| at >= cut))
+        (w.strip_prefix("#at/")
+            .is_some_and(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut)))
             || w.strip_prefix("#after/")
                 .is_some_and(|id| open.contains(id) && !landed.contains(id))
     })
@@ -430,15 +419,17 @@ fn waiting(
 /// (`--commit <name> --hours <h>`), so unlike [`record`] it replaces an earlier snapshot, and a
 /// week-long window can be cut down to what lands by the cut. The capacity is the agent lane's
 /// shipped weight for that many hours ([`sprint_capacity`]), and every row spends it, pinned
-/// rows included: `#urgent` first, then rows in progress, then `#requested`, then the rest,
-/// smallest first within each, so a short sprint fills with rows that land by the cut; a row too
-/// heavy for what is left is skipped. No floor, since a short sprint promises only what fits. A
-/// row still waiting cannot land by the cut and is left out: one behind `#after/<id>` of a row
-/// open on either sheet, or held by an `#at/` gate that opens at or after the cut, or that it
-/// cannot read (the cut row itself is one). An in-progress row left out stays pinned on the
-/// board, uncommitted, and is counted in [`Locked::pinned_left_out`]. The sprint is the agent
-/// lane's measured promise, so the human lane, which has no measured pace, commits nothing. A
-/// lock that would commit no row is refused and the earlier snapshot kept.
+/// rows included: `#urgent` first, then rows in progress, then the release's blockers (rows
+/// under an open epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested`,
+/// then the rest, smallest first within each, so a short sprint fills with rows that land by the
+/// cut; a row too heavy for what is left is skipped. No floor, since a short sprint promises
+/// only what fits. A row still waiting cannot land by the cut and is left out: one behind
+/// `#after/<id>` of a row open on either sheet, or held by an `#at/` gate that opens at or after
+/// the cut, or that it cannot read (the cut row itself is one). An in-progress row left out
+/// stays pinned on the board, uncommitted, and is counted in [`Locked::pinned_left_out`]; a
+/// blocker left out is not pinned and waits uncommitted with the rest ([`uncommitted`]). The
+/// sprint is the agent lane's measured promise, so the human lane, which has no measured pace,
+/// commits nothing. A lock that would commit no row is refused and the earlier snapshot kept.
 pub(crate) fn lock_sprint(
     dir: &Path,
     project: &str,
@@ -571,10 +562,12 @@ fn lock(
             0
         } else if md::is_in_progress(l) {
             1
-        } else if crate::rank::of(l, today).req == 0 {
+        } else if ix.blocks_release(l, cur) {
             2
-        } else {
+        } else if crate::rank::of(l, today).req == 0 {
             3
+        } else {
+            4
         }
     };
     let mut order: Vec<usize> = (0..agent.len()).collect();

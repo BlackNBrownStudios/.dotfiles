@@ -110,9 +110,14 @@ fn link_for(name: &str, vault: &std::path::Path, sheet: Option<&std::path::Path>
 /// The lane names a DIRECTORY, so this is one parser pointed at one of two sheets rather
 /// than one sheet split by a tag. A board can no longer hide a row from the human's own
 /// list, which is what a filtered human lane did.
+/// Tasks only: an epic is a deliverable, listed by `notes ptask <p> epics` and the web's epics chip.
 fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)> {
     let w = project_tasks::current_rows_for_dir(&lane.dir(dir))?;
-    Some((w.version, w.rows.into_iter().map(|r| r.text).collect()))
+    let rows = w.rows.into_iter().map(|r| r.text);
+    Some((
+        w.version,
+        rows.filter(|t| !crate::epics::is_epic(t)).collect(),
+    ))
 }
 
 /// The one line the human board gives a project's playtest.md: how many checks wait, linked
@@ -375,6 +380,8 @@ fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
 
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
+/// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
+/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let today = Local::now().date_naive().format("%Y-%m-%d");
     let (id, title, blurb) = match lane {
@@ -397,7 +404,7 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
         ),
     };
     let mut s = format!(
-        "---\nid: {id}\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
+        "---\nid: {id}\ngenerated: true\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
     );
 
     // Order and fold are read from config, not decided here. A board whose lead org depends
@@ -568,6 +575,10 @@ struct FeedRow {
     go: bool,
     /// The row carries an `#ask/<id>` gate: it waits on that ask (the id is in `tags_cased`).
     ask: bool,
+    /// `YYYY-MM-DDTHH:MM` (local) while an open row's `#at/` gate is still ahead: dispatch will
+    /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
+    /// Derived from the tag on each read, never written.
+    held_until: Option<String>,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -679,8 +690,8 @@ impl FeedProject {
     }
 }
 
-/// The board's one count: every open row (open or doing) on the human, agent and playtest
-/// sheets of every profile, never a Focus or closed row. Home's Board card and the waybar
+/// The board's one count: every open task (open or doing) on the human, agent and playtest
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from, so none counts
 /// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
@@ -717,7 +728,10 @@ impl Totals {
         {
             t.sprint += s;
         }
-        for r in rows.iter().filter(|r| r.state != "done") {
+        for r in rows
+            .iter()
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+        {
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => t.agent += 1,
@@ -822,7 +836,7 @@ fn cut_of<'a>(
             || names_word(&r.text.to_lowercase(), &name)
     };
     let found = |r: &'a FeedRow| {
-        let at = project_sweep::at_dated(&r.raw)?;
+        let at = crate::at_gate::dated(&r.raw)?;
         (r.profile == fp.profile
             && r.r#type.as_deref() == Some("release")
             && named(r)
@@ -969,7 +983,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let points = crate::projects::points_of(line);
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
@@ -1010,11 +1023,12 @@ fn feed_row(
         mode,
         go,
         ask,
+        held_until: crate::at_gate::feed_label(line, today),
         id: md::row_id(line),
         r#type: ty,
         area,
         size,
-        points,
+        points: crate::projects::points_of(line),
         text: md::task_text(line),
         tags,
         tags_cased,

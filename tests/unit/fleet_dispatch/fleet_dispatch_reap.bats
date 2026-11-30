@@ -186,20 +186,21 @@ loose_row() {
     '{project: "game", lane: "agent", id: $i, state: $s, type: "fix", parent: $p, text: $t, tags: [], details: $d}' >> "$NOTES_FIXTURE/board.rows"
 }
 
-@test "reap files one takes phase for an open row of the epic of a plan whose phases all landed, once (read-1-file-ctrl-o-jiggly-quasar P3)" {
+@test "reap files nothing for an open row of the epic of a plan whose phases all landed: it is the epic's own row, a phase for it was a twin (ar-6541)" {
   loose_plan
-  loose_row ar-91 ar-9 'fix(x): the loose one #normal'
+  loose_row ar-91 ar-9 'fix(x): the epic row #normal'
+  local before; before="$(cat "$SANDBOX/orphan.md")"
   run reconcile_plans
   assert_success
-  assert_equal "$(adds)" 1
-  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): the loose one (takes ar-91)' "$SANDBOX/orphan.md"
-  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
-  grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
-  grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_DIR/log.md"
-  # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
-  run reconcile_plans
-  assert_equal "$(adds)" 1
-  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a plan still working a phase owns the found work under its epic
+  printf -- '- [ ] P3 three\n' >> "$SANDBOX/orphan.md"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_output 'ar-91'
 }
 
 @test "reap files nothing for a row a phase or rows: takes, a closed row, another epic's row, or a phase row of the plan (P3 negative controls)" {
@@ -216,6 +217,7 @@ loose_row() {
   assert_success
   assert_equal "$(adds)" 0
   assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  printf -- '- [ ] P3 three\n' >> "$SANDBOX/orphan.md"   # the epic's rows are claimed only while a phase is open
   run plan_open_loose_rows "$SANDBOX/orphan.md"
   assert_success
   assert_output ''
@@ -241,6 +243,11 @@ esac; exit 0'
   assert_equal "$(adds)" 1
   grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
   assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
+  grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_DIR/log.md"
+  # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'takes ar-92' "$SANDBOX/orphan.md")" 1
 }
 
 @test "an unreadable board or ingest record: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
@@ -463,6 +470,30 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   reconcile_epics
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
+}
+
+@test "reap names the daily cap's reason once a pass for the verify adds it held, not 'the reason is above' (ar-6520)" {
+  project game beta "$SANDBOX/repos/game"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3},
+      {"id": "gm-9", "title": "shared login", "open": 0, "done": 2}]}]'
+  # agent-queue's story_refused output: the cap's reason, then a last line that only points above
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: no story row filed on game: game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: x is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2
+exit 6'
+  run reconcile_epics
+  assert_success
+  assert_output --partial 'held the verify of 2 landed epic(s) (gm-5 gm-9): game has taken its 10 new agent rows for today'
+  assert_equal "$(grep -c 'held the verify' <<<"$output")" 1
+  refute_output --partial 'the reason is above'
+  # NEGATIVE CONTROL: any other refusal still names its epic on its own line
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "agent-queue: something else broke" >&2; exit 1'
+  run reconcile_epics
+  assert_output --partial 'could not queue the verify of epic gm-5 on game: agent-queue: something else broke'
+  refute_output --partial 'held the verify'
 }
 
 # real_epic_board -- the built notes, and a game project whose epic gm-1 has one landed leaf (gm-2):
@@ -1790,8 +1821,10 @@ esac; exit 0'
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
   # no ## Phases section: plans_orphaned does not return the plan for its loose rows
   loose_plan
-  sed -i '/^## Phases/,$d' "$SANDBOX/orphan.md"
-  loose_row ar-91 ar-9 'fix(x): the loose one'
+  sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"
+  : > "$NOTES_FIXTURE/board.rows"
+  loose_row ar-92 '' 'fix(x): the item found this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
   run reconcile_plans
   assert_equal "$(adds)" 0
 }

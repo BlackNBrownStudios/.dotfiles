@@ -24,6 +24,46 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
 }
 
 #[test]
+fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
+    use crate::table::{Row as _, View};
+    let held = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        held_until: Some("2026-12-01T02:00".into()),
+        ..Row::default()
+    };
+    let open = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        ..Row::default()
+    };
+    assert!(held.held() && !open.held());
+    assert!(
+        !held.actions().contains(&"start"),
+        "dispatch holds it, so no start"
+    );
+    assert!(open.actions().contains(&"start"), "negative control");
+    assert_eq!(held.held_words().as_deref(), Some("held to 12-01 02:00"));
+    assert!(held.when().starts_with("held to 12-01 02:00"));
+    assert_eq!(held.val("state"), crate::table::Val::Text("held".into()));
+    let rows = vec![held.clone(), open];
+    let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
+    assert_eq!(
+        shown("agents"),
+        1,
+        "the agent board lists work that can start"
+    );
+    assert_eq!(shown("all"), 1, "and so does every lane's");
+    assert_eq!(shown("held"), 1);
+    // A started or closed row is not held, whatever its tag says.
+    let doing = Row {
+        state: "doing".into(),
+        ..held
+    };
+    assert!(!doing.held() && doing.held_words().is_none());
+}
+
+#[test]
 fn the_inbox_count_is_the_scope_s_or_every_projects() {
     let p = |project: &str, inbox| Project {
         profile: "bnb".into(),
@@ -239,7 +279,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
     assert_eq!(f.open_rows(Some(("bnb", "garden"))).len(), 1);
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
-    // On the agent board a backlog-tier row is in Backlog, after Board, whatever its rank.
+    // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
         let r = f.rows.iter_mut().find(|r| r.text == text).unwrap();
         r.section = Some(section.into());
@@ -258,7 +298,6 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         agent: 3,
         epic_open: 4,
         epic_backlog: 6,
-        backlog: 1,
         sprint: Sprint {
             open: 2,
             committed: 5,
@@ -269,18 +308,17 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         profile: "bnb".into(),
         project: "demo".into(),
         agent_open: 2,
-        agent_backlog: 1,
         epic_open: 1,
         epic_backlog: 2,
         ..Default::default()
     }];
     assert_eq!(
         f.agent_tiers(None).as_deref(),
-        Some("Sprint 2/5 | Today 3 | Backlog 1 | Epics 4 | Epic backlog 6")
+        Some("Sprint 2/5 | Today 3 | Epics 4 | Epic backlog 6")
     );
     assert_eq!(
         f.agent_tiers(Some(("bnb", "demo"))).as_deref(),
-        Some("Today 2 | Backlog 1 | Epics 1 | Epic backlog 2"),
+        Some("Today 2 | Epics 1 | Epic backlog 2"),
         "a project with no window has no Sprint"
     );
     assert_eq!(f.agent_tiers(Some(("bnb", "garden"))), None);
@@ -293,12 +331,13 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
     use crate::table::View;
     let f = rows();
     let open = f.open_rows(None);
+    // Every lane's tasks: the default chip is the human sheet's alone (`mine`).
     let shown = |q: &str, s: &str| View::new::<Row>(q, s, "", "").apply(&open).len();
-    assert_eq!(shown("tag:size/", ""), 1, "any tag, not only the first");
-    assert_eq!(shown("-tag:ai", ""), 3);
-    assert_eq!(shown("size:m project:demo", ""), 1);
-    assert_eq!(shown("#size/m", ""), 1, "a bare word reads the raw line");
-    assert_eq!(shown("bnb/garden", ""), 1, "and where the row lives");
+    assert_eq!(shown("tag:size/", "all"), 1, "any tag, not only the first");
+    assert_eq!(shown("-tag:ai", "all"), 3);
+    assert_eq!(shown("size:m project:demo", "all"), 1);
+    assert_eq!(shown("#size/m", "all"), 1, "a bare word reads the raw line");
+    assert_eq!(shown("bnb/garden", "all"), 1, "and where the row lives");
     assert_eq!(shown("", "in progress"), 1);
     assert_eq!(shown("", "filed today"), 1);
     assert_eq!(shown("", "urgent"), 1);
@@ -358,7 +397,7 @@ fn priority_and_size_sort_by_rank_not_by_spelling() {
     use crate::table::View;
     let f = rows();
     let open = f.open_rows(None);
-    let by = |col: &str, dir: &str| View::new::<Row>("", "", col, dir).apply(&open);
+    let by = |col: &str, dir: &str| View::new::<Row>("", "all", col, dir).apply(&open);
     assert_eq!(texts(&by("priority", "desc"))[0], "water");
     assert_eq!(texts(&by("priority", "asc"))[0], "tidy");
     assert_eq!(
@@ -660,15 +699,15 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     assert_eq!(kids(2), None, "a task has no count");
     assert_eq!(
         f.rows[0].link("rows").map(|l| l.href()),
-        Some("#projects/all?q=tag:=of/ucp-1".to_string())
+        Some("#projects/all?q=tag:=of/ucp-1&s=all".to_string())
     );
     assert!(f.rows[2].link("rows").is_none());
     let rows = f.board_rows(None);
     // The count and the link select the same rows: the link is the tag filter.
     let linked = |i: usize| -> Children {
-        let q = f.rows[i].link("rows").unwrap().href();
-        let q = q.split_once("?q=").unwrap().1.to_string();
-        let hit = View::new::<Row>(&q, "", "", "").apply(&rows);
+        let href = f.rows[i].link("rows").unwrap().href();
+        let (q, s) = href.split_once("?q=").unwrap().1.split_once("&s=").unwrap();
+        let hit = View::new::<Row>(q, s, "", "").apply(&rows);
         Children {
             open: hit.iter().filter(|r| r.state != "done").count(),
             done: hit.iter().filter(|r| r.state == "done").count(),
@@ -688,7 +727,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
             .collect()
     };
     // NEGATIVE CONTROL: the default chip held both epics before this chip.
-    assert_eq!(on(""), ["ucp-2", "ucp-3", "ucp-1", "ucp-4", "ucp-6"]);
+    assert_eq!(on("all"), ["ucp-2", "ucp-3", "ucp-1", "ucp-4", "ucp-6"]);
     assert_eq!(on("epics"), ["ucp-1", "ucp-5", "ucp-7"]);
     assert_eq!(on("in progress"), ["ucp-2"]);
     // A row link to an open epic (`links::Kind::Row`, `id:=<id>`) opens it on the default chip.
@@ -715,7 +754,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
         (chips[0].name, chips[0].n),
-        ("all", 1),
+        ("mine", 1),
         "the default chip counts what it lists"
     );
     // NEGATIVE CONTROL: only a positive exact id term pins; a prefix, another column or an
@@ -1107,4 +1146,59 @@ fn a_stale_row_comes_back_as_the_error_and_nothing_else_runs() {
         none.calls.borrow().is_empty(),
         "a refused write runs nothing"
     );
+}
+
+// The three boards: `mine` (the view Board opens on) is the human sheet's open tasks, `agents` the
+// agent board's open rows, `epics` the epics; a row link still finds any row on `mine` (`PIN`).
+#[test]
+fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
+    use crate::table::{Row as _, View};
+    let fake = Fake {
+        out: Ok(r#"{"today":"2026-11-30","rows":[
+                {"project":"ar","lane":"human","id":"ar-1","type":"epic","section":"epics","text":"epic(views): three boards"},
+                {"project":"ar","lane":"human","id":"ar-2","section":"backlog","text":"feat(views): mine","parent":"ar-1","tags":["of/ar-1"]},
+                {"project":"ar","lane":"human","id":"ar-3","section":"now","state":"doing","text":"fix(notes): started"},
+                {"project":"ar","lane":"agent","id":"ar-4","section":"next","text":"feat(views): theirs","parent":"ar-1","tags":["of/ar-1"]},
+                {"project":"ar","lane":"agent","id":"ar-5","section":"now","state":"doing","text":"fix(views): running"},
+                {"project":"bnb","lane":"playtest","id":"pt-1","section":"playtest","text":"spawn bots"}],
+                "done":[
+                {"project":"ar","lane":"human","id":"ar-6","section":"done","state":"done","text":"fix(views): closed"},
+                {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"fix(views): shipped"}]}"#),
+        calls: RefCell::default(),
+    };
+    let f = feed(&fake).unwrap();
+    let rows = f.board_rows(None);
+    let on = |q: &str, s: &str| -> Vec<String> {
+        let mut ids: Vec<_> = View::new::<Row>(q, s, "", "")
+            .apply(&rows)
+            .iter()
+            .filter_map(|r| r.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(Row::STATES[..4], ["mine", "agents", "epics", "all"]);
+    // NEGATIVE CONTROL: at HEAD the first chip was `all`, every lane's tasks open and closed.
+    assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
+    assert_eq!(
+        on("", "mine"),
+        on("", ""),
+        "the chip by name is the default"
+    );
+    assert_eq!(
+        on("", "agents"),
+        ["ar-4", "ar-5"],
+        "the agent board's open rows"
+    );
+    assert_eq!(on("", "epics"), ["ar-1"]);
+    assert_eq!(
+        on("", "all"),
+        ["ar-2", "ar-3", "ar-4", "ar-5", "ar-6", "ar-7", "pt-1"]
+    );
+    assert_eq!(
+        on("id:=ar-4", ""),
+        ["ar-4"],
+        "a row link finds an agent row"
+    );
+    assert_eq!(on("id:=ar-1", ""), ["ar-1"], "and an epic");
 }

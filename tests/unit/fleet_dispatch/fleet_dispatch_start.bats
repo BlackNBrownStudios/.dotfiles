@@ -1452,6 +1452,26 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   assert_failure 1
 }
 
+@test "canary-close: the ends that queue a run again are the canary profile's outside_ends, so an edit to the profile file alone changes them" {
+  trainee_start_ready
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
+echo pass'
+  jq '.run_types.canary.outside_ends = ["limit"]' "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
+  FD="$REPO_ROOT/.local/bin/fleet-dispatch"
+  for spec in "c-lim|limit" "c-prov|provider"; do
+    IFS='|' read -r slug end <<<"$spec"
+    agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
+    agent-queue set "$slug" "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
+    agent-queue set "$slug" "end_reason=$end" >/dev/null
+    run "$FD" canary-close "$slug"; assert_success
+  done
+  # limit is the one outside end left, so it is queued again; provider no longer is, so the verdict closes it.
+  assert_equal "$(agent-queue show c-lim --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued limit'
+  assert_equal "$(agent-queue show c-prov --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+}
+
 @test "trainee_waiting fetches the patch a trainee run left on its fleet worker; a run here, or a worker with no patch, fetches nothing" {
   trainee_start_ready
   worker '2.0 16 1 50'
@@ -2397,6 +2417,22 @@ lane_event() {
   assert_output --partial 'An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read /home/u/.claude/plans/fix-menu.md first.'
   assert_output --partial 'left its unfinished work on branch feat/menu at abc123 on origin'
   [[ "$output" == *"read /home/u/.claude/plans/fix-menu.md first"*"left its unfinished work on branch feat/menu"* ]] || fail "the note is not named before the salvage branch"
+}
+
+@test "the brief of an item agent-land handed off awaiting its PR names the note and the landing to re-run, on a land and a fix-ci start alike (ar-6496)" {
+  started_item fix-menu lab:game-agent-1
+  f="$(qitem running fix-menu)"
+  sed -i 's|^slug: .*|&\nhandoff: /home/u/.agent/handoffs/fix-menu-land-42.md\nhandoffs: 1\nawaiting: o/r#42\npr: o/r#42|' "$f"
+  for owner in land fix; do
+    run item_brief "$(agent-queue show fix-menu --json | jq -c --arg o "$owner" '. + {pr_owner: $o, ($o + "_tries"): 1}')"
+    assert_output --partial 'ended its wait on the checks of o/r#42 before the prompt cache lapsed (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
+    refute_output --partial 'handed it to this fresh session'
+  done
+  # NEGATIVE CONTROL: a plain handoff's note (no awaiting: line) is not a lander's plan, and its stale handoff: line stays out.
+  sed -i '/^awaiting:/d' "$f"
+  run item_brief "$(agent-queue show fix-menu --json | jq -c '. + {pr_owner: "land", land_tries: 1}')"
+  refute_output --partial 'handed it to this fresh session'
+  refute_output --partial 'ended its wait on the checks'
 }
 
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.

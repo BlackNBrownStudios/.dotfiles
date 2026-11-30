@@ -7,6 +7,7 @@
 
 mod agent_sheet;
 mod archive;
+mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
@@ -184,7 +185,7 @@ enum Cmd {
         #[arg(long, global = true)]
         agent: bool,
         /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `add` (with `--game`, `--pr`), `done`, `drop` and `pass` only
+        /// Takes `list`, `add` (with `--game`, `--pr`), `done` and `drop` only
         #[arg(long, conflicts_with = "agent")]
         playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
@@ -585,7 +586,8 @@ struct ProjectsArgs {
     commit: Option<String>,
     /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
-    /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
+    /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
+    /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
     /// end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
@@ -717,8 +719,8 @@ struct TagArgs {
 /// `notes ptask <name> ...` verbs - the project analog of `FocusCmd`, on the sheet's `## Tasks`.
 #[derive(clap::Subcommand)]
 enum PtaskCmd {
-    /// List the open version's rows (TSV: `path<TAB>line<TAB>key<TAB>text`;
-    /// with --version/--all a fifth `version` column is appended)
+    /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
+    /// with --version/--all a fifth `version` column is appended). Epics are listed by `epics`
     List {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
@@ -859,17 +861,6 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
-    /// With --playtest: a build is cut, so file one `check(playtest): play build <build>, N
-    /// checks` row on the human sheet, N the open checks, each stamped with the row's id so
-    /// closing the row done closes them. The same build again is exit 3
-    Pass {
-        /// The build to play: a Steam build id, a branch, a tag
-        #[arg(long)]
-        build: String,
-        /// Count only this `## <game>`'s checks, and name it in the row
-        #[arg(long)]
-        game: Option<String>,
-    },
     /// Change the first matching open task's text in place: its place on the sheet,
     /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
     /// stay as they were, and a #c or #of/ tag typed in --text is dropped when the row has one;
@@ -932,6 +923,8 @@ enum PtaskCmd {
     },
     /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
     Split,
+    /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
+    Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead
@@ -1406,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    fn playtest_takes_five_verbs_and_refuses_the_rest() {
+    fn playtest_takes_four_verbs_and_refuses_the_rest() {
         assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
         assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
         assert!(matches!(
@@ -1421,10 +1414,6 @@ mod tests {
             ptask(&["drop", "--why", "cut", "arena"]),
             Ok(playtest::Op::Drop { .. })
         ));
-        assert!(matches!(
-            ptask(&["pass", "--build", "b7", "--game", "Dodgeball"]),
-            Ok(playtest::Op::Pass { game: Some(_), .. })
-        ));
         for bad in [
             &["start", "arena"][..],
             &["sweep"],
@@ -1436,7 +1425,7 @@ mod tests {
         ] {
             let e = ptask(bad).err().expect("refused").to_string();
             assert!(
-                e.contains("--playtest takes list, add, done, drop and pass only"),
+                e.contains("--playtest takes list, add, done and drop only"),
                 "{bad:?}: {e}"
             );
         }

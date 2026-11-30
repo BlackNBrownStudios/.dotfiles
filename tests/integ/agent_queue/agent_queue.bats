@@ -1195,6 +1195,31 @@ load 'common'
   assert_failure; assert_output --partial 'a needs tag is needs:cluster'
 }
 
+@test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
+  run "$AQ" add --project game --slug bg-a --tags "at/2026-11-30/0900" "x"
+  assert_failure; assert_output --partial "use at:2026-11-30T09:00"
+  run "$AQ" add --project game --slug bg-b --tags "rbw/infra/key" "x"
+  assert_failure; assert_output --partial "use rbw:infra/key"
+  run "$AQ" add --project game --slug bg-e --tags "pr/o/r/7" "x"
+  assert_failure; assert_output --partial "use pr:o/r#7"
+  run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
+  assert_failure; assert_output --partial "use at:2026-11-30T00:00,nightly:repo"
+  run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
+  assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-h --tags "after/some-row" "x"
+  assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-c "x"
+  assert_success
+  run "$AQ" set bg-c tags="at/0900"
+  assert_failure; assert_output --partial "use at:09:00"
+  run "$AQ" set bg-c tags="size/s"
+  assert_success
+  # Negative control: an item filed before the refusal, past check_tags, is held and never starts.
+  legacy bg-d "tags: at/2026-11-30/0900" --project game "d"
+  run bash -c "'$AQ' show bg-d --json | jq -r .hold"
+  assert_output --partial "at/2026-11-30/0900 (not in the queue form"
+}
+
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   for t in "hold:" "hold:../x" "hold:a/b" "hold:.."; do
@@ -1321,6 +1346,19 @@ load 'common'
   run "$AQ" gate rbw/infra/x at/1100 size/s
   assert_success
   assert_line "clear    rbw/infra/x"
+}
+
+# The board's "held until" label (notes-cli at_gate::held_until) reads the same fixture, so a row
+# the board shows held is one this gate holds, and the label clears when the gate does.
+@test "gate holds each #at/ row of the shared fixture exactly while the board would label it held" {
+  local tag now want state n=0
+  while IFS=$'\t' read -r tag now want; do
+    [[ -z "$tag" || "$tag" == \#* ]] && continue
+    state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
+    [ "$state" = "$([ "$want" = - ] && echo clear || echo pending)" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
+    n=$((n + 1))
+  done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
+  [ "$n" -ge 6 ]
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {
@@ -2172,6 +2210,44 @@ nrun() {
   assert_success
   [ -z "$(field "$(item queued m)" salvage)" ]
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
+}
+
+@test "handoff --await parks the item in review on its own PR, no salvage, and a plain handoff clears it; AGENT_HANDOFF_MAX still refuses a third (ar-6496)" {
+  handoff_repo
+  git -C "$WT" push -q origin feat 2>/dev/null
+  "$AQ" add --project game --running --slug a "a" >/dev/null
+  run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await 'not a pr'
+  assert_failure
+  assert_output --partial '--await takes <owner>/<repo>#<N>'
+  [ -n "$(item running a)" ]
+  run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
+  assert_success
+  assert_output --partial "a: handed off (1 of 2) to wait on o/game#12 in review; end this session now with /wind-down, not auto"
+  it=$("$AQ" show a --json)
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .pr, .handoffs, (.salvage // "")] | join("|")' <<<"$it")" "review|handoff|o/game#12|o/game#12|1|"
+  # An item that already records PRs keeps them; the awaited one is added once.
+  "$AQ" move a running >/dev/null
+  "$AQ" set a pr=o/game#7 >/dev/null
+  run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
+  assert_success
+  assert_equal "$(jq -r '.pr' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12"
+  # NEGATIVE CONTROL: two handoffs spent, a third is refused, awaiting or not, and the item stays running.
+  "$AQ" move a running >/dev/null
+  run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
+  assert_failure
+  assert_output --partial 'a has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session'
+  [ -n "$(item running a)" ]
+  # A partial item is requeued by reap whatever its checks, so it is not parked for a PR: refused, still running.
+  "$AQ" add --project game --running --slug pt "pt" >/dev/null
+  "$AQ" set pt partial=yes >/dev/null
+  run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
+  assert_failure
+  assert_output --partial 'pt is a partial landing'
+  [ -n "$(item running pt)" ]
+  # A plain handoff afterwards forgets the wait.
+  AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
+  assert_success
+  [ -z "$(field "$(item queued a)" awaiting)" ]
 }
 
 @test "an item that waited with an end reason and then landed, or was cancelled, keeps none" {

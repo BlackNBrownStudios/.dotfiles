@@ -702,7 +702,6 @@ pub(crate) mod tests {
                     profile: "bnb".into(),
                     project: "demo".into(),
                     agent_open: 1,
-                    agent_backlog: 2,
                     ..Default::default()
                 },
                 tasks::Project {
@@ -733,7 +732,6 @@ pub(crate) mod tests {
                 human: 2,
                 agent: 1,
                 playtest: 1,
-                backlog: 2,
                 ..Default::default()
             }),
             ..Default::default()
@@ -763,18 +761,34 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Enter), Some(f), 10)
     }
 
+    /// Board on its `all` chip, every lane's rows: the keys these tests drive are the same on any
+    /// chip, and the fixture's rows span the lanes.
+    fn every_lane() -> TaskView {
+        let mut v = TaskView::default();
+        v.table.view.state = "all".into();
+        v
+    }
+
     #[test]
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
         let mut v = TaskView::default();
+        // Board opens on `mine`, the human sheet's open tasks; the agent board and the epics are
+        // the next two chips.
+        let s = text(&f, &v, 120);
+        assert!(
+            s.contains("mine 2  agents 1  epics 0  all 5  in progress 0  held 0"),
+            "{s}"
+        );
+        v.table.view.state = "all".into();
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  5 of 5 rows; Today 1 | Backlog 2 | Epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  5 of 5 rows; Today 1 | Epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
-            s.contains("all 5  in progress 0  epics 0  filed today 0  urgent 1"),
+            s.contains("all 5  in progress 0  held 0  filed today 0  urgent 1"),
             "{s}"
         );
         // Each section is named once, over its first row, then the closed rows with day and PR.
@@ -821,7 +835,7 @@ pub(crate) mod tests {
     #[test]
     fn the_view_keys_go_through_the_table_and_the_row_keys_stay_the_rows() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.key(key('/'), Some(&f), 10);
         assert!(v.typing());
         typed(&mut v, &f, "GARDEN");
@@ -829,7 +843,12 @@ pub(crate) mod tests {
         assert_eq!(enter(&mut v, &f), Ask::Done);
         assert_eq!(shown(&f, &v).len(), 1);
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
-        assert_eq!(shown(&f, &v).len(), 5, "Esc clears the view");
+        assert_eq!(
+            shown(&f, &v).len(),
+            2,
+            "Esc clears the view, back to Board's first chip, mine"
+        );
+        v.table.view.state = "all".into();
 
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "lane:agent");
@@ -843,7 +862,7 @@ pub(crate) mod tests {
 
         // f steps the chips, c the sort column, S its direction; s is still Start.
         v.key(key('f'), Some(&f), 10);
-        assert_eq!(v.table.view.state, "in progress");
+        assert_eq!(v.table.view.state, "agents", "f steps from mine to agents");
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         v.key(key('c'), Some(&f), 10);
         assert_eq!(v.table.view.sort, "section");
@@ -879,7 +898,7 @@ pub(crate) mod tests {
     #[test]
     fn a_write_after_a_search_lands_on_the_row_on_screen() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.table.view.q = "garden".into();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
@@ -891,7 +910,7 @@ pub(crate) mod tests {
     #[test]
     fn writes_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
         };
@@ -973,7 +992,7 @@ pub(crate) mod tests {
     #[test]
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         assert_eq!(v.selected(&f).unwrap().text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
@@ -1076,7 +1095,7 @@ pub(crate) mod tests {
     #[test]
     fn add_goes_to_the_selected_rows_project_and_lane() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         for _ in 0..3 {
             v.key(key('j'), Some(&f), 10);
         }
@@ -1112,7 +1131,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_read_keeps_the_selection_on_its_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.table.sel = 1;
         let was = v.selected(&f).cloned();
         let mut fewer = fixture();
@@ -1133,12 +1152,15 @@ pub(crate) mod tests {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
         };
+        assert_eq!(
+            shown(&f, &v).len(),
+            1,
+            "a project opens on mine: its human sheet's rows"
+        );
+        v.table.view.state = "all".into();
         assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
-        assert!(
-            s.contains("ROWS  4 of 4 rows; Today 1 | Backlog 2 | Epics 0"),
-            "{s}"
-        );
+        assert!(s.contains("ROWS  4 of 4 rows; Today 1 | Epics 0"), "{s}");
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),

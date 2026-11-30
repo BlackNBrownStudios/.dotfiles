@@ -42,7 +42,7 @@ pub struct BoardQuery {
 /// `label`, its section cell (`NEXT UP (10)` over a section's first row, and over a page's first
 /// row so a later page still names its section), and `when`, its queue state and forecast or its
 /// close day and PRs. `rows` is the page and nothing else, so a write's row index is into it.
-/// `tiers` is the scope's agent board and backlog counts, the words the hub's Board heading shows.
+/// `tiers` is the scope's agent board and epic counts, the words the hub's Board heading shows.
 /// The release windows are Projects' Sprints inner tab's (`crate::sprints`), not the board's.
 fn shown(f: &Feed, q: &BoardQuery) -> Value {
     let rows = f.board_rows(q.scope.split_once('/'));
@@ -292,7 +292,12 @@ mod tests {
     #[test]
     fn the_scope_narrows_before_the_view_and_the_rows_keep_the_tables_order() {
         let f = fixture();
-        let all = shown(&f, &BoardQuery::default());
+        // Every lane's rows: Board opens on mine, the human sheet's, and these are the agent's.
+        let every = BoardQuery {
+            s: "all".into(),
+            ..Default::default()
+        };
+        let all = shown(&f, &every);
         // The agent sheet's order: Next up by rank, Board, then the closed rows.
         assert_eq!(texts(&all), ["ship", "water", "tidy", "lint"]);
         let labels: Vec<&str> = all["rows"]
@@ -312,29 +317,29 @@ mod tests {
         let tiered = Feed {
             totals: Some(hub_core::tasks::Totals {
                 agent: 3,
-                backlog: 5,
                 ..Default::default()
             }),
             ..f.clone()
         };
         assert_eq!(
-            shown(&tiered, &BoardQuery::default())["tiers"],
-            "Today 3 | Backlog 5 | Epics 0 | Epic backlog 0"
+            shown(&tiered, &every)["tiers"],
+            "Today 3 | Epics 0 | Epic backlog 0"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
 
         let q = BoardQuery {
             scope: "bnb/demo".into(),
             q: "priority:low".into(),
+            s: "all".into(),
             ..Default::default()
         };
         let one = shown(&f, &q);
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][4]["name"], "urgent");
+        assert_eq!(one["table"]["states"][7]["name"], "urgent");
         assert_eq!(
-            one["table"]["states"][4]["n"], 0,
+            one["table"]["states"][7]["n"], 0,
             "the query narrows the chips"
         );
     }
@@ -352,13 +357,18 @@ mod tests {
                 ..f.rows[1].clone()
             })
             .collect();
-        let one = shown(&f, &BoardQuery::default());
+        let every = BoardQuery {
+            s: "all".into(),
+            ..Default::default()
+        };
+        let one = shown(&f, &every);
         assert_eq!(texts(&one).len(), per);
         assert_eq!(one["table"]["pager"]["page"], 1);
         assert_eq!(one["table"]["shown"], per + 5, "the count is every page's");
 
         let q = BoardQuery {
             pg: "2".into(),
+            s: "all".into(),
             ..Default::default()
         };
         let two = shown(&f, &q);

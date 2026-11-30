@@ -284,6 +284,7 @@ fn cmd_ptask(
         None
         | Some(
             PtaskCmd::List { .. }
+            | PtaskCmd::Epics
             | PtaskCmd::Inbox { .. }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
@@ -326,6 +327,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
+        PtaskCmd::Epics if matches!(lane, Lane::Agent) => {
+            bail!("epics live on the human sheet only: drop --agent")
+        }
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move { to, project, query } => {
             ptask_move(prof, log, name, &pick(&query)?, to, project, lane, writer)
@@ -350,7 +355,6 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         }
         PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a, lane),
         PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
-        PtaskCmd::Pass { .. } => bail!("pass applies only with --playtest"),
         PtaskCmd::Promote { query } => {
             project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
         }

@@ -54,7 +54,6 @@ pub fn fixture() -> Projects {
         unlinked: vec!["dotfiles: fix the hook".into()],
         errors: vec![],
         board_open: Some(4),
-        board_backlog: Some(9),
         board_7d: None,
     }
 }
@@ -160,8 +159,8 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
         "F lists the items:\n{body}"
     );
     assert!(body.contains("SYSTEMS  2 systems, 1 open epics"), "{body}");
-    // IN FLIGHT carries the agent board and backlog counts once the feed joined them in.
-    assert!(!body.contains("Backlog"), "no feed, no tiers:\n{body}");
+    // IN FLIGHT carries the agent board and epic counts once the feed joined them in.
+    assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
         sprint: hub_core::tasks::Sprint {
@@ -169,13 +168,12 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
             committed: 71,
         },
         board: 75,
-        backlog: 12,
         epics: 2,
         epic_backlog: 5,
     });
     let t = draw(&tiered, Some(&pg), &pv).join("\n");
     assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Backlog 12 | Epics 2 | Epic backlog 5"),
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Epics 2 | Epic backlog 5"),
             "{t}"
         );
     // In flight is a linked count to the Queue filtered to the project, never a table.
@@ -717,6 +715,11 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         total: 19,
         percent: Some(60),
         done_says: "60% 8/19".into(),
+        step: "rows".into(),
+        brief_says: "yes".into(),
+        plan_says: "2 of 7".into(),
+        plan_share: Some(2.0 / 7.0),
+        prs: 3,
         eta: Some(1),
         eta_day: "11-13".into(),
         track: track.into(),
@@ -771,12 +774,15 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     assert_eq!(s[1], "all 2  behind 1  on track 1  verify 0");
     assert_eq!(
         s[2].split_whitespace().collect::<Vec<_>>(),
-        ["PROJECT", "EPIC", "SYS", "DONE", "ETA", "TRACK"]
+        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK"]
     );
     // worst first, the web's cell words: percent, then done/all
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
-        ["garden", "school", "days", "gameplay", "60%", "8/19", "11-13", "behind"]
+        [
+            "garden", "school", "days", "gameplay", "rows", "yes", "2", "of", "7", "60%", "8/19",
+            "3", "11-13", "behind"
+        ]
     );
     assert!(
         s[5].starts_with("Coverage: 4 linked / 9 open rows (44%); percent is"),

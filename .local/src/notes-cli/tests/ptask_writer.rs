@@ -6,6 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "ptask_writer/epics.rs"]
+mod epics;
+
 struct Home(PathBuf);
 
 #[test]
@@ -831,7 +834,7 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
 }
 
 #[test]
-fn a_playtest_pass_files_one_counted_row_and_ticked_checks_keep_the_done_window() {
+fn playtest_checks_group_by_pr_and_ticked_ones_keep_the_done_window() {
     let h = Home::new("playtest");
     let pt = |verb: &[&str]| {
         let mut args = vec!["ptask", "demo", "--playtest"];
@@ -856,26 +859,6 @@ fn a_playtest_pass_files_one_counted_row_and_ticked_checks_keep_the_done_window(
         "newest PR first:\n{laid}"
     );
     assert!(at("### No PR") > at("lobby"), "no PR last:\n{laid}");
-
-    // A pass counts the open checks into one human sheet row; the same build again is a twin.
-    ok(&pt(&["pass", "--build", "b2101"]));
-    assert!(
-        h.sheet()
-            .contains("- [ ] check(playtest): play build b2101, 3 checks in playtest.md #"),
-        "{}",
-        h.sheet()
-    );
-    assert_eq!(pt(&["pass", "--build", "b2101"]).status.code(), Some(3));
-    assert_eq!(h.sheet().matches("check(playtest)").count(), 1);
-    // A tag or a marker in the build would retag the row.
-    assert!(!pt(&["pass", "--build", "b9 #v9.9.9"]).status.success());
-    // The next build is its own row, though only its id differs.
-    ok(&pt(&["pass", "--build", "b2102"]));
-    assert!(
-        h.sheet().contains("play build b2102, 3 checks"),
-        "{}",
-        h.sheet()
-    );
 
     // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
     ok(&pt(&["done", "lobby", "--unverified", "played it"]));
@@ -902,121 +885,6 @@ fn a_playtest_pass_files_one_counted_row_and_ticked_checks_keep_the_done_window(
         note.contains("## Playtest done: General\n- [x] menu: back exits"),
         "{note}"
     );
-    assert_eq!(
-        pt(&["pass", "--build", "x", "--game", "Nope"])
-            .status
-            .code(),
-        Some(0),
-        "no open checks under that game files nothing"
-    );
-    assert_eq!(h.sheet().matches("check(playtest)").count(), 2);
-}
-
-#[test]
-fn closing_a_play_build_row_closes_the_checks_its_pass_covered() {
-    let h = Home::new("played");
-    let pt = |verb: &[&str]| {
-        let mut args = vec!["ptask", "demo", "--playtest"];
-        args.extend_from_slice(verb);
-        h.run(&args)
-    };
-    let file = h.0.join("notes/projects/current/demo/playtest.md");
-    ok(&pt(&[
-        "add",
-        "--pr",
-        "7",
-        "lobby: two pads join: both spawn",
-    ]));
-    ok(&pt(&[
-        "add",
-        "--game",
-        "Arena",
-        "arena: throw: the ball arcs",
-    ]));
-    ok(&pt(&[
-        "add",
-        "--",
-        "ball clips the wall (playtest Nov 21, sam)",
-    ]));
-
-    // The pass counts and stamps the two checks, not the tester's feedback.
-    ok(&pt(&["pass", "--build", "b1"]));
-    assert!(
-        h.sheet().contains("play build b1, 2 checks in playtest.md"),
-        "{}",
-        h.sheet()
-    );
-    let id = h
-        .sheet()
-        .lines()
-        .find(|l| l.contains("play build b1"))
-        .and_then(|l| l.split("id:").nth(1))
-        .and_then(|r| r.split_whitespace().next())
-        .unwrap()
-        .to_string();
-    let laid = fs::read_to_string(&file).unwrap();
-    assert_eq!(laid.matches(&format!("pass:{id}")).count(), 2, "{laid}");
-    // The same build again is a twin: no second row, but a check added since gets the stamp.
-    ok(&pt(&["add", "lobby: leave: the pad frees"]));
-    assert_eq!(pt(&["pass", "--build", "b1"]).status.code(), Some(3));
-    assert_eq!(h.sheet().matches("play build b1").count(), 1);
-    let laid = fs::read_to_string(&file).unwrap();
-    assert_eq!(laid.matches(&format!("pass:{id}")).count(), 3, "{laid}");
-    // A pass for one game stamps only that game's checks.
-    ok(&pt(&["pass", "--build", "b2", "--game", "Arena"]));
-
-    // NEGATIVE CONTROL: dropping a play row (never played) closes nothing.
-    ok(&h.run(&[
-        "ptask",
-        "demo",
-        "drop",
-        "play Arena build b2",
-        "--why",
-        "build broke",
-    ]));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap().matches("- [ ]").count(),
-        4
-    );
-
-    // The play row closing done is the event: its checks close with it, the feedback stays.
-    ok(&h.run(&[
-        "ptask",
-        "demo",
-        "done",
-        "play build b1",
-        "--unverified",
-        "played Nov 21",
-    ]));
-    let laid = fs::read_to_string(&file).unwrap();
-    assert_eq!(laid.matches(&format!("played:{id}")).count(), 3, "{laid}");
-    assert!(
-        laid.contains("- [ ] ball clips the wall (playtest Nov 21, sam)"),
-        "{laid}"
-    );
-    assert_eq!(laid.matches("- [ ]").count(), 1, "{laid}");
-    // Idempotent: the next sweep finds nothing left to close.
-    ok(&h.run(&["projects", "--sweep"]));
-    assert_eq!(fs::read_to_string(&file).unwrap(), laid);
-
-    // A play row ticked by hand closes its checks on the next sheet sweep.
-    ok(&pt(&["add", "menu: back exits: you land on the title"]));
-    ok(&pt(&["pass", "--build", "b3"]));
-    let sheet = h.0.join("notes/projects/current/demo/README.md");
-    let hand = h.sheet().replace(
-        "- [ ] check(playtest): play build b3",
-        "- [x] check(playtest): play build b3",
-    );
-    fs::write(&sheet, hand).unwrap();
-    let out = h.run(&["projects", "--sweep"]);
-    ok(&out);
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("1 playtest check(s) played in"),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    let laid = fs::read_to_string(&file).unwrap();
-    assert!(laid.contains("- [x] menu: back exits"), "{laid}");
 }
 
 /// A real plan brief: a paragraph break, a nested list, a fenced block with its own indent.
@@ -1418,61 +1286,6 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
     )
     .status
     .success());
-}
-
-#[test]
-fn edit_and_move_never_make_an_epic() {
-    let h = Home::new("edit-epic");
-    ok(&h.run(&["ptask", "demo", "add", "fix(ui): a plain row"]));
-    ok(&h.run(&["ptask", "demo", "add", "epic(ui): an epic"]));
-    let before = h.sheet();
-    let o = h.run(&[
-        "ptask",
-        "demo",
-        "edit",
-        "plain row",
-        "--text",
-        "epic(ui): now an epic",
-    ]);
-    assert!(
-        !o.status.success(),
-        "{}",
-        String::from_utf8_lossy(&o.stdout)
-    );
-    assert_eq!(h.sheet(), before);
-    // An epic's own words may still change.
-    ok(&h.run(&[
-        "ptask",
-        "demo",
-        "edit",
-        "an epic",
-        "--text",
-        "epic(ui): a better epic",
-    ]));
-    assert!(
-        h.sheet().contains("epic(ui): a better epic"),
-        "{}",
-        h.sheet()
-    );
-    // An epic written onto the board by hand cannot be moved onto another board.
-    let board = h.board_path();
-    let b = h.board();
-    fs::write(
-        &board,
-        b.replace("## Tasks\n", "## Tasks\n- [ ] epic(ui): hand-written\n"),
-    )
-    .unwrap();
-    let o = h.run(&[
-        "ptask",
-        "demo",
-        "--agent",
-        "move",
-        "hand-written",
-        "--project",
-        "demo",
-    ]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("an epic belongs on the human sheet"));
 }
 
 #[test]
