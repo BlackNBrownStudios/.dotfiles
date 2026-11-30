@@ -131,6 +131,10 @@ pub struct Document {
     /// Where the app registers for "fetch now" pushes. agent-web sets it, since the route is its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub push: Option<Push>,
+    /// The cards' whole numbers by name (`figures`), set only for a reader that asks for them:
+    /// agent-mqtt-publish's summary/cards, which mqtt2prom turns into the waybar chips' gauges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figures: Option<BTreeMap<String, i64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -177,6 +181,7 @@ pub fn document(cards: &[Card], missing: &[&str], now: i64, base: Option<&str>) 
         actions: open(&Link::tab("home"), base),
         sections,
         push: None,
+        figures: None,
     }
 }
 
@@ -459,6 +464,23 @@ mod tests {
                 ("alerts_shipped_today".to_string(), 12)
             ]
         );
+    }
+
+    #[test]
+    fn the_document_carries_figures_only_when_a_reader_sets_them() {
+        let cards = [card()];
+        let mut d = document(&cards, &[], 0, None);
+        let v = serde_json::to_value(&d).unwrap();
+        // Negative control: the phone widget's document has no figures key.
+        assert!(v.get("figures").is_none(), "{v}");
+        d.figures = Some(figures(&cards));
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(
+            v["figures"],
+            serde_json::to_value(figures(&cards)).unwrap(),
+            "the figures are widget_doc::figures over the document's cards"
+        );
+        assert_eq!(v["sections"].as_array().map(Vec::len), Some(1));
     }
 
     #[test]
