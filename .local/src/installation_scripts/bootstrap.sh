@@ -21,7 +21,7 @@
 set -euo pipefail
 
 DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/Kblack0610/.dotfiles.git}"
-DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
+CHECKOUT="${DOTFILES:-$HOME/.dotfiles}"
 
 step() { printf '\033[0;34m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!!  %s\033[0m\n' "$*" >&2; }
@@ -39,17 +39,17 @@ if ! command -v git &>/dev/null; then
 fi
 
 # 2. Clone or fast-forward the repo.
-if [[ ! -d "$DOTFILES" ]]; then
-    step "Cloning $DOTFILES_REPO -> $DOTFILES"
-    git clone "$DOTFILES_REPO" "$DOTFILES"
+if [[ ! -d "$CHECKOUT" ]]; then
+    step "Cloning $DOTFILES_REPO -> $CHECKOUT"
+    git clone "$DOTFILES_REPO" "$CHECKOUT"
 else
-    step "Dotfiles already at $DOTFILES — pulling latest"
-    git -C "$DOTFILES" pull --ff-only || warn "git pull --ff-only failed (local divergence?); continuing with on-disk version"
+    step "Dotfiles already at $CHECKOUT — pulling latest"
+    git -C "$CHECKOUT" pull --ff-only || warn "git pull --ff-only failed (local divergence?); continuing with on-disk version"
 fi
 
 # 3. Hand off. Reattach stdin to /dev/tty so install.sh's interactive prompts
 #    work even when bootstrap was piped in (stdin was the script bytes).
-INSTALLER="$DOTFILES/.local/src/installation_scripts/install.sh"
+INSTALLER="$CHECKOUT/.local/src/installation_scripts/install.sh"
 [[ -f "$INSTALLER" ]] || die "Installer not found at $INSTALLER — bad clone?"
 
 # Args passed to bootstrap.sh (e.g. --no-sudo) are forwarded to install.sh.

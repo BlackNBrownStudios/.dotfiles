@@ -144,6 +144,7 @@ esac
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
@@ -165,8 +166,6 @@ esac
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
-# shellcheck source=../lib/dotfiles-repos.sh
-. "$HERE/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/board-keys.sh
@@ -5045,7 +5044,6 @@ record_here() {
   done
   exec 8>&-
 }
-
 
 # wound_down <id> -- it asked to close: armed, or fired since its window last showed in a record.
 # wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.

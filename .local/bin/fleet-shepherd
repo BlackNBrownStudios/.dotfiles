@@ -110,7 +110,6 @@
 # Lease, orders and routing: the fleet-lead skill, "Verb: pass".
 
 set -uo pipefail
-
 : "${FLEET_SHEPHERD_LEASE_MIN:=30}" # how long a human turn reads as talking and a pane's tag stays live
 : "${FLEET_SHEPHERD_NUDGE_GAP_MIN:=60}" # no nudge line for a session sent one this recently, whatever the fact (ar-1576)
 : "${FLEET_SHEPHERD_CHECK_WAIT:=120}" # seconds a check waits for a run that holds the run lock; past it the check exits 75
@@ -146,7 +145,6 @@ AGENT_RUN_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/
 SESSION="${FLEET_SHEPHERD_SESSION:-hub}"
 SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub; Prefix o (fleet-shepherd open) goes to the pass from any world
 WINDOW="${FLEET_SHEPHERD_WINDOW:-shepherd}"
-# shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 PASS_CWD="${FLEET_SHEPHERD_CWD:-$PUB}"
 ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"

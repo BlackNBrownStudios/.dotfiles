@@ -26,9 +26,8 @@ set -euo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-WIN_CFG="$PUB/.config/windows"
-REG_PS1="$WIN_CFG/scripts/win-key-ownership.ps1"
-TASK_PS1="$WIN_CFG/scripts/register-winkey-task.ps1"
+REG_PS1="$PUB/.config/windows/scripts/win-key-ownership.ps1"
+TASK_PS1="$PUB/.config/windows/scripts/register-winkey-task.ps1"
 
 UNDO=0
 case "${1:-}" in

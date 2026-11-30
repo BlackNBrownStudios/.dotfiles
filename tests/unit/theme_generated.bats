@@ -35,7 +35,7 @@ setup() {
 
 # Every path theme-switch writes under $DOTFILES, as the script itself declares them.
 write_targets() {
-  grep -o 'DOTFILES/[^"]*' "$THEME_SWITCH" | sed 's|^DOTFILES/||' | sort -u
+  grep -o 'PUB/[^"]*' "$THEME_SWITCH" | sed 's|^PUB/||' | sort -u
 }
 
 # git's own answer, so the test cannot disagree with the tool that enforces it.

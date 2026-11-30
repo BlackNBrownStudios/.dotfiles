@@ -52,8 +52,6 @@
 # `status` and `nudge` verbs read this. Thresholds are the FLEET_* block below.
 
 set -uo pipefail
-
-# shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
 # shellcheck source=/dev/null
