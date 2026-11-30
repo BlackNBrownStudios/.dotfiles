@@ -127,7 +127,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 }
 
 @test "loader: a run type that exists only as a profile is found with no code edit" {
-  profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", judged_by: "end_classifier"}'
+  profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
   run run_type_of_harness zeta-h; assert_success; assert_output zeta
   run run_type_names; assert_success; assert_output --partial zeta
@@ -140,7 +140,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   real_file
   run jq -nr --slurpfile m "$map" --slurpfile p "$DISPATCH_RUN_TYPES" '
     ($m[0].harnesses | keys) as $h | [$p[0].run_types[].harnesses[]] as $d
-    | ($h - $d | map("harness \(.) is in no profile")[]), ($d - $h | map("profile names harness \(.), which the map lacks")[])'
+    | ($h - $d | map("harness \(.) is in no profile")[]), ($d - $h - ["claude"] | map("profile names harness \(.), which the map lacks")[])'
   assert_success
   assert_output ""
 }
@@ -182,4 +182,55 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run hits "$f"
   assert_success
   assert_output branchy
+}
+
+@test "profiles: the real harness map's end_classifier of each harness is its run type's (skipped where the private overlay is absent)" {
+  local map="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
+  [ -r "$map" ] || skip "no harness map at $map"
+  real_file
+  run jq -nr --slurpfile m "$map" --slurpfile p "$DISPATCH_RUN_TYPES" '
+    $p[0].run_types | to_entries[] | .key as $t | .value as $v | $v.harnesses[]
+    | . as $h | select($m[0].harnesses[$h] != null)
+    | select(($m[0].harnesses[$h].end_classifier // "none") != $v.end_classifier)
+    | "\($h): the map says \($m[0].harnesses[$h].end_classifier // "none"), profile \($t) says \($v.end_classifier)"'
+  assert_success
+  assert_output ""
+}
+
+@test "profiles: every outside_ends value is an end reason, and a bad end_classifier or outside_ends fails the check (negative controls)" {
+  real_file
+  run jq -r '.run_types[].outside_ends[]' "$DISPATCH_RUN_TYPES"
+  for e in $output; do case " $(. "$REPO_ROOT/.local/lib/end-reasons.sh"; echo "$END_REASONS") " in *" $e "*) ;; *) fail "$e is no END_REASONS value" ;; esac; done
+  profile_file '.run_types.codex.end_classifier = "vibes"'
+  run run_types_check; assert_failure; assert_output --partial "codex: end_classifier \"vibes\" is not one of"
+  profile_file '.run_types.canary.outside_ends = "limit"'
+  run run_types_check; assert_failure; assert_output --partial "canary: outside_ends is not a list of end reasons"
+  profile_file 'del(.run_types.canary.outside_ends)'
+  run run_types_check; assert_failure; assert_output --partial "canary: missing field outside_ends"
+}
+
+@test "readers: a mode is found by its item_match, its ends come from its profile, and a type that exists only as a profile needs no code edit" {
+  profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
+  run run_types_check; assert_success
+  run run_type_item_mode '{"wombat":"w1"}'; assert_success; assert_output wombat
+  run run_type_item_mode '{"from":"canary"}'; assert_success; assert_output canary
+  run run_type_item_mode '{"agent":"codex"}'; assert_success; assert_output ""
+  run run_type_item_outside_end '{"wombat":"w1"}' limit; assert_success
+  run run_type_item_outside_end '{"wombat":"w1"}' provider; assert_failure
+  run run_type_item_outside_end '{"agent":"codex"}' limit; assert_failure
+  run run_type_by_judge pr; assert_success; assert_output claude-cloud   # the first type with that judge
+  run run_type_by_judge nobody; assert_failure; assert_output --partial "no run type is judged by 'nobody'"
+  run run_type_end_classifier claude; assert_success; assert_output claude
+  run run_type_end_classifier opencode-go; assert_success; assert_output opencode
+}
+
+@test "readers: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
+  real_file
+  for e in refused limit provider cut handoff timeout; do
+    run run_type_outside_end canary "$e"; assert_success
+    run run_type_outside_end trainee "$e"; assert_success
+  done
+  run run_type_outside_end canary stopped; assert_failure
+  run run_type_outside_end codex limit; assert_failure
+  run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
 }
