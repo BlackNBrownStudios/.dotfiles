@@ -69,7 +69,7 @@ function spaceSection(sp) {
 // The tab's tables, each with its view keys' prefix in the URL; agent-web infra.rs TABLES names the
 // same. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
 // TUI draws too; this file only draws the cells.
-const INFRA_TABLES = { machines: "m", pools: "p", runners: "r", queued: "w", local: "u" };
+const INFRA_TABLES = { machines: "m", pools: "p", runners: "r", queued: "w" };
 
 // One bar per core, in core order, from cc:host_core_busy_ratio; amber past 90% as the cpu meter.
 function coreStrip(cores) {
@@ -189,18 +189,6 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// A local Unity gate's failures (hub_core::ci LocalFail): a gate run on a workstation never
-// reaches GitHub, so the Runs table cannot show it. `last` is the start of its last failed hour.
-const LOCAL_COLS = { last: ["last", "n"], repo: ["repo"], branch: ["branch"], platform: ["platform"], result: ["result"], failed: ["failed", "n"] };
-const LOCAL_CELLS = {
-  last: (f) => td("n", stamp(f.last)),
-  repo: (f) => td("muted", esc(f.repo)),
-  branch: (f) => td("wrap", esc(f.branch)),
-  platform: (f) => td("", esc(f.platform)),
-  result: (f) => td("bad", esc(f.result)),
-  failed: (f) => td("n", f.n),
-};
-
 // One table's rows from the read.
 function infraBody(name, labels, cells, empty) {
   const d = ist.data.tables[name], t = d.table, rows = d.rows;
@@ -223,7 +211,6 @@ const INFRA_T = {
   pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports."),
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
   queued: infraTable("queued", QUEUED_COLS, QUEUED_CELLS, "search, or pool:unity can:razer-laptop", "Nothing waiting."),
-  local: infraTable("local", LOCAL_COLS, LOCAL_CELLS, "search, or platform:android branch:feat", "No local Unity gate failed in 24h."),
 };
 
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
@@ -236,7 +223,7 @@ function doneToday(ci) {
     tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${
     tile("CANCELLED", t.cancelled, "var(--c-other)")}${
-    tile("LOCAL UNITY", t.local, "var(--c3)", `${pct(t.local_pass)} pass`)}</div>`;
+    tile("LOCAL UNITY", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && esc(ci.local.href))}</div>`;
   const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
   return `${tiles}<div class="muted fold">${note}</div>`;
 }
@@ -259,9 +246,12 @@ function runnersSection(ci) {
   return html + INFRA_T.runners.html();
 }
 const waitingSection = () => secHead("waiting", "Waiting for a runner", infraN("queued"), "", "h3") + INFRA_T.queued.html();
+// Local Unity: the jobs ledger holds its failures, so the section is hub_core's linked count to Jobs
+// (`hub_core::jobs::UNITY_FAILED`); a ledger that could not be read says so, never 0.
 function localSection(ci) {
-  const n = infraN("local");
-  return secHead("local", "Local Unity", n, n ? "bad" : "", "h3") + INFRA_T.local.html() +
+  const l = ci.local;
+  return secHead("local", "Local Unity", l && l.n, l && l.n ? "bad" : "", "h3") +
+    (l ? countLine(l) : `<div class="cline warn">Local Unity: ${NOT_READ}</div>`) +
     fold("sec-d", secHead("", "CI runs finished today", null, "", "h3"), doneToday(ci), { k: "ci-more", open: secOpen(ist.open, "ci-more") });
 }
 
