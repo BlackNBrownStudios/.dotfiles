@@ -1453,4 +1453,3 @@ mod tests {
         assert!(Cli::try_parse_from(after).is_ok());
     }
 }
-// ar-6999 probe: changes the notes-bin key so CI runs the in-container restore and build; reverted next commit
