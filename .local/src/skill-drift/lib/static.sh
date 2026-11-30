@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skill-drift part: per-skill static checks: frontmatter, name, metadata, system, length, ASCII, heading, admit.
+# skill-drift lib: per-skill static checks: frontmatter, name, metadata, system, length, ASCII, heading, admit.
 # Functions only, sourced by .local/bin/skill-drift, which owns the globals they read and the modes
 # that call them. No top-level side effect, so the sourcing order does not matter.
 

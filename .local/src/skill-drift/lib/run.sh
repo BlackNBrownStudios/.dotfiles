@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skill-drift part: the drivers: run_static, entries, the doc set, the dups corpus, the freezable test.
+# skill-drift lib: the drivers: run_static, entries, the doc set, the dups corpus, the freezable test.
 # Functions only, sourced by .local/bin/skill-drift, which owns the globals they read and the modes
 # that call them. No top-level side effect, so the sourcing order does not matter.
 

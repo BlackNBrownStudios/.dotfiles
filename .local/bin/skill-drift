@@ -184,15 +184,15 @@ SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # The functions live in parts by concern; this file keeps the globals, the argument parsing and the modes.
-SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
-# shellcheck source=../lib/skill-drift-static.sh
-. "$SD_LIB/skill-drift-static.sh"
-# shellcheck source=../lib/skill-drift-refs.sh
-. "$SD_LIB/skill-drift-refs.sh"
-# shellcheck source=../lib/skill-drift-usage.sh
-. "$SD_LIB/skill-drift-usage.sh"
-# shellcheck source=../lib/skill-drift-run.sh
-. "$SD_LIB/skill-drift-run.sh"
+SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
+# shellcheck source=../src/skill-drift/lib/static.sh
+. "$SD_LIB/static.sh"
+# shellcheck source=../src/skill-drift/lib/refs.sh
+. "$SD_LIB/refs.sh"
+# shellcheck source=../src/skill-drift/lib/usage.sh
+. "$SD_LIB/usage.sh"
+# shellcheck source=../src/skill-drift/lib/run.sh
+. "$SD_LIB/run.sh"
 # The agentctl runbooks and runner confs (private repo): the dups pass and the KNOB table read it.
 AGENTCTL_DIR="${AGENTCTL_CONF:-$HOME/.config/agentctl}"
 COMMANDS="${CLAUDE_COMMANDS:-$HOME/.claude/commands}"

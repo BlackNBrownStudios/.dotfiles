@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skill-drift part: path, command, knob and line-reference checks over a doc.
+# skill-drift lib: path, command, knob and line-reference checks over a doc.
 # Functions only, sourced by .local/bin/skill-drift, which owns the globals they read and the modes
 # that call them. No top-level side effect, so the sourcing order does not matter.
 
