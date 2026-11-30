@@ -663,7 +663,7 @@ add_admit() {
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
   ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
-  [ -z "$GATES" ] || capped=''   # a gated add queues nothing: it waits on its board row
+  [ -z "$GATES" ] || ! admission_exempt aq-cap-gated || capped=''
   [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
   [ -z "${AQ_ADMITTED:-}" ] || ! admission_exempt aq-cap-plan-add || capped=''
   [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''

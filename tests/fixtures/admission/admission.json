@@ -13,6 +13,16 @@
       "active": true
     },
     {
+      "id": "aq-cap-gated",
+      "layer": "agent-queue",
+      "who": "any add",
+      "trigger": "add with a gate on its board row (#after, rbw, at/...): it queues nothing until the gate clears",
+      "skips": "cap",
+      "reason": "a gated add waits on its board row and holds none of the room the cap protects",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "aq-cap-job",
       "layer": "agent-queue",
       "who": "any pull",

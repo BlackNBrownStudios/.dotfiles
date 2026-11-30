@@ -28,11 +28,11 @@ admission_now() {
 # that the same pull-after already queued (AQ_ROOM_KEEP, its slugs), so rows behind one close do not
 # push each other out.
 make_room() {
-  local now r l victim="" cands c f pr=0
+  local now r l victim="" cands c f pr=0 top=''
   [ "$AQ_CAP" != 0 ] || return 0
-  { [ "$1" = urgent ] && admission_exempt aq-room-urgent; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red; } ||
+  { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
     { dispatch_after && admission_exempt aq-room-pull-after; } || return 0
-  [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pr="$(prio_rank "$1" || echo 1)"
+  [ -n "$top" ] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0

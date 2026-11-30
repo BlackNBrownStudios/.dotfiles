@@ -266,7 +266,8 @@ pass() {
   # with no --as files it as written. A session's follow-up is never filed this way: the typed
   # path skips the twin check, so it goes to the model with the rows closest to it.
   while IFS=$'\x1f' read -r -d '' from raw text; do
-    file_line "$from" "$raw" "$text" --want "$(want_channel "$from")" --why "typed"
+    file_line "$from" "$raw" "$text" --want "$(want_channel "$from")" --why "typed" ||
+      [ $? != "$GATE_RC" ] || say "$from: left in place, the intake gate or its daily cap refused it: $raw"
   done < <(jq -j '.[] | select(.typed and (.session | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
   size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
   all="$(jq -c --argjson max "$size" '[.[] | select((.typed | not) or .session)] | {take: .[:$max], over: (.[$max:] | length)}' <<<"$all")"
