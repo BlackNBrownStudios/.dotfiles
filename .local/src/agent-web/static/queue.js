@@ -448,7 +448,7 @@ function qCandRow(c, L) {
 
 function qCandBody(t) {
   const d = t.data, v = d.table, rows = d.rows || [];
-  if (!rows.length) return `<div class="card muted">${v.total ? "No row matches." : "No open board row to start."}</div>`;
+  if (!rows.length) return tblEmpty(v, "No open board row to start.");
   return `<div class="panel scroll"><table class="tbl">${tblHead(v, CAND_COLS)}${rows.map((c, i) => qCandRow(c, tblLinks(v, i))).join("")}</table></div>`;
 }
 

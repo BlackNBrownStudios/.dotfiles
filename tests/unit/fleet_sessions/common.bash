@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_sessions/fleet_sessions.bats and fleet_sessions_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/unit/fleet_sessions/fleet_sessions_*.bats loads, so CI shards can spread the files.
 
 setup() {
   load '../../vendor/bats-support/load'
