@@ -17,11 +17,10 @@ from .config import (
     OVERLAP,
     PROJECT_MAP,
     PRS_ONLY,
+    BIN_DIR,
     RUN_CLASSES,
-    SCRIPT_DIR,
     STATE,
     SYNC,
-    _CLASSES,
 )
 from .forge import blob_bytes, fj, gh
 
@@ -203,12 +202,15 @@ def window(entry, open_since, t):
     return max(stop, floor)
 
 
+_CLASSES = None
+
+
 def run_classes():
     """The class rules, read once per process, the helper loaded with them so only a pass that
     classes a run needs it; a bad file raises ClassRules, a ValueError."""
     global _CLASSES
     if _CLASSES is None:
-        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(SCRIPT_DIR, "../lib/ci-run-classes.py"))
+        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(BIN_DIR, "../lib/ci-run-classes.py"))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _CLASSES = mod.RunClasses(RUN_CLASSES)

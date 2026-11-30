@@ -32,11 +32,10 @@ RUN_TAGS = os.environ.get("SCHEDULES_RUN_TAGS", os.path.join(os.path.dirname(LED
 LOG_NAMES = re.compile(rb"^\S+Z\s+(TAG|tag|RUN_ID): (\S+)\s*$", re.M)
 JOBS_KEEP = timedelta(days=90)  # the job archive's window
 # The class rules (ar-6126, .local/lib/ci-run-classes.py): the only place a run's class is decided.
-# The file is the checkout's own, found from this script's real path, so it deploys with the script
+# The file is the checkout's own, found from this package's real path (BIN_DIR), so it deploys with the script
 # (a stowed copy under ~/.config would lag the merge); a test points at another with this variable.
-SCRIPT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin"))  # .local/bin, where the entry and forgejo-token live
-RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(SCRIPT_DIR, "../../.config/ci/run-classes.toml")
-_CLASSES = None
+BIN_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin"))  # .local/bin: the one place a path to a sibling tool or lib is derived
+RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(BIN_DIR, "../../.config/ci/run-classes.toml")
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
 # The repo's own quarantine reader and list; a repo whose base has the script has a lane.
@@ -74,7 +73,7 @@ STEP_KEYS = ("number", "name", "conclusion", "started_at", "completed_at")
 CURL = os.environ.get("SCHEDULES_CURL", "curl")
 RBW = os.environ.get("SCHEDULES_RBW", "rbw")
 FORGEJO_ENTRY = os.environ.get("SCHEDULES_FORGEJO_ENTRY", "forgejo_repo_admin")
-FORGEJO_TOKEN_BIN = os.path.join(SCRIPT_DIR, "forgejo-token")
+FORGEJO_TOKEN_BIN = os.path.join(BIN_DIR, "forgejo-token")
 FJ_PAGE = 50  # Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50
 FJ_DONE = ("success", "failure", "cancelled", "skipped")
 # Forgejo job pages a pass may read (one POST per job), newest run first; the rest waits for the
@@ -108,4 +107,4 @@ NIGHT_TIMEOUT = timedelta(hours=12)
 # was skipped (it already passed that commit), and no event says so.
 WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
-WAKE_LIB = os.path.join(SCRIPT_DIR, "..", "lib", "dispatch-wake.sh")
+WAKE_LIB = os.path.join(BIN_DIR, "..", "lib", "dispatch-wake.sh")
