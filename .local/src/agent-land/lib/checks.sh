@@ -373,7 +373,7 @@ own_head() {
 
 checks_policy() {
   [ -z "$strict" ] || return 0
-  local repo="${pr_ref%#*}" out
+  local repo="${pr_ref%#*}"
   strict=yes required=no
   [ "$repo" != "$pr_ref" ] || return 0
   pr_branch_policy "$repo" "$base"

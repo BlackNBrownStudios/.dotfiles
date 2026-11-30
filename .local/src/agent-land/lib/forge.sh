@@ -1,7 +1,9 @@
 # shellcheck shell=bash
-# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, token scopes, branch protection, the cross-repo PR search, and the check reads and waits. A step outside this file asks for the fact and never names gh or a Forgejo path.
+# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, token scopes, branch protection, the cross-repo PR search, and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
+# beside an answer is never part of it; returns gh's status.
 gh_read() {
   local var=$1 errf rc=0 got
   shift

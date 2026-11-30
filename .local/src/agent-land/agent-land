@@ -158,8 +158,7 @@ net=0
 # head produces would otherwise wait out CHECKS_WAIT_TIMEOUT). Status 1 when each is listed, or the
 # policy names none (unread, Forgejo).
 unlisted=0
-# gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
-# beside an answer is never part of it; returns gh's status.
+# gh_err: gh_read's stderr (lib/forge.sh).
 gh_err=''
 had_checks=''
 # no_checks_refusal: sets refusal to why a head with no checks reported cannot land, or returns 1
