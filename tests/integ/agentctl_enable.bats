@@ -1,10 +1,11 @@
 #!/usr/bin/env bats
-# agentctl's on/off switches: ENABLED in the conf, and the fleet-wide pause.
+# agentctl's on/off switches: ENABLED (the conf's default, overlaid by the settings override
+# runner.<id>.ENABLED) and the fleet-wide pause.
 #
 # `agentctl disable` used to call `systemctl disable` and nothing else, so the next
 # `agentctl reload` found the SCHEDULE and armed the timer again: a runner switched off
-# by hand came back on its own. The conf is now the one place a runner is switched, and
-# reload honours it. systemctl is the sandbox stub; its calls.log is what reload did.
+# by hand came back on its own. disable now writes the settings override and reload honours
+# it; the conf is never rewritten. systemctl is the sandbox stub; its calls.log is what reload did.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -15,6 +16,10 @@ setup() {
   for n in alpha beta; do
     printf 'NAME=%s\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner %s\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' "$n" "$n" > "$AGENTCTL_CONF_DIR/$n.conf"
   done
+  # The fixture registry names the real runners; a test runner needs its own ENABLED row.
+  jq '.settings += [range(0;2) as $i | ["alpha","beta"][$i] as $n | {key:("runner."+$n+".ENABLED"),label:($n+" on"),type:"enum",values:["yes","no"],scope:"fleet",conf:"runner",default:"yes",reader:"agentctl",description:"test"}]' \
+    "$SETTINGS_REGISTRY" > "$HOME/settings.json"
+  export SETTINGS_REGISTRY="$HOME/settings.json" SETTINGS_OVERRIDES="$HOME/.agent/settings/overrides"
 }
 
 @test "reload arms a runner with no ENABLED key: it defaults to on" {
@@ -38,11 +43,14 @@ setup() {
   [ -f "$TIMERS/agentctl-beta.timer" ]
 }
 
-@test "disable survives the next reload, and enable brings it back" {
+@test "disable survives the next reload, and enable brings it back; the conf is never rewritten" {
   "$AGENTCTL_BIN" reload
+  cp "$AGENTCTL_CONF_DIR/alpha.conf" "$HOME/alpha.before"
   run "$AGENTCTL_BIN" disable alpha
   assert_success
-  assert_equal "$(grep -c '^ENABLED=no$' "$AGENTCTL_CONF_DIR/alpha.conf")" 1
+  assert_equal "$(grep -c '^ENABLED=' "$AGENTCTL_CONF_DIR/alpha.conf")" 0
+  cmp "$AGENTCTL_CONF_DIR/alpha.conf" "$HOME/alpha.before"
+  assert_equal "$(grep -c '^runner.alpha.ENABLED|no|' "$SETTINGS_OVERRIDES")" 1
   : > "$NOTES_FIXTURE/calls.log"
   "$AGENTCTL_BIN" reload
   assert_not_called 'enable agentctl-alpha.timer'
@@ -50,22 +58,57 @@ setup() {
 
   run "$AGENTCTL_BIN" enable alpha
   assert_success
-  # The key is replaced in place, not appended a second time.
-  assert_equal "$(grep -c '^ENABLED=' "$AGENTCTL_CONF_DIR/alpha.conf")" 1
-  grep -qx 'ENABLED=yes' "$AGENTCTL_CONF_DIR/alpha.conf"
+  # Back on the conf's default, so the override is dropped rather than kept as yes.
+  assert_equal "$(grep -c '^runner.alpha.ENABLED|' "$SETTINGS_OVERRIDES" || true)" 0
+  cmp "$AGENTCTL_CONF_DIR/alpha.conf" "$HOME/alpha.before"
   [ -f "$TIMERS/agentctl-alpha.timer" ]
   assert_called 'systemctl --user enable agentctl-alpha.timer'
 }
 
-@test "disable writes through a symlinked conf, which stays a symlink" {
-  mv "$AGENTCTL_CONF_DIR/alpha.conf" "$HOME/alpha.real"
-  ln -s "$HOME/alpha.real" "$AGENTCTL_CONF_DIR/alpha.conf"
+@test "an override beats the conf's ENABLED=no, and enable on a conf-off runner keeps a yes override" {
+  echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$AGENTCTL_BIN" enable alpha
+  assert_success
+  assert_equal "$(grep -c '^runner.alpha.ENABLED|yes|' "$SETTINGS_OVERRIDES")" 1
+  run "$AGENTCTL_BIN" enabled alpha
+  assert_success
+  [ -f "$TIMERS/agentctl-alpha.timer" ]
+  grep -qx 'ENABLED=no' "$AGENTCTL_CONF_DIR/alpha.conf"
+}
+
+@test "enabled: exit 0 when on, 1 when off, and the unit's ExecCondition reads it" {
+  run "$AGENTCTL_BIN" enabled alpha
+  assert_success
   "$AGENTCTL_BIN" disable alpha
-  [ -L "$AGENTCTL_CONF_DIR/alpha.conf" ]
-  grep -qx 'ENABLED=no' "$HOME/alpha.real"
-  "$AGENTCTL_BIN" enable alpha
-  [ -L "$AGENTCTL_CONF_DIR/alpha.conf" ]
-  grep -qx 'ENABLED=yes' "$HOME/alpha.real"
+  run "$AGENTCTL_BIN" enabled alpha
+  assert_failure 1
+  assert_output --partial 'alpha'
+  run "$AGENTCTL_BIN" enabled beta
+  assert_success
+}
+
+@test "a malformed ENABLED override is an error, not a guess" {
+  mkdir -p "$(dirname "$SETTINGS_OVERRIDES")"
+  printf 'runner.alpha.ENABLED|maybe|0||x\n' > "$SETTINGS_OVERRIDES"
+  run "$AGENTCTL_BIN" reload
+  assert_output --partial 'runner.alpha.ENABLED'
+}
+
+@test "a runner with no ENABLED row cannot be switched, and is told so" {
+  printf 'NAME=gamma\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=x\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+  run "$AGENTCTL_BIN" disable gamma
+  assert_failure
+  assert_output --partial 'runner.gamma.ENABLED'
+}
+
+@test "a settings window that outlives the verb is named, not swallowed" {
+  "$AGENTCTL_BIN" disable alpha
+  # a window beats the standing override: enable would otherwise report success and change nothing
+  now=$(date +%s)
+  printf 'runner.alpha.ENABLED|no|%s|%s|test\n' "$now" "$((now + 3600))" >> "$SETTINGS_OVERRIDES"
+  run "$AGENTCTL_BIN" enable alpha
+  assert_failure
+  assert_output --partial 'window'
 }
 
 @test "reload replaces a symlinked timer instead of writing through it" {

@@ -314,8 +314,7 @@ run_locked() {
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
 # in the way, one line each. A tracked file with nothing staged holds no local work when:
 # - its working copy is byte-equal to the upstream's: the hand edit already landed, so the merge
-#   writes the same bytes. `agentctl enable/disable` writes ENABLED= into a conf here and the
-#   change lands as a PR, after which the checkout read dirty and refused every pull (ar-4528).
+#   writes the same bytes. a hand edit of a conf here lands as a PR, after which the checkout read dirty and refused every pull (ar-4528).
 # - it is .json and parses equal to HEAD's (jq -S). Claude Code rewrites ~/.claude/settings.json
 #   (a stow link into the checkout) in its own key order, so the checkout read dirty with no change
 #   in it (ar-2453). Since #2876 settings.json is committed in that order, so a restore logged for

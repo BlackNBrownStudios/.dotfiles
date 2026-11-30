@@ -1222,6 +1222,9 @@ cmd_sync() {
 
   local round=0 again r rc rs=() conflict=""
   declare -A down=() why=()
+  # the settings overrides as this machine's commit left them, before any remote merges in (see the reload after the rounds)
+  local ovr_before=""
+  [ "$STORE_NAME" = agent ] && ovr_before=$(g rev-parse -q --verify HEAD:settings/overrides 2>/dev/null)
   mapfile -t rs < <(remotes)
   [ "${#rs[@]}" -gt 0 ] || { log "ERROR: $STORE has no origin or backup remote (${CONF:-notes-sync-bootstrap.sh sets them})"; exit 1; }
   while [ "$round" -lt "$TRIES" ]; do
@@ -1246,6 +1249,14 @@ cmd_sync() {
     for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
   done
+
+  # A runner switched by an override (settings set runner.<name>.ENABLED, from any machine) gets its
+  # timer armed or removed here: agentctl reload --if-stale is silent unless a timer lags, and the unit's
+  # own start check already honours the override before it. A reload that fails is said, not fatal.
+  if [ "$STORE_NAME" = agent ] && [ "$(g rev-parse -q --verify HEAD:settings/overrides 2>/dev/null)" != "$ovr_before" ] \
+     && command -v agentctl >/dev/null 2>&1; then
+    agentctl reload --if-stale >/dev/null 2>&1 || log "WARN: settings/overrides changed and agentctl reload --if-stale failed; run it by hand"
+  fi
 
   local head bk="backup none"
   head=$(g rev-parse --short HEAD)

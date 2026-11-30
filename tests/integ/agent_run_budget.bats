@@ -153,6 +153,24 @@ spent() {
   assert_line --index 1 0.5
 }
 
+@test "a settings override of runner.<name>.BUDGET_* replaces the conf's budget, and ending it restores the conf's" {
+  jq '.settings += [{key: "runner.judge.BUDGET_CALL_USD", type: "float", min: 0, max: 100, scope: "fleet", conf: "runner", label: "j", reader: "t", description: "t"}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  "$REPO_ROOT/.local/bin/settings" set runner.judge.BUDGET_CALL_USD 0.75 >/dev/null
+  AGENTCTL_NAME=judge run "$RUN" --agent judge -p x
+  assert_success
+  run grep -A1 -x -- --max-budget-usd "$SANDBOX/claude.argv"
+  assert_line --index 1 0.75
+  # the unit's own start env carries the same value (`settings env`), so the two never disagree
+  run "$REPO_ROOT/.local/bin/settings" env runner.judge
+  assert_output 'export BUDGET_CALL_USD=0.75'
+  "$REPO_ROOT/.local/bin/settings" end runner.judge.BUDGET_CALL_USD >/dev/null
+  AGENTCTL_NAME=judge run "$RUN" --agent judge -p x
+  run grep -A1 -x -- --max-budget-usd "$SANDBOX/claude.argv"
+  assert_line --index 1 0.5
+}
+
 @test "explain prints the budget and what is spent" {
   spent judge 1.5 "$(date -Iseconds)"
   run "$RUN" --agent judge --explain -p x

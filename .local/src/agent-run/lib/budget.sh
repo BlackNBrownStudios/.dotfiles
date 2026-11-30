@@ -24,6 +24,8 @@ BUDGET_DEFAULT_CALLS_HOUR=20
 . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/agent-proof.sh"
 # shellcheck source=calls.sh
 . "$(dirname "${BASH_SOURCE[0]}")/calls.sh"
+# shellcheck source=../../../lib/settings.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
 AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 budget_state() { printf '%s/%s' "$(proof_state_dir)" "$1"; }
 # The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
@@ -84,13 +86,22 @@ budget_spent() {
     | "\(.[0] * 100 | round / 100) \(.[1])"' "$AGENTCTL_CALLS"
 }
 
-# budget_conf <name> -> the name's BUDGET_CALL_USD, BUDGET_DAY_USD and MAX_CALLS_HOUR from its conf, one a
-# line, empty for a key it leaves out. A subshell, so no other conf key leaks into the caller.
+# budget_conf <name> -> the name's BUDGET_CALL_USD, BUDGET_DAY_USD and MAX_CALLS_HOUR, one a line, empty
+# for a key it leaves out: its conf's line under a live override of runner.<name>.<KEY> (the settings
+# registry). The conf is read in a subshell, so no other conf key leaks into the caller.
 budget_conf() {
-  ( set +eu; unset BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR
+  local -a v
+  mapfile -t v < <( set +eu; unset BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR
     # shellcheck disable=SC1090
     . "$AGENTCTL_CONF_DIR/$1.conf" >/dev/null 2>&1
     printf '%s\n' "${BUDGET_CALL_USD:-}" "${BUDGET_DAY_USD:-}" "${MAX_CALLS_HOUR:-}" )
+  local i k o
+  i=0
+  for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
+    o=$(settings_override "runner.$1.$k") || o=""
+    printf '%s\n' "${o:-${v[i]:-}}"
+    i=$((i + 1))
+  done
 }
 
 # budget_over <name> -> why, and success, when the name is over its day or hour cap (budget_caps,

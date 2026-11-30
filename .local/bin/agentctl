@@ -7,6 +7,13 @@
 
 set -euo pipefail
 
+# A runner's ENABLED is its conf line under a live override of runner.<name>.ENABLED (the settings
+# registry, settings.md). A host without the lib or the registry reads the conf alone: settings_has is
+# false for every key there.
+SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
+# shellcheck source=../lib/settings.sh
+[ ! -r "$(dirname "$SETTINGS_BIN")/../lib/settings.sh" ] || . "$(dirname "$SETTINGS_BIN")/../lib/settings.sh"
+
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
 # ONE state dir, reachable under EITHER name.
@@ -141,6 +148,10 @@ load_agent() {
         : "${SCHEDULE:=}"
         : "${AUTOSTART:=no}"
         : "${ENABLED:=yes}"
+        # a live override of the conf's line (settings set runner.$NAME.ENABLED); a malformed row of it
+        # makes the conf invalid, named, rather than a runner that quietly keeps its conf's value
+        if ! ov=$(settings_override "runner.$NAME.ENABLED" 2>&1); then printf '%s\n' "$ov" >&2; exit 1; fi
+        [ -z "$ov" ] || ENABLED=$ov
         case "$ENABLED" in
             yes|no) ;;
             *) printf 'invalid ENABLED=%s (yes|no)\n' "$ENABLED" >&2; exit 1 ;;
@@ -232,19 +243,6 @@ agent_field() {
     local name="$1" field="$2"
     load_agent "$name" 2>/dev/null \
         | awk -F= -v k="$field" 'BEGIN{IGNORECASE=0} !f && substr($0,1,length(k)+1) == k"=" {print substr($0, length(k)+2); f=1}'
-}
-
-# conf_set <name> <KEY> <value> - write one key into the agent's conf, replacing the line
-# if present. --follow-symlinks because a stowed conf may itself be a link, and a plain
-# sed -i would replace the link with a copy that the repo no longer tracks.
-conf_set() {
-    local conf="$CONFIG_DIR/$1.conf" key="$2" val="$3"
-    [ -f "$conf" ] || die "no such agent: $1"
-    if grep -q "^${key}=" "$conf"; then
-        sed -i --follow-symlinks "s|^${key}=.*|${key}=${val}|" "$conf"
-    else
-        printf '%s=%s\n' "$key" "$val" >> "$(readlink -f "$conf")"
-    fi
 }
 
 systemd_show() {
@@ -851,14 +849,33 @@ cmd_restart() {
     systemctl --user restart "agentctl@${name}.service"
 }
 
-# enable/disable write ENABLED into the conf, then reload. The conf is the one place a
-# runner is switched: `systemctl disable` alone was undone by the next `agentctl reload`,
-# which re-armed every timer it found a SCHEDULE for.
+# enable/disable set the runner's ENABLED setting (settings set runner.<name>.ENABLED), then reload. The
+# setting, not the conf, is what switches a runner: the conf is a tracked file in the private repo, which
+# a switch must not dirty, and `systemctl disable` alone was undone by the next `agentctl reload`, which
+# re-armed every timer it found a SCHEDULE for. A switch back to the conf's own value ends the override
+# instead of leaving a standing one equal to the default.
+set_enabled() {
+    local name=$1 want=$2 key conf def src got
+    key="runner.$name.ENABLED"
+    conf="$CONFIG_DIR/$name.conf"
+    [ -f "$conf" ] || die "no such agent: $name"
+    settings_has "$key" || die "$key is not a setting in ${SETTINGS_REGISTRY:-the settings registry}: add its row (settings.md)"
+    def=$(settings_conf_enabled "$conf")
+    src=$(settings_source "$key")
+    if [ "${def:-yes}" = "$want" ] && [ "$src" = override ]; then
+        "$SETTINGS_BIN" end "$key" >/dev/null || die "could not end the $key override"
+    elif [ "${def:-yes}" != "$want" ] || [ "$src" != default ]; then
+        "$SETTINGS_BIN" set "$key" "$want" >/dev/null || die "could not set $key"
+    fi
+    got=$(settings_get "$key")
+    [ "$got" = "$want" ] || die "$key is $got, not $want: a window holds it (settings lists it; settings end $key <from>)"
+    cmd_reload
+}
+
 cmd_enable() {
     local name="${1:-}"
     [ -n "$name" ] || die "usage: agentctl enable <name>"
-    conf_set "$name" ENABLED yes
-    cmd_reload
+    set_enabled "$name" yes
     if [ "$(agent_field "$name" KIND)" = persistent ]; then
         systemctl --user enable --now "agentctl@${name}.service"
     fi
@@ -867,8 +884,19 @@ cmd_enable() {
 cmd_disable() {
     local name="${1:-}"
     [ -n "$name" ] || die "usage: agentctl disable <name>"
-    conf_set "$name" ENABLED no
-    cmd_reload
+    set_enabled "$name" no
+}
+
+# cmd_enabled <name>: the unit's start check. Exit 0 when the runner is on; 1, with the switch named,
+# when it is off or its override is malformed. Reads the conf and the override as load_agent does.
+cmd_enabled() {
+    local name="${1:-}" v
+    [ -n "$name" ] || die "usage: agentctl enabled <name>"
+    v=$(settings_runner_enabled "$name" "$CONFIG_DIR/$name.conf")
+    case "$v" in
+        no) printf '%s is off (ENABLED=no); agentctl enable %s turns it on\n' "$name" "$name" >&2; return 1 ;;
+        invalid) printf '%s: its runner.%s.ENABLED override is malformed (settings end runner.%s.ENABLED)\n' "$name" "$name" "$name" >&2; return 1 ;;
+    esac
 }
 
 # unit_epoch <unit> <timestamp property> - epoch seconds, read as systemd's own @<seconds>
@@ -936,7 +964,7 @@ cmd_liveness() {
     esac
     for n in $(list_agent_names); do
         # Read raw first: a switched-off conf is out of scope even when it would not load.
-        [ "$(sed -n '/^ENABLED=/{s///p;q;}' "$CONFIG_DIR/$n.conf" | tr -d "\"' ")" = no ] && continue
+        [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
         if ! conf=$(load_agent "$n" 2>&1); then
             printf '%s: invalid conf (%s)\n' "$n" "${conf//$'\n'/; }"; rc=1; continue
         fi
@@ -1273,8 +1301,9 @@ Usage:
   agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (proof_start_args)
   agentctl stop <name>           Stop a running agent
   agentctl restart <name>        Restart agent
-  agentctl enable <name>         Set ENABLED=yes in its conf and reload (arms its timer)
-  agentctl disable <name>        Set ENABLED=no in its conf and reload (survives reload)
+  agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
+  agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
+  agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
   agentctl pause [--] [reason]   Stop every oneshot runner from starting (sentinel and CRITICAL=yes keep running)
   agentctl liveness              Exit 1 naming each runner not running at its times (the fleet-liveness probe)
   agentctl resume                Undo pause
@@ -1351,6 +1380,7 @@ case "${1:-}" in
     restart)           shift; cmd_restart "$@" ;;
     enable)            shift; cmd_enable "$@" ;;
     disable)           shift; cmd_disable "$@" ;;
+    enabled)           shift; cmd_enabled "$@" ;;
     pause)             shift; cmd_pause "$@" ;;
     resume)            shift; cmd_resume "$@" ;;
     liveness)          cmd_liveness ;;
