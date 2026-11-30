@@ -1199,8 +1199,6 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
 def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];'
 
-TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench triage)'
-
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming
 # every merge it could be, because one red that queued a fix per merge would be a stampede.

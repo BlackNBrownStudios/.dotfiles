@@ -141,8 +141,8 @@ fix_human_escalated() {
 # the weekly pace, load, the run gate); while the agent-queue cap holds adds it waits in
 # review/. DISPATCH_FIX_TRIES tries of each, then one agent row tagged
 # #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, and fleet-triage triage asks the human once if that does not
-# hold), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
+# human-sheet row and no page since ar-4765, and fleet-triage triage queues one final item if that does not
+# hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that row (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
