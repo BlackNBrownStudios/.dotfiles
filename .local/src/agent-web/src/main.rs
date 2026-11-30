@@ -45,6 +45,7 @@ mod schedules;
 mod sessions;
 mod setup;
 mod shepherd;
+mod signin;
 mod sprints;
 mod stack;
 mod stages;
@@ -61,13 +62,12 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
-use assets::LOGIN;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Form, Path as UrlPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::home::{Home, Need};
@@ -303,11 +303,11 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = Router::new()
-        .route("/", get(index))
-        .route("/login", get(login))
-        .route("/login/key", post(login_key))
-        .route("/oauth/callback", get(callback))
-        .route("/logout", post(logout))
+        .route("/", get(signin::index))
+        .route("/login", get(signin::login))
+        .route("/login/key", post(signin::login_key))
+        .route("/oauth/callback", get(signin::callback))
+        .route("/logout", post(signin::logout))
         .route("/healthz", get(|| async { "ok" }))
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
@@ -883,182 +883,6 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
 fn compression() -> CompressionLayer<impl Predicate> {
     CompressionLayer::new()
         .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/")))
-}
-
-/// The app for a signed-in browser, the sign-in page otherwise.
-async fn index(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    match signed_in(&s, &headers) {
-        Some(_) => Html(assets::index()).into_response(),
-        None => Html(login_page("")).into_response(),
-    }
-}
-
-fn denied(code: StatusCode, msg: &str) -> Response {
-    let err = format!(r#"<div class="err">{msg}</div>"#);
-    (code, Html(login_page(&err))).into_response()
-}
-
-/// The sign-in page: the Forgejo button always, the key form while `login.key` holds a key.
-fn login_page(error: &str) -> String {
-    login_html(error, auth::login_key().is_some())
-}
-
-fn login_html(error: &str, with_key: bool) -> String {
-    LOGIN
-        .replace("{{card_css}}", assets::CARD_CSS)
-        .replace("{{error}}", error)
-        .replace("{{key_form}}", if with_key { KEY_FORM } else { "" })
-}
-
-/// One sign-in line in the audit log, written off the request's thread. `method` is `key` for the
-/// local key and None for Forgejo.
-fn record_signin(actor: &str, action: &str, method: Option<&str>) {
-    let mut e = hub_core::audit::Entry::new(actor, action, "agent-web", "web");
-    if let Some(m) = method {
-        e = e.to(serde_json::json!({ "method": m }));
-    }
-    tokio::task::spawn_blocking(move || hub_core::audit::record(&e));
-}
-
-const KEY_FORM: &str = r#"<form method="post" action="/login/key"><input type="password" name="key" autocomplete="current-password" placeholder="Sign-in key" required><button class="btn" type="submit">Sign in with key</button></form>"#;
-
-/// Start the OAuth flow: remember a random state in a short-lived cookie and hand the
-/// browser to Forgejo. Forgejo shows its own sign-in form if there is no session there.
-async fn login(State(s): State<Shared>) -> Response {
-    let Ok(state) = auth::random_hex(16) else {
-        return denied(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not start sign-in.",
-        );
-    };
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::SET_COOKIE, auth::state_cookie(&state)),
-            (header::LOCATION, s.oauth.authorize_url(&state)),
-        ],
-    )
-        .into_response()
-}
-
-#[derive(Deserialize)]
-struct CallbackQuery {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-async fn callback(
-    State(s): State<Shared>,
-    headers: HeaderMap,
-    Query(q): Query<CallbackQuery>,
-) -> Response {
-    let expected = auth::cookie(cookie_header(&headers), auth::STATE_COOKIE);
-    let state_ok =
-        matches!((q.state.as_deref(), expected), (Some(a), Some(b)) if auth::matches(a, b));
-    if q.error.is_some() || !state_ok {
-        return denied(
-            StatusCode::BAD_REQUEST,
-            "Sign-in was cancelled or expired. Try again.",
-        );
-    }
-    let Some(code) = q.code.as_deref() else {
-        return denied(StatusCode::BAD_REQUEST, "Forgejo sent no code. Try again.");
-    };
-    let login = match s.oauth.login_for_code(code).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("agent-web: sign-in failed: {e:#}");
-            return denied(
-                StatusCode::BAD_GATEWAY,
-                "Could not reach Forgejo to finish sign-in.",
-            );
-        }
-    };
-    if !s.oauth.is_allowed(&login) {
-        eprintln!("agent-web: rejected Forgejo user {login}");
-        record_signin(&login, "signin.refused", None);
-        return denied(
-            StatusCode::FORBIDDEN,
-            "That Forgejo account is not allowed here.",
-        );
-    }
-    let id = match s.sessions.create(&login) {
-        Ok(id) => {
-            record_signin(&login, "signin.started", None);
-            id
-        }
-        Err(e) => {
-            eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not start a session.",
-            );
-        }
-    };
-    let mut resp = Response::builder()
-        .status(StatusCode::SEE_OTHER)
-        .header(header::LOCATION, "/")
-        .body(axum::body::Body::empty())
-        .unwrap();
-    for c in [
-        auth::session_cookie(&id),
-        auth::clear_cookie(auth::STATE_COOKIE),
-    ] {
-        resp.headers_mut()
-            .append(header::SET_COOKIE, c.parse().unwrap());
-    }
-    resp
-}
-
-#[derive(Deserialize)]
-struct KeyForm {
-    key: String,
-}
-
-/// Sign in with the local key, for when Forgejo is down. Same session as the OAuth callback
-/// makes, for the first allowed user, so that name is whoever holds the key.
-async fn login_key(State(s): State<Shared>, Form(f): Form<KeyForm>) -> Response {
-    let (Some(key), Some(user)) = (auth::login_key(), s.oauth.key_user()) else {
-        return denied(StatusCode::NOT_FOUND, "Key sign-in is not set up.");
-    };
-    if !auth::matches(f.key.trim(), &key) {
-        record_signin("login-key", "signin.refused", Some("key"));
-        return denied(StatusCode::FORBIDDEN, "That key is not right.");
-    }
-    let id = match s.sessions.create(user) {
-        Ok(id) => id,
-        Err(e) => {
-            eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not start a session.",
-            );
-        }
-    };
-    record_signin(user, "signin.started", Some("key"));
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::SET_COOKIE, auth::session_cookie(&id)),
-            (header::LOCATION, "/".to_string()),
-        ],
-    )
-        .into_response()
-}
-
-async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(id) = auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE) {
-        s.sessions.revoke(id);
-    }
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::SET_COOKIE, auth::clear_cookie(auth::SESSION_COOKIE)),
-            (header::LOCATION, "/".to_string()),
-        ],
-    )
-        .into_response()
 }
 
 async fn collect() -> Vec<agent::Agent> {
@@ -2667,16 +2491,6 @@ mod tests {
             classify(Path::new("/h/.claude/projects/-h-x/abc.json")),
             None
         );
-    }
-
-    #[test]
-    fn the_sign_in_page_shows_the_key_form_only_with_a_key_and_leaves_no_placeholder() {
-        let with = login_html("", true);
-        let without = login_html("", false);
-        assert!(with.contains(r#"action="/login/key""#));
-        assert!(!without.contains("/login/key"));
-        assert!(!with.contains("{{") && !without.contains("{{"));
-        assert!(login_html("<b>x</b>", false).contains("<b>x</b>"));
     }
 
     #[test]
