@@ -3786,8 +3786,7 @@ trainee_brief() {
   # (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq, an svg or a scratch json).
   echo "Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a Cargo.toml or package.json${trees:+ ($trees)}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff."
   echo "Do not commit, push or open a pull request: leave your edits in the working tree. They are checked and landed, or the task is sent back, after you stop."
-  echo "Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done."
-  echo "Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost."
+  echo "Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done. Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost."
 }
 
 # linked_base -> HEAD of the linked worktree this runs in, rc 1 in a main checkout or none: a ladder
@@ -3862,14 +3861,9 @@ trainee_no_diff_kind() {
 trainee_end() { item_end "$(jq -c 'del(.host)' <<<"$1")"; }
 
 # trainee_empty_why <item json> <trainee> [already-fixed|blocked|other] [end] -> the reject reason for a run that left no diff: what ended its
-# session (item_end) when that was not the model finishing its turn, else that it stopped with no diff and no
-# marker it could read, with the end it did have (stopped, or "not found" when no record of the session is
-# on this machine). The review runs where the run ran, so the item's host is dropped and its record is read here. 12 of 16 empty-diff
-# free-model runs on 2026-11-19 ended on a provider refusal or the timeout (agent-runtime
-# docs/canary-free-failures-2026-11-19.md), and a bare "left no diff" read as the model giving up. Of 29 such rejects
-# from 2026-11-14 to 2026-11-27 (ar-4265), 19 were agy runs: 15 ended on a prose "already done" or "cannot be done" with no
-# .no-diff (the brief asked for one only from #3483), 4 on a test still running. A turn ended so is the model's miss, rated as one.
-# The rollup counts "stopped with no diff and" as one cause (rollup_causes).
+# session (item_end) when that was not the model finishing its turn, else that it stopped with no diff and no .no-diff it could read, with the end it
+# had (stopped, or "not found": no record here). The review runs where the run ran, so the item's host is dropped. ar-4265's counts are in PR #3989;
+# rollup_causes counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
 trainee_empty_why() {
   local end
   case "${3:-}" in
@@ -3883,9 +3877,7 @@ trainee_empty_why() {
     limit) echo "$2's session ended on a usage limit (end limit), with no diff" ;;
     timeout) echo "$2's session ran out its harness timeout (end timeout), with no diff" ;;
     cut) echo "$2's session was cut off mid-work (end cut), with no diff" ;;
-    *) if [ "${3:-}" = other ]; then
-         echo "$2 stopped with no diff and a .no-diff the review cannot read: its first word is neither already-fixed nor blocked (session end: ${end:-not found})"
-       else echo "$2 stopped with no diff and no .no-diff marker (session end: ${end:-not found})"; fi ;;
+    *) echo "$2 stopped with no diff and $([ "${3:-}" = other ] && echo 'a .no-diff the review cannot read: its first word is neither already-fixed nor blocked' || echo 'no .no-diff marker') (session end: ${end:-not found})" ;;
   esac
 }
 
