@@ -1,0 +1,82 @@
+# The class of every CI run: one ordered rule list, read by `schedules-sync` (the only writer of
+# ~/.local/state/ci/runs.jsonl and jobs.jsonl) and stamped on each run row and each job record as
+# `class`. The first rule a run matches wins; a run no rule matches is `unclassed` (a gap in this
+# file, never a guess). An edit here reclassifies the rows already on disk at the next pass.
+#
+# A rule is a class plus one or more match keys, all of which must hold; each key takes a glob or a
+# list of globs (any one matches), compared without case:
+#   repo      owner/name, as the ledger spells it
+#   file      the workflow file's base name (`checks.yml`; a Forgejo workflow is already one)
+#   workflow  the run's name (a run-name, so `Tests (affected, ...)` varies per run: end it with *)
+#   event     the trigger (pull_request, push, schedule, workflow_dispatch, ...)
+# An unknown class, an unknown key or a rule with no match key makes schedules-sync exit 2.
+# A rule that names a file and no event takes every run of that file, a PR's dry run of release.yml
+# included: the file wins over the event. A workflow_dispatch of a workflow no rule names stays
+# `unclassed` on purpose, as the gap that says a rule is missing.
+#
+# Classes: gate is the run a PR waits on to merge; full every class
+# of a project's suite; release a build or deploy that ships; store a store or Steam listing push;
+# checks every other PR or push check; perf a measured performance round; maintenance a schedule,
+# a purge, a sync or an image build.
+
+classes = ["gate", "full", "release", "store", "checks", "perf", "maintenance"]
+
+# ---- ships a build ----
+[[rule]]
+class = "release"
+file = ["release.yml", "release-game.yml", "cut.yml", "phone-release.yml", "ios-release.yml", "steam.yml",
+        "mobile-local-build.yml", "deploy-*.yml", "publish-registry.yaml"]
+
+# ---- store listings ----
+[[rule]]
+class = "store"
+file = ["store-metadata.yml", "steam-keys.yml"]
+
+# ---- measured performance ----
+[[rule]]
+class = "perf"
+file = ["perf-round.yml"]
+
+# ---- a project's test suite, by the run's name (a run-name: `Tests (affected, ...)` varies) ----
+[[rule]]
+class = "gate"
+file = "test.yml"
+workflow = "Tests (affected*"
+
+[[rule]]
+class = "full"
+file = "test.yml"
+workflow = "Tests (*"
+
+[[rule]]
+class = "full"
+file = ["multi.yml", "soak.yml", "slim-tour.yml", "players.yml", "games.yml", "hd.yml", "method.yml", "playloop.yml"]
+
+[[rule]]
+class = "checks"
+file = "test.yml"
+workflow = "Package Tests*"
+
+# ---- the PR gate: the run a PR waits on, whichever repo ----
+[[rule]]
+class = "gate"
+event = "pull_request"
+file = ["checks.yml", "tests.yml", "test.yml", "checks.yaml", "validate.yml", "task-pr-gate.yml", "vikunja-pr-gate.yml", "ci.yml"]
+
+# ---- housekeeping that runs on any trigger ----
+[[rule]]
+class = "maintenance"
+file = ["drop-closed-gates.yml", "gh-artifacts-purge.yml", "catalog.yml", "forgejo-sync.yml", "mirror-to-github.yaml",
+        "vikunja-close-on-merge.yml", "renovate.yaml", "dependabot-updates", "fleet-agent.yml", "hosted-image.yml", "image.yml"]
+
+[[rule]]
+class = "maintenance"
+event = ["schedule", "dynamic"]
+
+# ---- every other check ----
+[[rule]]
+class = "checks"
+event = ["pull_request", "pull_request_target", "push", "workflow_run"]
+
+# a dispatched run no rule above names (a one-off playground or harness run) stays unclassed until
+# someone gives its workflow a rule

@@ -34,7 +34,7 @@
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
 # file at the top of ~/.cache whose text is the merged body (the --body-file a session wrote) is deleted. Each "After deploy: <step>"
 # line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step.
-# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} in the step becomes the roles the merge changed, or all, and a queued item carries a merge only when its Roles cover them).
+# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} in the step becomes the roles the merge changed, or all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
 # The item is --item, else $AGENT_QUEUE_ITEM (set in a session fleet-dispatch started), else the
 # one this session added or claimed (`agent-queue mine`). No item, no landing: every merged PR
 # is a unit of work on the work ledger, so add one first (`agent-queue add --running`). An item
@@ -1715,7 +1715,7 @@ after_merge_steps() {
     task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths: $step"
     [ -z "$roles" ] || task+=$'\n'"Roles: $roles"
     rc=0
-    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
+    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
       "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
     case "$rc" in
       0) echo "after-merge: added $slug: $step" ;;
