@@ -246,6 +246,13 @@ pub const ROUTES: &[Route] = &[
         &["name"],
         &["paused"],
     ),
+    route(
+        "POST",
+        "/api/settings/apps/set",
+        |_| "settings.flag_flipped".into(),
+        &["app", "name"],
+        &["value"],
+    ),
     route("POST", SIGNIN_KEY, |_| "signin.started".into(), &[], &[]),
     route("POST", "/logout", |_| "signin.ended".into(), &[], &[]),
     // The widget key's push routes open with no session, so `layer` never records them; the

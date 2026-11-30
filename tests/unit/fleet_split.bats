@@ -97,6 +97,46 @@ DEMO
   grep -q '^added() ' "$R/.local/src/demo/lib/util.sh"
 }
 
+@test "a re-split keeps the description on a lib's header line; a new lib gets none" {
+  run "$SUBJECT" demo --root "$R"
+  assert_success
+  assert_equal "$(sed -n 2p "$R/.local/src/demo/lib/core.sh")" "# demo lib/core.sh"
+  sed -i '2s|.*|# demo lib/core.sh: greetings, kept across splits|' "$R/.local/src/demo/lib/core.sh"
+  cp "$BATS_TEST_TMPDIR/demo.old" "$R/.local/bin/demo"
+  printf 'fresh() { echo fresh; }\n' >> "$BATS_TEST_TMPDIR/demo.old"
+  run "$SUBJECT" demo --root "$R" --source "$BATS_TEST_TMPDIR/demo.old" --unmapped lib/fresh.sh
+  assert_success
+  assert_equal "$(sed -n 2p "$R/.local/src/demo/lib/core.sh")" "# demo lib/core.sh: greetings, kept across splits"
+  assert_equal "$(sed -n 2p "$R/.local/src/demo/lib/fresh.sh")" "# demo lib/fresh.sh"
+}
+
+# undescribed <root>: each lib docs/fleet-code.tsv maps whose second line is not
+# `# <tool> lib/<lib>: <what it holds>` (docs/architecture.md "Fleet code").
+undescribed() {
+  local lib tool
+  for lib in $(grep -v '^#' "$1/docs/fleet-code.tsv" | cut -f3 | sort -u); do
+    tool=${lib#.local/src/}; tool=${tool%%/*}
+    sed -n 2p "$1/$lib" 2>/dev/null | grep -qE "^# $tool lib/${lib##*/}: ." || echo "$lib"
+  done
+}
+
+@test "every lib the function map names says what it holds on its header line" {
+  run undescribed "$BATS_TEST_DIRNAME/../.."
+  assert_success
+  assert_output ""
+}
+
+@test "negative: a split lib with no description on its header line is named" {
+  run "$SUBJECT" demo --root "$R"
+  assert_success
+  run undescribed "$R"
+  assert_line ".local/src/demo/lib/core.sh"
+  assert_line ".local/src/demo/lib/util.sh"
+  sed -i '2s|$|: greetings|' "$R/.local/src/demo/lib/core.sh"
+  run undescribed "$R"
+  refute_line ".local/src/demo/lib/core.sh"
+}
+
 @test "a column-0 } inside a multi-line string does not end the function" {
   # agent-ask's judge prompt holds `}${older:+` and a lone `}` line; ending the function at either cut it in two.
   printf 'quoted() {\n  echo "a${X:+\nb\n}${Y:+\nc\n}\nd"\n}\n' >> "$R/.local/bin/demo"

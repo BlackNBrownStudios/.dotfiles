@@ -1,4 +1,4 @@
-# Whether a review item's PR is escalated, read by fleet-dispatch's fix_human_escalated (tests/unit/fleet_dispatch/fleet_dispatch_reap.bats)
+# Whether a review item's PR is escalated, read by fleet-dispatch's fix_human_escalated (tests/unit/fleet_dispatch/fleet_dispatch_reap_pr.bats)
 # and hub-core's queue::fix_human_escalated (its cargo test) from the same rows, so dispatch and the hub cannot diverge.
 # fix_human stamp (- for none)<TAB>owner (fix|land)<TAB>PR head<TAB>escalated (yes|no)<TAB>case
 abc fix	fix	abc	yes	fix-ci's tries were escalated at this head
