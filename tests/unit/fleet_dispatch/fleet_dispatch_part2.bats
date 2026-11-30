@@ -474,6 +474,7 @@ J
   row game agent gm-8 "- [ ] fix(game): old ask, waits on gm-1 #requested since:$old $T #after/gm-1 <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] feat(game): old ask, a parent #requested since:$old $T <!-- id:gm-9 -->"
   row game agent gm-10 "- [ ] fix(game): old ask, a child #requested since:$old $T #of/gm-9 #after/gm-1 <!-- id:gm-10 -->"
+  row game agent gm-11 "- [ ] fix(game): old ask, a human hold #requested since:$old $T #hold/critical <!-- id:gm-11 -->"
   verdict game agent gm-1 skip
   jq -cn '{id: "gm-5", action: "added", want: "human", by: "agent", session_id: "s-1"}' > "$NOTES_INGEST"
   board_item gm-7 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -482,7 +483,7 @@ J
   assert_output --regexp '  gm-1 \(game, (9[6-9]|1[0-1][0-9])h\): .*; last verdict skip: r'
   assert_output --regexp '  gm-2 \(game, (9[6-9]|1[0-1][0-9])h\): .*; never judged'
   assert_line --index -1 '2 requested row(s) unstarted past 72h: gm-1, gm-2 (fleet-dispatch suggest says why each waits)'
-  for k in gm-3 gm-4 gm-5 gm-6 gm-7 gm-8 gm-9 gm-10; do refute_output --partial "  $k ("; done
+  for k in gm-3 gm-4 gm-5 gm-6 gm-7 gm-8 gm-9 gm-10 gm-11; do refute_output --partial "  $k ("; done
   # Negative control: the same rows aged under the line trip nothing.
   sed -i "s/since:$old/since:$fresh/" "$NOTES_FIXTURE"/rows.game.agent
   run cmd_requested_stalled

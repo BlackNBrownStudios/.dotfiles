@@ -298,7 +298,7 @@ cmd_sprint_stalled() {
 }
 
 # requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
-# own #requested is not a want) that has sat REQUESTED_MAX_H hours or longer since its board date with no active
+# own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
 # child (gate_wait, gated, off). Everything else is: a verdict that never became a start, a project or tier
 # no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
@@ -306,9 +306,8 @@ cmd_sprint_stalled() {
 # `no worker covers dodginballs`, fleet-bench requested_unstarted_h only printing it). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
-REQUESTED_MAX_H=72   # the hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week; a requested row is next)
 cmd_requested_stalled() {
-  local board linked facts stalled now n out=''
+  local board linked facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
   if ! agent-hold check dispatch >/dev/null 2>&1; then
     echo "dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
@@ -320,15 +319,19 @@ cmd_requested_stalled() {
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
   asker_map
   now=$(date +%s)
-  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$REQUESTED_MAX_H" '
-      .rows[] | select(.lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
+  # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
+  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
+      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
         and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
-      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | fromdate)) / 3600 | floor)} | select(.h >= $max)' <<<"$board")
-  [ -n "$stalled" ] || { echo "no open requested row has sat ${REQUESTED_MAX_H}h unstarted"; return 0; }
+      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
+  [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates | jq -sc 'map({key: "\(.project)\t\(.key)",
-      value: {gate_wait, off, gated, nobody, plan}}) | from_entries' > "$facts/cands.json"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$facts'" RETURN
+  REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
+    { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
   while IFS=$'\t' read -r project key h why; do
@@ -337,14 +340,13 @@ cmd_requested_stalled() {
     echo "  $key ($project, ${h}h): $why"
   done < <(jq -r --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
       "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
-      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and ($r.gated // false) != true))
+      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
       | "\(.project)\t\(.key)\t\(.h)\t"
         + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
            elif $r.plan == true then "#plan, waits on inbox-plan" else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
-  rm -rf "$facts"
-  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${REQUESTED_MAX_H}h is started, queued or held on purpose"; return 0; }
-  echo "$n requested row(s) unstarted past ${REQUESTED_MAX_H}h: $out (fleet-dispatch suggest says why each waits)"
+  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
+  echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
 }
 
