@@ -1,36 +1,46 @@
 #!/usr/bin/env bash
 # shard.sh - split one fast tier's test files across CI runners, balanced by time.
 #
-#   shard.sh <unit|integ> <i>/<n> [<list>]
+#   shard.sh <unit|integ|editors> <i>/<n> [<list>]
 #                                   the files of shard i of n, one a line, heaviest first, relative to tests/;
+#                                   `editors` is the files tests/editors.txt names, from both tiers: they
+#                                   run in the image's editors stage, which has bun and nvim, and unit and
+#                                   integ leave them out, so their shards load the lean stage without those two;
 #                                   from <list> (tests/pick.sh output, `-` for stdin) when given,
-#                                   where a shard may come out empty, else the whole tier
+#                                   where a shard may come out empty, else the whole tier; with
+#                                   $SHARD_POOL_SHARDS (k, the matrix's pool_shards) the last k shards
+#                                   are pool and each other one runs $SHARD_HOSTED_SPEED times as fast
 #   shard.sh --junit <tier> <dir>...
-#                                   a weights table, seconds<TAB><tier>/<file>, from the bats JUnit
+#                                   a weights table, seconds<TAB><tier>/<basename>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
-#                                   bats names a suite by basename and seven exist in both tiers
+#                                   bats names a suite by basename and seven exist in both tiers, and a file in a tool folder (<tier>/<tool>/x.bats) is x.bats, so basenames stay unique per tier
+#                                   (editors: the paths tests/editors.txt gives those basenames)
 #   shard.sh --merge <table>...
 #                                   one table from several, oldest first: a later table's seconds
 #                                   replace an earlier one's for a file both list
 #   shard.sh --matrix <list> <tier>=<max>...
-#                                   the CI fast matrix for <list>, a JSON array of {tier, shard}:
+#                                   the CI fast matrix for <list>, a JSON array of
+#                                   {tier, shard, kind, runner, pool_shards}
+#                                   (kind is the image stage the shard loads: editors for the editors tier, else lean;
+#                                   a pick with no editors file gets no editors shard):
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
 #                                   with no table it gets <max>, since a test count predicts no time;
 #                                   each shard also names its runner, "pool" (the workflow's own
 #                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX set,
-#                                   the first that many shards of the run are pool and the rest
-#                                   hosted, counted in the order the tiers are given (the first
-#                                   tier's shards first); unset or empty, every shard is pool (today's routing);
-#                                   with $SHARD_FORK non-empty, every shard is hosted (a fork's
-#                                   code never runs on the home pool)
+#                                   that many shards are pool and the rest hosted, each seat going
+#                                   to the tier with the most hosted shards left (the earlier tier
+#                                   on a tie) and taking that tier's last hosted shard; unset or
+#                                   empty, every shard is pool; with $SHARD_FORK non-empty, every
+#                                   shard is hosted (a fork's code never runs on the home pool);
+#                                   pool_shards is the tier's pool count, for the split above
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
 # (PR run 42943047319, 2026-11-11 UTC). The same split ran 597s in that run and 415s in main
 # run 42944347070, so one run's shard walls are runner noise; the budget is a p90.
-# Each file goes whole to one shard: heaviest first, onto the lightest shard so far (LPT), by
-# the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
+# Each file goes whole to one shard: heaviest first, onto the shard that would finish it first
+# (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
 # newest full main run's JUnit (the daily schedule or a manual run) with the newer push run's times laid over it (--merge; .github/workflows/tests.yml,
 # job weights), so it never goes
 # stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
@@ -42,10 +52,26 @@ set -euo pipefail
 
 DIR=${SHARD_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 WEIGHTS=${SHARD_WEIGHTS-}
+EDITORS=$DIR/editors.txt
 
 die() {
   echo "shard.sh: $*" >&2
   exit 2
+}
+
+# pfx <tier>: the table-key prefix of a tier's files; the editors tier spans unit and integ, so its prefix is empty.
+pfx() {
+  [ "$1" = editors ] || printf '%s/' "$1"
+}
+
+# tier_files <tier> <files>: the lines of <files> in <tier>. unit and integ take their own directory's files except the
+# ones editors.txt names; editors takes exactly those, from either directory.
+tier_files() {
+  [ -r "$EDITORS" ] || die "cannot read $EDITORS"
+  awk -v tier="$1" '
+    FILENAME == ARGV[1] { if (!/^#/ && NF) e[$1] = 1; next }
+    tier == "editors" ? ($0 in e) : (index($0, tier "/") == 1 && !($0 in e))
+  ' "$EDITORS" <(printf '%s\n' "$2")
 }
 
 # The table from JUnit: a <testsuite> line carries its file's basename and its summed test time.
@@ -56,7 +82,11 @@ junit() {
   echo "# seconds<TAB>file: summed bats test time per file, from JUnit (tests/shard.sh --junit)"
   find "$@" -name report.xml -type f -exec cat {} + |
     sed -nE 's/^<testsuite name="([^"]*)".* time="([0-9.]+)".*/\2\t\1/p' |
-    awk -F'\t' -v tier="$tier/" '{ sum[$2] += $1 } END { for (f in sum) printf "%.1f\t%s%s\n", sum[f], tier, f }' |
+    awk -F'\t' -v tier="$tier/" -v ed="$EDITORS" '
+      # The editors tier spans both directories: its files are named in editors.txt, by path.
+      BEGIN { if (tier == "editors/") { while ((getline l < ed) > 0) if (l !~ /^#/ && l != "") { b = l; sub(/.*\//, "", b); if (b in path) { print "shard.sh: editors.txt lists two files named " b ", which JUnit cannot tell apart" > "/dev/stderr"; bad = 1; exit 2 } path[b] = l } } }
+      { sum[$2] += $1 }
+      END { if (bad) exit 2; for (f in sum) if (tier != "editors/") printf "%.1f\t%s%s\n", sum[f], tier, f; else if (f in path) printf "%.1f\t%s\n", sum[f], path[f] }' |
     sort -t$'\t' -k2,2
 }
 
@@ -87,19 +117,22 @@ merge() {
 # top of a full load and ran past its guard (ar-5740). The table wins once it lists the file, and
 # the run says to delete the line.
 weigh() {
-  local tier=$1 files=$2 med decl
+  local tier=$1 files=$2 med decl p
+  p=$(pfx "$tier")
   if [ -n "$WEIGHTS" ]; then
     [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
-    med=$(awk -F'\t' -v tier="$tier/" '!/^#/ && index($2, tier) == 1 { print $1 }' "$WEIGHTS" | sort -g |
+    med=$(awk -F'\t' -v tier="$p" '!/^#/ && substr($2, 1, length(tier)) == tier { print $1 }' "$WEIGHTS" | sort -g |
       awk '{ v[NR] = $1 } END { print NR ? (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) : 1 }')
     decl=$(cd "$DIR" && while read -r f; do
       d=$(awk 'NR > 15 { exit } match($0, /^# shard-seconds: [0-9.]+/) { sub(/^# shard-seconds: /, ""); print $1; exit }' "$f" 2>/dev/null)
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
-    awk -F'\t' -v tier="$tier/" -v med="$med" '
-      FILENAME == ARGV[1] { if (!/^#/ && index($2, tier) == 1) w[$2] = $1; next }
+    awk -F'\t' -v tier="$p" -v med="$med" '
+      # The table is keyed <tier>/<basename>, as bats names a suite by its basename; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
+      function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
+      FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
-      ($0 in w) { printf "%s\t%s\n", w[$0], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
+      (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }
       { printf "%s\t%s\n", med, $0; print "shard.sh: " $0 " is not in the table; it weighs the median, " med "s" > "/dev/stderr" }
     ' "$WEIGHTS" <(printf '%s\n' "$decl") <(printf '%s\n' "$files")
@@ -109,6 +142,27 @@ weigh() {
   fi
 }
 
+# lpt <n>: the split of "<weight><TAB><file>" lines (stdin) into n shards, "<shard><TAB><weight><TAB><file>",
+# heaviest first: each file onto the shard whose load would end soonest with it, load over speed,
+# the lowest such shard on a tie. The last $SHARD_POOL_SHARDS shards run at speed 1 and the rest at
+# $SHARD_HOSTED_SPEED, so with no pool count, every shard pool, or no speed, it is the plain LPT.
+# Why speeds: a pool shard runs bats on its pod's one core (tests/cpus.sh) behind a queue and an
+# image pull, a hosted one on four. With equal loads, the 8 pool shards of CI_POOL_SHARDS=8
+# (2026-11-30 07:10Z) ran 180-466 s while the hosted ones ran 85-298 s, and big-pick walls went
+# from 291-480 s to 384-623 s (watch dotfiles-gate-budget, runs 46377873989 and 46386750753).
+lpt() {
+  local k=${SHARD_POOL_SHARDS:-0} speed=${SHARD_HOSTED_SPEED:-1}
+  [[ $k =~ ^[0-9]+$ ]] || die "SHARD_POOL_SHARDS '$k' is not a whole number of shards"
+  if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
+    die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
+  fi
+  sort -t$'\t' -k1,1gr -k2,2 |
+    awk -F'\t' -v n="$1" -v k="$k" -v speed="$speed" '
+      BEGIN { for (s = 1; s <= n; s++) v[s] = (s > n - k || k >= n) ? 1 : speed }
+      { best = 1; for (s = 2; s <= n; s++) if ((load[s] + $1) / v[s] < (load[best] + $1) / v[best]) best = s
+        load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
+}
+
 # The matrix: one shard per SHARD_SECONDS of a tier's pick. Why: every PR run started all 16
 # shards, and of the 47 PR runs after #3053 (2026-11-21), 22 picked under 100 s of unit time yet
 # took 16 runners, each paying setup for a near-empty shard. At about 40 runs an hour that queued
@@ -116,21 +170,25 @@ weigh() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n i sep= count=0 runner
+  local picked arg tier max files total n i t sep="" seats best runner kind
+  local -a tiers=() ns=() ks=() kinds=()
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
   shift
-  printf '['
   for arg in "$@"; do
     [[ $arg =~ ^([a-z]+)=([1-9][0-9]*)$ ]] || die "'$arg' is not <tier>=<max>"
     tier=${BASH_REMATCH[1]} max=${BASH_REMATCH[2]}
-    [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
-    files=$(grep "^$tier/" <<<"$picked" || true)
+    [ "$tier" = editors ] || [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
+    files=$(tier_files "$tier" "$picked")
+    # No editors file picked: no editors shard, so no pod pulls the larger image for nothing.
+    [ "$tier" != editors ] || [ -n "$files" ] || continue
+    kind=lean
+    [ "$tier" != editors ] || kind=editors
     total=0 n=1
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
     # its 1 s median would size a full pick to a shard or two that run into the job's cap.
-    if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$tier/" '!/^#/ && index($2, tier) == 1 { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
+    if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
     elif [ -n "$files" ]; then
       total=$(weigh "$tier" "$files" | awk -F'\t' '{ s += $1 } END { printf "%.0f", s }')
@@ -139,13 +197,32 @@ matrix() {
       ((n <= max)) || n=$max
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
-    for ((i = 1; i <= n; i++)); do
-      runner=pool
-      if [ -n "${SHARD_FORK-}" ] || { [ -n "${SHARD_POOL_MAX-}" ] && ((count >= 10#$SHARD_POOL_MAX)); }; then
-        runner=hosted
-      fi
-      count=$((count + 1))
-      printf '%s{"tier":"%s","shard":"%d/%d","runner":"%s"}' "$sep" "$tier" "$i" "$n" "$runner"
+    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind")
+  done
+  # The pool seats: each to the tier with the most hosted shards left, so no tier is all pool
+  # while another has hosted shards to spare; the split then loads a tier's pool shards less.
+  if [ -n "${SHARD_FORK-}" ]; then
+    seats=0
+  elif [ -z "${SHARD_POOL_MAX-}" ]; then
+    for t in "${!tiers[@]}"; do ks[t]=${ns[t]}; done
+    seats=0
+  else
+    seats=$((10#$SHARD_POOL_MAX))
+  fi
+  while ((seats > 0)); do
+    best=0
+    for t in "${!tiers[@]}"; do ((ns[t] - ks[t] > ns[best] - ks[best])) && best=$t; done
+    ((ns[best] - ks[best] > 0)) || break
+    ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
+  done
+  [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] ||
+    for t in "${!tiers[@]}"; do echo "shard.sh: ${tiers[t]}: the last ${ks[t]} of ${ns[t]} shards on the pool, the rest hosted" >&2; done
+  printf '['
+  for t in "${!tiers[@]}"; do
+    for ((i = 1; i <= ns[t]; i++)); do
+      runner=hosted
+      ((i <= ns[t] - ks[t])) || runner=pool
+      printf '%s{"tier":"%s","shard":"%d/%d","kind":"%s","runner":"%s","pool_shards":%d}' "$sep" "${tiers[t]}" "$i" "${ns[t]}" "${kinds[t]}" "$runner" "${ks[t]}"
       sep=,
     done
   done
@@ -158,33 +235,42 @@ matrix() {
   exit 0
 }
 
-[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ> <i>/<n> [<list>] | --junit <tier> <dir>... | --merge <table>... | --matrix <list> <tier>=<max>..."
+[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ|editors> <i>/<n> [<list>] | --junit <tier> <dir>... | --merge <table>... | --matrix <list> <tier>=<max>..."
 tier=$1 spec=$2 list=${3-}
 [[ $spec =~ ^([0-9]+)/([0-9]+)$ ]] || die "shard '$spec' is not <i>/<n>"
 i=$((10#${BASH_REMATCH[1]})) n=$((10#${BASH_REMATCH[2]}))
 ((n >= 1 && i >= 1 && i <= n)) || die "shard $spec is out of range"
-[ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
+[ "$tier" = editors ] || [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
 
 if [ -n "$list" ]; then
   files=$(cat -- "$list") || die "cannot read list $list"
-  files=$(grep "^$tier/" <<<"$files" || true)
+  files=$(tier_files "$tier" "$files")
   [ -n "$files" ] || exit 0
 else
-  files=$(cd "$DIR" && printf '%s\n' "$tier"/*.bats)
-  [ "$files" != "$tier/*.bats" ] || die "tier $tier has no .bats files"
+  if [ "$tier" = editors ]; then
+    files=$(tier_files editors "$(cat -- "$EDITORS")")
+  else
+    files=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
+    files=$(tier_files "$tier" "$files")
+  fi
+  [ -n "$files" ] || die "tier $tier has no .bats files"
 fi
 
 unit=s
 [ -n "$WEIGHTS" ] || unit=' tests'
 weighed=$(weigh "$tier" "$files")
 
-out=$(printf '%s\n' "$weighed" |
-  sort -t$'\t' -k1,1gr -k2,2 |
-  awk -F'\t' -v i="$i" -v n="$n" -v tag="$tier $spec" -v unit="$unit" '
-    { best = 1; for (s = 2; s <= n; s++) if (load[s] < load[best]) best = s
-      load[best] += $1; all += $1; if (best == i) { print $2; k++ } }
-    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s\n", tag, k, load[i], unit, all, unit > "/dev/stderr" }
-  ')
+split=$(lpt "$n" <<<"$weighed")
+where=
+if [ -n "${SHARD_POOL_SHARDS-}" ]; then
+  where=", a hosted shard"
+  ((i <= n - 10#$SHARD_POOL_SHARDS)) || where=", a pool shard"
+fi
+out=$(awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" -v where="$where" '
+    $1 == i { print $3; k++; load += $2 }
+    { all += $2 }
+    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s%s\n", tag, k, load, unit, all, unit, where > "/dev/stderr" }
+  ' <<<"$split")
 
 [ -n "$out" ] || [ -n "$list" ] || die "shard $spec of $tier has no files"
 [ -n "$out" ] || exit 0

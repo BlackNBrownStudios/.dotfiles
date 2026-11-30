@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
 
 bats_require_minimum_version 1.5.0
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   LAND="$REPO_ROOT/.local/bin/agent-land"
   LOG="$NOTES_FIXTURE/calls.log"
@@ -135,7 +135,7 @@ EOF
   land_stub_tools
 
   # The real agent-queue, on a sandbox store: the item steps are its verbs.
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  sandbox_split_tool agent-queue
   # An ok close pulls the rows after it (pull_after), even under START=0: a silent stub, never the PATH one.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_START=0
@@ -207,8 +207,9 @@ diff) case "$*" in *' -U0 '*)
   esac ;;
 # no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
 ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
-# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it)
-grep) [ -f "$NOTES_FIXTURE/ci.shape" ] ;;
+# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
+# ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
+grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
 esac
 EOF
   # comms-lint: keeps what it was given in linted.txt, prints lint.out and exits lint.rc (0 by default)
@@ -391,6 +392,7 @@ while [ $# -gt 1 ]; do
   shift
 done
 path=${url#https://forgejo.example/api/v1/repos/o/r/}
+path=${path#https://forgejo.example/api/v1/repos/o/hc/}
 printf 'curl %s %s%s\n' "$method" "$path" "${data:+ $data}" >>"$F/calls.log"
 case "$method $path" in
 'GET pulls/42')
@@ -417,6 +419,8 @@ case "$method $path" in
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
   cp "$F/merged.state" "$F/state" ;;
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
+# fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
+'GET pulls/1641') cat "$F/fj.prior.json" ;;
 'GET pulls/42/files'*) cat "$F/fj.files" 2>/dev/null || echo '[{"filename":"a.sh"}]' ;;
 *) echo "curl: (22) The requested URL returned error: 404" >&2 && exit 22 ;;
 esac

@@ -10,6 +10,11 @@ ExecStart=%h/.local/bin/schedules-sync
 # wall-time budget and the gh wrapper's REST reserve). The "-" keeps its failure (or a node with no
 # hub-cases) from failing a sync that succeeded; its summary and errors are in this unit's journal.
 ExecStartPost=-%h/.local/bin/hub-cases ingest
+# The flake score over that ledger (hub-cases score writes ~/.local/state/ci/flake.json). A reader of
+# flake.json older than 36 h reads it as stale (docs/operations/test-ledger.md).
+ExecStartPost=-%h/.local/bin/hub-cases score
+# One fix row per new flip of a case the quarantine does not hold, from that score (hub-cases flips).
+ExecStartPost=-%h/.local/bin/hub-cases flips
 StandardOutput=null
 StandardError=journal
 TimeoutStartSec=600

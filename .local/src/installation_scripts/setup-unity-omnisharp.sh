@@ -12,16 +12,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Source base functions for logging
-if [[ -f "$SCRIPT_DIR/base_functions.sh" ]]; then
-    source "$SCRIPT_DIR/base_functions.sh"
-else
-    # Fallback if run standalone
-    log_info() { echo "[INFO] $1"; }
-    log_error() { echo "[ERROR] $1"; }
-    log_warning() { echo "[WARNING] $1"; }
-    log_section() { echo ""; echo "=== $1 ==="; }
-fi
+# shellcheck source=base_functions.sh
+source "$SCRIPT_DIR/base_functions.sh"
 
 # OmniSharp version that works with Unity (newer versions use .NET 6+ which breaks Unity)
 OMNISHARP_VERSION="v1.39.6"

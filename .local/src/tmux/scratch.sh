@@ -14,6 +14,8 @@
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
+# shellcheck source=../../lib/live-sessions.sh
+. "${SELF%/*}/../../lib/live-sessions.sh" || exit 1   # live_session_files
 
 SCRATCH_SERVER="${SCRATCH_SERVER:-hub}"
 SCRATCH_SESSION="${SCRATCH_SESSION:-scratch}"
@@ -27,19 +29,16 @@ SCRATCH_EXIT_TIMEOUT="${SCRATCH_EXIT_TIMEOUT:-10}"
 _tmux() { tmux -L "$SCRATCH_SERVER" "$@"; }
 
 # _session_file <pane id> -- the session file of the live Claude in that scratch pane. Claude
-# writes one per process in each account's sessions/ dir, with `tmux` set to
-# "<session>:<window id>.<pane id>"; the accounts share files, so the first match is the one.
+# writes one per process in each account's sessions/ dir (live_session_files lists the running ones), with
+# `tmux` set to "<session>:<window id>.<pane id>"; the accounts share files, so the first match is the one.
 _session_file() {
-  local f pid
-  for f in "$HOME"/.claude*/sessions/*.json; do
-    [ -f "$f" ] || continue
-    pid="${f##*/}"; pid="${pid%.json}"
-    [ -d "/proc/$pid" ] || continue
+  local f
+  while IFS= read -r f; do
     jq -e --arg s "$SCRATCH_SESSION:" --arg p ".$1" \
       '(.tmux // "") | startswith($s) and endswith($p)' "$f" >/dev/null 2>&1 || continue
     printf '%s\n' "$f"
     return 0
-  done
+  done < <(live_session_files)
   return 1
 }
 

@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# fleet-shepherd - the shepherd as a scheduled runner, over the fleet state document.
+#
+#   fleet-shepherd run     one scheduled pass (agentctl runner `shepherd`): refresh the state
+#                          document, score the last pass and start a fresh `/<skill> pass` (the conf's SKILL=, fleet-lead) in
+#                          its place, in the same pane of window hub:shepherd on the hub
+#                          server (Prefix o). A run starts nothing while the
+#                          lease holder is mid-sweep and nobody is talking to it, or while the
+#                          human is talking to the pass and it is answering or under
+#                          FLEET_SHEPHERD_PASS_MAX_MIN old. With nothing due it starts none, and
+#                          with only lines FLEET_SHEPHERD_URGENT_RE does not match it waits until
+#                          FLEET_SHEPHERD_DEBOUNCE_MIN after the last pass started (the check costs
+#                          no model; a fresh pass does). The pass starts lean (PASS_TOOLS, skills
+#                          outside the routing table by name only) and every CANARY_EVERY-th one
+#                          runs on CANARY_MODEL: `fleet-bench canary shepherd` compares the lanes
+#   fleet-shepherd open    go to the pass running now, to watch it or talk to it; with no pass
+#                          pane, to hub:shepherd or session hub. It never starts or resumes a session
+#   fleet-shepherd passes [n]
+#                          the pass running now and the last n scored, newest first
+#   fleet-shepherd stats   one JSON object of shepherd numbers for the feed (agent-mqtt-publish
+#                          `summary shepherd`, agent-web's Shepherd tab): open, unhandled,
+#                          skipped and paged due lines, 24h nudges, escalations and skips from
+#                          log.md, passes, the pass running now (id, status, age, attach line),
+#                          the last scored one (id, verdict) and why the shepherd is stuck, if it is
+#   fleet-shepherd budget <task text>
+#                          an item's `<size> <usd>` budget, by its task's #size/ tag, which hub_core::session_page shows
+#   fleet-shepherd stuck   exit 1 naming why when the shepherd has stopped passing: lines due and
+#                          no pass started in FLEET_SHEPHERD_STUCK_MIN, or an unhandled line at
+#                          two checks in a row that would start a pass; exit 0 otherwise. Sentinel's watch shepherd-stuck
+#   fleet-shepherd check   refresh the state document and samples as `run` does, take each queue
+#                          session's budget checkpoint (budget_sample: carry on, or park and
+#                          page), close the window of a STALLED row still unmoved past its nudge (takeover_sample),
+#                          type /wind-down into each session whose close verdict is now, and close the window
+#                          of one still closable an hour after its close was typed, its own asks set
+#                          to reopen it on the answer (close_sample),
+#                          then print what is due; exit 0 if anything, 1 if nothing (paging "settled"
+#                          once, when nothing is working), 2 if it could not refresh, 75 if a run held the run lock
+#                          past FLEET_SHEPHERD_CHECK_WAIT seconds (a check and a run never sample at once). Each due line is followed by
+#                          the skill and section that answer it (the routing table). A fleet-lead pass runs it first
+#                          and ends the turn on 1, so a quiet pass costs one call
+#   fleet-shepherd route "<due line>"
+#                          the skill and section that answer the line, tab separated, from the routing
+#                          table .config/fleet-lead/functions.tsv
+#   fleet-shepherd due     print what a pass would move, one line each; exit 0 if anything,
+#                          1 if nothing. Reads the document and the blocked sample as they
+#                          are, writes nothing. A session's nudge line waits while the human
+#                          typed into it in the last LEASE_MIN or it was nudged in the last NUDGE_GAP_MIN
+#   fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>"
+#                          type a nudge into a session's pane, a fleet worker's over the one ssh path
+#                          (pane_run, agent-panel send), and only once it was sent claim it
+#                          (fleet-sessions mark <sid> <fact>, the row's own fact unless --fact names one).
+#                          A worker row's nudge line ends in this call, since ListAgents does not list
+#                          a worker's sessions. Exit 0 sent and marked, 1 already nudged or the send
+#                          failed, 3 typed but its Enter not taken (the text waits in its box, unmarked),
+#                          4 sent but the mark not recorded, 75 nothing sent and nothing marked,
+#                          so a later pass sends it: `unreachable: <host>` (ssh's 255), or its prompt
+#                          takes no keys, or another send holds the pane
+#   fleet-shepherd skip "<due line>" "<why>"
+#                          answer a due line by leaving it: it stays out of check while it is
+#                          due. check leads with `unhandled: <line>` for any line the last pass
+#                          was given (.handed) and neither moved nor skipped. A line that is not
+#                          due now is refused (exit 2) naming the nearest due lines, so a
+#                          shortened line never lands in .skipped; copy it as check printed it
+#   fleet-shepherd infra   print what is wrong with the cluster right now, live: a red k3s node or other non-watch component,
+#                          or Prometheus not answering; exit 0 if anything, 1 if not. Read by
+#                          fleet-dispatch's gate
+#   fleet-shepherd sweep-cancel '<starved pool:<p> @<episode>>'
+#                          clear a pool held by a failing sweep: when one workflow_dispatch run on a
+#                          sweep/* branch holds more than half the pool's busy runners and more than
+#                          half its finished jobs failed, cancel it, record it against the finding
+#                          (fleet-bench respond ... cancelled) and print who to tell; exit 0 when it
+#                          cancelled, 1 naming why it left the pool alone
+#   fleet-shepherd ghost-runs
+#                          judge each GitHub run the runner exporter lists as stuck (queued, no jobs)
+#                          for FLEET_SHEPHERD_GHOST_AGE_H or more, as GitHub reads it now: still
+#                          queued, made that long ago and with no job is a ghost. Each verdict is a
+#                          line of $LEDGER/ghost-runs.tsv. Only with FLEET_SHEPHERD_GHOST_CANCEL=1 a
+#                          ghost is cancelled, force-cancelled when cancel answers HTTP 409, and
+#                          deleted when force-cancel answers 409 too and GitHub still reads it as a
+#                          ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
+#                          only after GHOST_AGE_H; else it is logged as would-cancel (dry run).
+#                          Every run calls it first; exit 1 when the exporter is unreadable
+#   fleet-shepherd lease   record that this session is the shepherd pass running now and tag its
+#                          tmux pane @shepherd; every pass calls it first (fleet-lead, pass step 0)
+#   fleet-shepherd holds   exit 0 when this session may act for the shepherd, 3 naming the pass
+#                          that holds the lease when another live one does. lease, skip, log and
+#                          fleet-sessions mark and escalate refuse the same way
+#   fleet-shepherd log [--heading] <text>
+#                          append to the rundown ($LEDGER/log.md) stamped with the clock's
+#                          time: a `## <date time> <text>` heading, or a `- <time>: <text>` line
+#   fleet-shepherd log - < lines
+#                          one `- <time>: <line>` per stdin line, so a pass logs its moves
+#                          in one call
+#   fleet-shepherd log --rundown <title> < body
+#                          keep a rundown or a chat answer as its own record,
+#                          $LEDGER/rundowns/<date>T<hhmm>Z.md, and point at it from log.md.
+#                          What the human asked for in chat survives compaction and restarts,
+#                          and agent-web's Shepherd tab lists these records. Each one leads with
+#                          `fleet-bench requests`, written here so no answer can leave it out
+#
+# A pass starts with a fresh context (about 60k), where one long /loop chat re-read 100k+ on every
+# tick and compacted 12 times on 2026-11-03. There is one pass window, and each pass replaces the
+# last in the same pane (respawn-pane). On 2026-11-05 a replaced pass kept a window of its own and
+# read as a second shepherd, so one run at a time holds a lock, and each closes every other pane a
+# pass ran in on the pass server and renames any other window called shepherd.
+# A pass's fresh start is most of its cost, so a run with nothing due starts none and a non-urgent
+# line waits for the debounce (FLEET_SHEPHERD_DEBOUNCE_MIN, below, has the numbers).
+# Talking holds a run only while the pass is answering or young: on 2026-11-04 the human talked
+# to a pass for 70 minutes and no sweep ran. What they said goes to the next pass as a handover.
+# Lease, orders and routing: the fleet-lead skill, "Verb: pass".
+
+# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+SPLIT_BIN=$SPLIT_DIR/../../bin
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/core.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/pass.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/check.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/samples.sh"
+# <<< fleet-split
+
+set -uo pipefail
+
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+SHEPHERD_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+
+: "${FLEET_SHEPHERD_LEASE_MIN:=30}" # how long a human turn reads as talking and a pane's tag stays live
+: "${FLEET_SHEPHERD_NUDGE_GAP_MIN:=60}" # no nudge line for a session sent one this recently, whatever the fact (ar-1576)
+: "${FLEET_SHEPHERD_CHECK_WAIT:=120}" # seconds a check waits for a run that holds the run lock; past it the check exits 75
+: "${FLEET_SHEPHERD_USAGE_WAIT:=20}" # seconds pass_cost waits on `agent-usage session` (Prometheus), so a hung query never holds the run lock
+# Set only for the child the run-lock holder starts (run_locked). Unset at once, so nothing that
+# child starts (a pass, a tmux server it makes) inherits it and skips the lock.
+RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
+NAME="${AGENTCTL_NAME:-shepherd}"
+LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
+STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+LEASE="$LEDGER/.lease"
+BLOCKED="$LEDGER/.blocked"   # this pass's `fleet-assess --blocked` rows; .prev holds the last pass's
+INFRA="$LEDGER/.infra"       # this pass's infra and watch lines
+DUE_LAST="$LEDGER/.due"      # <key>\t<role>\t<first seen epoch>\t<line>: what the last check found due
+HANDED="$LEDGER/.handed"     # <key>\t<epoch>: due lines handed to a pass and when, so only those can come back unhandled
+SKIPPED="$LEDGER/.skipped"   # <key>\t<why>\t<epoch>: due lines a pass chose to leave, and why
+PAGED="$LEDGER/.paged"       # <key>: unhandled lines already paged, kept while they stay due
+UNHANDLED="$LEDGER/.unhandled"  # <key>\t<checks>: each owed line and how many checks in a row (that would start a pass) found it unhandled
+PASS="$LEDGER/.pass"          # <id>\t<start epoch>\t<due count>\t<pane>: the pass running now
+NOROOM="$LEDGER/.noroom"      # present while no account has room, so that is paged once
+GHOSTS="$LEDGER/ghost-runs.tsv" # <epoch>\t<verdict>\t<run url>\t<why>[; <GitHub's refusal>]: every run ghost-runs judged
+PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>: every pass, once scored; fleet-bench canary shepherd reads the lane columns by position
+# shellcheck source=/dev/null
+. "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/tmux-servers.sh
+. "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
+# shellcheck source=../lib/board-keys.sh
+. "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
+# agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
+# budget.sh checks the conf's day and hour caps over those lines before a pass starts.
+AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
+# The pass is window shepherd of session hub, on the hub server. The runner owns that window, not
+# hub.conf: a declared window would get a shell or a second pass from tmx ensure. A run makes it
+# once and after that only respawns its pane, so it creates and kills no windows in hub; the
+# window churn of one window per pass is why passes had a server of their own from 2026-11-04 to
+# 2026-11-05, and the hub crash that day was Prefix+w tree mode, fixed in the patched tmux.
+SESSION="${FLEET_SHEPHERD_SESSION:-hub}"
+SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub; Prefix o (fleet-shepherd open) goes to the pass from any world
+WINDOW="${FLEET_SHEPHERD_WINDOW:-shepherd}"
+PASS_CWD="${FLEET_SHEPHERD_CWD:-$PUB}"
+ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
+: "${FLEET_SHEPHERD_PASS_MAX_MIN:=30}" # a pass still working this long, with no human on it, is STALLED and closed
+: "${FLEET_SHEPHERD_LIMIT_IDLE:=5}" # minutes idle before a pane is read for the usage-limit stop
+# A landing wait this long is its own line (landing_due): a slot turn is up to 45m (gate-line.py SLOT_MINUTES), so two
+# hours is a queue several turns deep or a holder that is stuck. Confidence low, from one incident (2026-11-15, 3.5h);
+# revisit when SLOT_MINUTES moves or when skipped landing lines outnumber acted-on ones in the shepherd log.
+: "${FLEET_SHEPHERD_LANDING_WAIT_MIN:=120}"
+# A held PR that #high or #urgent rows wait on (fleet-sessions' `critical`) is its own line this long into its wait
+# (critical_due): an hour is more than a slot turn's 45m plus the merge. Confidence low, from one incident (2026-11-19:
+# ucp-2712 waited 5h on P1 #2935 in the slot); revisit when SLOT_MINUTES moves or critical lines are mostly skipped.
+: "${FLEET_SHEPHERD_CRITICAL_MIN:=60}"
+# A NEEDS row on its own pending ask, its session idle this long, gets one nudge (needs_nudge): the
+# ask sits on the human's asks board and the session is told nothing, so a session whose ask had an agent route sat on it
+# (bd-35, 2026-11-19: personal-sites-agent-1 waited 18h on ask 62HFZu, "fix GitHub billing or merge without CI";
+# the route was the repo's home runners, ar-3971, taken only after the human asked why it was never nudged).
+# Provisional, 2026-11-24: two hours is past a judge's answer and the human's first page; revisit when most
+# NEEDS nudges are answered "no route".
+: "${FLEET_SHEPHERD_NEEDS_NUDGE_MIN:=120}"
+# A run GitHub lists as queued with no job this long is a ghost: no runner will ever take it, and
+# each one is a high row on Alerts (plan waht-noise-would-you-jolly-cosmos p2: 23 runs 10 to 12 days
+# old on 2026-11-23, every one made 2026-11-11 or 11-13 and still on GitHub, so the exporter was right).
+# A run queued for a busy self-hosted pool has jobs, so the age and "no jobs" must both hold. Only
+# forge="github" rows: a Forgejo row is stuck because no live runner takes its labels, a runner to
+# bring back, and is never cancelled. A jobless run has no test job, so it is no gate on any branch
+# (ci.md). Provisional, 2026-11-23: 24h is the plan's floor (the exporter calls a jobless run stuck at
+# 1h). Cancels are off until a day of the dry-run log (GHOSTS) has been read; the conf turns them on.
+: "${FLEET_SHEPHERD_GHOST_AGE_H:=24}"
+: "${FLEET_SHEPHERD_GHOST_CANCEL:=0}"
+: "${FLEET_SHEPHERD_UNHANDLED_MIN:=60}" # a due line left this long with no answer pages the human, once; DEBOUNCE_MIN more for a line the debounce can hold
+# A skip lasts while its line is due, and at most this long; then the line goes to the next pass
+# plain, with the old why in the log, to act on or skip again. Provisional, 2026-11-18: %247 sat
+# 10h unnudged on a skip whose blocker item finished an hour after the skip. Revisit if the same
+# key is re-skipped more than 3 times a day.
+: "${FLEET_SHEPHERD_SKIP_MAX_MIN:=240}"
+# A run starts a pass only when something is due, and then only this long after the last pass
+# started, unless a due line is urgent. Measured 2026-11-07: a median pass cost $0.89, $0.54 of it
+# the fresh start's 68K cache-write tokens, and 40 of 275 scored passes were given nothing.
+: "${FLEET_SHEPHERD_DEBOUNCE_MIN:=60}"
+# The pass start lands about a minute after its runner tick (measured 2026-11-08: 7 of 18 debounced
+# runs read one minute short), so the run DEBOUNCE_MIN later would read DEBOUNCE_MIN-1 and wait one more
+# tick. The age counts this much extra, so the debounce lands on the tick it names (ar-1082).
+: "${FLEET_SHEPHERD_TICK_SLACK_MIN:=1}"
+# Urgent lines start a pass on the next run: a red (nightly, shared, infra, a tripped watch), a
+# STALLED row (past fleet-sessions' stall threshold already) and a usage-limit stop. A line the last
+# pass left unhandled is as urgent as the line itself: on 2026-11-09 any leftover skipped the debounce,
+# which started 59 passes a day. An answered ask has no line: ask-resume hands the answer to its session.
+# A critical: line is urgent too: its #high row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761).
+# A pace: machine reads HOLD line is urgent too: an overloaded machine (fleet-assess HOLD) with no hold set
+# should not wait the debounce for a pass to set one (ar-3285).
+: "${FLEET_SHEPHERD_URGENT_RE:=^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)}"
+# An urgent line starts a pass within a run or two, so 60 is a fault; only a line the debounce can
+# hold gets DEBOUNCE_MIN on top (stuck_min).
+: "${FLEET_SHEPHERD_STUCK_MIN:=60}" # lines due and no pass started this long: stuck
+# A queue session's budget, by its item's #size/ tag; unsized is most items. A budget is a
+# checkpoint, not a wall (Ken, 2026-11-05: development comes first): see budget_sample.
+: "${FLEET_SHEPHERD_BUDGET_S:=12}" "${FLEET_SHEPHERD_BUDGET_M:=25}" "${FLEET_SHEPHERD_BUDGET_L:=50}"
+: "${FLEET_SHEPHERD_BUDGET_USD:=25}" # an item with no size tag
+: "${FLEET_SHEPHERD_BUDGET_EXTEND:=3}" # a session still WORKING is parked only at this many budgets
+# A STALLED row nudged and still unmoved this long, quiet since, has its window closed so a fresh agent
+# takes its step over (takeover_sample); a branch taken over this many times that stalls again pages the
+# human instead. Provisional, 2026-11-20: 60 matches UNHANDLED_MIN, low confidence, nothing measured yet;
+# revisit when `fleet-shepherd stats` shows takeovers_24h and takeovers_failed_24h for a week. The tries
+# are the human's (ar-3741: two failed takeovers, then a page).
+: "${FLEET_SHEPHERD_TAKEOVER_MIN:=60}" "${FLEET_SHEPHERD_TAKEOVER_TRIES:=2}"
+TAKEOVERS="$LEDGER/.takeover" # close\t<branch>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
+BUDGETS="$LEDGER/.budget"     # <item>\t<budgets reached>\t<extended|parked|pending|left>: each checkpoint, once
+PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change; a park that takes clears it
+SHARED_ITEMS="$LEDGER/.shared"  # <fact>\t<item slug | row:<board row>>: what owns each shared red episode
+# The project a shared red's item is filed on: the test failures fleet-sessions reads are the
+# playground's gates, local (UNITY_TEST_FAILURES) and on the runner pool (UNITY_POOL_FAILURES,
+# from pool-test-failures), so that repo owns the quarantine and the fix.
+: "${FLEET_SHARED_RED_PROJECT:=unity-core-playground}"
+# Main's quarantine as schedules-sync last read it (its SCHEDULES_QUARANTINE): each lane's
+# report.tests[] is {test, ends, row}, and a test quarantined there already has an owner row.
+: "${FLEET_SHEPHERD_QUARANTINE:=${XDG_STATE_HOME:-$HOME/.local/state}/ci/quarantine.json}"
+LIMIT_RE='weekly limit|usage limit|hit your .*limit|/login' # as the skill's step 1 names them
+GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429, matched only on a gateway session
+
+# The shepherd skill's nudge rules (steps 3 and 4), over the document, by each bucket's actor in
+# the fleet-states.md bucket table and the row's close verdict (`close`, the close flow there): a
+# kept row (KEPT_JQ: manual or stay) is not nudged (its close verdict keeps manual for good and stay until quiet FLEET_CHAT_CLOSE_H, then close_sample owns it); a row whose close verdict is now is close_sample's alone (it types the
+# close; a pass sends none), and a row holding an open ask it filed is otherwise left alone, its window
+# being where the question waits; a STALLED row not yet closable gets its bucket nudge once, and so
+# does a DONE or LANDED row the close flow keeps for work left here (`close.left`: its own item still
+# running or never closed); any other LANDED one closes on the quiet timer, and fleet-dispatch reap
+# files its open phases; a
+# NEEDS row on a dialog or plan approval is escalated once, and one on its own pending ask is not: the ask is the
+# human's on the asks board, and a line the shepherd cannot clear came back every check and counted as due (ar-2763);
+# a STALLED row whose nudge survived is taken over (takeover_sample), a DONE, LANDED or CHAT one closes (close_sample). A test red on several
+# branches (shared) is owned by the queue item or quarantine row shared_sample found or filed,
+# and its sessions are told once; only one with no owner escalates.
+# PARKED is fleet-pace's, below.
+# FIN_JQ: finished -> true for a session row whose bucket the state document's vocab.finished lists
+# (fleet-sessions BUCKET_FINISHED, the one home of that set). It binds the document first, so every
+# program that uses the defs below starts with it, on the state document as its input.
+FIN_JQ='(.vocab.finished // []) as $fin | def finished: .bucket as $b | any($fin[]; . == $b);'
+# CLOSE_NUDGE_JQ: close_nudge -> CLOSE, DONE, CHAT or PARKED for a session row a close is owed to (its close
+# verdict now, its close not yet sent (a manual row never reads now, a stay row only once quiet FLEET_CHAT_CLOSE_H); CLOSE when it holds an open ask it filed; PARKED when
+# its claude is gone and nothing is left to land, so there is nothing to type into), null
+# otherwise. close_sample types it, and cmd_due gives a pass no line for it; one rule for both.
+CLOSE_NUDGE_JQ='def close_nudge:
+  if .close_sent or ((.close.verdict // "") != "now") then null
+  elif .bucket == "PARKED" then "PARKED"
+  elif (.own_asks // 0) > 0 then "CLOSE"
+  elif .bucket == "CHAT" then "CHAT"
+  elif finished or .bucket == "STALLED" then "DONE"
+  else null end;'
+# CLOSE_REFUSED_JQ: close_refused -> true for a session row typed its close that is still open: its
+# close sent (close_sample's claim), its close verdict still now (CLOSE_JQ in fleet-sessions keeps
+# every fact that would lose work or a prompt, and now needs FLEET_IDLE_CLOSE_MIN quiet);
+# open plan phases hold nothing, since reap files them. An open ask of its own holds nothing either:
+# close_sample sets each to reopen the session on the answer first, the step /wind-down auto takes.
+# A NEEDS row reaches a close verdict of now only on its own ask (CLOSE_JQ keeps a dialog). Since
+# #2377 nothing else holds it open, so close_sample closes its window (WINDOW) rather than escalating it to the
+# human every day (2026-11-18: hub/dotfiles:3 turned down its close on a retired coordinator
+# keep, and the shepherd paged "close its window" instead).
+CLOSE_REFUSED_JQ='def close_refused:
+  .close_sent and (.close.verdict // "") == "now"
+  and (finished or (.bucket | IN("STALLED","CHAT","NEEDS","PARKED")));'
+# KEPT_JQ: kept -> true for a row held open on the human's word (`manual` or `stay`; the one definition is
+# .local/lib/kept.jq, which fleet-bench reads too). The shepherd sends such a row no nudge, overdue,
+# landing, critical, limit, park or budget line, and takes none over; whether it closes is its close
+# verdict's (CLOSE_JQ in fleet-sessions: manual never, stay once quiet FLEET_CHAT_CLOSE_H).
+KEPT_JQ="$(grep -v '^#' "$SHEPHERD_BIN/../lib/kept.jq")" || exit 1
+# TAKEOVER_JQ (after the two above): takeover_row -> true for a STALLED row whose nudge survived and that
+# is not the human's (kept, plan mode, an open ask) and not already on the close path above, on this
+# machine or a fleet worker (takeover_sample reaches a worker's over ssh: a worker's row left out sat
+# STALLED for days holding one of its fleet_max_live, ar-4973). takeover_sample reads it.
+TAKEOVER_JQ="$KEPT_JQ"'def takeover_row:
+  .bucket == "STALLED" and .nudged and (kept | not)
+  and ((.in_plan_mode // false) | not) and (.own_asks // 0) == 0
+  and close_nudge == null and (close_refused | not);'
+
+# ptag: a session row's tmux pane id as " [%37]", beside its target. The target's window index
+# renumbers when an earlier window closes (renumber-windows is on), so on 2026-11-12 the open lines
+# named hub/dotfiles:6/7/9 while the pass before had handled :5/6/8; the pane id stays. due_key keys
+# the line by it, and the target stays for a reader to act on. A row with no pane gets no tag.
+PANE_TAG_JQ='def ptag: if (.pane // "") != "" then " [\(.pane)]" else "" end;'
+# SAY_JQ: say_tail -> "; then: fleet-shepherd say <ref> ..." for a fleet worker's row (`host` set),
+# "" for this machine's: ListAgents lists no worker session, so a pass's SendMessage to one reached
+# nothing while its mark claimed the nudge (ar-3987: razer-laptop@lab/dotfiles-agent-12:1 sat STALLED).
+# The ref is the pane, not the target, whose window index renumbers (ptag). overdue_due writes its
+# own tail, with the --fact its ledger key needs.
+SAY_JQ='def say_ref: if (.pane // "") != "" then "\(.target | split("/")[0])/\(.pane)" else .target end;
+  def say_tail: if (.host // "") == "" then "" else "; then: fleet-shepherd say \(say_ref) \"<the nudge>\"" end;'
+# ASK_WAIT_JQ: ask_wait -> true for a NEEDS row waiting on its own pending ask (fleet-sessions' reason `N pending
+# ask(s)`, carrying on or not). Keyed on the reason, as CLOSE_JQ's dialog step is, not on own_asks: a session
+# held in a dialog or plan approval can hold an ask too, and the dialog is still the human's to hear about. The
+# ask is the human's on the asks board, so the shepherd escalates no such row and probes none for a limit (ar-2763).
+ASK_WAIT_JQ='def ask_wait: .bucket == "NEEDS" and ((.reason // "") | test("pending ask"));'
+# NEEDS_NUDGE_JQ (after KEPT_JQ and CLOSE_NUDGE_JQ): needs_nudge -> true for a NEEDS row not
+# yet nudged for its fact, not the human's and not the close flow's, holding an ask its session filed, the session
+# idle FLEET_SHEPHERD_NEEDS_NUDGE_MIN or more (needs $needs_min; idle time, not the ask's age). A dialog or plan
+# approval holds no ask of its own; one carrying on past its ask is overdue_due's, which keys the same fact slot.
+NEEDS_NUDGE_JQ='def needs_nudge: .bucket == "NEEDS" and (.nudged | not) and (.close_sent | not)
+  and (kept | not) and (close_nudge | not) and ((.reason // "") | endswith("carrying on") | not)
+  and (.own_asks // 0) > 0 and (.activity // "") == "idle" and (.idle_min // 0) >= $needs_min;'
+# HELD_JQ: held -> true for a DONE or LANDED row the close flow keeps for work left here
+# (`close.left`, set by CLOSE_JQ's unlanded, only-item and held steps), so it is nudged though its
+# bucket reason names the plan, not the item that keeps it open (2026-11-19: agent-29 sat LANDED on
+# its running item, never nudged).
+HELD_JQ='def held: finished and (.close.left // null) != null;'
+
+# pr_park_sample: a session whose only wait is CI or the landing queue on its own PR is parked, not left to
+# idle (ar-5871). The row (PR_PARK_JQ) is a dispatched session of this machine with its own item's PR open
+# and either its checks pending or its landing turn waited on (wait_min), quiet FLEET_IDLE_CLOSE_MIN, not
+# red, not asking the human, not in plan mode, not on screen. The PR's owner/repo#N comes from the item's
+# open_pr: or pr: (the same record item_open_prs reads), never a second gh read; claude-acct reads the PR
+# store again before it parks, so a PR that closed meanwhile is refused there. The park is why=pr, which no
+# pace line resumes (the owned list in cmd_due skips every why but park) and unpark --all leaves to the PR event
+# (ar-5872). A park refused because the turn is running is pending, as in budget_sample, and tried again every
+# sample (a live gate shell, agent-land waiting its landing turn, refuses it the same way and is never stopped: the
+# landing would be lost): it never falls through to an idle close, which an open PR holds off anyway (close.verdict keep).
+# A refusal that is not a busy turn is logged once per PR and tried again next sample.
+PR_PARK_JQ='(.sessions // [])[]
+  | select(kept | not)
+  | select(.host == null and .dispatch != null and (.item.is // "") == "own" and ((.item.slug // "") != "")
+      and (.bucket | IN("WORKING","STALLED")) and .pr_state == "OPEN" and .ci != "FAIL"
+      and (.ci == "PENDING" or .wait_min != null)
+      and (.own_asks // 0) == 0 and ((.in_plan_mode // false) | not) and ((.attached // false) | not)
+      and (.idle_min // 0) >= $idle
+      and all(.session_id, .target, .item.slug; type == "string" and . != "" and (test("[\t\n]") | not)))
+  | [.session_id, .target, .item.slug, (.wait_pr // .pr // "-"), (if .wait_pr != null then .wait_repo // "-" else "-" end)] | @tsv'
+
+# shared_sample: one owner holds each shared red episode (ar-623); who counts as an owner is the
+# SHARED row of .local/src/docs/fleet-states.md (ar-2448, ar-2523). An owner that stops being one
+# is dropped and the fact matched again; a test with no owner of its own goes to its class's
+# (shared_class_owner, ar-5285), and with neither, one is filed for it. Only the board fills
+# the queue (QUEUE.md "Admission"), so the add leaves a board row, which owns the test while it is
+# open and hands it to the item dispatch makes of it (shared_board_owner). A failed add, or one
+# whose slug is taken by an item that does not own the test, files nothing, so the row stays a
+# `shared red:` line the pass escalates; a queue that reads empty or a document that cannot be
+# read changes nothing.
+# SHARED_WORD_JQ: `word`, a name as a regex that matches it whole, not inside a longer name or a dotted path.
+SHARED_WORD_JQ='def word: gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") | "(^|[^A-Za-z0-9_.])" + . + "($|[^A-Za-z0-9_])";'
+# SHARED_OWNER_JQ: the active items as inputs, $t the test without its parameters, $q main's
+# unexpired quarantine entries, $full the test as it failed; each owning item's slug out, then
+# row:<row> per quarantine row. A quarantine entry with no parameters covers every case.
+SHARED_OWNER_JQ="$SHARED_WORD_JQ"'
+  ($t | split(".")) as $p | ($p[-2:] | join(".")) as $cm
+  | [$q[] | select(.test == $full or .test == $t) | .row // "" | select(. != "")] as $rows
+  | select($t != "")
+  | ( inputs | select((.priority // "") != "low")
+      | ((.task // "") + " " + (.title // "")) as $text
+      | select(($text | test($t | word) or test($cm | word))
+          or ((.slug // "" | startswith("nightly-fix-")) and ($p | length) > 1
+              and ($text | test($p[-1] | word) and test($p[-2] | word)))
+          or (.type == "fix" and (.row // "" | sub("^[^:]*:"; "") | IN($rows[]))))
+      | .slug ),
+    ($rows | unique[] | "row:" + .)'
+# One owner per test class (ar-5285): on 2026-11-24 DodgeballCourtPlayTests had an item per red
+# method (ucp-3390, ucp-3391), and ShapeCityTiersPlayTests one beside its class's fix item (ucp-3180
+# by ucp-3170). A test no item names as Class.Method goes to an owner of its class, and its evidence
+# is appended there (shared_fold): the owner a sibling method's episode holds, else a live fix item
+# that is not low and whose title names the class, else an open fix row on the board that names it
+# and no live item works. An item that only cites the class in its brief, or is no fix, owns nothing.
+# SHARED_CLASS_JQ: the active items as inputs, $c the class; each owning item's slug out.
+SHARED_CLASS_JQ="$SHARED_WORD_JQ"'
+  select($c != "") | inputs | select((.priority // "") != "low" and .type == "fix")
+  | select(.title // "" | test($c | word)) | .slug'
+# SHARED_CLASS_ROW_JQ: the board as input, $worked the rows live items work, $p the project, $c the
+# class; the open agent-lane fix rows (the lane shared_fold edits) that name it and no live item
+# works, as board:<project>:<id>.
+SHARED_CLASS_ROW_JQ="$SHARED_WORD_JQ"'
+  .rows[]? | select(.project == $p and .lane == "agent" and .type == "fix" and (.priority // "") != "low")
+  | select((.project + ":" + .id) | IN($worked[]) | not)
+  | select(.text // "" | test($c | word)) | "board:" + .project + ":" + .id'
+
+# The routing table: function -> skill -> due-line prefixes -> section, one row per function.
+# `.config/fleet-lead/functions.tsv` in the checkout this script lives in (a stow link resolves to it),
+# so there is no second copy to drift; a missing table fails loudly.
+FUNCTIONS="${FLEET_LEAD_FUNCTIONS:-$SHEPHERD_BIN/../../.config/fleet-lead/functions.tsv}"
+
+# --- the pass: an interactive claude in one tmux pane, a fresh one per run --------------------
+# A pass is a fresh `/<skill> pass` session (the conf's SKILL=, fleet-lead) in window $WINDOW of session $SESSION on server
+# $SERVER, so the human can attach, watch it work and type to it (`fleet-shepherd open`). The runner
+# does not wait for it: the next run scores it and starts the next in the same pane.
+
+# The jq for a transcript entry's text, and for one of the human's own turns.
+JQ_TURNS='def said: (.message.content? // "") | if type == "string" then . else (map(select(.type == "text") | .text) | join("\n")) end;
+  def human: .type == "user" and .turnOrigin == "human";'
+
+case "${1:-}" in
+  run)   run_locked run ;;
+  stats) cmd_stats ;;
+  budget) shift; cmd_budget "$@" ;;
+  stuck) cmd_stuck ;;
+  open)  shift; cmd_open "$@" ;;
+  passes) shift; cmd_passes "$@" ;;
+  check) run_locked check ;;
+  route) shift; line_route "${1:-}" ;;
+  due)   cmd_due ;;
+  infra) cmd_infra ;;
+  holds) cmd_holds ;;
+  # Only the pass that holds the lease acts (cmd_holds).
+  lease) cmd_holds || exit; cmd_lease ;;
+  skip)  cmd_holds || exit; shift; cmd_skip "$@" ;;
+  log)   cmd_holds || exit; shift; cmd_log "$@" ;;
+  sweep-cancel) cmd_holds || exit; shift; cmd_sweep_cancel "$@" ;;
+  ghost-runs) cmd_holds || exit; cmd_ghost_runs ;;
+  say)   cmd_holds || exit; shift; cmd_say "$@" ;;
+  -h|--help|"") sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown verb: $1 (run|open|passes|stats|budget|stuck|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs)" ;;
+esac

@@ -20,7 +20,7 @@
 runner_exports() {
   local root="${BATS_TEST_DIRNAME}/../.."
   {
-    awk '/^launch_pass\(\)/ {f = 1} f && /^}/ {exit} f' "$root/.local/bin/fleet-shepherd" > "$BATS_TEST_TMPDIR/pass"
+    awk '/^launch_pass\(\)/ {f = 1} f && /^}/ {exit} f' "$(tool_file fleet-shepherd)" > "$BATS_TEST_TMPDIR/pass"
     awk '/for v in / {l = 1} l {print} l && /; do/ {l = 0}' "$BATS_TEST_TMPDIR/pass" | sed 's/.*for v in//; s/; do.*//; s/\\$//'
     grep -oE "(echo|printf) 'export [A-Z_]+=" "$BATS_TEST_TMPDIR/pass" | grep -oE '[A-Z_]+=$' | tr -d =
     awk '/^ *export [A-Z_]+/ {l = 1} l {print} l && !/\\$/ {l = 0}' "$root/.local/src/agent-run/agentctl-run" |
@@ -31,6 +31,7 @@ runner_exports() {
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/tool_text'
 
   # An inherited agentctl identity, exactly as a runner unit would present it. Set BEFORE
   # sandbox_init so the test observes what init does about it.

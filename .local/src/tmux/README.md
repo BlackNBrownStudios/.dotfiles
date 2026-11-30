@@ -13,7 +13,7 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 |--------|------------|-------------|
 | `editor.sh` | `Prefix+Space` | ONE editor per session, at window 1, rooted where the session was born. Press it anywhere to go there, press it again to come back to the exact window you left. Created lazily on the first press, so a session you never edit in never pays for one. Space because its stock binding (next-layout) is the only one nothing here wanted: no existing key was moved. |
 | `sessionizer.sh` | `Prefix+f` | Jump to a repo or a worktree. The list is git repos under the search roots, the directories the manifests declare, and everything in `~/.worktrees` - not every directory under the roots. `ctrl-n` on a row starts a new Claude in a fresh worktree of it (`wt new --claude`). |
-| `worktree.sh` (`wt`) | `Prefix+F` / `Prefix+X` | One worktree per piece of work. `F` cuts a fresh worktree off the repo the current pane is in and lands you in a session named after it; `X` tears the current one down - kills the session and reaps the worktree, safe to press from inside it. No pickers. |
+| `worktree.sh` (`wt`) | `Prefix+F` / `Prefix+X` | One worktree per piece of work. `F` cuts a fresh worktree off the repo the current pane is in and lands you in a session named after it; `X` tears the current one down - kills the session and reaps the worktree, safe to press from inside it. No pickers. `worktree.sh` keeps the usage text, globals, picker and verb dispatch; the functions live in `lib/worktree-{repo,state,rows,new,reap,archive,done,orphans}.sh`. |
 | `servers.sh` (`tmx`) | `Prefix+P` / `C-h` / `N` / `H` | Server layer: one tree of every world, session and window (collapsed to the worlds); toggle hub <-> lab; today's daily; the lab projects index |
 | `scratch.sh` | `Prefix+A` / `Prefix+F` in it | One scratch Claude in a full-screen popup to paste into; `F` inside sends the conversation to its own lab session and takes you there |
 | `agent-panel` (Rust) | `Prefix+g` / `Prefix+G` | View/select Claude agent windows (`G` = jump to next needing attention). `ctrl-n` starts a new Claude in a fresh worktree of the selected agent's repo (`wt new --claude`); `--query` opens it already filtered. Cross-platform binary; see `../agent-panel/`. |
@@ -364,7 +364,7 @@ breaking all three at once.
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
-**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `worktree.sh` lists the same words, and `tests/unit/worktree.bats` fails when this table and that list differ.
+**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `lib/worktree-state.sh` lists the same words, and `tests/unit/worktree.bats` fails when this table and that list differ.
 
 | state | what it is | gc does | left by |
 |---|---|---|---|

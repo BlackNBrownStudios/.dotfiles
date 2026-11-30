@@ -12,7 +12,7 @@ setup() {
   sandbox_init basic
   PULL="$REPO_ROOT/.local/bin/dotfiles-autopull"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-  unset DOTFILES_DIR DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
+  unset DOTFILES DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
   PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
   pair pub "$PUB"
   pair priv "$PRIV"
@@ -293,6 +293,35 @@ json_upstream() {
   assert_output ''
 }
 
+@test "a file in the way whose bytes already equal the upstream's is restored, and the merge goes through (ar-4528)" {
+  merge pub v2
+  printf 'v2\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: f already matched upstream, restored from HEAD \(copy in .*/dotfiles-autopull/restored/[0-9-]+\)$'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(head_of "$PUB")" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)"
+  assert_equal "$(cat "$PUB/f")" 'v2'
+  assert_equal "$(git -C "$PUB" status --porcelain)" ''
+}
+
+@test "negative control: a file equal to the upstream's beside one that is not reverts neither" {
+  printf 'g1\n' >"$SANDBOX/pub-up/g"
+  git -C "$SANDBOX/pub-up" add g && git -C "$SANDBOX/pub-up" commit -qm g && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+  git -C "$PUB" pull -q
+  printf 'v2\n' >"$SANDBOX/pub-up/f"
+  printf 'g2\n' >"$SANDBOX/pub-up/g"
+  git -C "$SANDBOX/pub-up" commit -qam two && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+  printf 'v2\n' >"$PUB/f"
+  printf 'local edit\n' >"$PUB/g"
+  run "$PULL" --now "$PUB"
+  assert_output --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f g$'
+  assert_equal "$(cat "$PUB/f")" 'v2'
+  assert_equal "$(cat "$PUB/g")" 'local edit'
+  run find "$XDG_CACHE_HOME/dotfiles-autopull" -path '*/restored/*'
+  assert_output ''
+}
+
 @test "a dirty file the merge does not touch does not block it, and keeps its edit" {
   printf 'g1\n' >"$SANDBOX/pub-up/g"
   git -C "$SANDBOX/pub-up" add g && git -C "$SANDBOX/pub-up" commit -qm g && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
@@ -488,7 +517,7 @@ unit() {
 # checkout's notes-cli, a published COPY under ~/.local/lib/notes, ~/.local/bin/notes linking that copy
 # (no link into target/release). `cargo` writes "new" over the built binary when $SANDBOX/cargo.builds
 # exists, else touches nothing; a notes-bootstrap stub publishes as the real one does (cp when the
-# bits differ) unless $SANDBOX/publish.fails exists, and logs the DOTFILES_ROOT it ran with.
+# bits differ) unless $SANDBOX/publish.fails exists, and logs the DOTFILES it ran with.
 notes_install() {
   local crate="$PUB/.local/src/notes-cli"
   mkdir -p "$crate/target/release" "$HOME/.local/lib/notes" "$HOME/.local/bin"
@@ -506,10 +535,10 @@ exit 0
 STUB
   cat >"$HOME/.local/bin/notes-bootstrap" <<'STUB'
 #!/bin/sh
-printf 'notes-bootstrap %s root=%s\n' "$*" "$DOTFILES_ROOT" >>"$NOTES_FIXTURE/calls.log"
+printf 'notes-bootstrap %s root=%s\n' "$*" "$DOTFILES" >>"$NOTES_FIXTURE/calls.log"
 [ -e "$SANDBOX/publish.fails" ] && { echo 'WARN: could not publish'; exit 0; }
-cmp -s "$DOTFILES_ROOT/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes" ||
-  cp "$DOTFILES_ROOT/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes"
+cmp -s "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes" ||
+  cp "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes"
 STUB
   chmod +x "$SANDBOX/bin/cargo" "$HOME/.local/bin/notes-bootstrap"
   export SANDBOX

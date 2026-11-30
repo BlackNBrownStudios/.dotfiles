@@ -3,6 +3,7 @@
 # the scorecard, requests and the canary. The second half of fleet_bench.bats, split so CI shards
 # can spread them: one 390-test file of 345 s was a shard by itself (ar-3036). The setup and
 # fixtures both use are in fleet_bench/common.bash.
+# shard-seconds: 220 (estimated from its 253 tests of the 390-test 345 s file it was split from; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_bench/common'
 bats_require_minimum_version 1.5.0
@@ -292,11 +293,11 @@ lead_fixture() {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
-  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off, work-profile and backlog-token rows are not the board's
+  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off and work-profile rows are not the board's
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
-  # room counts the same rows with g-2 in them, and g-5 beside them on the backlog tier
+  # room counts the same rows with g-2 in them
   run "$SUBJECT" room
-  assert_output --partial 'board_open 3 (backlog 1)'
+  assert_output --partial 'board_open 3'
   # NEGATIVE CONTROL: with no profile the backlog cannot be counted, so it reads null, never every profile
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
@@ -1075,19 +1076,18 @@ check_fixture() {
 @test "room: board_days past board_days_max says full, and the upsert still files every row" {
   kpi_setup
   agent_feed open doing open
-  # a human-lane row, one in a project with automation off, one in another profile and two the sweep put
-  # on the backlog tier are not the agent board's; the backlog ones count beside it. Their weight
-  # stays off board_days, and so do closes with no PR, in another profile or with automation off.
-  jq -c '.rows += [{profile: "personal", project: "game", lane: "agent", state: "open", backlog: true, weight: 50}, {profile: "personal", project: "game", lane: "agent", state: "doing", backlog: true, weight: 50}, {profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
+  # a human-lane row, one in a project with automation off and one in another profile are not the agent
+  # board's. Their weight stays off board_days, and so do closes with no PR, in another profile or with automation off.
+  jq -c '.rows += [{profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
     | .done += [{profile: "personal", project: "game", lane: "agent", prs: [], weight: 70}, {profile: "work", project: "other", lane: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", lane: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", lane: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_failure
-  assert_output 'full: board_days 3 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 3 past board_days_max 2, board_open 3'
   # days reads weight, not rows: rows of weight 1, 8 and 1 against 1 shipped a day read 10
   jq -c '.rows[1].weight = 8' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
-  assert_output 'full: board_days 10 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT" "$rows" 2>&1; }
@@ -1101,18 +1101,18 @@ check_fixture() {
   echo board_days_max=10 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_success
-  assert_output 'room: board_days 3 of board_days_max 10, board_open 3 (backlog 2)'
+  assert_output 'room: board_days 3 of board_days_max 10, board_open 3'
   # nothing shipped with a PR in the window floors the rate at 1 a day, so a stuck board trips, never a quiet ?
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   jq -c '.done = [.done[] | select(.prs | length == 0)]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
   assert_failure
-  assert_output 'full: board_days 3 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 3 past board_days_max 2, board_open 3'
   # an empty board that shipped nothing reads 0 days
   jq -c '.rows = []' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
   assert_success
-  assert_output 'room: board_days 0 of board_days_max 2, board_open 0 (backlog 0)'
+  assert_output 'room: board_days 0 of board_days_max 2, board_open 0'
   # and a feed that cannot be read says so, never full
   BENCH_BOARD_CMD=false run "$SUBJECT" room
   assert_success
@@ -1482,6 +1482,23 @@ live_samples() {
   grep -v '^cc:pool_slots	' "$FX/prom.tsv" > "$SANDBOX/noslots.tsv"
   BENCH_PROM_TSV="$SANDBOX/noslots.tsv" run fired 09:30
   assert_output --partial 'blind prom:cc:pool_slots'
+}
+
+@test "findings: the local gates pool (busy row, no slots) adds no taken slots to the fleet total" {
+  use_fixture
+  # ar-1836: cc:pool_busy{pool="gates"} counts running gates, which hold no pool slot. Summed in, 5/6 read 9/6.
+  { cat "$FX/prom.tsv"; printf 'cc:pool_busy\tgates\t%s\t4\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # The matching-slots wording prints the fleet total too: 5 of 6, never the gates' 4 on top.
+  { cat "$SANDBOX/prom.tsv"
+    printf 'cc:pool_match_slots\tunity\t%s\t2\ncc:pool_match_busy\tunity\t%s\t2\ncc:pool_match_runners\tunity\t%s\t2\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/match.tsv"
+  BENCH_PROM_TSV="$SANDBOX/match.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.fleet_taken)/\(.evidence.numbers.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "5/6"
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {
@@ -3011,7 +3028,7 @@ models_fixture() {
 }
 
 @test "queue reads the real agent-queue's store: an item done with a PR counts as one" {
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  sandbox_split_tool agent-queue
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
   echo '{"paths": {"/x/game": "game"}}' > "$AGENT_QUEUE_PROJECT_MAP"
@@ -3245,6 +3262,20 @@ epics_fixture() {
   # The system groups epics on the project page; a roadmap from before it was carried reads empty.
   run jq -c '.projects[0].epics | INDEX(.id) | [.["gm-1"].system, .["gm-9"].system]' <<<"$(BENCH_NOW=$((T0 + 600)) "$SUBJECT" epics --json)"
   assert_output '["ui",""]'
+}
+
+@test "epics: a plan whose epic: line is removed is no longer joined to its epic (negative control for the join)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[1,1]'
+  sed -i '/^epic: /d' "$SANDBOX/plans/p.md"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[0,0]'
 }
 
 @test "epics gives an open epic an ETA from its queued rows plus its unqueued work, and none to an epic with nothing filed" {
@@ -4277,6 +4308,50 @@ STUB
   done
 }
 
+# 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h behind their own source's weekly pace.
+@test "canary release: cancels a queued canary as sent back to its lane, which queues it again in its week however often; refuses a non-canary and a bad call" {
+  canary_fixture
+  QLOG="$SANDBOX/q.log"; export BENCH_CANARY_QUEUE_CMD=aq-stub
+  printf '#!/usr/bin/env bash\nL=%q\n' "$QLOG" > "$SANDBOX/bin/aq-stub"
+  cat >> "$SANDBOX/bin/aq-stub" <<'STUB'
+case "$1" in
+  list) cat "$L.list" ;;
+  show) cat "$L.show.$2" 2>/dev/null || exit 1 ;;
+  cancel|add) printf '%s\n' "$*" >> "$L" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/aq-stub"
+  week=$(date -d "@$T0" +%Gw%V)
+  title="check(canary): greet $week" slug="canary-greet-$week"
+  echo '{"slug":"'"$slug"'","from":"canary","state":"queued"}' > "$QLOG.show.$slug"
+  run "$SUBJECT" canary release "$slug" --why "held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  assert_success
+  run cat "$QLOG"
+  assert_output "cancel $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  # Released twice, past BENCH_CANARY_RETRIES=1: a release spends no retry, so the lane queues it again.
+  rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
+  jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
+  rm -f "$QLOG"
+  run "$SUBJECT" canary queue
+  assert_success
+  assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
+  run grep -c "^add " "$QLOG"
+  assert_output 1
+  # Refused, nothing cancelled: a board item, a running canary, no such item, no --why, no slug.
+  rm -f "$QLOG"
+  echo '{"slug":"fix-x","from":"board:game:gm-1","state":"queued"}' > "$QLOG.show.fix-x"
+  echo '{"slug":"c-run","from":"canary","state":"running"}' > "$QLOG.show.c-run"
+  for s in fix-x c-run gone; do
+    run "$SUBJECT" canary release "$s" --why x
+    assert_failure 1
+  done
+  run "$SUBJECT" canary release "$slug"
+  assert_failure 2
+  run "$SUBJECT" canary release --why x
+  assert_failure 2
+  [ ! -e "$QLOG" ] || fail "a refused release cancelled: $(cat "$QLOG")"
+}
+
 # 2026-11-17: 22 week-46 codex canaries were still queued beside the week-47 set (ar-2774).
 @test "canary retire: cancels the queued canaries of an earlier week, keeps this week's and every other item; the top-up runs it, retro does not" {
   canary_fixture
@@ -4534,6 +4609,27 @@ echo "$2: room"; exit 0
   [ ! -f "$CQ/canary-greet-$week-ocfree-beam.json" ]
   [ -f "$CQ/canary-greet-$week-opencode-go-glm.json" ]
   assert_equal "$(tr '\n' '|' < "$SANDBOX/room.log")" '--source ocfree --model beam-free|--source go --model glm-go|'
+}
+
+@test "canary lanes: a lane whose source a provider hold holds queues nothing, though it has room, so a canary sent back to its lane is not queued again while the hold stands (ar-4554)" {
+  kpi_setup; kpi_fixture; canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_LANES="$SANDBOX/canary-lanes" BENCH_HARNESSES="$SANDBOX/harnesses.json" BENCH_ROOM_CMD=true
+  printf 'agy-claude sonnet\ncodex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"agy-claude":{"source":"agy-3p"},"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho '"'"'{"agy-3p":"a run on agy-3p ended on a provider refusal"}'"'"'\n' "$SANDBOX/holds.log" > "$SANDBOX/bin/holds-stub"
+  chmod +x "$SANDBOX/bin/holds-stub"
+  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: agy-claude/sonnet not queued, agy-3p: a run on agy-3p ended on a provider refusal"
+  [ ! -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
+  [ -f "$CQ/canary-greet-$week-codex-sol.json" ]
+  assert_equal "$(wc -l < "$SANDBOX/holds.log")" 1   # read once a top-up, not once a lane
+  # negative control: no hold stands (an unreadable holds read counts as none), so the lane queues
+  rm "$CQ"/*.json
+  BENCH_HOLDS_CMD=false run "$SUBJECT" canary queue --max 9
+  assert_success
+  [ -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
 }
 
 @test "canary top-up: --max N queues at most N, one task a lane a round, so lanes run together; a rerun queues the rest and a full week queues nothing" {
@@ -5420,8 +5516,10 @@ alert_setup() {
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
-  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row
-  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' \
+  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row, nor its
+  # `since:` lines (each row's firing start, alert_trip)
+  local t=$((T0 - 25200))
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsince: %s ConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift razer-laptop\nsince: %s HomelabCronJobFailed nas/bark-archive\nsince: %s TraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' "$t" "$t" "$t" "$t" \
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
 }
 
@@ -5465,6 +5563,44 @@ alert_setup() {
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
   refute_line --regexp '^check\(alert\): .*system'
+}
+
+# 2026-11-30: ConvergenceDrift fired on five hosts at 05:05Z from a merge an hour old; its tries were
+# counted over the 7-day window, so earlier firings' fixes spent it, and triage asked the human two hours in.
+@test "triage: an alert's tries count from its firing's since line, so a fresh firing gets an owner, not an ask" {
+  alert_setup
+  local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause before this
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift deskslim-1\nfleet=fix firing: x\n' "$((T0 - 3600))" > "$o"
+  cause=$("$SUBJECT" triage --causes | awk -F'\t' '/ConvergenceDrift deskslim-1/ { sub(/.*cause:/, "", $1); print $1 }')
+  [ -n "$cause" ]
+  before=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); this=$(date -u -d "@$((T0 - 1800))" +%FT%TZ)
+  for s in ar-1 ar-2 ar-3; do
+    jq -cn --arg t "red alert cause:$cause" --arg s "$s" --arg q "$before" \
+      '{slug: $s, tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  done
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  refute_output --partial 'for the human'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause --raw "
+  # a try this firing is the retry's, not the earlier firings'
+  : > "$PLOG"
+  jq -cn --arg t "red alert cause:$cause" --arg q "$this" \
+    '{slug: "ar-4", tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause retry:ar-4 --raw "
+  # NEGATIVE CONTROL: no since line, so no firing start: no item, and no ask that the earlier firings'
+  # tries would have spent it into
+  : > "$PLOG"; sed -i '/^since: /d' "$o"
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial 'has no firing start in alertmanager-fleet'
+  refute_output --partial 'queued as red fixes'
+  refute_output --partial 'for the human'
+  [ ! -s "$PLOG" ]
 }
 
 @test "triage: an alert row files at the trip's level, not the watch's fixed severity" {

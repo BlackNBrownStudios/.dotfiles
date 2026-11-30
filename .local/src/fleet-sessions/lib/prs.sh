@@ -1,0 +1,631 @@
+# shellcheck shell=bash
+# fleet-sessions lib/prs.sh: PR and CI facts per session: the PR store and its refresh, merge trains and queues, gate CI and refused slots, PR waits and holds, and the sessions' PR cells.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, queue_depth). It names the
+# forge remote as well as origin: clones of one origin URL may not land on one forge.
+prs_key() {
+  local slug
+  slug="$(repo_slug "$1")" || return 1
+  printf '%s\n' "$CACHE/${slug}_$(canonical_remote "$1")"
+}
+
+# store_key <repo> -> the PR-store key of a repo: a Forgejo repo (host/owner/repo) under the store's host, since a
+# clone's remote may be on an alias of it (the public ROOT_URL host, not the store's), which the store does not list
+# and which read as "no PR" (so_store_key is the one alias rule, agent-land's too). Any other repo as given.
+store_key() {
+  [[ "$1" == */*/* ]] || { printf '%s\n' "$1"; return; }
+  so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
+}
+
+# store_refresh <store key>: close --self only. The store is polled every 10 minutes, so a PR merged since the
+# last poll still reads OPEN with its CI running, and holds a session that landed it (hc-658, tc-24: Forgejo
+# PRs read "open, CI PENDING" after agent-land). Ask the store to read the forge now, as agent-land does after
+# a merge, but --wait: a poll mid-read holds the store lock, and its read is the answer wanted. Once a pass per
+# repo (case-blind). A repo the store does not list (rc 3) is no fault; any other failure leaves the store stale,
+# so every row on that repo is blind (close keeps), never a stale OPEN taken as fact.
+store_refresh() {
+  [ -n "${CLOSE_SELF:-}" ] || return 0
+  local key="${1//\//_}" f out rc=0
+  f="$CACHE/refreshed_${key,,}"
+  if [ ! -e "$f" ]; then
+    : > "$f"
+    out="$("$SCHEDULES_SYNC" sync-prs --wait "$1" 2>&1)" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || { : > "$f.failed"; unreadable "PR store refresh ($1): ${out##*$'\n'}"; }
+  fi
+  [ ! -e "$f.failed" ] || blind_row
+}
+
+# repo_prs <store key> -> the repo's PR store rows, JSON, with checks: the one `prs --checks` read per repo per pass
+# ($CACHE, case-blind), which prs_for, pr_states and item_open_prs all take their columns from. It asks the store to
+# catch up first (store_refresh, a no-op outside close --self). rc as pr_store: 1 unreadable, 3 not listed.
+repo_prs() {
+  local key="${1//\//_}" f rc=0
+  f="$CACHE/prsraw_${key,,}"
+  store_refresh "$1"
+  if [ ! -e "$f.rc" ]; then
+    pr_store "$1" --checks > "$f" 2>/dev/null || rc=$?
+    printf '%s\n' "$rc" > "$f.rc"
+  fi
+  rc="$(<"$f.rc")"
+  [ "$rc" -ne 0 ] || cat "$f"
+  return "$rc"
+}
+
+# PRs for one repo, cached per pass: "branch \t number \t state \t ci \t head_oid \t red job ids", newest first,
+# from the PR store (`schedules-sync prs --checks`, unreadable once 30 minutes stale): ci is the run ledger's
+# reading of the head commit, red the job archive's failed job ids (- for none it has yet). The repo is
+# the one the checkout lands on (forge_of): a clone on a Forgejo host (so_forgejo_hosts: the submodule
+# External/asset-library) or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror with
+# no PRs) reads host/owner/repo. Read off origin, home-config's merged PRs were never found, and a branch
+# whose files master rewrote after the merge read "no PR" (ar-2587).
+# One the store does not list has no PRs, never an unreadable source (ar-1116 named it every pass), as
+# has a mirror-only clone of a Forgejo-canonical repo, and a clone whose origin is on a host that is
+# neither GitHub nor a listed Forgejo (~/.agent on forge-primary, backup-only: every session that wrote
+# a lesson read "could not read PR store" and never closed itself). Any other GitHub repo it does not
+# list is unreadable (`schedules-sync repos` is the list).
+prs_for() {
+  local dir="$1" key repo out rc=0
+  key="$(prs_key "$dir")" || return 0
+  if [ ! -f "$key" ]; then
+    repo="$(forge_of "$dir")"
+    if [ "$repo" != origin ]; then repo="$(store_key "${repo#* }")"
+    else repo="$(origin_store_name "$dir")" || return 0; fi
+    out="$(repo_prs "$repo")" || rc=$?
+    if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
+         <<<"$out" > "$key" 2>/dev/null; then
+      # The open trains (train_of), "number \t head \t member numbers": the title is the store's, the body is not.
+      [ -z "$FLEET_TRAIN_BRANCH" ] || jq -r --arg p "$FLEET_TRAIN_BRANCH" '.[] | select(.state == "OPEN" and ((.branch // "") | startswith($p)))
+          | [.number, .head_sha // "-", ([(.title // "") | scan("#([0-9]+)")[0]] | join(" "))] | @tsv' \
+          <<<"$out" > "$key.trains" 2>/dev/null || { : > "$key.trains"; unreadable "PR store trains ($repo)"; }
+      # The open PRs waiting their landing turn (queued_in), one number a line, in gate-line.py's seating order as
+      # near as the store says: urgent first, then by PR number (it orders by claim time, which the store lacks).
+      # The slot holders (queue_place) beside them.
+      [ -z "$FLEET_QUEUE_LABEL" ] || jq -r --arg l "$FLEET_QUEUE_LABEL" --arg u "$FLEET_URGENT_LABEL" '[.[] | select(.state == "OPEN" and ((.labels // []) | index($l)))]
+          | sort_by(((.labels // []) | ($u != "" and index($u) != null) | not), .number)[] | .number' \
+          <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
+      [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
+          <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+    elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then : > "$key"
+    else : > "$key"; : > "$key.failed"; unreadable "PR store ($repo)"; fi
+  fi
+  [ ! -f "$key.failed" ] || blind_row
+  cat "$key"
+}
+
+# train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
+# #<pr> and whose head holds <head oid>, or nothing. A member's head is merged into the train, so a head pushed
+# since the train was built is not on it: that PR is its session's again. A train head this clone lacks holds nothing.
+train_of() {
+  local key n head members
+  key="$(prs_key "$1")" || return 0
+  prs_for "$1" > /dev/null
+  [ -f "$key.trains" ] || return 0
+  while IFS=$'\t' read -r n head members; do
+    [[ " $members " == *" $2 "* ]] && git -C "$1" merge-base --is-ancestor "$3" "$head" 2>/dev/null \
+      && { echo "$n"; return; }
+  done < "$key.trains"
+}
+
+# train_landing <dir> <train number>: true when something lands open train #<n> of <dir>'s repo: its own CI is not
+# finished in the PR store (PENDING is its gate, NOSTART a billing wait, unknown a train its gate has not reported on
+# yet), or the pid train.py land recorded for it (FLEET_TRAIN_DRIVERS, train.py driver_file: gate-line's CACHE_DIR,
+# sha1 of `git config remote.origin.url`) is alive and still a train.py (a recycled pid is not). A member's
+# gate-and-land exits 7 by design while another process gates or lands its train, so that wait is no stall; a
+# finished train nobody lands is (ar-5089), and the member's gate-and-land lands or leaves it (train.py adopt).
+train_landing() {
+  local key url pid
+  key="$(prs_key "$1")" || return 1
+  case "$(awk -F'\t' -v n="$2" '$2 == n { print $4; exit }' "$key" 2>/dev/null)" in PASS | FAIL) ;; *) return 0 ;; esac
+  url="$(git -C "$1" config remote.origin.url 2>/dev/null)" && [ -n "$url" ] || return 1
+  pid="$(cat "$FLEET_TRAIN_DRIVERS/driver-$(printf %s "$url" | sha1sum | cut -c1-10)-$2" 2>/dev/null)" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaF train.py "/proc/$pid/cmdline" 2>/dev/null
+}
+
+# train_lapse <wait_on> <land_wait> <host> <queue gate minutes> <open job> <dir> -> <wait_on>, or "lapsed <wait_on>" for
+# a train wait with no gate of the session's own and nobody landing the train (train_landing): its gate-and-land
+# exited and the train sits, so the session restarts it (ar-5089). Any live gate, test or build of its own keeps the
+# wait. A host row's processes and train.py's lander are not readable here, so it keeps the wait too.
+train_lapse() {
+  if [[ "$1" == "train #"* ]] && [ "$1" = "$2" ] && [ "$3" = - ] && [ "$4" = - ] \
+     && ! [[ "$5" =~ ^(queue|gate|test|build)$ ]] && ! train_landing "$6" "${1#train #}"; then
+    printf 'lapsed %s\n' "$1"
+  else printf '%s\n' "$1"; fi
+}
+
+# queued_in <dir> <pr> -> true when PR #<pr> of <dir>'s repo carries FLEET_QUEUE_LABEL in the PR store.
+queued_in() {
+  local key
+  key="$(prs_key "$1")" || return 1
+  prs_for "$1" > /dev/null
+  [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
+}
+
+# queue_depth <dir> -> how many open PRs of <dir>'s repo carry FLEET_QUEUE_LABEL in the PR store, or nothing
+# when the store could not say.
+queue_depth() {
+  local key
+  key="$(prs_key "$1")" || return 0
+  prs_for "$1" > /dev/null
+  [ ! -f "$key.queued" ] || grep -c . "$key.queued"
+}
+
+# queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot: "holds the landing slot" (FLEET_SLOT_LABEL),
+# "about <k> of <n> in the landing queue" (its line in queued_in's order, approximate: gate-line.py seats by claim time), or "waiting its landing turn" when the store
+# says neither.
+queue_place() {
+  local key k=""
+  key="$(prs_key "$1")" && prs_for "$1" > /dev/null
+  if [ -n "$key" ] && [ -f "$key.slot" ] && grep -qxF "$2" "$key.slot"; then echo "holds the landing slot"; return; fi
+  [ -z "$key" ] || [ ! -f "$key.queued" ] || k="$(grep -nxF "$2" "$key.queued" | cut -d: -f1)"
+  if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
+}
+
+# board_feed -> `notes board --json`, read once a pass ($CACHE/board.json); empty when the board cannot be read.
+board_feed() {
+  [ -f "$CACHE/board.json" ] || { notes board --json > "$CACHE/board.json.$$" 2>/dev/null || : > "$CACHE/board.json.$$"
+                                  mv -f "$CACHE/board.json.$$" "$CACHE/board.json"; }
+  cat "$CACHE/board.json"
+}
+
+# critical_rows <row id> -> the open #high and #urgent board rows gated #after/<row id>, as "<id> #<priority>"
+# joined by commas, or nothing: the rows a session's held PR keeps waiting, so a green PR held by the landing slot
+# reads as their critical path (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h).
+# One board read a pass (board_feed); a board it cannot read names no rows, as plan_gated_rows does.
+critical_rows() {
+  [ -f "$CACHE/after_high" ] || {
+    board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))
+      | .id as $id | .priority as $p | .tags[]? | select(startswith("after/")) | [ltrimstr("after/"), $id, $p] | @tsv' \
+      > "$CACHE/after_high.$$" 2>/dev/null || : > "$CACHE/after_high.$$"
+    mv -f "$CACHE/after_high.$$" "$CACHE/after_high"; }
+  awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
+}
+
+# critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot
+# (collect's wait_on) whose item came from a board row is the critical path of the #high and #urgent rows gated
+# #after/ on that row (critical_rows), and where it stands (queue_place, the train it rides, or the slot holder that
+# refused it), so the shepherd
+# names the wait (critical_due) instead of reading it as plain WORKING (ar-3761). One printf argument, two row columns.
+critical_of() {
+  local crit=- place=-
+  if [ -n "$1" ] && [ "$2" != - ]; then
+    crit="$(critical_rows "${2#*:}")"; crit="${crit:--}"
+    if [ "$crit" != - ]; then
+      case "$1" in "train #"*) place="rides $1" ;; "slot holder #"*) place="behind the $1" ;; *) place="$(queue_place "$3" "$4")" ;; esac
+    fi
+  fi
+  printf '%s\t%s\n' "$crit" "$place"
+}
+
+# ledger_repo <dir> -> the run ledger's key of the repo <dir> lands on (forge_of): `forgejo:owner/repo` for a clone
+# on a Forgejo host or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror, which has no runs),
+# else origin's owner/repo. so_ledger_repo builds the Forgejo name; an answer not HOST/OWNER/REPO is rc 1.
+ledger_repo() {
+  local f
+  f="$(forge_of "$1")"
+  if [ "$f" != origin ]; then so_ledger_repo "${f#* }"; else origin_repo "$1"; fi
+}
+
+# branch_runs <dir> <branch> -> <branch>'s main_runs in the repo <dir> lands on (ledger_repo): gate_ci, main_health
+# and activity_line all read it, from one ledger read per repo per pass ($CACHE). A repo the ledger
+# does not sync has no runs ([]); one it cannot answer for is named unreadable once, and is rc 1
+# with the row blind on every read. One it cannot answer for a cause every repo shares (main_runs rc 4:
+# a GitHub rate limit, no sync pass) is rc 4 on every read, its cause kept once a pass in
+# $CACHE/ledger_down and named unreadable once, as "run ledger: <cause>", so a rate-limited pass shows
+# one outage (ar-230). Read off origin, a Forgejo-canonical clone's mirror had no runs, so its main
+# read green and its gates read none (ar-2727, follow-up of ar-2587).
+branch_runs() {
+  local d="$1" b="$2" all one rc=0 repo slug
+  slug="$(repo_slug "$d")" || return 1
+  all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
+  one="${all}_${b//\//%2F}" # %2F: feat/x and feat_x are two branches
+  if [ ! -f "$one" ]; then
+    if [ ! -f "$all" ]; then
+      if repo="$(ledger_repo "$d")"; then main_runs "$repo" > "$all" 2> "$all.why" || rc=$?; else rc=1; fi
+      case $rc in
+        0) ;;
+        3) echo '[]' > "$all" ;;
+        4) : > "$all"; : > "$all.down"
+           if [ ! -s "$CACHE/ledger_down" ]; then
+             head -n1 "$all.why" > "$CACHE/ledger_down"
+             [ -s "$CACHE/ledger_down" ] || echo "ledger down: no cause given" > "$CACHE/ledger_down"
+             unreadable "run ledger: $(sed 's/^ledger down: //' "$CACHE/ledger_down")"
+           fi ;;
+        *) : > "$all"; unreadable "run ledger ($(basename "$d"))" ;;
+      esac
+      rm -f "$all.why"
+    fi
+    if [ -s "$all" ]; then
+      jq -c --arg b "$b" 'map(select(.headBranch == $b))' "$all" > "$one" 2>/dev/null \
+        || { : > "$one"; unreadable "run ledger ($(basename "$d"))"; }
+    else : > "$one"; fi
+  fi
+  [ -s "$one" ] || { blind_row; [ -e "$all.down" ] && return 4; return 1; }
+  cat "$one"
+}
+
+# gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched gate runs folded in.
+# A pool gate is a workflow_dispatch run, which never appears in a PR's statusCheckRollup, so a PR
+# whose Checks passed read green while its gate was queued or red (#1175, #1180). Each
+# FLEET_GATE_WORKFLOWS workflow's newest dispatched run on a commit the PR head holds (a reused
+# slot branch's old runs are on commits it does not) counts as a check, by CI_JQ's order: running
+# is PENDING, else a red is FAIL. A run decides by MAIN_STREAKS' conclusions, so a cancelled,
+# skipped or stale one decides nothing, as gate-line.py passes over a cancelled one. Whether an
+# older gate still covers the head is Checks' call (gate-line.py), so an older green adds nothing.
+# A workflow is its file (workflowPath), as in MAIN_STREAKS: its title follows run-name, so a newer
+# green `Tests (all)` supersedes an older red `Tests (affected)` (ar-1094).
+# Only a PASS or NONE can change, and a FAIL whose red jobs failed only in FLEET_GATE_LINE_STEPS, which
+# a gate running on the head itself makes PENDING: that red is the gate line waiting on it (ar-82, #1692
+# read CI red mid-gate). A gate still running on an older commit leaves it red: the head has none.
+# <shell job> gate (the session's background shell is a gate: its open job, or live_wait) makes it PENDING
+# too, unless a gate already finished red on the head: a ci-gate.sh queued for the landing slot has
+# dispatched nothing yet, and Checks refuses the head until it does (ar-2366: agent-15 #2546, agent-18 #2516 and agent-68 #2483, queued behind #2559 on
+# 2026-11-13, each read STALLED CI red and was nudged).
+# The run list is branch_runs', and one the ledger cannot answer keeps <ci> and is named unreadable.
+gate_ci() {
+  local d="$1" br="$2" oid="$3" ci="$4" jobs="${5:--}" shell="${6:--}" runs wf st c sha seen="" pend=0 fail=0 pass=0 pendhead=0 failhead=0
+  case "$ci" in
+    PASS|NONE) ;;
+    FAIL) [ "$jobs" != - ] && [ -n "$FLEET_GATE_LINE_STEPS" ] || { echo FAIL; return; } ;;
+    *) echo "$ci"; return ;;
+  esac
+  if ! runs="$(branch_runs "$d" "$br")"; then echo "$ci"; return; fi
+  while IFS=$'\t' read -r wf st c sha; do
+    case $'\n'"$seen" in *$'\n'"$wf"$'\n'*) continue ;; esac
+    [ "$sha" = "$oid" ] || git -C "$d" merge-base --is-ancestor "$sha" "$oid" 2>/dev/null || continue
+    seen+="$wf"$'\n'
+    if [ "$st" != completed ]; then pend=1; [ "$sha" = "$oid" ] && pendhead=1
+    elif [ "$c" = success ]; then pass=1
+    else fail=1; [ "$sha" = "$oid" ] && failhead=1; fi
+  done < <(jq -r --arg gates "$FLEET_GATE_WORKFLOWS" \
+             'map(select(.event == "workflow_dispatch" and (.workflowName | test($gates))
+                     and (.status != "completed"
+                          or ((.conclusion // "") | test("^(success|failure|timed_out|startup_failure)$")))))
+                  | sort_by(.createdAt) | reverse | .[]
+                  | [.workflowPath, .status, ((.conclusion // "") | if . == "" then "-" else . end), .headSha]
+                  | @tsv' <<<"$runs")  # "-": IFS tab would merge an empty field into the next
+  if [ "$ci" = FAIL ]; then
+    if { [ "$pendhead" = 1 ] || { { [ "$shell" = gate ] || [ "$shell" = queue ]; } && [ "$failhead" = 0 ]; }; } && gate_line_only "$d" "$jobs"; then echo PENDING; else echo FAIL; fi
+  elif [ "$pend" = 1 ]; then echo PENDING
+  elif [ "$fail" = 1 ]; then echo FAIL
+  elif [ "$pass" = 1 ]; then echo PASS
+  else echo "$ci"; fi
+}
+
+# job_facts <dir> <job id> -> one line of JSON, {conclusion, steps: [{name, conclusion}]}, for an Actions job.
+# A finished job never changes, so it is one gh call kept in MAIN_CACHE; one read serves gate_line_only and
+# jobs_unstarted. Returns 1 (and marks the row blind) when gh cannot read it.
+job_facts() {
+  local d="$1" id="$2" file="$MAIN_CACHE/job_facts_$2" out
+  if [ ! -s "$file" ]; then
+    out="$(cd "$d" && gh api "repos/{owner}/{repo}/actions/jobs/$id" \
+      -q '{conclusion, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
+      || { unreadable "gh api actions/jobs/$id ($(basename "$d"))"; blind_row; return 1; }
+    mkdir -p "$MAIN_CACHE"
+    printf '%s\n' "$out" > "$file.$$" && mv "$file.$$" "$file"
+  fi
+  cat "$file"
+}
+
+# jobs_unstarted <dir> <red job ids> -> true when every red check is an Actions job that failed having run no
+# steps: it never started (an Actions billing or spending-limit block, a runner outage), so no code of the
+# PR's is red and a fix cannot exist (2026-11-16 private#945 read STALLED "CI red" with 0 steps on every
+# job). A check that is not a job (-), a cancelled job, a job with a step, or one gh cannot read is a real red.
+jobs_unstarted() {
+  local id
+  [ "${2:--}" != - ] || return 1
+  for id in ${2//,/ }; do
+    [ "$id" != - ] || return 1
+    job_facts "$1" "$id" | jq -e '.conclusion == "failure" and (.steps | length) == 0' >/dev/null || return 1
+  done
+}
+
+# gate_line_only <dir> <red job ids> -> true when each job failed only in FLEET_GATE_LINE_STEPS steps.
+# A cancelled job, a check that is not a job (-) or one gh cannot read is a real red.
+gate_line_only() {
+  local id steps n
+  for id in ${2//,/ }; do
+    [ "$id" != - ] || return 1
+    steps="$(job_facts "$1" "$id" | jq -r '[.steps[] | select((.conclusion // "skipped") | test("^(success|skipped)$") | not) | .name]
+            | if length == 0 then "-" else .[] end')" && [ -n "$steps" ] || return 1
+    while IFS= read -r n; do [[ "$n" =~ $FLEET_GATE_LINE_STEPS ]] || return 1; done <<<"$steps"
+  done
+}
+
+# refused_by <dir> <job id> -> the PR number a job's "landing slot: #N holds main" annotation names (gate-line.py
+# slot_problem, the text its --rerun-refused matches), or nothing. A refusal found is kept in MAIN_CACHE, since a
+# finished job's annotations never change; no refusal is kept for this pass only, so annotations not yet readable
+# when the job turned red are read again next pass. Returns 1 (and marks the row blind) when gh cannot read them.
+refused_by() {
+  local file="$MAIN_CACHE/job_refused_$2" pass="$CACHE/job_refused_$2" out
+  [ ! -s "$file" ] || { cat "$file"; return; }
+  [ ! -f "$pass" ] || { cat "$pass"; return; }
+  out="$(cd "$1" && gh api "repos/{owner}/{repo}/check-runs/$2/annotations" \
+    -q 'first(.[].message | capture("^landing slot: #(?<n>[0-9]+) holds main") | .n) // ""' 2>/dev/null)" \
+    || { unreadable "gh api check-runs/$2/annotations ($(basename "$1"))"; blind_row; return 1; }
+  if [ -n "$out" ]; then mkdir -p "$MAIN_CACHE"; printf '%s\n' "$out" > "$file.$$" && mv "$file.$$" "$file"
+  else : > "$pass"; fi
+  printf '%s\n' "$out"
+}
+
+# slot_refuser <dir> <pr> <red job ids> -> the number of the open PR holding the landing slot (FLEET_SLOT_LABEL in the PR store)
+# when PR #<pr>'s only red is the gate line, and each red job's annotation says that PR's slot refused it, else
+# nothing (rc 1). That red is no fault of the branch: gate-line.py's --rerun-refused runs its Checks again once the
+# holder lets go, so the PR waits on the holder with no gate of its own running and no landing-queue label (ar-3596:
+# 2026-11-19 agent-23 ucp#2913, refused by train #2918, read STALLED CI red). A holder the store no longer shows
+# holding is no wait: the red is the session's again.
+slot_refuser() {
+  local key red="${3:--}" id n h=""
+  [ -n "$FLEET_SLOT_LABEL" ] && [ -n "$FLEET_GATE_LINE_STEPS" ] || return 1
+  key="$(prs_key "$1")" || return 1
+  # Cheapest first: another PR holds the slot, then the steps (job_facts), then one annotations read a job.
+  [ "$red" != - ] && [ -f "$key.slot" ] && grep -vqxF "$2" "$key.slot" && gate_line_only "$1" "$red" || return 1
+  for id in ${red//,/ }; do
+    n="$(refused_by "$1" "$id")" && [ -n "$n" ] && [ "$n" != "$2" ] || return 1
+    [ -z "$h" ] || [ "$h" = "$n" ] || return 1
+    h="$n"
+  done
+  grep -qxF "$h" "$key.slot" || return 1
+  printf '%s\n' "$h"
+}
+
+# pr_made_here <dir> <N> <branch> <session_prs JSON> <transcript> <plan|-> [<other plans>] -> true
+# when this session made PR #N of <dir>'s repo: its plan's Phases name #N (bare, not <repo>#N), it
+# opened or merged it (session_prs, a Forgejo repo's host dropped, since the clone's origin names
+# only owner/repo), or, when no plan in <other plans> (newline-separated: the plans of the other
+# windows in this worktree) names #N, its transcript holds the PR's URL or it pushed <branch> (the
+# command, or git's `-> <branch>` line for a bare `git push`). A PR belongs to the plan it served:
+# worktrees and branch names are shared and recycled, and a session that reads another window's PR
+# (`gh pr view` prints its URL) holds it in its transcript. trader-real-money-plan read LANDED on
+# #42 and #50 of so-how-do-i-velvet-pine, run in another window of its worktree (ar-492).
+pr_made_here() {
+  local repo n="$2" br="$3" t="$5" plan="$6" other re
+  repo="$(origin_repo "$1")"
+  phases_name "$plan" "$n" && return 0
+  jq -e --arg r "${repo,,}" --argjson n "$n" 'any(.[]; (.repo | ascii_downcase | split("/")[-2:] | join("/")) == $r and .number == $n)' \
+    <<<"$4" >/dev/null 2>&1 && return 0
+  # The same plan under another account's plans dir is this plan, not another window's.
+  while IFS= read -r other; do
+    [ -n "$other" ] && [ "${other##*/}" != "${plan##*/}" ] && phases_name "$other" "$n" && return 1
+  done <<<"${7:-}"
+  [ -f "$t" ] || return 1
+  [ -n "$repo" ] && grep -qiE "github\.com/$(re_quote "$repo")/pull/$n([^0-9]|$)" "$t" && return 0
+  [ "$br" != - ] || return 1
+  re="$(re_quote "$br")"
+  grep -qE "(git push[^\"]*( |:|refs/heads/)| -> )$re([^A-Za-z0-9._/-]|$)" "$t"
+}
+
+# phases_name <plan|-> <N> -> true when the plan's ## Phases section names #N (bare, not <repo>#N).
+phases_name() {
+  [ "$1" != - ] && [ -f "$1" ] \
+    && sed -n '/^## Phases/,/^## /p' "$1" | grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)"
+}
+
+# landed_named <"#N,#M" | -> <plan files...> -> the PRs of that list that a plan's ## Phases section names
+# (bare `#N`, as phases_name reads it), else -. Several plan files are one plan under other names (a copy,
+# a pointer's canonical): any of them counts.
+landed_named() {
+  local list="$1" f n out=""; shift
+  for n in ${list//,/ }; do
+    for f in "$@"; do
+      phases_name "$f" "${n#\#}" && { out="${out:+$out,}$n"; break; }
+    done
+  done
+  echo "${out:--}"
+}
+
+# re_quote <text> -> <text> with ERE metacharacters escaped.
+re_quote() { sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"; }
+
+# sibling_pr <dir> <session_prs JSON> -> "repo \t number \t ci \t head_oid" for the last OPEN PR
+# this session opened in a repo other than <dir>'s, or nothing. A session that works in one clone
+# can open its PR from another (ar-349, read STALLED "no PR" while that PR ran CI). A Forgejo PR
+# (host/owner/repo) is skipped: gh cannot read its CI. Its CI is one
+# `gh pr view` reused for FLEET_MAIN_TTL seconds across passes; a failed call
+# (or an answer that is not a PR) adopts the PR with CI unknown (-), is not cached, nor retried in this pass, and is named unreadable so tick does not log the blink.
+sibling_pr() {
+  local own repo n file failed view
+  own="$(origin_repo "$1")"
+  IFS=$'\t' read -r repo n < <(jq -r --arg own "${own,,}" \
+    'map(select(.state == "OPEN" and (.repo | test("^[^/]+/[^/]+$")) and (.repo | ascii_downcase) != $own)) | last // empty | [.repo, .number] | @tsv' <<<"$2")
+  [ -n "${n:-}" ] || return 0
+  file="$MAIN_CACHE/view_${repo//\//_}_$n.json"
+  failed="$CACHE/view_failed_${repo//\//_}_$n"
+  if [ -s "$file" ] && [ $(( $(date +%s) - $(date -r "$file" +%s) )) -lt "$FLEET_MAIN_TTL" ]; then
+    view="$(cat "$file")"
+  elif [ ! -f "$failed" ] && view="$(gh pr view "$n" --repo "$repo" --json statusCheckRollup,headRefOid 2>/dev/null)" \
+       && jq -e 'has("headRefOid")' <<<"$view" >/dev/null 2>&1; then
+    mkdir -p "$MAIN_CACHE"
+    printf '%s\n' "$view" > "$file.$$" && mv "$file.$$" "$file"
+  else
+    [ -f "$failed" ] || { : > "$failed"; unreadable "gh pr view $repo#$n"; }
+    blind_row; printf '%s\t%s\t-\t-\n' "$repo" "$n"; return 0
+  fi
+  jq -r --arg r "$repo" --argjson n "$n" "$CI_JQ"' [$r, $n, ci, (.headRefOid // "-")] | @tsv' <<<"$view"
+}
+
+# pr_states <owner/repo or host/owner/repo (Forgejo)> -> the repo's PRs as a JSON array of {number, state, mergedAt},
+# from the PR store (repo_prs, read once per pass): it keys on the repo the PR is in, not the cwd, since one
+# session lands PRs in several. A repo the store cannot answer for is rc 1.
+pr_states() {
+  local out
+  out="$(repo_prs "$1")" && [ -n "$out" ] || return 1
+  jq -c 'map({number, state, mergedAt: .merged_at})' <<<"$out"
+}
+
+# inflight_done_items: the done items of this pass ($qall) whose recorded PRs (`pr:`, "owner/repo#N ...")
+# include one still OPEN in the PR store, one JSON line each, for the phase holders beside the live items.
+# Its phases are in flight elsewhere: 2026-11-10 agent-land closed urgent-runs-now-p2 on public #1727
+# while P3 rode private #733, done items held no phase, and hub/dotfiles:9 read LANDED "queue P3" (ar-1429).
+# A repo the store cannot answer for holds nothing, so its phase reads as next, never as queued.
+inflight_done_items() {
+  # held: only an item that can hold a phase (a plan: field or a "Phase N of" task) costs a PR store read.
+  local refs repo open="" sel='def held: select(.state == "done" and ((.plan // "") != ""
+      or ((.task // "") | test("(?i)\\bphases? [^\\s:,]+ of "))));
+    def refs: .pr // "" | tostring | split(" ") | map(select(test("^[^#]+#[0-9]+$")));'
+  refs="$(jq -r "$sel"' held | refs[]' <<<"$qall")" || return 1
+  [ -n "$refs" ] || return 0
+  while IFS= read -r repo; do
+    open+="$(pr_states "$repo" | jq -r --arg r "$repo" '.[] | select(.state == "OPEN") | "\($r)#\(.number)"')"$'\n'
+  done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
+  jq -c --arg open "$open" "$sel"' ($open | split("\n")) as $o | held | select(refs | any(. as $p | $o | index($p)))' <<<"$qall"
+}
+
+# inflight_done: inflight_done_items, read once a run into $CACHE/inflight_done; a failed read is named
+# unreadable and its row blind, so the phase reads as next, never as queued.
+inflight_done() {
+  [ -f "$CACHE/inflight_done" ] || { inflight_done_items > "$CACHE/inflight_done.$$" 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }
+    mv -f "$CACHE/inflight_done.$$" "$CACHE/inflight_done"; }
+  cat "$CACHE/inflight_done"
+}
+
+# merged_prs <session_prs json> -> "#7,#9" for the PRs that merged, "-" for none (work_blockers' 23rd argument).
+merged_prs() {
+  jq -r 'map(select(.state == "MERGED") | "#\(.number)") | if length == 0 then "-" else join(",") end' <<<"$1"
+}
+
+# session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of
+# {repo, number, state, merged_at}. A PR its repo's list does not reach has a null state. A Forgejo alias host is
+# read as the store's (so_canon_claims); collect runs so_canon_init once, so each row inherits the alias list.
+session_prs() {
+  local f="$1" prs repo
+  [ -f "$f" ] || { echo '[]'; return; }
+  prs="$(so_transcript_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+    || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
+  [ -n "$prs" ] || { echo '[]'; return; }
+  # a repo's whole PR list goes through a pipe, never argv: it outgrows an argument's 128 KB
+  while IFS= read -r repo; do
+    pr_states "$repo" | jq -c --arg r "$repo" '{($r): map({key: (.number | tostring), value: .}) | from_entries}' || :
+  done < <(jq -r '.[].repo' <<<"$prs" | sort -u) |
+    jq -sc --argjson p "$prs" '(add // {}) as $s | $p | map(. + {state: $s[.repo][.number | tostring].state,
+      merged_at: $s[.repo][.number | tostring].mergedAt})'
+}
+
+# prs_cell: session_prs output on stdin -> "<merged>/<total>", with a ? while any state is
+# unknown, or - with no PRs.
+prs_cell() {
+  jq -r 'if length == 0 then "-" else
+    "\(map(select(.state == "MERGED")) | length)/\(length)\(if any(.state == null) then "?" else "" end)" end'
+}
+
+# open_pr_ci <dir> <PR head branch> <pr> <head oid> <store ci> <red job ids> <shell job> [<chain>] -> an open PR's ci.
+# The gate runs are on the PR's head branch, which a reused slot or a stacked branch does not share.
+# A PR queued for the landing slot (queued_in) waits as a queued gate shell does: a red that is only the gate line is
+# the slot refusing it, and any other red is the PR's own (ar-1285). A PR whose item waits on an `after:` item that is not done
+# (<chain>, chain_hold) waits the same way: its gate is not dispatched until that item lands (ar-4314), and so does one
+# the slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING (no gate on its head
+# runs), the holder goes in <prs_key>.refused for pr_wait. A red whose jobs ran no steps is NOSTART.
+open_pr_ci() {
+  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
+  [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
+  [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
+  ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"
+  if [ "$ci" = FAIL ] && [ "$shell" != gate ] && [ "$shell" != queue ] && h="$(slot_refuser "$d" "$pr" "$red")"; then
+    ci="$(gate_ci "$d" "$prb" "$oid" FAIL "$red" queue)"
+    [ "$ci" != PENDING ] || ! key="$(prs_key "$d")" || printf '%s\t%s\n' "$pr" "$h" >> "$key.refused"
+  fi
+  [ "$ci" = FAIL ] && jobs_unstarted "$d" "$red" && ci=NOSTART
+  printf '%s\n' "$ci"
+}
+
+# refused_wait <dir> <pr> -> the slot holder open_pr_ci found PR #<pr> waiting on this pass, or nothing.
+refused_wait() {
+  local key
+  key="$(prs_key "$1")" && [ -f "$key.refused" ] || return 0
+  awk -F'\t' -v p="$2" '$1 == p { h = $2 } END { if (h != "") print h }' "$key.refused"
+}
+
+# base_red_owner <dir> <pr> <all items, jsonl> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
+# one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
+# else nothing. That is how an item that fixes a red base claims the PRs the red holds (fix-ci step 3): the PR is red only until
+# that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
+# Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it, and its session was nudged once per head (ar-1513).
+base_red_owner() {
+  local repo
+  [[ "$2" =~ ^[0-9]+$ ]] && repo="$(origin_repo "$1" 2>/dev/null)" && [ -n "$repo" ] || return 0
+  jq -rn --arg ref "${repo,,}#$2" --arg own ",${4:--}," 'first(inputs
+    | select(.state != "done" and (.slug as $s | $own | contains("," + $s + ",") | not))
+    | select([.pr, .open_pr] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$3" 2>/dev/null
+}
+
+# pr_not_here <host> <state> <all items> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
+# PR is not this session's work. A finished one (MERGED or CLOSED) on this machine is not when pr_made_here
+# says another session made it. An open one is unlanded work in this tree, except on a validate item's
+# session: it reviews the author item's PR from a worktree cut at its head (cmd_validate in fleet-dispatch),
+# and once it records a fail verdict (validate_failed_here) the PR is the author item's to fix.
+# validate-ar-5194-3edd08df read keep "land it: PR #3435 open" after failing it (ar-5260). A pass keeps
+# it: the validate session lands it itself. With no verdict yet the review is still left here, so a
+# session that died mid-review is not closed as done.
+pr_not_here() {
+  local host="$1" state="$2" qall="$3" islugs="$4"; shift 4
+  case "$state" in
+    MERGED | CLOSED) [ "$host" = - ] && [ -s "$5" ] && ! pr_made_here "$@" ;;
+    OPEN) validate_failed_here "$qall" "$islugs" ;;
+    *) return 1 ;;
+  esac
+}
+
+# validate_failed_here <all items, jsonl> <item slugs, comma list|-> -> true when one of the items is a validate
+# item (tagged validate) that records a fail verdict, as the validate brief has it set before it runs agent-land.
+# Its verdict_head is not compared: a push after the fail is a new head, reviewed by a new validate item.
+validate_failed_here() {
+  [ "$2" != - ] && jq -ne --arg s ",$2," 'any(inputs; (.slug as $x | $s | contains("," + $x + ","))
+    and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index("validate") != null)
+    and .verdict == "fail")' <<<"$1" >/dev/null 2>&1
+}
+
+# validate_hold <all items, jsonl> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
+# would say of this head (it reads the item's record; the gate reads the `review` status agent-land --verdict posts beside it):
+# "failed <validate slug>" when an item's validate item (its `validate:`) records a fail verdict that
+# covers it, "<validate slug>, a second agent's review" while that item is live on it (queued, running, waiting or review,
+# filed as validate-<item>-<head8>) and has not landed it, a pass included, else nothing. agent-land merges critical work (and a
+# gate-change PR or a sampled tier-3 item) only on a pass, so neither PR is the session's to land: 2026-11-24 #3435 read STALLED green, not merged after
+# validate-ar-5194-3edd08df failed it, and the shepherd nudged agent-13 to land it (ar-5286). The live states follow
+# validate_gate's; change them together.
+validate_hold() {
+  local v vd vh st
+  [ "${2:--}" != - ] && [ "${3:--}" != - ] || return 0
+  IFS=$'\t' read -r v vd vh st < <(jq -rn --arg s ",$2," '[inputs] as $all
+    | first($all[] | select(.slug as $x | $s | contains("," + $x + ",")) | .validate // "" | select(. != "")) as $v
+    | first($all[] | select(.slug == $v)) | [$v, (.verdict // "-"), (.verdict_head // "-"), .state] | @tsv' <<<"$1" 2>/dev/null)
+  [ -n "${v:-}" ] || return 0
+  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh"; then echo "failed $v"
+  elif [[ "$st" =~ ^(queued|running|waiting|review)$ ]] && [ "$vd" != fail ] && head_covers "${4:--}" "$3" "${v##*-}"; then
+    echo "$v, a second agent's review"
+  fi
+}
+
+# head_covers <clone|-> <PR head oid> <sha> -> exit 0 when the PR head is <sha>, or adds to it nothing but merges of the base
+# (agent-land's covers: its catch_up merges <base> in before validate_gate reads the verdict). A clone that lacks either
+# commit, or no clone, covers only the head itself.
+head_covers() {
+  [ -n "$3" ] && [ "$3" != - ] || return 1
+  [[ "$2" == "$3"* ]] && return 0
+  [ "$1" != - ] && git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null &&
+    [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
+}
+
+# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<all items> <item slugs> <base health>] -> two lines: the landing-slot wait, then
+# the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
+# train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
+# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
+# chain_hold) waits on it, not STALLED green, not merged (ar-4420); its red gate line is open_pr_ci's. Past those, a green
+# or unknown-CI PR carries its item's validate verdict (validate_hold): a live validate item on its head is a wait, and a
+# fail on its head is "failed <slug>", never landable (ar-5286). The fail's `review` status is no CI (pr-ci.sh). A red PR whose base reads RED
+# (main_health) and that another live item claims (base_red_owner) waits on that item (ar-1513).
+pr_wait() {
+  local g="$1" state="$2" xr="$3" gd="$4" ci="$5" pr="$6" oid="$7" chain="$8" tn="" land="" w h
+  [ "$g" = 1 ] && [ "$state" = OPEN ] && [ "$xr" = - ] || { printf '\n\n'; return 0; }
+  if [ "$gd" != - ]; then
+    [ "$oid" = - ] || tn="$(train_of "$gd" "$pr" "$oid")"
+    if [ -n "$tn" ]; then land="train #$tn"
+    elif [ "$ci" != FAIL ] && [ -n "$FLEET_QUEUE_LABEL" ] && queued_in "$gd" "$pr"; then land="the landing queue"
+    elif [ "$ci" = PENDING ] && h="$(refused_wait "$gd" "$pr")" && [ -n "$h" ]; then land="slot holder #$h"; fi
+  fi
+  w="$land"
+  if [ -z "$w" ]; then case "$ci" in FAIL | PENDING | NOSTART) ;; *)
+    if [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi ;; esac; fi
+  if [ -z "$w" ] && [ "$ci" = FAIL ] && [ "${11:--}" = RED ] && [ "$gd" != - ] && h="$(base_red_owner "$gd" "$pr" "${9:-}" "${10:--}")" &&
+    [ -n "$h" ]; then w="base red, owned by $h"; fi
+  printf '%s\n%s\n' "$land" "$w"
+}

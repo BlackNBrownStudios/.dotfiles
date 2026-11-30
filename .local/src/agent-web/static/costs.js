@@ -141,7 +141,7 @@ function budgetSection(d) {
     `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div></div>`;
 }
 
-// The Spend section (hub_core::spend_history, the TUI's coststab.rs `history`, `spend_chart` and
+// The Spend section (hub_core::spend_history, the TUI's coststab/blocks.rs `history`, coststab.rs `spend_chart` and
 // `day_table`): the fleet's $/day over 30 calendar days (billed and estimated stacked, a day with
 // no figure an empty column), its months, then the year/month/day rows (folded). The one spend
 // table, above it, is the day the chart picks. Open unless the reader folds it.
@@ -245,7 +245,7 @@ function historySection(d) {
     { k: "spend", id: "sec-spend", open: secOpen(cost.open, "spend") });
 }
 
-// The Burn section (hub_core::burn, the hub's coststab.rs `burn`): the fleet's level on the head,
+// The Burn section (hub_core::burn, the hub's coststab/blocks.rs `burn`): the fleet's level on the head,
 // then the headline in that colour, the drip, when the accounts are back on pace and one row per
 // source. It starts open until the reader folds it (dashboards rule 4), except on a phone, where
 // the head's colour is the verdict and the tables wait for a tap. A phone has its own fold key, because paint
@@ -301,9 +301,9 @@ const burnTable = (b, cols, rows) => `<table class="tbl"><tr>${cols.map(([t, n, 
   rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols) + `</table>`;
 
 // The keys inside a pool are Consumers rows, so Burn only points there.
-const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">KEYS</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="#costs/consumers">rows in Consumers</a></div>` : "");
+const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">KEYS</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
 
-// Every LLM consumer (hub_core::gateway, the TUI's coststab.rs `consumers`): a runner with a
+// Every LLM consumer (hub_core::gateway, the TUI's coststab/blocks.rs `consumers`): a runner with a
 // priority, or a gateway key no runner names, with what it runs on, its budget, spend and fallback.
 // Open like every section (rule 4), its level on the head; a MISMATCH is its table's amber tile.
 function consumerRows(c) {
@@ -331,7 +331,7 @@ function costsBurn(d) {
   if (!b) return "";
   if (!b.accounts.length) return secHead("burn", "Burn") + `<div class="panel muted">${esc(b.no_data)}</div>`;
   const cls = b.level === "bad" ? "bad" : b.level === "warn" ? "warn" : "ok";
-  const held = b.drip.held ? ` <a class="warn" href="#sessions" title="${esc(b.drip.held)}">dispatch held -> Sessions</a>` : "";
+  const held = b.drip.held ? ` <a class="warn" href="${hrefTo("tab", "sessions")}" title="${esc(b.drip.held)}">dispatch held -> Sessions</a>` : "";
   const key = isPhone() ? "burn-phone" : "burn", open = isPhone() ? !!cost.open[key] : secOpen(cost.open, key);
   return fold("csec", secHead("", "Burn", null, b.level),
     `<div class="panel"><div><span class="muted">BURN</span> <span class="burn ${cls}">${esc(b.head)}</span></div><div><span class="muted">DRIP</span> ${esc(b.drip_line)}${held}</div>` +
@@ -418,7 +418,7 @@ async function paceAct(path, body) {
 // In each list a named row takes its chart slot, the rest and Other the grey (rule 5). Time is wall
 // time from the transcripts over the calls that carry it, and avg is per timed call.
 const tokOpen = () => new Set((new URLSearchParams(st.views.costs || "").get("tok") || "").split(",").filter(Boolean));
-const tokLink = (path) => { const v = new URLSearchParams(st.views.costs || ""); v.set("tok", path); return "#costs/tokens?" + v; };
+const tokLink = (path) => { const v = new URLSearchParams(st.views.costs || ""); v.set("tok", path); return withQuery(hrefTo("section", "costs/tokens"), v); };
 const tokTime = (r) => r.timed ? [r.ms < 1000 ? lfMs(r.ms) : secs(r.ms / 1e3), lfMs(Math.round(r.ms / r.timed))] : ["-", "-"];
 function tokensTable(rows) {
   const out = [], open = tokOpen();
@@ -452,7 +452,7 @@ function tokensSection(d) {
     stale + `<div class="panel scroll">${seg}<div class="muted">${cost.tokWin === "day" && t.stale ? esc(t.date) : TOK_WINDOWS[cost.tokWin]}: ${kfmt(w.context)} context, ${kfmt(w.per_response)}/response, tool output carried ${pct(w.carried_share)} ` +
     `(snapshot ${esc(t.date.slice(5))}, ${t.generated_at ? clock(t.generated_at * 1e3) : "-"}${partial})</div>` +
     tokensTable(w.tools) +
-    `<div class="muted more">a + row opens: Bash by command, a tool by file type, Other to every tool; counted by claude-recall tool-output, nightly, its time the wall clock between call and result (a permission wait included); dollars per tool: <a href="#costs?by=tool&w=7d">the tool cut</a></div></div>`,
+    `<div class="muted more">a + row opens: Bash by command, a tool by file type, Other to every tool; counted by claude-recall tool-output, nightly, its time the wall clock between call and result (a permission wait included); dollars per tool: <a href="${withQuery(hrefTo("cost_by", "tool"), "w=7d")}">the tool cut</a></div></div>`,
     { k: key, id: "sec-tokens", open });
 }
 
@@ -483,10 +483,10 @@ function langfuseSection(d) {
     `<div class="panel scroll">${shares}<table class="tbl"><tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>${rows}</table>` +
     `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
     `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
-    `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="#costs/sessions">the spend table</a> on Spend</div></div>`);
+    `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div></div>`);
 }
 
-// The Sections block (hub_core::sections, the TUI's coststab.rs `sections`): what each section of
+// The Sections block (hub_core::sections, the TUI's coststab/blocks.rs `sections`): what each section of
 // the repo costs to build, over the window its first line names. It starts open, All PRs stays on
 // top of its rows, and the note says what the figures cannot.
 function sectionRows(b) {

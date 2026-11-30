@@ -4,57 +4,31 @@ View Git Tokens - A tool to view stored tokens from the git-token-generator.
 """
 
 import sys
-import json
 import argparse
 from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
-from cryptography.fernet import Fernet
 
-# Token storage configuration
-CONFIG_DIR = Path.home() / ".config" / "git-token-generator"
-TOKENS_FILE = CONFIG_DIR / "tokens.json"
-KEY_FILE = CONFIG_DIR / "key.key"
+# python -I leaves the script's own directory off sys.path, and token_store lives there.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import token_store  # noqa: E402
 
 console = Console()
 
 
-def load_key():
-    """Load the encryption key."""
-    if not KEY_FILE.exists():
-        console.print("No encryption key found. No tokens have been generated yet.", style="yellow")
-        sys.exit(1)
-    
-    with open(KEY_FILE, "rb") as key_file:
-        return key_file.read()
-
-
 def load_tokens():
     """Load and decrypt tokens from storage."""
-    if not TOKENS_FILE.exists():
-        console.print("No tokens file found. No tokens have been generated yet.", style="yellow")
-        return {}
-    
     try:
-        with open(TOKENS_FILE, "r") as f:
-            encrypted_data = json.load(f)
-        
-        # Get the cipher for decryption
-        key = load_key()
-        cipher = Fernet(key)
-        
-        # Decrypt the tokens
-        tokens = {}
-        for platform, entries in encrypted_data.items():
-            tokens[platform] = []
-            for entry in entries:
-                decrypted_token = cipher.decrypt(entry["token"].encode()).decode()
-                entry["token"] = decrypted_token
-                tokens[platform].append(entry)
-        
-        return tokens
-    
+        stored = token_store.load_stored()
+        if stored is None:
+            console.print("No tokens file found. No tokens have been generated yet.", style="yellow")
+            return {}
+        fernet = token_store.cipher()
+        if fernet is None:
+            console.print("No encryption key found. No tokens have been generated yet.", style="yellow")
+            sys.exit(1)
+        return token_store.decrypt(fernet, stored)
     except Exception as e:
         console.print(f"Error loading tokens: {e}", style="red")
         return {}

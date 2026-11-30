@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch.bats and fleet_dispatch_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch.bats and fleet_dispatch_part2.bats both load, so CI shards can spread the two halves.
 
-load 'fleet_dispatch/common'
+load 'common'
 bats_require_minimum_version 1.5.0
 
 # --- candidates --------------------------------------------------------------------------
@@ -105,7 +105,7 @@ sized_fixture() {
 # private_or_skip <what> -> $PRIVATE, the private checkout (read-only: the account home suite_home
 # kept), or the test skips naming <what> it left unchecked.
 private_or_skip() {
-  load '../helpers/private'
+  load '../../helpers/private'
   PRIVATE="${DOTFILES_PRIVATE:-${ACCOUNT_HOME:-}/.dotfiles-private}"
   has_private || skip "no private checkout at $PRIVATE: $1 unchecked"
 }
@@ -134,7 +134,7 @@ epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human"
 
 # conf_keys <file>: the DISPATCH_* keys a conf sets, sorted; code_keys: fleet-dispatch's DISPATCH_CONF_KEYS
 conf_keys() { sed -n 's/^\(DISPATCH_[A-Z0-9_]*\)=.*/\1/p' "$1" | sort; }
-code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/bin/fleet-dispatch" | grep -oE 'DISPATCH_[A-Z0-9_]+' | grep -vx DISPATCH_CONF_KEYS | sort; }
+code_keys() { sed -n '/^DISPATCH_CONF_KEYS=(/,/^)/p' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" | grep -oE 'DISPATCH_[A-Z0-9_]+' | grep -vx DISPATCH_CONF_KEYS | sort; }
 
 # age_sightings <minutes> -- every row sprint-stalled has seen unowned was first seen that long ago.
 age_sightings() {

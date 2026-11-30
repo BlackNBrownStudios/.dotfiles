@@ -49,6 +49,10 @@
 #                                --new lists the gate rows whose `added` date is in the window (default the last 7 days),
 #                                agent-added first: added, id, asked_by, repo #PR, rule; --line is the one sentence the
 #                                briefing and day-log print ("N gates added since D, K by an agent without your ask"), none when no gate
+#   fleet-bench gates [--days N] [--until DATE] [--json|--line|--file]
+#                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
+#                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
+#                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
@@ -125,11 +129,12 @@
 #                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in
 #                                BENCH_CANARY_LANES whose source has room
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]] [--task id[,id]] [--pts n[,n]]]
-#                                | retire | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
+#                                | retire | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
 #                                | shepherd [--days N] [--json] | dream [--days N] [--json]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. queue adds one canary item per task
-#                                a week (retro runs it), retire cancels an earlier week's queued ones, start puts the session's worktree at the
+#                                a week (retro runs it), retire cancels an earlier week's queued ones, release sends a queued one its lane cannot
+#                                start back to the lane, which queues it again in its week (fleet-dispatch: its pinned source holds it), start puts the session's worktree at the
 #                                task's base, score lays the oracle over it, records pass or fail once
 #                                per run and puts the tree back where start found it, clean (its diff kept as <run>.patch); verdict prints a scored run's
 #                                pass, fail, not-run or instrument (fleet-dispatch canary-close closes the item by it); verify proves each oracle fails at base, passes at merge;
@@ -243,7 +248,7 @@
 set -uo pipefail
 # shellcheck source=../lib/end-reasons.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
-
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
 # shellcheck source=/dev/null
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
@@ -266,6 +271,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
+# shellcheck source=../lib/fleet-state-doc.sh
+. "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/fleet-state-doc.sh" || exit 1   # fleet_state_rows: sample's session rows
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/sentinel-watch.sh" ||   # watch_severity, watch_is_stale: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
@@ -275,7 +282,7 @@ set -uo pipefail
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
 : "${BENCH_CAL_MIN:=0.25}"           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
-: "${BENCH_SESSIONS_CMD:=fleet-sessions --write}" # also refreshes the fleet state document
+: "${BENCH_SESSIONS_CMD:=fleet_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
@@ -296,7 +303,7 @@ set -uo pipefail
 : "${BENCH_SIZES_MIN:=10}"           # items with work_min a size needs before it is calibrated
 : "${BENCH_BANDS_DAYS:=7}"           # the closes sizes --check orders the #pts bands over
 : "${LEDGER_CONF_DIR:=$HOME/.config/agentctl/agents}"
-: "${LEDGER_SRC:=$HOME/.dotfiles/.local:$HOME/.dotfiles/.config:$HOME/.dotfiles/.claude/skills:$HOME/.dotfiles-private/.local:$HOME/.dotfiles-private/.config:$HOME/.dotfiles-private/.claude/skills}"   # colon-separated
+: "${LEDGER_SRC:=$PUB/.local:$PUB/.config:$PUB/.claude/skills:$PRIV/.local:$PRIV/.config:$PRIV/.claude/skills}"   # colon-separated
 : "${LEDGER_BASELINE:=$HOME/.config/agentctl/ledger-baseline}"
 : "${LEDGER_PIPELINES:=$HOME/.config/agentctl/PIPELINES.md}"   # its "Model calls outside agentctl-run" table: the files allowed to launch a model outside agentctl-run
 : "${RULES_REGISTER:=$HOME/.config/agentctl/rules.jsonl}"
@@ -314,7 +321,7 @@ set -uo pipefail
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-ask .local/bin/agent-propose .local/bin/agent-queue .local/bin/agent-hold .local/bin/agent-land .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/answer.sh .local/src/agent-ask/lib/core.sh .local/src/agent-ask/lib/deliver.sh .local/src/agent-ask/lib/due.sh .local/src/agent-ask/lib/judge.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/admission.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/gates.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -372,7 +379,7 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_CANARY_HARNESS:=}"   # canary score: the harness and model the launcher started (fleet-dispatch's tail), read before the item records them
 : "${BENCH_CANARY_MODEL:=}"
 : "${BENCH_CANARY_RUN_LOG:=}"   # canary score: a command printing the harness's own log of the run (fleet-dispatch run-log), kept as <run>.harness.log
-: "${BENCH_CANARY_CONFIG_REPOS:=$HOME/.dotfiles:$HOME/.dotfiles-private}"   # canary score: the config a run ran under, by HEAD (colon-separated)
+: "${BENCH_CANARY_CONFIG_REPOS:=$PUB:$PRIV}"   # canary score: the config a run ran under, by HEAD (colon-separated)
 : "${BENCH_CANARY_LANES:=$HOME/.config/fleet-bench/canary-lanes}"   # the lanes canary_top_up fills beside claude, `harness model [effort]` a line (content as data)
 : "${BENCH_MATRIX:=$HOME/.config/fleet-bench/matrix.json}"   # canary matrix: kinds, stacks, modes and excluded cells (content as data)
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
@@ -408,7 +415,7 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${PRIO_SAMPLE:=3}"   # row ids shown per origin in prio_default
 : "${INFLOW_DAYS:=14}"   # the window inflow counts arrivals over
-: "${BENCH_CHURN_MERGES_CMD:=git -C $HOME/.dotfiles log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
+: "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
 : "${BENCH_INTAKE_CMD:=$BENCH_NOTES_CMD ingest cap --days 60 --json}"   # one JSON line a board a local day: the rows the daily cap admitted and refused (churn_admitted_per_day reads agent-runtime's); notes owns the counting
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
@@ -482,7 +489,7 @@ DREAM_TRIAL="${DREAM_TRIAL_FILE:-$HOME/.agent/dreams/trial.tsv}"   # one counted
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
-say() { printf 'fleet-bench: %s\n' "$*" >&2; }
+SAY_PREFIX='fleet-bench'; . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # say
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {
@@ -609,10 +616,10 @@ def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit
-# dispatch pulls from. on_board is the open or started one still on the board (a row with the retired
-# backlog token is off it). board_open (board_reading) and the pipeline backlog step both count these.
+# dispatch pulls from. on_board is the open or started one. board_open (board_reading) and the pipeline
+# backlog step both count these.
 def agent_row($p): .profile == $p and .lane == "agent" and .automation != false;
-def on_board($p): agent_row($p) and (.state == "open" or .state == "doing") and .backlog != true;
+def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
 # who wrote an ingest.jsonl event, the one rule for it: the human by hand (writer "human" or none),
 # a runner by its conf name ($runners: {<name>: true}), else a session (its item, slug or session id)
 def human_writer: (.by // "") | IN("", "human");
@@ -855,14 +862,14 @@ def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
 '
 JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
-# sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
+# sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h).
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/kept.jq")" || return 1
-  $BENCH_SESSIONS_CMD | jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
@@ -934,23 +941,21 @@ new_scores() {
 }
 
 cmd_sample() {
-  local t rows est sc
+  local t rows est sc rows_ok=1
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
-  if ! rows=$(sample_rows "$t"); then
-    say "fleet-sessions failed; nothing written"
-    report_outcome FAILED "fleet-sessions failed"
-    return 1
-  fi
+  # Unreadable rows (a stale state document) write no progress line; the steps that need none still run.
+  rows=$(sample_rows "$t") || { rows_ok=0; rows=""; say "the session rows are unreadable; no progress line written"; }
   if [ -z "$rows" ]; then
-    say "no live session"
+    [ "$rows_ok" = 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
     budget_step
+    [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
     report_outcome NOOP "no live session"
     return 0
   fi
@@ -2136,38 +2141,35 @@ bench_profile() {
   [ -n "$BENCH_PROFILE" ]
 }
 
-# board_reading -> "<open> <backlog> <days>" for the active profile's agent boards (BENCH_BOARD_CMD
+# board_reading -> "<open> <days>" for the active profile's agent boards (BENCH_BOARD_CMD
 # feeds every profile; BENCH_PROFILE overrides the profile `notes config` names). One profile is the
 # unit dispatch pulls from, so a second profile's boards do not add to it, and a project with
-# automation off is left out. open counts the open and started agent-lane rows on the board; a row
-# still carrying the retired backlog token (`.backlog`, which the sweep strips) is off the board and
-# counts in backlog. days is the board's weight over the weight its agent rows closed with a PR
+# automation off is left out. open counts the open and started agent-lane rows on the board. days is the board's weight over the weight its agent rows closed with a PR
 # shipped a day across the feed's done window (BOARD_SHIP_DAYS), one decimal: the days the fleet
 # takes to clear the board at its current rate. The rate is floored at one weight a day, so a board
 # that shipped nothing in the window reads its whole weight in days and trips, not a quiet ?. ? for
 # a field that cannot be read.
 board_reading() {
-  bench_profile || { echo '? ? ?'; return; }
+  bench_profile || { echo '? ?'; return; }
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -er --arg p "$BENCH_PROFILE" --argjson days "$BOARD_SHIP_DAYS" "$JQ_LIB"'
     (.done // []) as $done
     | .rows | if type == "array" then . else error("no rows") end
-    | map(select(agent_row($p) and (.state == "open" or .state == "doing"))) as $r
-    | ($r | map(select(on_board($p)))) as $on
+    | map(select(on_board($p))) as $on
     | ([$on[].weight // 0] | add // 0) as $w
     | ([$done[] | select(agent_row($p) and ((.prs // []) | length > 0)) | .weight // 0] | add // 0) as $s
-    | "\($on | length) \(($r | length) - ($on | length)) \($w / ([$s / $days, 1] | max) | round1)"' \
-    2>/dev/null || echo '? ? ?'
+    | "\($on | length) \($w / ([$s / $days, 1] | max) | round1)"' \
+    2>/dev/null || echo '? ?'
 }
 
 # intake_room -> one line, board_days against board_days_max in KPI_THRESHOLDS, then the board's row
-# and backlog counts; 1 when board_days is past it. Information only: nothing holds a filer on it.
+# count; 1 when board_days is past it. Information only: nothing holds a filer on it.
 # The board is all planned work, so no threshold is set and no threshold is no limit; dispatch not
 # pulling is the queue-starved and sprint-stalled watches' alert.
 intake_room() {
-  local n b d max rows
-  read -r n b d < <(board_reading)
+  local n d max rows
+  read -r n d < <(board_reading)
   [ "$n" = '?' ] && { echo "room: board_days ?, the board feed is unreadable"; return 0; }
-  rows="board_open $n (backlog $b)"
+  rows="board_open $n"
   max=$(sed -n 's/^board_days_max=//p' "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
   if [ -z "$max" ]; then echo "room: board_days $d, $rows, no board_days_max"; return 0; fi
   if awk -v n="$d" -v m="$max" 'BEGIN { exit !(n > m) }'; then
@@ -2250,8 +2252,8 @@ ledger_asks() {
 
 # ledger_board -> board_open and board_days
 ledger_board() {
-  local board_open board_backlog board_days
-  read -r board_open board_backlog board_days < <(board_reading)
+  local board_open board_days
+  read -r board_open board_days < <(board_reading)
   echo "board_open=$board_open"
   echo "board_days=$board_days"
 }
@@ -2431,8 +2433,12 @@ playtest_blame() {
     done
 }
 
+# shellcheck source=../src/fleet-bench/gates.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
 # shellcheck source=../src/fleet-bench/board-links.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
+# shellcheck source=../src/fleet-bench/alert-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -3462,9 +3468,11 @@ rules_changed() {
 # base with <base> (default origin/main; no base, no diff check), an added refusal in a gate tool with no
 # marker within GATE_NEAR lines above it. A gate cannot merge without a row, and a row says who asked.
 rules_gates() {
-  local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=()
+  local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
   for f in $GATE_TOOLS; do [ -f "$root/$f" ] && files+=("$f"); done
+  # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
+  for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
   [ "${#files[@]}" -gt 0 ] || { say "rules --gates: no gate code under $root"; return 1; }
   for f in "${files[@]}"; do
@@ -3486,69 +3494,9 @@ rules_gates() {
       [ -n "$dfile" ] || continue
       sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile" | grep -qE "$GATE_MARKER_ERE" ||
         out+="unmarked refusal: $dfile:$n: an added refusal names no register row; add # gate: <id> (or # gate: none for a usage error) above it: ${line:0:90}"$'\n'
-    done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" | awk -v re="$GATE_REFUSE_ERE" '
-      /^\+\+\+ b\// { file = substr($0, 7); next }
-      /^@@/ { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
-      /^\+/ { t = substr($0, 2); if (t !~ /^[[:space:]]*#/ && t ~ re) printf "%s\t%d\t%s\n", file, n, t; n++ }')
+    done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" "${legacy[@]}" | awk -v re="$GATE_REFUSE_ERE" -f "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/gate-refusals.awk")
   fi
   [ -z "$out" ] || { printf '%s' "$out"; return 1; }
-}
-
-# rules_new [--days N | --since T] [--until D] [--json | --line] -> the gate rows (those with an id) whose
-# `added` date, the local day the gate first merged, is in the window: N local days ending today (default
-# 7), or from the day of T (epoch or a date) on, up to D when given. Agent-added first, newest first in each.
-# A date has no time, so a gate that merged on T's own day is listed even when it merged before T: shown
-# twice beats missed. Text is one tab-separated line a gate (added, id, asked_by, repo #PR or -, rule);
-# --json the rows plus by_agent and pr; --line the one sentence for the briefing and day-log, nothing
-# when no gate is new. Reads the register alone, no measure, so a 5-minute day-log pass can call it.
-rules_new() {
-  local days="" since="" until="" mode=text from to window list
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days|--since|--until) [ -n "${2:-}" ] || { say "rules --new: $1 needs a value"; return 2; } ;;&
-      --days) days="$2"; shift 2 ;;
-      --since) since="$2"; shift 2 ;;
-      --until) until="$2"; shift 2 ;;
-      --json|--line) mode="${1#--}"; shift ;;
-      *) say "rules --new: unknown option $1"; return 2 ;;
-    esac
-  done
-  [ -z "$since" ] || [ -z "$days" ] || { say "rules --new: give --days or --since, not both"; return 2; }
-  [ -n "$since" ] || [ -z "$until" ] || { say "rules --new: --until bounds a --since window; --days always ends today"; return 2; }
-  [ -s "$RULES_REGISTER" ] || { say "rules --new: no register at $RULES_REGISTER"; return 1; }
-  if [ -n "$since" ]; then
-    [[ "$since" =~ ^[0-9]+$ ]] && since="@$since"
-    from=$(date -d "$since" +%F 2>/dev/null) || { say "rules --new: not a time: $since"; return 2; }
-    list="--since $from"
-  else
-    days="${days:-7}"
-    [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "rules --new: --days takes a whole number of days, 1 or more: $days"; return 2; }
-    from=$(date -d "$((days - 1)) days ago" +%F)
-    list="--days $days"
-  fi
-  to=$(date -d "${until:-today}" +%F 2>/dev/null) || { say "rules --new: not a date: $until"; return 2; }
-  [ -z "$until" ] || list+=" --until $to"
-  if [ "$from" = "$to" ]; then window="on $from"; elif [ -n "$until" ]; then window="from $from to $to"
-  elif [ -n "$since" ]; then window="since $from"; else window="in $days days"; fi
-  jq -rs --arg from "$from" --arg to "$to" --arg mode "$mode" --arg window "$window" --arg list "$list" '
-    def by_agent: (.asked_by // "") | startswith("agent:");
-    def repo: .source // "" | sub("^~/"; "") | ltrimstr(env.HOME + "/") | split("/")[0] | ltrimstr(".");
-    def pr: (((.asked_by // "") | capture("^agent:#(?<n>[0-9]+)")? | .n) // null) as $n | if $n then "\(repo) #\($n)" else null end;
-    def gates($n): if $n == 1 then "1 gate" else "\($n) gates" end;
-    [.[] | select(.id != null and (.added // "") >= $from and (.added // "") <= $to)]
-    | sort_by(.added, .id) | reverse | sort_by(by_agent | not)
-    | if $mode == "json" then map(. + {by_agent: by_agent, pr: pr})
-      elif $mode == "text" then .[] | [.added, .id, .asked_by, (pr // "-"), (.rule // "" | gsub("[\t\n]"; " "))] | @tsv
-      elif length == 0 then empty
-      else map(select(by_agent)) as $a | ($a | length) as $k
-        | ($a[:5] | map("\(.id) (\(pr // (.asked_by | ltrimstr("agent:") | sub(" [(].*$"; ""))))") | join(", ")) as $names
-        | "\(gates(length)) added \($window), "
-          + (if $k == 0 then (if length == 1 then "on your ask" else "all on your ask" end)
-             elif $k == length and $k == 1 then "by an agent without your ask: \($names)"
-             else "\($k) by an agent without your ask: \($names)" end)
-          + (if $k > 5 then ", and \($k - 5) more" else "" end)
-          + ". List: fleet-bench rules --new \($list)."
-      end' "$RULES_REGISTER"
 }
 
 cmd_rules() {
@@ -3674,15 +3622,14 @@ pool_kpi() {
 # KPI_DEFS: the windowed KPIs as jq, shared by kpi, its --trend and effect. win($t; $d) is every
 # ratio over the human sessions whose last update fell in the $d days up to $t, with $o the outcome
 # rows, $c the CI rows and $k the canary score rows (slurped). The token KPIs are sums over the
-# nightly token-usage snapshots ($tk) of the whole days in the window, all sessions (start_context_median
-# is the median of those days' first-turn context medians), so a token lever gets the same kpi, improve
-# and effect verdicts as a process one. Older lines have no runner field;
-# _runner is where headless runs are filed. A canary session is an eval, not work: it leaves the
-# human KPIs and makes the canary_ ones, scored by the oracle and costed from its outcome row.
-# The rework KPIs are shares of merged PRs (session-outcomes.sh "rework") that a fix rewrote within
-# 7 days (candidate) or rewrote within 30 days and named (verified). Each reads the cohort that has
-# had its whole window: sessions that ended 7 or 30 days (rework_kpi .lag) before the window, counting only PRs observed
-# that long after their merge. A candidate is a lead, not a defect.
+# nightly token-usage snapshots ($tk) of the whole days in the window, all sessions (start_context_median is the
+# median of those days' first-turn context medians, a hand_*_to_compact KPI one median over every session they list),
+# so a token lever gets the same kpi, improve and effect verdicts as a process one. Older lines have no runner field;
+# _runner is where headless runs are filed. A canary session is an eval, not work: it leaves the human KPIs and makes
+# the canary_ ones, scored by the oracle and costed from its outcome row. The rework KPIs are shares of merged PRs
+# (session-outcomes.sh "rework") that a fix rewrote within 7 days (candidate) or rewrote within 30 days and named
+# (verified). Each reads the cohort that has had its whole window: sessions that ended 7 or 30 days (rework_kpi .lag)
+# before the window, counting only PRs observed that long after their merge. A candidate is a lead, not a defect.
 KPI_DEFS="$JQ_LIB"'
   def bots: ($o | map(select(.runner == true or .project == "_runner") | .session_id))
     + ($k | map(.session_id // empty)) | INDEX(.);
@@ -3724,6 +3671,7 @@ KPI_DEFS="$JQ_LIB"'
        start_share: ratio(($ts | total(.context_split.start)); $ts | total(.totals.context)),
        start_context_median: ($tw | map(.start_context_median | numbers) | median),
        compactions_per_session: ratio(($tw | total(.compactions)); $tw | total(.sessions)),
+       hand_prompts_to_compact: ([$tw[].hand_to_compact.prompts[]?] | median), hand_responses_to_compact: ([$tw[].hand_to_compact.responses[]?] | median),
        rework_candidate_7d: reworked($bot; $t; $d; "rework_candidate_7d"),
        rework_verified_30d: reworked($bot; $t; $d; "rework_verified_30d")};
   # which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality)
@@ -3732,7 +3680,7 @@ KPI_DEFS="$JQ_LIB"'
                canary_cost_per_task: -1, canary_min_per_task: -1, canary_turns_per_task: -1,
                responses_per_merged_pr: -1, context_per_merged_pr: -1, tool_chars_per_call: -1,
                locate_read_share: -1, reread_share: -1, cache_write_share: -1, start_share: -1, start_context_median: -1,
-               compactions_per_session: -1, rework_candidate_7d: -1, rework_verified_30d: -1};'
+               compactions_per_session: -1, hand_prompts_to_compact: 1, hand_responses_to_compact: 0, rework_candidate_7d: -1, rework_verified_30d: -1};'
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
@@ -3741,7 +3689,7 @@ kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 kpi_tokens() {
   local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
   [ -e "${f[0]}" ] || return 0
-  jq -c '{date, merged_prs, compactions, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
+  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
@@ -5490,6 +5438,33 @@ watch_system_ids() {
   echo $ids
 }
 
+# watch_row <watch> -> its manifest's `row: <type>(<area>)`, the row its trip files in place of a
+# check(watch) row (sentinel SKILL.md, "How other agents register watches"); nothing when it has none
+# or one watch_row_ok refuses (not a row type and area by `notes row parse`, or a prefix another row
+# kind owns), as `sentinel-manifest validate --strict` does, so a typo files the plain row, never a
+# key no reader parses.
+watch_row() {
+  local r
+  r=$(awk '/^row:/ { sub(/^row:[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); gsub(/["'"'"']/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
+  [ -n "$r" ] || return 0
+  watch_row_ok "$r" && { printf '%s\n' "$r"; return 0; }
+  [ $? = 1 ] || say "triage: notes row parse could not read $1's row: $r, so it files the check(watch) row"
+  return 0
+}
+
+# watch_title <watch> <since epoch> -> its red row's title up to the expected state: with a `row:`,
+# `<row>: <watch> flipped red <day it tripped>`, which is also its key (lib/board-keys.sh
+# WATCH_KEY_ERE), so a pass on the same trip refreshes the one row and a new trip files a new one
+# (ar-6249); else `check(watch): <watch> tripped since <day>`, keyed without the day.
+# watch_key <title> -> the key of that title.
+watch_title() {
+  local row
+  row=$(watch_row "$1")
+  if [ -n "$row" ]; then printf '%s: %s flipped red %s\n' "$row" "$1" "$(date -d "@$2" +%Y-%m-%d)"
+  else printf 'check(watch): %s tripped since %s\n' "$1" "$(date -d "@$2" +%Y-%m-%d)"; fi
+}
+watch_key() { if [[ "$1" == 'check(watch): '* ]]; then printf '%s\n' "${1% *}"; else printf '%s\n' "$1"; fi; }
+
 # alert_system_ids <alertname> -> the ids the alert's rule names in its `system` label, read off the
 # alert watch's `systems: <alertname>=<id>[,<id>] ...` evidence line (its probe prints one), so an
 # alert's red loads its own system's skills, not the watch's. Nothing when no line names it; an id
@@ -5580,21 +5555,6 @@ triage_reset_gone() {
   done
 }
 
-# triage_alerts -> "<alertname> TAB <id>" for each alert the aggregate watch (TRIAGE_ALERT_WATCH) lists
-# in its evidence, one probe line each: the alert name, then its host or other label, then an optional
-# kind (joined to the id with "/"). Nothing unless the watch is TRIP and its evidence names an alert.
-# The id is cut to a token a board title can carry.
-triage_alerts() {
-  local o="$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.out" name id rest
-  [ "$(cat "$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.state" 2>/dev/null)" = TRIP ] && [ -r "$o" ] || return 0
-  # the first line is the verdict, the "fleet=fix firing:" line the probe's own summary
-  sed '1d; /^fleet=fix firing: /,$d' "$o" | while read -r name id rest; do
-    [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "$id" ]] || continue
-    id=${id}${rest:+/${rest// //}}
-    printf '%s\t%s\n' "$name" "${id//[^A-Za-z0-9._\/-]/_}"
-  done | sort -u
-}
-
 # triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
 # watch lists, so each firing alert (name and host) has a row, a cause and
 # a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
@@ -5617,7 +5577,7 @@ triage_alert_rows() {
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local c name sd v detail u res load f n since sev what why t unc qowner
+  local c name sd v detail u res load f n since sev what why t unc qowner title
   t=$(now)
   proof_lib && sd=$(proof_state_dir)
   for c in "$LEDGER_CONF_DIR"/*.conf; do
@@ -5662,8 +5622,8 @@ triage_rows() {
     # normalized, so a new pid or timestamp in it does not edit the row every pass.
     why=$({ [ -n "$unc" ] && printf '%s\n' "$unc" || watch_red_lines "$TRIAGE_WATCH_STATE/$n.out"; } | awk 'NR == 1' | log_norm | tr -d '#' | cut -c1-100)
     [ -z "$unc" ] || why+=" (not covered by the quarantine $qowner holds)"
-    printf 'check(watch): %s tripped since\tcheck(watch): %s tripped since %s, expected: %s%s\t%s\n' "$n" "$n" \
-      "$(date -d "@$since" +%Y-%m-%d)" "${what:-no manifest}" \
+    title=$(watch_title "$n" "$since")
+    printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
       "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
       "$(case "$sev" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)"
   done
@@ -5770,7 +5730,7 @@ triage_line() {
 # its date and cause as stand-ins: the shape the route table matches on.
 triage_shape() {
   case "$1" in
-    watch) text="check(watch): $2 tripped since 2026-01-01, expected: -" ;;
+    watch) text="$(watch_title "$2" 1767268800), expected: -" ;;
     alert) text="check(alert): $2 firing, $TRIAGE_ALERT_WATCH tripped since 2026-01-01, expected: -" ;;
     runner) text="fix(runner): $2 is FAILED: -" ;;
     unit) text="fix(unit): $2 failed: failed" ;;
@@ -5806,9 +5766,7 @@ triage_route() {
     if [ "$hit" = 0 ]; then
       # An unrouted watch is still queued (triage_queues), so it is a cause of its own, named as a
       # capture-group line names it, so a line added for it later keeps its tries.
-      if [[ "$key" == 'check(watch): '* ]]; then
-        cause=${key#'check(watch): '}; cause=$(printf 'check(watch):%s' "${cause%% *}" | sha256sum | cut -c1-8)
-      fi
+      if n=$(key_watch "$key"); then cause=$(printf 'check(watch):%s' "$n" | sha256sum | cut -c1-8); fi
       printf '%s\t%s\t%s\t-\t%s\t\n' "$key" "$text" "$pri" "$cause"
       continue
     fi
@@ -5816,7 +5774,7 @@ triage_route() {
       if [[ "$text" == *:* ]]; then re="${text%%:*}:${BASH_REMATCH[1]}"; else re+=${BASH_REMATCH[1]}; fi
     fi
     cause=$(printf '%s' "$re" | sha256sum | cut -c1-8)
-    if [[ "$key" == 'check(watch): '* ]]; then
+    if key_watch "$key" >/dev/null; then
       case "$route" in
         alert) note="the human decides: $fix; own it: file that decision as one agent-ask with a recommendation, and fix what is not theirs" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
@@ -5827,7 +5785,7 @@ triage_route() {
       # a watch's red loads its manifest's system; an alert's its rule's `system` label, else the
       # watch's. A note is kept per ids and skill, so many alerts of one system scan the skills once.
       ids=
-      if [[ "$key" == 'check(watch): '* ]]; then n=${key#'check(watch): '}; ids=$(watch_system_ids "${n%% *}")
+      if n=$(key_watch "$key"); then ids=$(watch_system_ids "$n")
       elif [[ "$key" == 'check(alert): '* ]]; then
         n=${key#'check(alert): '}; ids=$(alert_system_ids "${n%% *}")
         [ -n "$ids" ] || ids=$(watch_system_ids "$TRIAGE_ALERT_WATCH")
@@ -5847,7 +5805,7 @@ triage_route() {
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
 # watch on any route but a human's, so every tripped watch has an owner (TRIAGE_WATCH_AFTER): an
 # alert or owned watch's session files the decision or chases the owner.
-triage_queues() { [ "$2" = agent ] || { [[ "$1" == 'check(watch): '* ]] && [[ "$2" != human:* ]]; }; }
+triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != human:* ]]; }; }
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
@@ -5959,10 +5917,12 @@ cause_tries() {
 # only a trip that outlasts watch_after is a red, which bounds how often that can be. On an alert route the
 # owner of a later trip can be the ask an earlier trip's item recorded (triage_ask_stands), not a new item.
 watch_trip() {
-  [[ "$1" == 'check(watch): '* ]] || return 0
-  local n=${1#'check(watch): '}
-  sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/${n%% *}.since" 2>/dev/null
+  local n
+  n=$(key_watch "$1") || return 0
+  watch_since "$n"
 }
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
+watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
 # other row, or when the state dir cannot be read.
@@ -6001,7 +5961,7 @@ triage_items() {
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
 # for one firing alert's red, tagged `alert`: both are outside the daily cap, bounded by what is red (a
 # watch, an alert), and only a watch's widens the red floor. Nothing for any other red.
-triage_kind() { case "$1" in 'check(watch): '*) echo ' watch' ;; 'check(alert): '*) echo ' alert' ;; esac; }
+triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
 
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
 # merges itself at any hour (policy.md Tier-3 gate), so each guard here keeps that from running away: a
@@ -6045,6 +6005,12 @@ triage_promote() {
       fi
     fi
     trip=$(watch_trip "$key")
+    # an alert counts its tries from its firing; with no firing start it gets no item, since counting over
+    # the window spends it on earlier firings' fixes and asks the human (alert_trip)
+    if [[ "$key" == 'check(alert): '* ]]; then
+      trip=$(alert_trip "$key")
+      [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
+    fi
     # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_tries), so
     # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
     # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
@@ -6500,16 +6466,18 @@ reds_live() {
   watch_keys TRIP
 }
 
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
 watch_keys() {
-  local f
+  local f since
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
     f=${f##*/}
     ! watch_paused "${f%.state}" || continue
     # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
     [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
-    printf 'check(watch): %s tripped since\n' "${f%.state}"
+    # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since
+    since=$(watch_since "${f%.state}")
+    watch_key "$(watch_title "${f%.state}" "${since:-0}")"
   done
 }
 
@@ -6684,7 +6652,7 @@ row_in_hand() {
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
 # Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read
+  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -6707,10 +6675,14 @@ triage_retire() {
     [[ $title =~ $BOARD_KEY_ERE ]] || continue
     key=${BASH_REMATCH[1]}
     # only these kinds close on recovery; a red, runner or lesson row is board_upsert's alone
-    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '*) ;; *) continue ;; esac
+    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
+    # a row: watch still red with no readable since has no key to keep its row by: it stays
+    if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
+      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
+    fi
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
     [[ $key == 'check(alert): '* ]] && [ "$alerts_read" = 0 ] && continue
@@ -6775,7 +6747,9 @@ cmd_triage() {
   gone=$(grep -c . <<<"$TRIAGE_GONE")
   rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
-  grep -q '^fix(hold): liveness-' <<<"$rows" && rows=$(grep -v '^check(watch): fleet-liveness tripped since' <<<"$rows")
+  if grep -q '^fix(hold): liveness-' <<<"$rows"; then
+    rows=$(while IFS= read -r r; do [ "$(key_watch "$r")" = fleet-liveness ] || printf '%s\n' "$r"; done <<<"$rows")
+  fi
   [ -n "$rows" ] && rows=$(triage_route "$rows")
   if [ -n "$causes" ]; then
     # The tags triage_promote files each red it queues with, once per cause, less its retry: tag.
@@ -7018,9 +6992,9 @@ finding_rows() {
       ( select($p[0] != null) | $p[0] as $a | $required[] | select($a[.] == null)
         | row("blind"; "prom:\(.)"; "report"; {}; "now"; "prometheus"; "\(.) is missing, so the rules that read it are off"; "") ),
       ( select($p[0] != null) | $p[0] as $a | $p[1] as $b | $p[2] as $c
-        # The fleet slots: every pool, as cc:pool_slots and cc:pool_busy count them.
+        # The fleet slots: the pools cc:pool_slots lists; pool="gates" has a busy row and no slots (ar-1836).
         | ($a["cc:pool_slots"] // {}) as $ps
-        | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
+        | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | del(.gates) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
         | ( ($a["cc:pool_oldest_wait_seconds"] // {}) | to_entries[] | .key as $pool | .value as $w
             | (($a["cc:pool_waiting"][$pool]) // 0) as $n
             | select($w >= $l.finding_pool_wait_s and $n > 0)
@@ -7746,16 +7720,19 @@ canary_title() { printf 'check(canary): %s %s%s' "$1" "$2" "${3:+ $3}"; }
 # A cancelled item never ran, so a session's cancel of one (cancelled_by set) leaves it unknown and its lane queues
 # it again in its week, up to BENCH_CANARY_RETRIES times (148 w47 items sat cancelled by a queue-cap plan, never
 # rerun). Kept known: a cancel by hand (no cancelled_by), canary_lane_queue's own (CANARY_SET_CANCEL, so a model
-# that cannot be set does not redo on every pass), and a slug already queued again that many times.
+# that cannot be set does not redo on every pass), and a slug already queued again that many times. A canary
+# release (CANARY_RELEASE_CANCEL) never ran and spends no retry: its lane takes it back whenever its source has room.
 CANARY_SET_CANCEL="canary: its model and canary id could not be set"
+CANARY_RELEASE_CANCEL="canary: back to its lane"
 canary_known_load() {
   [ -z "${CANARY_KNOWN_ON:-}" ] || return 0
   local out
   out=$($BENCH_CANARY_QUEUE_CMD list --json --state all --since 10d 2>/dev/null) || return 1
-  CANARY_KNOWN=$(jq -rs --argjson r "$BENCH_CANARY_RETRIES" --arg own "$CANARY_SET_CANCEL" '
-    def retryable: .status == "cancelled" and ((.cancelled_by // "") != "") and ((.cancel_why // "") | startswith($own) | not);
+  CANARY_KNOWN=$(jq -rs --argjson r "$BENCH_CANARY_RETRIES" --arg own "$CANARY_SET_CANCEL" --arg rel "$CANARY_RELEASE_CANCEL" '
+    def released: .status == "cancelled" and ((.cancel_why // "") | startswith($rel));
+    def retryable: .status == "cancelled" and (released | not) and ((.cancelled_by // "") != "") and ((.cancel_why // "") | startswith($own) | not);
     (map(select(retryable)) | group_by(.slug) | map(select(length > $r) | .[0].slug)) as $spent
-    | .[] | select((retryable | not) or (.slug | IN($spent[])))
+    | .[] | select(released | not) | select((retryable | not) or (.slug | IN($spent[])))
     | .title // empty, .slug // empty' <<<"$out" 2>/dev/null) || return 1
   CANARY_KNOWN_ON=1
 }
@@ -7823,34 +7800,18 @@ canary_lane_queue() {
   [ -n "${CANARY_QUIET:-}" ] || say "canary: $added queued, $had already queued$note for $week${label:+ ($label)}"
 }
 
-# canary_retire -- cancel the queued canary items of an earlier week than canary_week: a week's set
-# replays the same tasks, so a leftover only spends a slot on last week's lane beside this week's
-# (22 week-46 codex items still queued on 2026-11-17). A running one is left to finish. canary_top_up runs it
-# first. Returns 1 when one could not be cancelled.
-canary_retire() {
-  local week items slug out rc=0 n=0
-  week=$(canary_week)
-  items=$($BENCH_CANARY_QUEUE_CMD list --json --state queued 2>/dev/null) || { say "canary: the queue is unreadable, so no earlier week's run is retired"; return 1; }
-  while IFS= read -r slug; do
-    [ -n "$slug" ] || continue
-    if out=$($BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "canary: superseded by the $week set" 2>&1); then n=$((n + 1))
-    else say "canary: could not cancel $slug: ${out##*$'\n'}"; rc=1; fi
-  done < <(jq -r --arg w "$week" 'select(.from == "canary")
-    | ((.title // "") | capture("^check\\(canary\\): [^ ]+ (?<w>[0-9]{4}w[0-9]{2})( |$)").w) as $iw
-    | select($iw < $w) | .slug' <<<"$items" 2>/dev/null)
-  [ "$n" = 0 ] || say "canary: retired $n queued item(s) of an earlier week than $week"
-  return "$rc"
-}
+# shellcheck source=../src/fleet-bench/canary-lanes.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/canary-lanes.sh"   # canary_source_why, canary_retire, canary_release
 
 # canary_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
 # across the claude baseline lane and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, #
 # comments) that has room, so the few queued at once run across lanes together instead of one lane's whole
 # set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
-# BENCH_ROOM_CMD, as a claude lane does when any Claude account does; a lane with none, no source or a
+# BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
 # weekly retro queues none. Says one line a lane that queued, and returns 1 when a lane could not be queued.
 canary_top_up() {
-  local left=$1 h m e src route why label lane entry got rc=0 round
+  local left=$1 h m e why label lane entry got rc=0 round
   local -A lanes=() queued=() dead=()
   local -a active=("||")
   # An earlier week's queued items go first: they hold floor slots for lanes that no longer replay them.
@@ -7859,6 +7820,7 @@ canary_top_up() {
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   canary_known_load || { say "canary: the queue is unreadable, so no lane is topped up"; return 1; }
   if [ -r "$BENCH_CANARY_LANES" ]; then
+    CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
       [ -n "$h" ] && [ "${h:0:1}" != "#" ] || continue
       label="$h${m:+/$m}${e:+@$e}" lane=$(canary_lane_name "$h" "$m" "$e")
@@ -7867,13 +7829,7 @@ canary_top_up() {
       if ! why=$(canary_lane_why "$h" "$m" "$e"); then say "canary: $label not queued, $why"; rc=1; continue; fi
       if [ "$h" = claude ]; then
         if ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: $label not queued, no Claude account has room${why:+: $why}"; continue; fi
-      else
-        IFS=$'\x1f' read -r src route < <(jq -r --arg h "$h" --arg m "$m" '.harnesses[$h] as $x
-          | [$x.source // "", (($x.models // {})[$m] // "" | if ($x.launcher // $h) == "opencode" then sub("^[^/]*/"; "") else . end)] | join("\u001f")' "$BENCH_HARNESSES" 2>/dev/null)
-        if [ -z "$src" ]; then say "canary: $label not queued, $h has no source in $BENCH_HARNESSES"; continue; fi
-        # The model's own route as well as its source, as fleet-dispatch's start asks (harness_route): a
-        # source with room still refuses a route whose daily quota is spent (ar-4601: ocfree beam, 11-22).
-        if ! why=$($BENCH_ROOM_CMD --source "$src" ${route:+--model "$route"} 2>&1); then say "canary: $label not queued, ${why:-$src has no room}"; continue; fi
+      elif why=$(canary_source_why "$h" "$m"); then say "canary: $label not queued, $why"; continue
       fi
       active+=("$h|$m|$e")
     done 3<"$BENCH_CANARY_LANES"
@@ -8453,11 +8409,12 @@ cmd_canary() {
     verify) shift; canary_verify "$@" ;;
     queue) shift; canary_queue "$@" ;;
     retire) shift; canary_retire "$@" ;;
+    release) shift; canary_release "$@" ;;
     start) shift; canary_start "$@" ;;
     score) shift; canary_score "$@" ;;
     verdict) shift; canary_verdict "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
-    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] | retire | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json]"; return 2 ;;
+    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] | retire | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json]"; return 2 ;;
   esac
 }
 
@@ -8710,6 +8667,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; cmd_ledger "$@" ;;
     rules) shift; cmd_rules "$@" ;;
+    gates) shift; cmd_gates "$@" ;;
     kpi) shift; cmd_kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;

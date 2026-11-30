@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures and setup every tests/unit/fleet_dispatch*.bats file loads. Everything that could
+# The fixtures and setup every tests/unit/fleet_dispatch/*.bats file loads. Everything that could
 # launch, claim or judge is a stub; calls.log records what it would do.
 
 # fleet-dispatch: which rows may start an unattended session, and the bookkeeping around it.
@@ -72,9 +72,12 @@ srcs() {
 }
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  # By this file's own path: a test one level up (queue_job_item.bats) loads it too.
+  local tests_dir
+  tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  load "$tests_dir/vendor/bats-support/load"
+  load "$tests_dir/vendor/bats-assert/load"
+  load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
@@ -86,6 +89,11 @@ setup() {
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
+  DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
@@ -119,7 +127,7 @@ setup() {
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue, copied (never linked: a test that restubs it must not write through).
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  sandbox_split_tool agent-queue
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -150,7 +158,9 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+# The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
+# made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
 # can assert the whole command line.
 mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }
@@ -193,7 +203,7 @@ case "${args[0]}" in
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
       *" --stats "*) [ -f "$F/stats.json" ] && cat "$F/stats.json" || echo '[]' ;;
-      # `--front-page <dir>`: the sheet cases of projects.rs::sheet_path, else summary.md, as the shared stub answers
+      # `--front-page <dir>`: the sheet cases of projects/versions.rs::sheet_path, else summary.md, as the shared stub answers
       *" --front-page "*) d="${args[2]%/}"
         if grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
         elif [ -f "$d/tasks.md" ]; then echo "$d/tasks.md"
@@ -203,7 +213,7 @@ case "${args[0]}" in
   row)   # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
     while IFS= read -r l; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$l"
+      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi
     done ;;
   board)
@@ -389,8 +399,8 @@ c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "gam
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
   local types keys
-  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
-  [ -n "$types" ] || { echo "no ROW_TYPES read from projects.rs"; return 1; }
+  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects/shape.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
+  [ -n "$types" ] || { echo "no ROW_TYPES read from projects/shape.rs"; return 1; }
   keys=$(jq -r 'keys[]' "$1" | sort)
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
@@ -580,10 +590,11 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  git init -q --bare "$SANDBOX/origin.git"
+  # Named o/game.git: pr_repo_dir trusts a checkout only when a remote has the ref's repo name.
+  git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"
-  git -C "$SANDBOX/repos/game" remote add origin "$SANDBOX/origin.git"
+  git -C "$SANDBOX/repos/game" remote add origin "$SANDBOX/o/game.git"
   git -C "$SANDBOX/repos/game" push -q origin HEAD:main
   OID=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
   project game beta "$SANDBOX/repos/game"

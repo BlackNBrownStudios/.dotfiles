@@ -1,0 +1,961 @@
+//! Message handling, key dispatch and the open_* views.
+
+use super::*;
+
+impl App {
+    pub fn handle(&mut self, m: Msg) {
+        match m {
+            Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
+            Msg::Input(_) => {}
+            Msg::Tick => {
+                self.read_infra();
+                self.read_jobs();
+                if self.tab == Tab::Releases {
+                    self.sync_changelog();
+                }
+                // Home's cards read each tab's reads at that tab's own cadence.
+                let home = self.tab == Tab::Home;
+                if (home || self.tab == Tab::Alerts)
+                    && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
+                {
+                    self.read_reds();
+                }
+                self.read_deliverables_due();
+                if (home || self.tab == Tab::Costs)
+                    && self.costs_at.is_none_or(|t| t.elapsed() >= COSTS_REFRESH)
+                {
+                    self.read_costs();
+                }
+                if self.tab == Tab::Stack
+                    && !self.stack_read.busy
+                    && self.stack_at.is_none_or(|t| t.elapsed() >= STACK_REFRESH)
+                {
+                    self.read_stack();
+                }
+                if self.tab == Tab::Home {
+                    self.read_night();
+                    self.read_pipeline();
+                }
+                // With no file watch, the board files are only read here.
+                if self.watch_failed.is_some() {
+                    self.boards_changed();
+                    self.read_queue();
+                    if home || self.tab == Tab::Releases {
+                        self.read_releases();
+                    }
+                    if reads_runs(self.tab) {
+                        self.read_builds();
+                    }
+                }
+                if self.tab == Tab::Sessions {
+                    self.read_sessions_shown();
+                } else if home {
+                    self.read_sessions();
+                }
+                if (home || self.tab == Tab::Schedules) && self.schedules_due() {
+                    self.read_schedules();
+                }
+                if self.tab == Tab::Queue {
+                    self.read_pipeline();
+                }
+                if self.tab == Tab::Log {
+                    self.read_log_tab();
+                }
+                self.read_dated();
+                if self.tab == Tab::Projects {
+                    self.read_projects();
+                }
+                if home {
+                    self.read_home();
+                    self.read_cards();
+                }
+            }
+            Msg::Files => {
+                self.read_jobs();
+                if self.tab == Tab::Sessions && self.sessions_inner == "runners" {
+                    self.read_fleet_shown();
+                } else if self.tab == Tab::Log && self.log_shows("verdicts") {
+                    self.read_fleet();
+                }
+            }
+            Msg::TokenFiles if self.tab == Tab::Costs => self.read_costs(),
+            Msg::TokenFiles => {}
+            Msg::ReleaseFile if matches!(self.tab, Tab::Releases | Tab::Home) => {
+                self.read_releases()
+            }
+            Msg::ReleaseFile => {}
+            Msg::BuildFile if reads_runs(self.tab) => self.read_builds(),
+            Msg::BuildFile => {}
+            Msg::BoardFiles => self.boards_changed(),
+            Msg::ProposalFiles => self.read_proposals(),
+            Msg::SessionFiles if self.tab == Tab::Home => self.read_boards(),
+            Msg::SessionFiles => {}
+            Msg::Tab(t, q) => {
+                self.go(t);
+                self.open_query(q);
+            }
+            Msg::Boards(b) => {
+                self.controls.read(Some(&b.watch.state), None);
+                self.boards = Some(*b);
+                if self.boards_read.done() {
+                    self.read_boards();
+                }
+            }
+            Msg::Forecast(f) => {
+                self.controls.read(None, Some(forecast::schedule(&f)));
+                self.forecast = Some(*f);
+                if self.forecast_read.done() {
+                    self.read_forecast();
+                }
+            }
+            Msg::Ranked(r) => {
+                self.ranked = Some(r);
+                if self.ranked_read.done() {
+                    self.read_ranked();
+                }
+            }
+            Msg::Costs(c) => {
+                self.costs = Some(*c);
+                self.costs_at = Some(std::time::Instant::now());
+                if self.costs_read.done() && matches!(self.tab, Tab::Costs | Tab::Home) {
+                    self.read_costs();
+                }
+            }
+            Msg::Stack(s) => {
+                self.stack = Some(*s);
+                self.stack_at = Some(std::time::Instant::now());
+                if let Some(s) = &self.stack {
+                    self.stv.clamp(s);
+                }
+                if self.stack_read.done() && self.tab == Tab::Stack {
+                    self.read_stack();
+                }
+            }
+            Msg::Reds(r) => {
+                self.reds = Some(r);
+                self.reds_at = Some(std::time::Instant::now());
+                if self.reds_read.done() && matches!(self.tab, Tab::Alerts | Tab::Home) {
+                    self.read_reds();
+                }
+                if matches!(self.tab, Tab::Alerts | Tab::Home) {
+                    self.read_alerts();
+                }
+            }
+            Msg::Alerts(a) => {
+                let id = self
+                    .alerts
+                    .as_ref()
+                    .and_then(|old| self.av.selected(old))
+                    .map(alertstab::row_id);
+                self.av.reselect(&a, id);
+                self.alerts = Some(*a);
+                if self.alerts_read.done() && matches!(self.tab, Tab::Alerts | Tab::Home) {
+                    self.read_alerts();
+                }
+                if self
+                    .infra_page
+                    .as_ref()
+                    .is_some_and(InfraPage::reads_alerts)
+                {
+                    self.read_infra_page();
+                }
+            }
+            Msg::WatchFiles => {
+                if self.tab == Tab::Alerts {
+                    self.read_alerts();
+                }
+            }
+            Msg::Ladder(l) => {
+                self.ladder = Some(*l);
+                if self.ladder_read.done() && self.ladder_shown() {
+                    self.read_ladder();
+                }
+            }
+            Msg::Coverage(c) => {
+                self.coverage = Some(*c);
+                self.coverage_at = Some(std::time::Instant::now());
+                if self.coverage_read.done() && self.coverage_shown() {
+                    self.read_coverage();
+                }
+            }
+            Msg::SprintPage(version, r) => self.sprint_page_in(version, *r),
+            Msg::SprintAcross(scope, a) => self.sprint_across_in(&scope, *a),
+            Msg::StagesFile if self.ladder_shown() => self.read_ladder(),
+            Msg::StagesFile => {}
+            Msg::Deliverables(r) => {
+                self.deliverables = Some(r);
+                self.deliverables_at = Some(std::time::Instant::now());
+                if self.deliverables_read.done()
+                    && self.tab == Tab::Projects
+                    && self.pv.deliverables_shown(&self.tv)
+                {
+                    self.read_deliverables();
+                }
+            }
+            Msg::Schedules(s) => {
+                let id = self.selected_schedule().map(schedules::row_id);
+                self.schedules = Some(*s);
+                self.schedules_at = Some(std::time::Instant::now());
+                if let Some(s) = &self.schedules {
+                    self.sv.reselect(s, id);
+                }
+                if self.schedules_read.done() && matches!(self.tab, Tab::Schedules | Tab::Home) {
+                    self.read_schedules();
+                }
+            }
+            Msg::Releases(s) => {
+                let id = self.selected_release().map(releases::row_id);
+                self.releases = Some(*s);
+                self.put_builds();
+                if let Some(s) = &self.releases {
+                    self.rv.reselect(s, id);
+                }
+                self.sync_changelog();
+                if self.releases_read.done() && matches!(self.tab, Tab::Releases | Tab::Home) {
+                    self.read_releases();
+                }
+            }
+            Msg::Changelog(r) => {
+                self.rv.cl.busy = false;
+                self.rv.cl.read = Some(r);
+                self.sync_changelog();
+            }
+            Msg::AppStatus(project, r) => {
+                self.rv.st.answer(&project, *r);
+                self.sync_changelog();
+            }
+            Msg::Page(r) => self.rv.answer(*r),
+            Msg::Builds(b) => {
+                let key = |v: &bv::BuildsView| {
+                    self.builds
+                        .as_ref()
+                        .and_then(|b| v.selected(b))
+                        .map(hub_core::builds::Run::key)
+                };
+                let ci = key(&self.ci);
+                self.ci.reselect(&b, ci);
+                self.builds = Some(*b);
+                self.put_builds();
+                self.build_pipes();
+                self.open_wanted_run();
+                self.sync_changelog();
+                if self.builds_read.done() && reads_runs(self.tab) {
+                    self.read_builds();
+                }
+            }
+            Msg::Pipes(s) => {
+                self.pipe_src = Some(*s);
+                self.build_pipes();
+            }
+            Msg::Fleet(f) => {
+                self.fleet = Some(*f);
+                if self.fleet_read.done() {
+                    self.read_fleet();
+                }
+            }
+            Msg::Shepherd(d) => self.took_shepherd(*d),
+            Msg::ShepherdFiles => {
+                if self.tab == Tab::Sessions && self.sessions_inner == "shepherd" {
+                    self.read_shepherd();
+                }
+            }
+            Msg::Runner(b) => {
+                let (name, r) = *b;
+                if self.fleet_page.as_deref() == Some(name.as_str()) {
+                    self.fleet_runner = Some(r);
+                }
+                if self.fleet_runner_read.done() {
+                    self.read_runner();
+                }
+            }
+            Msg::InfraPage(b) => {
+                // A late answer for another page does not land on this one.
+                if let Some(open) = self.infra_page.as_mut().filter(|p| p.is(&b)) {
+                    *open = *b;
+                }
+                if self.infra_page_read.done() {
+                    self.read_infra_page();
+                }
+            }
+            Msg::Pipeline(r) => {
+                self.pipeline = Some(r);
+                if self.pipeline_read.done() {
+                    self.read_pipeline();
+                }
+            }
+            Msg::Actions(g) => {
+                self.actions = Some(*g);
+                if self.actions_read.done() {
+                    self.read_actions();
+                }
+            }
+            Msg::Work(g) => {
+                self.work = Some(*g);
+                if self.work_read.done() {
+                    self.read_work();
+                }
+            }
+            Msg::Focus(v) => {
+                self.focus = Some(*v);
+                if self.focus_read.done() {
+                    self.read_focus();
+                }
+            }
+            Msg::Outbox(v) => {
+                self.outbox = Some(*v);
+                if self.outbox_read.done() {
+                    self.read_outbox();
+                }
+            }
+            Msg::Reports(v) => self.got_reports(*v),
+            Msg::Infra(i) => {
+                self.infra = Some(*i);
+                if self.infra_read.done() {
+                    self.read_infra();
+                }
+                if self.infra_page.is_some() {
+                    self.read_infra_page();
+                }
+                if matches!(self.tab, Tab::Alerts | Tab::Home) {
+                    self.read_alerts();
+                }
+            }
+            Msg::Jobs(j) => {
+                let id = self.selected().map(row_id);
+                self.jobs = Some(*j);
+                if let Some(js) = &self.jobs {
+                    self.jv.reselect(js, id);
+                }
+                // An open log follows its run: a refresh means the run wrote or ended.
+                if self.jv.log.as_ref().is_some_and(|l| l.back == 0) {
+                    if let Some(r) = self.selected().and_then(|j| j.log.clone()) {
+                        self.read_log(r);
+                    }
+                }
+                if self.jobs_read.done() {
+                    self.read_jobs();
+                }
+            }
+            Msg::SessionFeed(f) => {
+                self.controls.read_feed(*f);
+                // A wanted session the feed does not have yet stays wanted until the page moves.
+                if let Some(id) = self.session_want.clone() {
+                    if self.tab == Tab::Sessions && self.show_session(&id) {
+                        self.session_want = None;
+                    }
+                }
+                self.read_page();
+            }
+            Msg::SessionPage(p) => self.controls.read_page(p.0, p.1),
+            Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
+            Msg::Capacity(c) => {
+                self.controls.capacity = Some(*c);
+                if self.feed_read.done() {
+                    self.read_sessions();
+                }
+            }
+            Msg::Log(gen, text) => {
+                let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
+                if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
+                    l.text = Some(text);
+                }
+            }
+            Msg::BuildDetail(gen, d) => {
+                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
+                    p.read = Some(*d);
+                }
+            }
+            Msg::Sessions(s) => {
+                self.controls.set(*s);
+                if self.sessions_read.done() {
+                    self.read_sessions();
+                }
+            }
+            Msg::Acted(r) => {
+                self.controls.running = None;
+                self.controls.said = Some(r);
+                self.read_sessions();
+            }
+            Msg::QueueFiles => self.read_queue(),
+            Msg::Queue(q) => {
+                let now = jobs::now();
+                let was = self
+                    .queue
+                    .as_ref()
+                    .and_then(|old| self.qv.selected(old, now))
+                    .map(|i| i.slug.clone());
+                self.qv.reselect(was, &q, cands_of(&self.candidates), now);
+                self.queue = Some(*q);
+                self.read_history();
+                if self.queue_read.done() {
+                    self.read_queue();
+                }
+            }
+            Msg::QueueActed(r) => {
+                self.qv.running = None;
+                self.qv.said = Some(r);
+                self.read_queue();
+                self.read_candidates();
+            }
+            Msg::Candidates(c) => {
+                self.candidates = Some(c);
+                if let Some(q) = &self.queue {
+                    let now = jobs::now();
+                    let was = self.qv.selected(q, now).map(|i| i.slug.clone());
+                    self.qv.reselect(was, q, cands_of(&self.candidates), now);
+                }
+                if self.candidates_read.done() {
+                    self.read_candidates();
+                }
+            }
+            Msg::Tasks(f) => self.tasks_in(*f),
+            Msg::Proposals(r) => {
+                self.proposals = Some(*r);
+                let n = self.prv.shown(open_rows(&self.proposals)).len();
+                self.prv.table.clamp(n);
+                if self.proposals_read.done() {
+                    self.read_proposals();
+                }
+            }
+            Msg::Night(n) => {
+                if self.night.as_ref().is_some_and(|o| o.since != n.since) {
+                    self.fixes.clear();
+                }
+                self.night = Some(*n);
+                self.night_at = Some(std::time::Instant::now());
+                if self.night_read.done() && self.tab == Tab::Home {
+                    self.read_night();
+                }
+            }
+            Msg::FixQueued(name, r) => {
+                self.fixes.insert(name, Some(r));
+            }
+            Msg::ProposalActed(r) => {
+                self.prv.said = Some(r);
+                self.read_proposals();
+            }
+            Msg::TasksActed(r) => {
+                self.tv.running = None;
+                self.tv.said = Some(r);
+                self.read_projects();
+            }
+            Msg::Projects(l) => {
+                self.projects = Some(*l);
+                self.open_wanted();
+                self.want_proj_page();
+                if self.projects_read.done() {
+                    self.read_cards();
+                }
+            }
+            Msg::ProjPage(pg) => {
+                self.proj_page = Some(*pg);
+                if self.proj_page_read.done() {
+                    self.read_proj_page();
+                }
+            }
+        }
+    }
+
+    pub(super) fn selected(&self) -> Option<&hub_core::jobs::Job> {
+        let js = self.jobs.as_ref()?;
+        self.jv.shown(js).get(self.jv.table.sel).copied()
+    }
+
+    pub(super) fn key(&mut self, k: KeyEvent) {
+        if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
+        // Ctrl-d/Ctrl-u: vim's half page, ahead of every tab's own keys so a tab's plain d or u
+        // (a Sessions action) never sees them. Queue moves its selection.
+        if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('d' | 'u'))
+        {
+            let half = (self.page / 2).max(1);
+            if self.tab == Tab::Queue {
+                self.queue_key(k);
+                self.read_history();
+            } else if k.code == KeyCode::Char('d') {
+                self.scroll += half;
+            } else {
+                self.scroll = self.scroll.saturating_sub(half);
+            }
+            return;
+        }
+        if self.tab == Tab::Home && self.home_key(k) {
+            return;
+        }
+        if self.tab == Tab::Infra && self.infra_key(k) {
+            return;
+        }
+        if self.tab == Tab::Alerts && self.alerts_key(k) {
+            return;
+        }
+        if self.tab == Tab::Log && self.log_key(k) {
+            return;
+        }
+        if self.tab == Tab::Daily && self.daily_key(k) || self.reports_key(k) {
+            return;
+        }
+        if self.tab == Tab::Sessions && self.sessions_key(k) {
+            return;
+        }
+        if self.tab == Tab::Queue {
+            let took = self.queue_key(k);
+            self.read_history();
+            if took {
+                return;
+            }
+        }
+        if self.tab == Tab::Projects && self.projects_key(k) {
+            self.want_proj_page();
+            self.read_deliverables_due();
+            self.read_ladder_due();
+            self.read_coverage_due();
+            return;
+        }
+        if self.tab == Tab::Schedules && self.schedules_key(k) {
+            return;
+        }
+        if self.tab == Tab::Stack && self.stv.key(k, self.stack.as_ref(), self.page) {
+            return;
+        }
+        if self.tab == Tab::Releases && self.releases_key(k) {
+            return;
+        }
+        // A Ctrl or Alt chord is never one of the tab's letters, nor text for its query.
+        if self.tab == Tab::Costs
+            && !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            let c = self.costs.as_ref();
+            let t = c.and_then(|c| c.tokens.as_ref());
+            // Only `K` needs the Consumers level, so only `K` builds the section for it.
+            let level = (k.code == KeyCode::Char('K'))
+                .then(|| c.map(|c| hub_core::costs::consumers(c, Default::default()).level))
+                .flatten();
+            let was = self.cv.inner;
+            if let Some(seek) = self.cv.fold(k.code, t, level) {
+                self.seek = seek;
+                // Another inner tab is another page: it opens at its top, not at this offset.
+                if self.cv.inner != was {
+                    self.scroll = 0;
+                }
+                return;
+            }
+            if self.cv.key(k.code) {
+                self.scroll = 0;
+                self.seek = crate::coststab::key_section(k.code);
+                return;
+            }
+        }
+        let n = self.page.max(1);
+        let tabs = Tab::SHOWN.len();
+        match k.code {
+            KeyCode::Char('q') => self.quit = true,
+            // Every tab's own Esc (a pane, filter, prompt or table) ran above and kept the key.
+            KeyCode::Esc if self.popup => self.quit = true,
+            // A digit opens the tab it numbers on the tab bar.
+            KeyCode::Char(c) if Tab::by_digit(c).is_some() => {
+                if let Some(t) = Tab::by_digit(c) {
+                    self.go(t);
+                }
+            }
+            KeyCode::Tab => self.go(Tab::SHOWN[(self.tab.index() + 1) % tabs]),
+            KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
+            KeyCode::Char('r') => {
+                self.read_infra();
+                self.read_jobs();
+                self.read_boards();
+                self.read_queue();
+                if self.tab == Tab::Alerts {
+                    self.read_reds();
+                    self.read_alerts();
+                }
+                if self.tab == Tab::Projects && self.pv.deliverables_shown(&self.tv) {
+                    self.read_deliverables();
+                }
+                if self.ladder_shown() {
+                    self.read_ladder();
+                }
+                if self.coverage_shown() {
+                    self.read_coverage();
+                }
+                if self.tab == Tab::Schedules {
+                    self.read_schedules();
+                }
+                if self.tab == Tab::Stack {
+                    self.read_stack();
+                }
+                if self.tab == Tab::Releases {
+                    self.read_releases();
+                }
+                if reads_runs(self.tab) {
+                    self.read_builds();
+                }
+                if self.tab == Tab::Costs {
+                    self.read_costs();
+                }
+                if self.tab == Tab::Queue {
+                    self.read_candidates();
+                    self.read_pipeline();
+                }
+                if self.tab == Tab::Sessions {
+                    self.read_sessions_shown();
+                }
+                if self.tab == Tab::Log {
+                    self.read_log_tab();
+                }
+                if self.tab == Tab::Home {
+                    self.night_at = None;
+                    self.read_home();
+                    self.read_home_cards();
+                }
+                self.read_dated();
+                if self.tab == Tab::Projects {
+                    self.read_projects();
+                    self.read_proj_page();
+                }
+                if self.tab == Tab::Home {
+                    self.read_home();
+                }
+            }
+            KeyCode::Char('o') => {
+                let g = self.infra.as_ref().and_then(|i| i.grafana.clone());
+                if let (Some(g), Some(d)) = (g, self.tab.dashboard()) {
+                    open(&format!("{}/d/{d}", g.trim_end_matches('/')));
+                }
+            }
+            KeyCode::Char('j') | KeyCode::Down => self.scroll += 1,
+            KeyCode::Char('k') | KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.scroll += n,
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(n),
+            KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
+            _ => {}
+        }
+    }
+
+    /// The runner rows as shown, by name: what `[ ]` step through on a runner's page.
+    pub(super) fn fleet_runners(&self) -> Vec<String> {
+        self.fleet.as_ref().map_or(vec![], |f| {
+            fleettab::shown(f, &self.fleet_table)
+                .iter()
+                .map(|r| r.who.clone())
+                .collect()
+        })
+    }
+
+    /// Open what a link names, as `hub tab` would (`hub_core::links`): a record's tab and the
+    /// word it opens there, or a page outside the hub in the browser. A runner or a session opens
+    /// by its id directly, so one named like a Sessions inner tab or a moved tab still opens.
+    pub fn follow(&mut self, l: &Link) {
+        if let Some(page) = InfraPage::from_link(l) {
+            return self.open_infra_page(page);
+        }
+        match (l, l.tab_args()) {
+            (Link::Url(u), _) => open(u),
+            (Link::To(Kind::Runner, id), _) => self.open_runner(id),
+            (Link::To(Kind::Session, id), _) => self.open_session(id),
+            (_, Some((tab, arg))) => {
+                if let Some((t, q)) = crate::tabreq::parse(&format!("{tab} {arg}")) {
+                    self.go(t);
+                    self.open_query(q);
+                }
+            }
+            (Link::To(..), None) => {}
+        }
+    }
+
+    /// Open the session `target` on the Sessions tab, as a click on a session's link does on the
+    /// web: now, or once the sessions feed has it.
+    pub(super) fn open_session(&mut self, target: &str) {
+        self.sessions_inner = "sessions";
+        self.go(Tab::Sessions);
+        if !self.show_session(target) {
+            self.session_want = Some(target.to_string());
+        }
+    }
+
+    /// Select the session `target` and open its page, when the feed has it.
+    pub(super) fn show_session(&mut self, target: &str) -> bool {
+        let Some(i) = self.controls.position(target) else {
+            return false;
+        };
+        self.controls.table.sel = i;
+        self.controls.open = true;
+        self.seek = Some(DETAIL);
+        true
+    }
+
+    /// `hub tab 'queue <word>'`: the Queue table under that word; an item's slug also selects
+    /// the item and opens its record, as `#queue/<slug>` does on the web.
+    pub(super) fn open_queue(&mut self, q: &str) {
+        self.qv.open(q);
+        let slug = q.trim();
+        let at = self.queue.as_ref().and_then(|queue| {
+            self.qv
+                .shown(queue, jobs::now())
+                .iter()
+                .position(|r| r.item.slug == slug)
+        });
+        if let Some(i) = at {
+            self.qv.table.sel = i;
+            self.qv.detail = true;
+        }
+        self.read_history();
+    }
+
+    /// Sessions' Runners keys; false leaves the key to the page's defaults. On a runner's page
+    /// `[ ]` step to the previous or next runner and Esc goes back to the table; on the table the
+    /// table keys (`/ f s S x`), j/k pick a row and Enter opens its runner's page.
+    pub(super) fn fleet_key(&mut self, k: KeyEvent) -> bool {
+        if let Some(page) = self.fleet_page.clone() {
+            let names = self.fleet_runners();
+            match k.code {
+                KeyCode::Esc => {
+                    self.fleet_page = None;
+                    self.fleet_runner = None;
+                    self.scroll = 0;
+                    self.read_fleet();
+                }
+                KeyCode::Char(c @ ('[' | ']')) if !names.is_empty() => {
+                    let n = names.len();
+                    let next = match names.iter().position(|x| *x == page) {
+                        None => 0,
+                        Some(at) if c == '[' => (at + n - 1) % n,
+                        Some(at) => (at + 1) % n,
+                    };
+                    let name = names[next].clone();
+                    self.open_runner(&name);
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if self.fleet_table.key::<Who>(k.code) != Took::No {
+            return true;
+        }
+        let rows = self
+            .fleet
+            .as_ref()
+            .map_or(0, |f| fleettab::shown(f, &self.fleet_table).len());
+        // The selection back in range of the rows for Enter: a re-read can leave fewer.
+        self.fleet_table.clamp(rows);
+        if self.fleet_table.moves(k, rows, self.page) {
+            self.fleet_follow = true;
+            return true;
+        }
+        let sel = self.fleet_table.sel;
+        match k.code {
+            KeyCode::Enter => {
+                let l = self.fleet.as_ref().and_then(|f| {
+                    fleettab::shown(f, &self.fleet_table)
+                        .get(sel)
+                        .and_then(|r| DataTable::opens(*r))
+                });
+                if let Some(l) = l {
+                    self.follow(&l);
+                }
+            }
+            KeyCode::Esc if !self.fleet_table.is_default() => self.fleet_table.clear(),
+            _ => return false,
+        }
+        self.fleet_follow = true;
+        true
+    }
+
+    /// A request's query: the outbox on Daily, a section on Infra and Log, else a project name.
+    pub fn open_query(&mut self, q: Option<String>) {
+        // `hub tab 'infra machines/<host>'` and each other record's page (links::PAGES).
+        let tab = self.tab.title();
+        if let Some((kind, id)) = q.as_deref().and_then(|q| hub_core::links::page_of(tab, q)) {
+            return self.open_page(kind, id);
+        }
+        match (self.tab, q) {
+            (Tab::Daily, q) => {
+                if q.is_some_and(|q| q.trim().eq_ignore_ascii_case("outbox")) {
+                    self.show_outbox(true);
+                }
+            }
+            // `hub --tab 'reports archive'`, or a day's date: Archive; any other word, Today.
+            (Tab::Reports, Some(q)) => {
+                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                self.reports_inner = reportstab::inner_of(&q, &today);
+            }
+            // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
+            (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {
+                self.open_runs(q.trim()["runs ".len()..].trim().to_string());
+            }
+            // `hub tab 'infra jobs source:unity result:fail'`: the jobs table under that query (the
+            // Local Unity count's list).
+            (Tab::Infra, Some(q)) if q.trim().starts_with("jobs ") => {
+                self.open_jobs();
+                self.jv.table.clear();
+                self.jv.table.view.q = q.trim()["jobs ".len()..].trim().to_string();
+                self.jv.history = None;
+                self.read_jobs();
+            }
+            (Tab::Alerts | Tab::Infra | Tab::Log, Some(q)) => {
+                let secs =
+                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
+                    self.open_section(sec);
+                } else if let (Tab::Log, Some(id)) =
+                    (self.tab, crate::innertabs::named(log_tab(), &q))
+                {
+                    // `hub --tab 'log judges'`: an inner tab's own name opens it at its top.
+                    self.log_go(id);
+                } else if let (Tab::Infra, Some(id)) =
+                    (self.tab, crate::innertabs::named(infra_tab(), &q))
+                {
+                    // `hub --tab 'infra reds'`: an inner tab's own name opens it at its top.
+                    self.infra_inner = id;
+                    self.infra_open = None;
+                    self.scroll = 0;
+                } else if let Some((table, chip)) = hub_core::layout::moved_chip("infra", &q) {
+                    // `hub --tab 'infra cloud'`: the table it moved into, under its chip.
+                    if let Some(t) = self.itab.view(table) {
+                        t.clear();
+                        t.view.state = chip.into();
+                    }
+                    self.open_section(table);
+                }
+            }
+            // A section's name opens its fold and scrolls to it; other words set the view.
+            (Tab::Costs, Some(q)) => {
+                self.cv.open(&q);
+                let secs =
+                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
+                    self.seek = Some(sec);
+                }
+            }
+            // An inner tab's name (`hooks`, `rules`) shows it; words after it are that table's query
+            // (`skills skill:=one-shot`).
+            (Tab::Stack, Some(q)) => {
+                let q = q.trim();
+                let (name, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
+                if let Some(id) = crate::innertabs::named(crate::stacktab::tab(), name) {
+                    match rest.trim() {
+                        "" => self.stv.inner = id,
+                        words => self.stv.open_query(id, words),
+                    }
+                }
+            }
+            (Tab::Queue, Some(q)) => self.open_queue(&q),
+            // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
+            // tab; any other word is a session to open.
+            (Tab::Sessions, Some(q)) => match crate::innertabs::named(sessions_tab(), &q) {
+                Some(id) => self.sessions_go(id),
+                None => self.open_session(q.trim()),
+            },
+            // An inner tab's or a section's name shows that inner tab, `flow` with the project
+            // and window after it (`flow trader 24h`); any other word is the query.
+            (Tab::Releases, Some(q)) => match crate::innertabs::named(releases::tab(), &q) {
+                Some(id) => self.rv.show(id),
+                None => match q.trim().split_once(' ') {
+                    Some((w, rest))
+                        if crate::innertabs::named(releases::tab(), w) == Some("flow") =>
+                    {
+                        self.rv.flow_ask(rest)
+                    }
+                    _ => self.rv.open_view(q),
+                },
+            },
+            (_, q) => self.open_project(q),
+        }
+    }
+
+    /// A record's page on its tab (`links::PAGES`): a machine's or a pool's page (`InfraPage`),
+    /// a CI run's record (the runs table narrowed to it, its newest attempt opened with its jobs
+    /// and log, now or once the ledger is read), or every run of one job, as `h` on its row lists.
+    pub(super) fn open_page(&mut self, kind: Kind, id: &str) {
+        if let Some(page) = InfraPage::new(kind, id) {
+            return self.open_infra_page(page);
+        }
+        match kind {
+            Kind::CiRun => {
+                self.open_runs(hub_core::builds::run_query(id));
+                self.run_want = Some(id.to_string());
+                self.open_wanted_run();
+            }
+            Kind::Job => {
+                self.open_jobs();
+                self.jobs_history(Some(id.to_string()));
+            }
+            Kind::App => {
+                self.rv.open_app(self.releases.as_ref(), id);
+                self.sync_changelog();
+            }
+            Kind::Version => {
+                self.rv.open_version(self.releases.as_ref(), id);
+                self.sync_changelog();
+            }
+            Kind::Runner => self.open_runner(id),
+            Kind::Session => self.open_session(id),
+            _ => {}
+        }
+    }
+
+    /// The runs table under one query, from its top, with no run open.
+    pub(super) fn open_runs(&mut self, q: String) {
+        self.open_section("runs");
+        let v = &mut self.ci;
+        v.table.clear();
+        v.table.view.q = q;
+        (v.log, v.detail) = (None, None);
+    }
+
+    pub(super) fn open_wanted_run(&mut self) {
+        if self.run_want.is_none() || self.builds.is_none() || self.tab != Tab::Infra {
+            return;
+        }
+        // The runs table narrowed to the run: its first row is its newest attempt, once read.
+        self.ci.table.sel = 0;
+        if self.selected_build().is_some() {
+            self.run_want = None;
+            self.open_build_log();
+        }
+    }
+
+    /// Show one section of the tab: Infra's Jobs opens the jobs table and its Runs the runs
+    /// table, Log's History its day list and a Log fold opens; any other scrolls to its heading
+    /// at the next draw.
+    pub(super) fn open_section(&mut self, sec: &'static str) {
+        self.infra_open = match sec {
+            "jobs" => Some(Opened::Jobs),
+            "runs" if self.tab == Tab::Infra => Some(Opened::Runs),
+            _ => None,
+        };
+        // A section on another inner tab switches to it.
+        if self.tab == Tab::Infra {
+            if let Some(id) = crate::innertabs::named(infra_tab(), sec) {
+                self.infra_inner = id;
+            }
+        }
+        if self.tab == Tab::Alerts {
+            if let Some(id) = crate::innertabs::named(alertstab::tab(), sec) {
+                self.av.inner = id;
+            }
+        }
+        if self.tab == Tab::Log {
+            if let Some(id) = crate::innertabs::named(log_tab(), sec) {
+                self.log_go(id);
+            }
+        }
+        self.log_days = self.tab == Tab::Log && sec == "history";
+        if self.infra_open.is_none() && !self.log_days {
+            self.seek = Some(sec);
+        }
+    }
+
+    /// `hub tab projects <name>`: open that project's rows (or All searched for the name)
+    /// once the cards are read; None leaves the tab as it is.
+    pub fn open_project(&mut self, q: Option<String>) {
+        if let Some(q) = q.filter(|q| !q.trim().is_empty()) {
+            self.pv.want = Some(q.trim().to_string());
+            self.open_wanted();
+        }
+    }
+}

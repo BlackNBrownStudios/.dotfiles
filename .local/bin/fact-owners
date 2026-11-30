@@ -21,13 +21,16 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+
 HOME = os.path.expanduser("~")
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 DOC_REL = ".local/src/docs/fleet-states.md"
 RULES_REL = ".config/fact-owners/rules.json"
 BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime", f) for f in ("agent/README.md", "README.md")]
 TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
-# The private repo's code: its bin, its lib (live-sessions.sh) and its skill scripts (model-lane), where
+# The private repo's code: its bin, its lib and its skill scripts (model-lane), where
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
 COLS = ["fact", "writer", "home", "copy", "lock", "pinned", "debt"]
@@ -150,13 +153,30 @@ def regex_ok(re_):
     return subprocess.run(["grep", "-qE", "-e", re_], input="", capture_output=True, text=True).returncode != 2
 
 
+def tool_folder_files(path):
+    """The files of the split tool folder `path` is in (fleet-split: `<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
+
+    A split moved a monolith's functions into libs; the tool is still one writer, so a copy in a sibling lib is no
+    new copy."""
+    d = os.path.dirname(path)
+    if os.path.basename(d) == "lib":
+        d = os.path.dirname(d)
+    entry = os.path.join(d, os.path.basename(d))
+    if not os.path.isfile(entry):
+        return {os.path.realpath(path)}
+    lib = os.path.join(d, "lib")
+    libs = [os.path.join(lib, f) for f in os.listdir(lib) if f.endswith(".sh")] if os.path.isdir(lib) else []
+    return {os.path.realpath(f) for f in [entry] + libs}
+
+
 def writer_files(r):
-    """The real paths of every file the writer cell names a function in: a writer and its twin."""
+    """The real paths of every file the writer cell names a function in: a writer and its twin. A writer in a
+    split tool's lib (.local/src/<tool>/lib/x.sh) brings the tool's entry point, which holds its top-level constants."""
     out = set()
     for s in spans(r["writer"]):
         root, p = root_of(s)
         if root and ":" in p and os.path.isfile(os.path.join(root, p.split(":")[0])):
-            out.add(os.path.realpath(os.path.join(root, p.split(":")[0])))
+            out |= tool_folder_files(os.path.join(root, p.split(":")[0]))
     return out
 
 
@@ -240,8 +260,14 @@ def check_pins(doc):
     return bad
 
 
+def entry_covers(entry, file):
+    """Whether a Debt `entry` names `file`: the file itself, or a folder (the entry ends in `/`) the file is under."""
+    e, f = os.path.realpath(entry), os.path.realpath(file)
+    return f.startswith(e + os.sep) if entry.endswith("/") else f == e
+
+
 def covered(r, path):
-    return any(os.path.realpath(f) == os.path.realpath(path) for p, _ in debt_entries(r) for f in entry_files(p))
+    return any(entry_covers(f, path) for p, _ in debt_entries(r) for f in entry_files(p))
 
 
 def copy_hits(r, files):
@@ -264,12 +290,15 @@ _TEST_START = {}
 
 
 def in_test_module(path, num):
-    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line: a test spells what it checks."""
+    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line, or the file is a test module
+    split out of its source: a test spells what it checks."""
     if not path.endswith(".rs") or not num.isdigit():
         return False
+    if is_rust_test_file(path):
+        return True
     if path not in _TEST_START:
         lines = read(path).splitlines()
-        _TEST_START[path] = next((i + 1 for i, ln in enumerate(lines) if ln.strip() == "#[cfg(test)]"), 1 << 30)
+        _TEST_START[path] = next((i + 1 for i in range(len(lines)) if heads_test_module(lines, i)), 1 << 30)
     return int(num) >= _TEST_START[path]
 
 
@@ -323,7 +352,7 @@ def check_debt(doc, files):
                 continue
             if not any(os.path.exists(f) for f in entry_files(path)):
                 bad.append(f"{r['fact']}: debt {path} does not exist")
-            elif not any(os.path.realpath(f) in hits for f in entry_files(path)):
+            elif not any(entry_covers(f, h) for f in entry_files(path) for h in hits):
                 bad.append(f"{r['fact']}: debt {path} ({row}) is no longer a copy: delete the entry and lower Debt pinned")
     pin = pinned_count(doc)
     if pin is None:
@@ -388,10 +417,10 @@ def line_vocab(ln, words):
 
 def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks."""
-    lines = [] if "/tests/" in f else read(f).splitlines()
+    lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
     if f.endswith(".rs") and not tests:
-        for i, ln in enumerate(lines):
-            if ln.strip() == "#[cfg(test)]":
+        for i in range(len(lines)):
+            if heads_test_module(lines, i):
                 return lines[:i]
     return lines
 

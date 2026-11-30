@@ -7,7 +7,7 @@
 # any unquoted expansion in the subject fails loudly here instead of on someone's laptop.
 
 # tests/{unit,integ,ui}/x.bats -> repo root is two levels up from the test dir.
-REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TESTS_DIR="$REPO_ROOT/tests"
 export REPO_ROOT TESTS_DIR
 
@@ -111,6 +111,10 @@ sandbox_tool_files() {
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
   cp "$TESTS_DIR/fixtures/fleet-dispatch.conf" "$DISPATCH_CONF"
+  # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
+  # tier3 section alone, so the idle_pool knob stays off unless a test turns it on.
+  export DISPATCH_CLASSES="$SANDBOX/classes.json"
+  jq '{tier3}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -148,6 +152,16 @@ sandbox_real_tools() {
   REAL_TMUX="${REAL_TMUX:-$(command -v tmux || true)}"
   REAL_FZF="${REAL_FZF:-$(command -v fzf || true)}"
   export REAL_TMUX REAL_FZF
+}
+
+# sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
+# $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
+# libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
+sandbox_split_tool() {
+  mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
+  rm -rf "${SANDBOX:?}/src/$1"
+  cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+  ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
 }
 
 # sandbox_detach_env -> every inherited name a suite must not read as its own: tmux, agentctl, session, notify and transport state
@@ -266,17 +280,22 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in agent-ask ask-resume; do
+  for b in ask-resume; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
+  # agent-ask is a split tool: its libs sit in its folder, so the file here is a one-line launcher of the
+  # real entry (still its own file, so an override written over it cannot reach the repo).
+  printf '#!/bin/sh\nexec "%s/.local/src/agent-ask/agent-ask" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
   ln -sfn "$REPO_ROOT/.local/lib" "$SANDBOX/lib"
-  # And the panel palette, at ../src/tmux.
+  # And the panel palette, at ../src/tmux, and agent-queue's own lib, at ../src/agent-queue.
   mkdir -p "$SANDBOX/src" && ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
+  ln -sfn "$REPO_ROOT/.local/src/agent-queue" "$SANDBOX/src/agent-queue"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.

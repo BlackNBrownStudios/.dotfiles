@@ -19,10 +19,11 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/private'
+  load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
-  SESSIONS="$REPO_ROOT/.local/bin/fleet-sessions"
-  SHEPHERD="$REPO_ROOT/.local/bin/fleet-shepherd"
+  SESSIONS="$(tool_file fleet-sessions)"
+  SHEPHERD="$(tool_file fleet-shepherd)"
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -296,10 +297,10 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial "How old the state document may be"
   assert_output --partial "$t/stale:1:"
   assert_output --partial "$t/stale:2:"
-  sed '/^| Who parked/ s/`.local\/bin\/claude-acct:park_flow`/`.local\/bin\/claude-acct:park_flown`/' "$DOC" > "$t/no-writer.md"
+  sed '/^| Who parked/ s/`.local\/src\/claude-acct\/lib\/park.sh:park_flow`/`.local\/src\/claude-acct\/lib\/park.sh:park_flown`/' "$DOC" > "$t/no-writer.md"
   run check_owner_cells "$t/no-writer.md"
   assert_failure
-  assert_output --partial '.local/bin/claude-acct has no function park_flown'
+  assert_output --partial '.local/src/claude-acct/lib/park.sh has no function park_flown'
   sed '/^| Who parked/ s/| `park_lock` |/| `park_unlock` |/' "$DOC" > "$t/no-lock.md"
   run check_owner_cells "$t/no-lock.md"
   assert_failure
@@ -401,12 +402,12 @@ check_owner_copies() { # <doc> <file>...
   local t="$BATS_TEST_TMPDIR"
   PRIVATE="$t/priv"
   git init -q "$PRIVATE"; mkdir -p "$PRIVATE/.local/bin" "$PRIVATE/.local/lib" "$PRIVATE/.claude/skills/s"
-  for f in .local/bin/a .local/lib/live-sessions.sh .claude/skills/s/feed.sh .claude/skills/s/SKILL.md; do : > "$PRIVATE/$f"; done
+  for f in .local/bin/a .local/lib/private-lib.sh .claude/skills/s/feed.sh .claude/skills/s/SKILL.md; do : > "$PRIVATE/$f"; done
   git -C "$PRIVATE" add -A
   run owned_files
   assert_success
   assert_output --partial "$PRIVATE/.local/bin/a"
-  assert_output --partial "$PRIVATE/.local/lib/live-sessions.sh"
+  assert_output --partial "$PRIVATE/.local/lib/private-lib.sh"
   assert_output --partial "$PRIVATE/.claude/skills/s/feed.sh"
   refute_output --partial "SKILL.md"
 }
@@ -511,6 +512,7 @@ d["config_keys"] = [{"conf": "conf.json", "key": "absent", "reader": ".local/bin
                     {"conf": "conf.json", "key": "rung", "reader": ".local/bin/reader:load"}]
 json.dump(d, open(p, "w"))
 PY
+  mkdir -p "$t/repo/.local/lib"; cp "$REPO_ROOT/.local/lib/rust_tests.py" "$t/repo/.local/lib/"
   cp "$REPO_ROOT/.local/bin/fact-owners" "$t/repo/.local/bin/fact-owners"
   printf '%s\n' '{"build": {"rung": "x"}}' > "$t/repo/conf.json"
   printf '%s\n' 'load() {' '  :' '}' > "$t/repo/.local/bin/reader"

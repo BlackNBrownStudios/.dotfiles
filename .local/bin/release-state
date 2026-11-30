@@ -1131,23 +1131,41 @@ cmd_merged() {
 }
 
 # released <project> <sha>... -> one JSON object a commit: {sha, tag, at}, the oldest tag of the
-# project's line that contains it (git_first_tag) and its creatordate epoch, a lower bound for a
+# project's line that contains it (git_first_tags) and its creatordate epoch, a lower bound for a
 # lightweight tag; tag and at null when no tag holds it yet. A commit the checkout lacks carries an error instead: an unfetched merge is
-# unknown, never unreleased.
+# unknown, never unreleased. One cat-file resolves every sha and one tag walk places them all, so a
+# count over hundreds of merges costs one git process a tag, not one a commit.
 cmd_released() {
-  local proj="${1:-}" repo sha hit err
+  local proj="${1:-}" repo sha out c rest i walk=1
+  local -a ok=() res=() fields=()
+  local -A full=() hit=()
   [ -n "$proj" ] && [ $# -gt 1 ] || usage
   shift
   project_tag_scope "$proj" || die "$proj has no checkout, so no tags to read"
   repo="$_PTS_REPO"
+  for sha in "$@"; do [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] && ok+=("$sha"); done
+  if [ "${#ok[@]}" -gt 0 ]; then
+    # a missing or ambiguous name prints "<name> missing" (or ambiguous), one line each. No lazy
+    # fetch: in a partial clone (unity-core-playground is blob:none) each missing commit asked the
+    # promisor remote, about 8 s apiece, and a read of the checkout must not write to it.
+    mapfile -t res < <(printf '%s^{commit}\n' "${ok[@]}" | GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file --batch-check='%(objectname)' 2>/dev/null)
+    for i in "${!ok[@]}"; do [[ "${res[i]:-}" =~ ^[0-9a-f]{40,64}$ ]] && full[${ok[i]}]=${res[i]}; done
+  fi
+  if [ "${#full[@]}" -gt 0 ]; then
+    if out=$(git_first_tags "$repo" "$proj" "$_PTS_SCOPED" "$_PTS_GLOB" "${full[@]}"); then
+      while read -r c rest; do [ -z "$c" ] || hit[$c]=$rest; done <<<"$out"
+    else walk=0; fi
+  fi
   for sha in "$@"; do
-    hit="" err=""
-    if ! [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then err="not a commit sha"
-    elif ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then err="commit not in the checkout"
-    else hit="$(git_first_tag "$repo" "$proj" "$_PTS_SCOPED" "$_PTS_GLOB" "$sha")" || err="tag lookup failed"; fi
-    jq -nc --arg s "$sha" --arg h "$hit" --arg e "$err" '($h | split(" ")) as $f
-      | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)'
+    if ! [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then fields+=("$sha" "" "not a commit sha")
+    elif [ -z "${full[$sha]:-}" ]; then fields+=("$sha" "" "commit not in the checkout")
+    elif [ "$walk" = 0 ]; then fields+=("$sha" "" "tag lookup failed")
+    else fields+=("$sha" "${hit[${full[$sha]}]:-}" ""); fi
   done
+  # `--` ends jq's options, so a sha argument such as --all reads as a positional, never a flag
+  jq -nc '$ARGS.positional as $a | range(0; $a | length; 3) as $i | $a[$i] as $s | $a[$i + 1] as $h | $a[$i + 2] as $e
+    | ($h | split(" ")) as $f
+    | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)' --args -- "${fields[@]}"
 }
 
 # cmd_provenance <project> [value...] -> with no value, every tag the project owns (its release

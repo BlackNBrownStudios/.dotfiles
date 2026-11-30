@@ -10,7 +10,7 @@ setup() {
   hook="$REPO_ROOT/.githooks/post-commit"
 
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
-  unset DOTFILES_ROOT
+  unset DOTFILES
   mkdir -p "$HOME"
   git config --global user.name test
   git config --global user.email test@example.invalid
@@ -46,9 +46,9 @@ touch_sync() {
   [ ! -f "$marker" ]
 }
 
-@test "a DOTFILES_ROOT pointed at the worktree does not bring the sync back" {
+@test "a DOTFILES pointed at the worktree does not bring the sync back" {
   git -C "$main" worktree add -q -b wt "$BATS_TEST_TMPDIR/wt"
-  DOTFILES_ROOT="$BATS_TEST_TMPDIR/wt" touch_sync "$BATS_TEST_TMPDIR/wt"
+  DOTFILES="$BATS_TEST_TMPDIR/wt" touch_sync "$BATS_TEST_TMPDIR/wt"
   [ ! -f "$marker" ]
 }
 

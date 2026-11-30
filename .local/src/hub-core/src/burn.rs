@@ -1090,7 +1090,7 @@ mod tests {
     #[test]
     fn the_fleet_is_claude_accts_published_sum_not_a_second_sum_of_the_rows() {
         // Which rows count (Claude only, readable, paced, with a week) is claude-acct's FLEET_JQ,
-        // tested in tests/unit/claude_acct.bats; a row it did not sum changes nothing here.
+        // tested in tests/unit/claude_acct/claude_acct.bats; a row it did not sum changes nothing here.
         let mut s = fixture();
         s.push(series("extra", "week_used_percent", 10.0));
         s.push(series("extra", "live_sessions", 5.0));
@@ -1392,7 +1392,7 @@ mod tests {
     fn codex_and_a_dollar_budget_add_nothing_to_the_fleet_line_or_the_pace() {
         let b = build(&sources(), Drip::default(), NOW);
         // the fixture's published 4.52 against 1.37: Codex's 0.71 is another budget, which
-        // claude-acct leaves out of the sum (tests/unit/claude_acct.bats); the keys carry no pace
+        // claude-acct leaves out of the sum (tests/unit/claude_acct/claude_acct.bats); the keys carry no pace
         assert!((b.fleet.burn - 4.52).abs() < 1e-9);
         assert!((b.fleet.sustain - 1.37).abs() < 1e-9);
         assert_eq!(b.fleet.carries, Some(11));

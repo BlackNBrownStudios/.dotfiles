@@ -8,7 +8,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../pick.sh"
-  ALL_UNIT=$(cd "$BATS_TEST_DIRNAME/.." && printf '%s\n' unit/*.bats)
+  ALL_UNIT=$(cd "$BATS_TEST_DIRNAME/.." && shopt -s nullglob && printf '%s\n' unit/*.bats unit/*/*.bats)
 }
 
 @test "no base (main, the schedule, a manual run) runs the whole tier" {
@@ -21,7 +21,7 @@ setup() {
 @test "a pull request runs the files its change can affect plus the broad set" {
   PICK_CHANGED=.local/bin/fleet-dispatch run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch.bats
   assert_line unit/smoke.bats
   refute_line unit/shard.bats
   [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
@@ -54,7 +54,7 @@ setup() {
   chmod +x "$BATS_TEST_TMPDIR/bin/git"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch.bats
   run grep -c -- ' diff --no-renames --name-only HEAD HEAD$' "$BATS_TEST_TMPDIR/git_args"
   assert_output 1
 }
@@ -67,15 +67,15 @@ setup() {
     assert_line "unit/$f.bats"
   done
   # A lib a lib sources: agent-queue sources session-outcomes.sh, which sources origin-repo.sh,
-  # and agent_queue_admission.bats names agent-queue only.
-  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue_admission.bats"
+  # and agent_queue/agent_queue_admission.bats names agent-queue only.
+  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue/agent_queue_admission.bats"
   assert_output 0
   PICK_CHANGED=.local/lib/origin-repo.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/agent_queue_admission.bats
+  assert_line unit/agent_queue/agent_queue_admission.bats
   # A test that names neither the lib nor a script that sources it stays out.
   PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
-  refute_line unit/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch.bats
   # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
   # names that directory and no store script.
   refute_line unit/fleet_lease.bats
@@ -96,6 +96,19 @@ setup() {
   assert_success
   assert_line integ/tmx_hop.bats
   refute_line integ/sessionizer.bats
+}
+
+# A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, so main runs it and a
+# change that names it picks it.
+@test "a test file in a tool folder is in the tier and is picked by what it names" {
+  run --separate-stderr "$SUBJECT" unit
+  assert_success
+  assert_line unit/agent_land/agent_land.bats
+  PICK_CHANGED=.local/lib/chain-event.sh run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  assert_line unit/agent_land/agent_land.bats
+  # The folder's own helper is not a test file.
+  refute_line unit/agent_land/common.bash
 }
 
 @test "rust: main runs every crate; a pull request runs the crates it touches and their path dependents" {
@@ -136,7 +149,8 @@ setup() {
 @test "rust: a change to the rust gate runs every crate" {
   local c all
   all=$(cd "$BATS_TEST_DIRNAME/../.." && tests/rust-crates.sh)
-  for c in tests/rust.sh tests/rust-crates.sh tests/rust-inputs.txt tests/rust-toolchain tests/pick.sh tests/Makefile .github/workflows/tests.yml; do
+  for c in tests/rust.sh tests/rust-crates.sh tests/rust-inputs.txt tests/rust-toolchain tests/pick.sh tests/Makefile .github/workflows/tests.yml \
+    .github/actions/cargo-cache/action.yml .github/actions/cargo-cache/cargo-cache.sh; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" rust HEAD
     assert_success
     [ "$output" = "$all" ]
@@ -217,13 +231,13 @@ setup() {
   # run (CI run 45759647694 took unit/prepush_hook.bats for this one).
   PICK_CHANGED=.local/src/hub-tui/src/main.rs run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  refute_line unit/agent_land.bats
+  refute_line unit/agent_land/agent_land.bats
   [[ "$stderr" != *"(full:"* ]]
 }
 
 @test "notes: a script the job tests picks its file, not the rest" {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  assert_line unit/agent_land.bats
+  assert_line unit/agent_land/agent_land.bats
   refute_line integ/inbox_triage.bats
 }

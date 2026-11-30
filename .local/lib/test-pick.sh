@@ -269,7 +269,7 @@ _test_pick_otherdir() {
 
 # _test_pick_path_named <changed> <text>: status 0 when the text names a changed shared basename as
 # `<parent>/<name>`, other than as the tail of a longer path that is a tracked file which did not
-# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects.rs, so a change to
+# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects/shape.rs, so a change to
 # hub-core's or agent-web's src/projects.rs picked every fleet_dispatch*.bats file (ar-3036).
 _test_pick_path_named() {
   local tok c f other
@@ -384,7 +384,7 @@ test_picked() {
   # comments (uncomment) and @test titles (prose), `stub <name>` and the fake's own quoted body (a fake
   # stands in for it), `<name>/` (a directory of that name, such as ~/.config/agentctl/), a path
   # in another directory that ends in it (_test_pick_otherdir) and
-  # `<name>@` (a systemd unit). Without these, unit/fleet_dispatch.bats, a third of the unit tier,
+  # `<name>@` (a systemd unit). Without these, unit/fleet_dispatch/fleet_dispatch.bats, a third of the unit tier,
   # was picked by 33 of 40 commits on main, and `stub store-sync 'echo "store-sync $*" >>calls.log'`
   # picked every fleet_dispatch*.bats file on a store-sync change (ar-3036).
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$text" && return 0

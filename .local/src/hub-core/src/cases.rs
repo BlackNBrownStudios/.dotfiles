@@ -274,7 +274,7 @@ fn bundle_role(rows: &[Row]) -> &'static str {
 
 /// A run's classes that failed and its classes: a class failed when its solo run failed, else, with
 /// no solo run, when its batch did (`suite.sh`'s summary calls a batch red a solo run cleared a pass).
-fn class_share(rows: &[Row]) -> (usize, usize) {
+pub(crate) fn class_share(rows: &[Row]) -> (usize, usize) {
     // (tier, class) -> (a solo run failed it, a solo run exists, a batch failed it); only Unity
     // results count: a bats file is not a class, and the share rule is the playground's
     let mut by: HashMap<(&str, &str), (bool, bool, bool)> = HashMap::new();

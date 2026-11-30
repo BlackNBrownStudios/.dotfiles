@@ -182,8 +182,8 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
 }
 
 /// `1013` as `1,013`.
-fn grouped(n: u32) -> String {
-    let s = n.to_string();
+pub(crate) fn grouped(n: impl Into<u64>) -> String {
+    let s = n.into().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {

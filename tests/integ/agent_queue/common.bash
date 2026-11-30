@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/integ/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/integ/agent_queue/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
   AQ="$REPO_ROOT/.local/bin/agent-queue"
@@ -131,7 +131,8 @@ case " $* " in
   exit "$rc" ;;
 *' start '*) [ ! -e "$NOTES_FIXTURE/closed.${@: -1}" ] && [ ! -e "$NOTES_FIXTURE/closed.$4.${@: -1}" ] ||
   { echo "no open task matches" >&2; exit 1; } ;;
-*' done '*) [ ! -e "$NOTES_FIXTURE/done.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
+*' done '*) [ ! -e "$NOTES_FIXTURE/done.rc" ] || { echo "no open task matches" >&2; exit 1; }
+  [ ! -e "$NOTES_FIXTURE/done.out" ] || { cat "$NOTES_FIXTURE/done.out" >&2; exit 1; } ;;
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;

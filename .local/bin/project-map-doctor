@@ -37,7 +37,7 @@ fails=0
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 skip() { printf 'SKIP  %s\n' "$*"; }
-warn() { printf 'WARN  %s\n' "$*"; warns=$((warns + 1)); }
+soft_fail() { printf 'WARN  %s\n' "$*"; warns=$((warns + 1)); }
 warns=0
 
 command -v jq >/dev/null 2>&1 || { printf 'FAIL  jq is not installed; cannot read the map\n'; exit 1; }
@@ -85,7 +85,7 @@ done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "obje
 [ "$n" -gt 0 ] && pass "all $n repo relations resolve" || skip "no repo relations to check"
 
 # --- 3b. every `board` names a project with a sheet ---------------------------------
-# A no-sheet repo files its queue rows on the board it names (agent-queue project_board). One
+# A no-sheet repo files its queue rows on the board it names (agent-queue aq_project_board). One
 # naming a project with no lab or code files nothing, as silently as having no board at all.
 n=0
 while IFS=$'\t' read -r name board ok; do
@@ -326,7 +326,7 @@ else
   missing=0
   while IFS= read -r app; do
     grep -qxF -- "$app" <<<"$groups" && continue
-    warn "app \"$app\" has a prod web target but no Gatus check in group \"$app\"; its status page reads \"no check\" (add one in home-config apps/gatus/config.yaml)"
+    soft_fail "app \"$app\" has a prod web target but no Gatus check in group \"$app\"; its status page reads \"no check\" (add one in home-config apps/gatus/config.yaml)"
     missing=$((missing + 1))
   done <<<"$web_apps"
   [ "$missing" -eq 0 ] && pass "every app with a prod web target has a Gatus group ($(wc -l <<<"$web_apps") apps)"
@@ -511,7 +511,7 @@ elif declare -F lab_roots >/dev/null 2>&1; then
       fi
 
       if [ -z "$stage" ]; then
-        warn "lab project \"$name\" declares no stage (tag its sheet #draft, or: notes projects --stage $name --set draft)"
+        soft_fail "lab project \"$name\" declares no stage (tag its sheet #draft, or: notes projects --stage $name --set draft)"
         stage_warns=$((stage_warns + 1))
         continue
       fi
@@ -530,7 +530,7 @@ elif declare -F lab_roots >/dev/null 2>&1; then
       # The stages the failing rows belong to, lowest first: "draft,alpha" says where the gap starts.
       at="$(awk '/^FAIL/ && !seen[$2]++ { printf "%s%s", (k++ ? "," : ""), $2 }' <<<"$out")"
       msg="lab project \"$name\" fails $rows row(s) of #$stage${at:+ (at $at)}; see: project-stage-check $name"
-      if [ "$rc" -ne 0 ]; then fail "$msg"; bad=$((bad + 1)); else warn "$msg"; stage_warns=$((stage_warns + 1)); fi
+      if [ "$rc" -ne 0 ]; then fail "$msg"; bad=$((bad + 1)); else soft_fail "$msg"; stage_warns=$((stage_warns + 1)); fi
     done
   done < <(lab_roots)
   if [ "$n" -eq 0 ]; then
@@ -568,7 +568,7 @@ if [ -n "$STAGE_VOCAB" ] && declare -F lab_roots >/dev/null 2>&1 && declare -F l
           | jq -r 'select(.category == "Game") | (.status // "Draft") | ascii_downcase' 2>/dev/null; done \
       | sort -u)"
     if [ -z "$statuses" ]; then
-      warn "game project \"$name\" has no Game-category JSON under $path on $ref, so its #${stage:-unset} cannot be checked against a game status"
+      soft_fail "game project \"$name\" has no Game-category JSON under $path on $ref, so its #${stage:-unset} cannot be checked against a game status"
       continue
     fi
     gchecked=$((gchecked + 1))
@@ -677,7 +677,7 @@ if [ -n "$profiles" ] && declare -F project_release_version >/dev/null 2>&1 && p
       fail "lab project \"$name\" ships $shipped but its sheet declares no Version: line"
       bad=$((bad + 1))
     elif [ "$sheet" = "$shipped" ]; then
-      warn "lab project \"$name\" sheet $sheet is the shipped tag; agentctl-wave-roll rolls it on its next pass"
+      soft_fail "lab project \"$name\" sheet $sheet is the shipped tag; agentctl-wave-roll rolls it on its next pass"
       behind_warns=$((behind_warns + 1))
     elif git_version_ge "$shipped" "$sheet"; then
       fail "lab project \"$name\" sheet $sheet is behind its shipped tag $shipped (run: agentctl-wave-roll $name)"

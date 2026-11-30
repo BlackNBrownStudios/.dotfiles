@@ -51,7 +51,9 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
 DRY=0; ONLY=""; KICK=0; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""
-say() { printf 'inbox-plan: %s\n' "$*" >&2; }
+SAY_PREFIX='inbox-plan'
+# shellcheck source=../lib/say.sh
+. "$HERE/../lib/say.sh"
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 
 # The open #plan rows the record has not refused, oldest first, as JSON lines, each with hold: true

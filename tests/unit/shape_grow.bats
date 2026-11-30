@@ -265,6 +265,62 @@ EOF
   assert_output ''
 }
 
+@test "copy: a function moved out of a file that becomes a link is no copy, nor a grown function; a new one beside it still is" {
+  cnf 'block-lines 6'; shf other.sh moved_helper 1; shf tool 'moved_helper' 160; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src"; shf src/tool moved_helper 160; ln -s src/tool "$R/tool"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf src/more merge_proof_branch 2; shf lib.sh merge_proof_branch 1; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+}
+
+@test "copy: a constant a monolith moved into its tool folder is no copy; the same constant in a third file is (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/other"; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src/tool"; ln -s src/tool/tool "$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/src/tool/tool"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/third.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'third.sh:2 copy constant LEDGER'
+}
+
+@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+  cnf 'block-lines 6'
+  : >"$R/README"; a=$(commit)
+  for t in one two; do
+    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+  done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  for t in three four; do printf '#!/usr/bin/env bash\nSPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")\n' >"$R/$t"; done; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'copy constant SPLIT_DIR'
+}
+
+@test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/b.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/c.sh"; rm "$R/b.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output --partial 'copy block of 6 lines'
+}
+
 @test "copy: the checks run only when the base has copy.conf, so a change cannot turn its own off or on" {
   shf lib.sh helper 1; a=$(commit)
   cnf 'block-lines 6'; shf b.sh helper 1; b=$(commit)
@@ -289,6 +345,85 @@ EOF
   shf c.sh main 2; shf d.sh cmd_go 2; mkdir -p "$R/vendor"; shf vendor/x.sh helper 2
   { printf 'fn parse() -> u8 {\n    2\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/b.rs"
   { echo '#!/usr/bin/env bash'; blk; } >"$R/u.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
+  cnf 'block-lines 6'
+  mkdir -p "$R/c/src/a/tests" "$R/c/src/a/inbox_tests" "$R/c/tests"
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | t; blk | t; printf '}\n'; } >"$R/c/src/a.rs"; a=$(commit)
+  printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n' >"$R/c/src/a.rs"
+  { printf 'const LIMIT: &str = "abcdef";\n'; blk | t; blk | t; } >"$R/c/src/a/tests.rs"
+  { blk | t; } >"$R/c/src/a/tests/part.rs"; { blk | t; } >"$R/c/src/a/inbox_tests/part.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/tests/x.rs"; printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/src/lib.rs"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'c/tests/x.rs:1 copy constant LIMIT, also c/src/lib.rs:1'
+}
+
+@test "copy: a Rust block that differs only by pub(super) is the same block, so a struct moved to a child module adds none" {
+  cnf 'block-lines 6'
+  f() { printf 'struct %s {\n' "$1"; for n in open done urgent high normal low planned; do printf '    %s%s: usize,\n' "$2" "$n"; done; printf '}\n'; }
+  { f A ''; f B ''; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; mkdir -p "$R/a"; { f A 'pub(super) '; f B 'pub(super) '; } >"$R/a/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: pub, pub(crate) and pub(in path) read as the same block, and a file named x_tests.rs or tests_x.rs is a test file" {
+  cnf 'block-lines 6'
+  f() { printf 'struct %s {\n' "$1"; for n in open done urgent high normal low planned; do printf '    %s%s: usize,\n' "$2" "$n"; done; printf '}\n'; }
+  mkdir -p "$R/c/src"
+  f A '' >"$R/c/src/a.rs"; a=$(commit)
+  f B 'pub ' >"$R/c/src/b.rs"; f C 'pub(crate) ' >"$R/c/src/c.rs"; f D 'pub(in crate::x) ' >"$R/c/src/d.rs"
+  f E '' >"$R/c/src/x_tests.rs"; f F '' >"$R/c/src/tests_x.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output --partial 'c/src/b.rs:2 copy block of 7 lines, also c/src/a.rs:2'
+  assert_output --partial 'c/src/c.rs:2'
+  assert_output --partial 'c/src/d.rs:2'
+  refute_output --partial 'x_tests.rs'
+  refute_output --partial 'tests_x.rs'
+}
+
+@test "copy: a #[cfg(test)] helper fn among the code does not end it, so a split file adds no copy and a pasted block still does" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; { printf 'fn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; c=$(commit)
+  { printf 'fn two() {\n'; blk | t; printf '}\n'; } >"$R/c.rs"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output --partial 'c.rs:1 copy block of 7 lines'
+}
+
+@test "copy: a comment between #[cfg(test)] and mod does not hide the test module, so its blocks add no copy" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'fn two() {}\n#[cfg(test)]\n// the tests\n\nmod tests {\n    fn three() {\n'; blk | t; printf '    }\n}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/z.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo gone'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/y.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
@@ -396,4 +531,149 @@ stock_repo() {
   run --separate-stderr "$SG" --stock --name demo "$R"
   assert_line 'demo_functions=0'
   assert_line 'demo_constants=0'
+}
+
+# real -> the repo's coupling.conf in the fixture, so the cases check the table that ships
+real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
+# fn <path> <name> <line>... -> a bash file of one function with those lines
+fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
+EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (dispatch-wake.sh) for the tool above'
+
+@test "coupling: a new fleet-bench -> fleet-dispatch call is listed (the P1 check); a call on an allow line is not" {
+  real; fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json'; a=$(commit)
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'x=$(fleet-dispatch promote "$r")'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'agent-queue show "$s"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: an upward call and a call across a layer are listed; removing one is clean (negative control)" {
+  real; fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"'; fn .local/bin/fleet-dispatch go 'claude-acct pick'; a=$(commit)
+  fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"' 'fleet-dispatch start --item "$s"'
+  fn .local/bin/fleet-dispatch go 'claude-acct pick' 'claude-acct park "$s"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_line "agent-queue edge agent-queue -> fleet-dispatch 1->2 calls, $EDGE"
+  assert_line "fleet-dispatch edge fleet-dispatch -> claude-acct 1->2 calls, $EDGE"
+  fn .local/bin/agent-queue add 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a comment, a quoted literal or a heredoc is no call; a \"\$DIR/tool\" path and a \${VAR:-tool} default are" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '# fleet-dispatch promote' 'echo "fleet-dispatch promote"' \
+    "x='fleet-dispatch promote'" 'cat <<EOF' 'fleet-dispatch promote' 'EOF' 'f=.config/fleet-dispatch/x .local/bin/fleet-dispatch'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '"$BIN/fleet-dispatch" promote' ': "${PROMOTE_CMD:=timeout 9 fleet-dispatch promote}"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
+}
+
+@test "coupling: a call through a nested \"\$(dirname \"\$(readlink -f \"\$0\")\")/tool\" path is a call, so a tool moved into a folder keeps its edge count" {
+  real; fn .local/bin/agent-land show 'fleet-dispatch stopped' '"$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate'; a=$(commit)
+  rm "$R/.local/bin/agent-land"; mkdir -p "$R/.local/src/agent-land"
+  fn .local/src/agent-land/agent-land show 'fleet-dispatch stopped' '"$LAND_BIN/fleet-dispatch" validate'; ln -s ../src/agent-land/agent-land "$R/.local/bin/agent-land"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a call after \${#x} or a \$((1<<n)) shift counts, a <<\\EOF body does not, and \$HOME/.local/bin/tool is a call" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'n=${#ids[@]}; fleet-dispatch kick' 'echo $((1<<n))' 'fleet-dispatch fill' \
+    '"$HOME/.local/bin/fleet-dispatch" stopped' '"$HOME"/.local/bin/fleet-dispatch stopped' 'cat <<\EOF' 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->4 calls, $EDGE"
+}
+
+@test "coupling: code in the tool's .local/src folder is the tool's; a move there is clean, a call added there is listed" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench main 'show'; fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+}
+
+@test "coupling: a Split: line naming the pair covers its edge; one naming the tool (its file cap's key) does not" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench->fleet-dispatch'
+  assert_success
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE [Split: ar-7]"
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
+}
+
+@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
+  real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
+    'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 0->5 un-local UPPER writes: make each local, or return the value'
+  fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: the conf is read at the base, so a change cannot set or loosen its own; an allow line up a layer exits 2" {
+  fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  echo 'allow fleet-bench fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; fn .local/bin/fleet-bench show 'fleet-dispatch promote' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  echo 'allow agent-queue fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; d=$(commit)
+  fn .local/bin/fleet-bench show 'true'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'allow agent-queue fleet-dispatch: both must have a layer'* ]]
+}
+
+@test "coupling: a new .local/lib/*.sh needs two tools that source it" {
+  real; fn .local/bin/a run 'true'; a=$(commit)
+  fn .local/lib/share.sh helper 'true'; fn .local/bin/a run '. "$HOME/.local/lib/share.sh"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output ".local/lib/share.sh new lib sourced by 1 tool(s) (.local/bin/a), needs 2: code one tool sources goes in that tool's folder, .local/src/<tool>/lib/"
+  fn .local/bin/b run 'source "$HOME/.local/lib/share.sh"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a new .local/bin file named for a tool that has a folder is listed; in the folder, or for a tool with none, it is not" {
+  real; fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
+  fn .local/bin/foo-extra main 'true'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output '.local/bin/foo-extra new file of foo, which has a folder: put it in .local/src/foo/'
+  rm "$R/.local/bin/foo-extra"; fn .local/src/foo/extra main 'true'; fn .local/bin/bar-extra main 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: --coupling prints each ratcheted pair's call sites and each tool's UPPER writes" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped' 'fleet-dispatch fill' 'agent-queue list' 'X=1'; commit >/dev/null
+  run --separate-stderr "$SG" --coupling -C "$R"
+  assert_success
+  assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1'
 }

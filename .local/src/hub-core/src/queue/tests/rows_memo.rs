@@ -1,0 +1,816 @@
+use super::*;
+
+#[test]
+fn timing_reads_each_stage_from_the_stamps_at_an_injected_now() {
+    let none = Timing::default();
+    assert_eq!(
+        timed(
+            r#"{"slug":"r","state":"running","queued":"2026-11-06T09:00:00Z","ready":"2026-11-06T10:00:00Z","started":"2026-11-06T10:30:00Z","task":"t"}"#
+        ),
+        Timing {
+            in_state: Some(90),
+            wait: Some(30),
+            run: Some(90),
+            lead: Some(180)
+        },
+        "running: wait from ready, not queued; run and lead to now"
+    );
+    assert_eq!(
+        timed(r#"{"slug":"q","state":"queued","queued":"2026-11-06T11:15:00Z","task":"t"}"#),
+        Timing {
+            in_state: Some(45),
+            lead: Some(45),
+            ..none
+        },
+        "queued: no wait or run until it starts"
+    );
+    assert_eq!(
+        timed(
+            r#"{"slug":"d","state":"done","queued":"2026-11-06T08:00","started":"2026-11-06T08:20","finished":"2026-11-06T09:00","task":"t"}"#
+        ),
+        Timing {
+            in_state: None,
+            wait: Some(20),
+            run: Some(40),
+            lead: Some(60)
+        },
+        "done: spans end at finished, the older minute stamps read too"
+    );
+    assert_eq!(
+        timed(
+            r#"{"slug":"w","state":"waiting","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","waiting":"2026-11-06T11:00:00Z","task":"t"}"#
+        ),
+        Timing {
+            in_state: Some(60),
+            wait: Some(10),
+            run: Some(110),
+            lead: Some(180)
+        },
+        "waiting: its run stops when it went to the human"
+    );
+    assert_eq!(
+        timed(
+            r#"{"slug":"p","state":"review","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","review":"2026-11-06T11:00:00Z","task":"t"}"#
+        ),
+        Timing {
+            in_state: Some(60),
+            wait: Some(10),
+            run: Some(110),
+            lead: Some(180)
+        },
+        "review: its run stops when it parked on its PR"
+    );
+    assert_eq!(
+        timed(
+            r#"{"slug":"c","state":"done","status":"cancelled","queued":"2026-11-06T09:00:00Z","finished":"2026-11-06T09:05:00Z","task":"t"}"#
+        ),
+        Timing {
+            lead: Some(5),
+            ..none
+        },
+        "a requeued then cancelled item with no started has no wait or run"
+    );
+    assert_eq!(
+        timed(
+            r#"{"slug":"s","state":"running","queued":"2026-11-06T12:30:00Z","started":"junk","task":"t"}"#
+        ),
+        Timing {
+            lead: Some(0),
+            ..none
+        },
+        "a stamp after now counts 0, never negative, and a bad one counts nothing"
+    );
+}
+
+#[test]
+fn typed_headers_parse_from_the_ledgers_keys() {
+    let i = &parse(
+        r#"{"slug":"a","state":"running","type":"feat","area":"hub","account":"k2","model":"sol","size":"m","weight":"heavy","merged":"abc","ready":"2026-11-06T10:00:00Z","work_min":"42","cost_usd":"junk","other":"kept","task":"t"}"#,
+    )[0];
+    assert_eq!(
+        (
+            i.kind.as_deref(),
+            i.area.as_deref(),
+            i.account.as_deref(),
+            i.size.as_deref()
+        ),
+        (Some("feat"), Some("hub"), Some("k2"), Some("m"))
+    );
+    assert_eq!(
+        (i.work_min, i.cost_usd),
+        (Some(42.0), None),
+        "junk drops the field, not the item"
+    );
+    assert!(i.merged() && !i.extra.contains_key("type"));
+    assert_eq!(i.extra.get("other"), Some(&Value::from("kept")));
+    let back = serde_json::to_value(i).unwrap();
+    assert_eq!(
+        back["type"], "feat",
+        "it serializes under the ledger's own key"
+    );
+}
+
+#[test]
+fn points_come_from_the_joined_board_row_and_a_missing_one_is_a_dash_column() {
+    let items = parse(
+        r#"{"slug":"a","state":"queued","size":"m","points":5,"task":"t"}
+{"slug":"b","state":"queued","size":"s","points":null,"task":"t"}
+{"slug":"c","state":"queued","task":"t"}"#,
+    );
+    let q = Queue {
+        items,
+        ..Queue::default()
+    };
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let pts = |slug: &str| {
+        use crate::table::Row;
+        rows.iter()
+            .find(|r| r.item.slug == slug)
+            .map(|r| r.val("pts").shown())
+            .unwrap()
+    };
+    assert_eq!(pts("a").as_deref(), Some("5"));
+    assert_eq!(pts("b"), None);
+    assert_eq!(pts("c"), None);
+    assert_eq!(serde_json::to_value(&q.items[0]).unwrap()["points"], 5);
+}
+
+#[test]
+fn stats_reads_recent_and_an_older_agent_queue_without_it() {
+    let s: Stats = serde_json::from_str(
+            r#"{"since":"2026-10-30","recent":{"added_6h":80,"done_6h":84,"failed_24h":5,"shipped_today":126,"checks_today":125}}"#,
+        )
+        .unwrap();
+    let r = s.recent.unwrap();
+    assert_eq!(
+        (
+            r.added_6h,
+            r.done_6h,
+            r.failed_24h,
+            r.shipped_today,
+            r.checks_today
+        ),
+        (80, 84, 5, 126, 125)
+    );
+    let old: Stats = serde_json::from_str(r#"{"since":"2026-10-30"}"#).unwrap();
+    assert_eq!(old.recent, None);
+}
+
+#[test]
+fn a_row_with_its_own_session_shows_the_window_and_its_ci_and_links_the_session() {
+    use crate::table::{Row, Val};
+    let q = stuck_queue();
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let row = |slug: &str| rows.iter().find(|r| r.item.slug == slug).unwrap();
+    assert_eq!(row("ok").val("session"), Val::Text("x-agent-3".into()));
+    assert_eq!(row("ok").val("ci"), Val::Text("fail".into()));
+    assert_eq!(
+        row("ok").link("session"),
+        Some(Link::to(Kind::Session, "ok".to_string()))
+    );
+    // NEGATIVE CONTROL: a row the fleet state has no session for shows and links none.
+    assert_eq!(row("gone").val("session"), Val::None);
+    assert_eq!(row("gone").val("ci"), Val::None);
+    assert_eq!(row("gone").link("session"), None);
+    // NEGATIVE CONTROL: an own session with no window name shows a dash and links nothing.
+    let mut blank = stuck_queue();
+    blank
+        .sessions
+        .as_mut()
+        .unwrap()
+        .get_mut("ok")
+        .unwrap()
+        .target = String::new();
+    let rows = blank.rows(at("2026-11-06T12:00:00Z"));
+    let ok = rows.iter().find(|r| r.item.slug == "ok").unwrap();
+    assert_eq!((ok.val("session"), ok.link("session")), (Val::None, None));
+}
+
+#[test]
+fn a_stuck_run_or_pr_leaves_its_state_for_stuck_and_a_finished_item_has_no_section() {
+    let q = stuck_queue();
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let sec = |slug: &str| {
+        rows.iter()
+            .find(|r| r.item.slug == slug)
+            .unwrap()
+            .section()
+            .map(Section::id)
+    };
+    assert_eq!(sec("stuck"), Some("stuck"));
+    assert_eq!(sec("gone"), Some("stuck"));
+    assert_eq!(sec("red"), Some("stuck"));
+    // NEGATIVE CONTROLS: a working run, a plain PR and a run inside the grace stay put.
+    assert_eq!(sec("ok"), Some("running"));
+    assert_eq!(sec("fresh"), Some("running"));
+    assert_eq!(sec("plain"), Some("pr"));
+    let done = parse(r#"{"slug":"d","state":"done","task":"t"}"#);
+    let q = Queue {
+        items: done,
+        ..Queue::default()
+    };
+    assert_eq!(q.rows(chrono::Utc::now())[0].section(), None);
+}
+
+#[test]
+fn a_section_word_is_its_id_an_old_section_id_or_a_state_chip() {
+    for (word, want) in [
+        ("needs", Some("needs")),
+        ("waiting", Some("needs")),
+        ("needs you", Some("needs")),
+        ("running", Some("running")),
+        ("review", Some("pr")),
+        ("On a PR", Some("pr")),
+        ("queued", Some("next")),
+        ("ready", Some("next")),
+        ("stuck", Some("stuck")),
+        ("done", None),
+        ("table", None),
+    ] {
+        assert_eq!(Section::of_word(word).map(Section::id), want, "{word}");
+    }
+}
+
+#[test]
+fn the_stats_line_is_one_line_with_the_window_and_the_typical_times() {
+    let s = Stats {
+        since: "11-16".into(),
+        done: BTreeMap::from([("ok".to_string(), 3u64), ("failed".to_string(), 1)]),
+        wait_minutes_median: Some(5),
+        to_pr_minutes_median: Some(71),
+        ..Stats::default()
+    };
+    let l = s.line();
+    assert!(l.starts_with("4 done since 11-16"), "{l}");
+    assert!(!l.contains('\n'));
+}
+
+#[test]
+fn the_state_cell_says_a_run_is_stalled_or_sessionless_and_a_pr_is_handed_back() {
+    let q = stuck_queue();
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let word = |slug: &str| {
+        rows.iter()
+            .find(|r| r.item.slug == slug)
+            .unwrap()
+            .state_word()
+    };
+    assert_eq!(word("stuck"), "stalled");
+    assert_eq!(word("gone"), "no session");
+    assert_eq!(word("red"), "PR red, escalated");
+    assert_eq!(word("green"), "PR green, escalated");
+    assert_eq!(word("handed"), "PR green, escalated");
+    // a green head after fix-ci was escalated: its lander is dispatch's own try
+    assert_eq!(word("landing"), "on a PR");
+    // NEGATIVE CONTROLS: a WORKING session, a run younger than the grace, a plain PR.
+    assert_eq!(word("ok"), "running");
+    assert_eq!(word("fresh"), "running", "started 5m ago, inside the grace");
+    assert_eq!(word("plain"), "on a PR");
+    let order: Vec<&str> = rows.iter().map(|r| r.item.slug.as_str()).collect();
+    assert_eq!(
+        order,
+        ["stuck", "gone", "ok", "fresh", "red", "green", "handed", "landing", "plain"],
+        "stuck rows first within running and within review"
+    );
+    let stuck = rows.iter().find(|r| r.item.slug == "stuck").unwrap();
+    assert_eq!(
+        stuck.state_why().as_deref(),
+        Some("STALLED 42m idle: PR #7 CI red")
+    );
+    let gone = rows.iter().find(|r| r.item.slug == "gone").unwrap();
+    assert!(gone.state_why().unwrap().contains("lab:x-agent-1"));
+    let red = rows.iter().find(|r| r.item.slug == "red").unwrap();
+    assert_eq!(
+        red.state_why().as_deref(),
+        Some("PR #7 red after 2 fix-ci tries")
+    );
+    // The running chip still finds every running row, whatever its cell says.
+    use crate::table::Row;
+    assert_eq!(rows.iter().filter(|r| r.in_state("running")).count(), 4);
+}
+
+/// Every row of the case table fleet-dispatch's fix_human_escalated reads too
+/// (tests/unit/fleet_dispatch/fleet_dispatch_reap.bats), so dispatch and the hub cannot diverge.
+#[test]
+fn a_fix_human_stamp_quiets_the_owners_it_names_at_its_head_as_dispatch_reads_it() {
+    let table = include_str!("../../../../../../tests/fixtures/fix-human-stamp.tsv");
+    let mut n = 0;
+    for line in table
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [stamp, owner, head, want, case] = cols[..] else {
+            panic!("five columns: {line}");
+        };
+        let stamp = if stamp == "-" { "" } else { stamp };
+        assert_eq!(
+            fix_human_escalated(stamp, owner, Some(head)),
+            want == "yes",
+            "{stamp:?} {owner} at {head}: {case}"
+        );
+        // the hub reads the stamp's own head: a row at that head reads the same through stuck_on
+        if stamp.split_whitespace().next() == Some(head) || stamp.is_empty() {
+            let mut it = Item {
+                state: State::Review,
+                ..Item::default()
+            };
+            it.extra.insert("fix_human".into(), stamp.into());
+            it.extra.insert("pr_owner".into(), owner.into());
+            let t = it.timing(at("2026-11-06T12:00:00Z"));
+            assert_eq!(
+                stuck_on(&it, Seen::NotRead, &t).is_some(),
+                want == "yes",
+                "stuck_on {stamp:?} {owner}: {case}"
+            );
+        }
+        n += 1;
+    }
+    assert!(n >= 14, "the fixture lost its rows: {n}");
+}
+
+#[test]
+fn an_unread_fleet_state_never_says_no_session() {
+    let mut q = stuck_queue();
+    q.sessions = None;
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    assert!(rows
+        .iter()
+        .filter(|r| r.item.state == State::Running)
+        .all(|r| r.state_word() == "running" && r.state_why().is_none()));
+}
+
+#[test]
+fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
+    let item = |state: State, f: &dyn Fn(&mut Item)| {
+        let mut i = Item {
+            state,
+            ..Item::default()
+        };
+        f(&mut i);
+        i
+    };
+    let cell = |i: &Item| i.waits_for();
+    let waiting = |f: &dyn Fn(&mut Item)| cell(&item(State::Waiting, f));
+    assert_eq!(
+        waiting(&|i| {
+            i.extra.insert("ask".into(), "OBAJTo=a".into());
+        })
+        .as_deref(),
+        Some("ask OBAJTo")
+    );
+    assert_eq!(
+        waiting(&|i| {
+            i.extra.insert("report".into(), "docs/x.md".into());
+        })
+        .as_deref(),
+        Some("report")
+    );
+    assert_eq!(
+        waiting(&|i| i.note = Some("no hardware arrived".into())).as_deref(),
+        Some("parked")
+    );
+    assert_eq!(waiting(&|_| {}).as_deref(), Some("question"));
+    assert_eq!(
+        cell(&item(State::Review, &|_| {})).as_deref(),
+        Some("merge")
+    );
+    assert_eq!(
+        cell(&item(State::Review, &|i| i.partial = Some("yes".into()))).as_deref(),
+        Some("landing")
+    );
+    // NEGATIVE CONTROLS: a hold line left from an older agent-queue neither hides a review
+    // item's wait nor gives a queued item one: work with a gate is a board row.
+    let old_hold = |i: &mut Item| {
+        i.extra.insert("hold".into(), "after a b".into());
+    };
+    assert_eq!(
+        cell(&item(State::Review, &old_hold)).as_deref(),
+        Some("merge")
+    );
+    assert_eq!(cell(&item(State::Queued, &old_hold)), None);
+    // NEGATIVE CONTROLS: a ready, a running and a done item wait on nothing.
+    for st in [State::Queued, State::Running, State::Done] {
+        assert_eq!(cell(&item(st, &|_| {})), None, "{st:?}");
+    }
+}
+
+#[test]
+fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
+    use crate::table::View;
+    let q = table();
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let slugs = |v: View| {
+        v.apply(&rows)
+            .iter()
+            .map(|r| r.item.slug.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        slugs(View::new::<QueueRow>(
+            "project:dotfiles kind:fix",
+            "",
+            "",
+            ""
+        )),
+        ["d", "a"],
+        "what needs the human comes first"
+    );
+    assert_eq!(
+        slugs(View::new::<QueueRow>("-acct:k1 hub", "all", "", "")),
+        ["c"],
+        "a bare word finds the task"
+    );
+    assert_eq!(
+        slugs(View::new::<QueueRow>("", "", "run", "")),
+        ["d", "a", "b"],
+        "run sorts biggest first (a tie keeps the table order), none last; done is a chip away"
+    );
+    assert_eq!(
+        slugs(View::new::<QueueRow>("", "all", "run", "")),
+        ["d", "c", "a", "b"]
+    );
+    assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
+    let chips: Vec<(&str, usize)> = View::new::<QueueRow>("project:dotfiles", "", "", "")
+        .states(&rows)
+        .iter()
+        .map(|c| (c.name, c.n))
+        .collect();
+    assert_eq!(
+        chips,
+        [
+            ("active", 2),
+            ("needs you", 1),
+            ("running", 1),
+            ("on a PR", 0),
+            ("ready", 0),
+            ("done", 1),
+            ("cancelled", 0),
+            ("all", 3)
+        ]
+    );
+    let kinds = View::new::<QueueRow>("project:dotfiles", "", "", "").facets(&rows);
+    let kind = kinds.iter().find(|f| f.key == "kind").unwrap();
+    let counts: Vec<(&str, usize)> = kind
+        .values
+        .iter()
+        .map(|v| (v.value.as_str(), v.n))
+        .collect();
+    assert_eq!(
+        counts,
+        [("fix", 2)],
+        "the done feat is a chip away, so it counts there"
+    );
+}
+#[test]
+fn the_table_opens_in_exceptions_first_order() {
+    use crate::table::View;
+    let q = Queue {
+        items: parse(concat!(
+            r#"{"slug":"old","state":"done","finished":"2026-11-05T10:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"q1","state":"queued","queued":"2026-11-06T08:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"short","state":"running","started":"2026-11-06T11:30:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"q2","state":"queued","queued":"2026-11-06T09:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"long","state":"running","started":"2026-11-06T09:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"new","state":"done","finished":"2026-11-06T11:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"need","state":"waiting","waiting":"2026-11-06T10:00:00Z","started":"2026-11-06T09:30:00Z","task":"t"}"#,
+        )),
+        ..Queue::default()
+    };
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let order: Vec<&str> = View::new::<QueueRow>("", "all", "", "")
+        .apply(&rows)
+        .iter()
+        .map(|r| r.item.slug.as_str())
+        .collect();
+    assert_eq!(
+        order,
+        ["need", "long", "short", "q1", "q2", "new", "old"],
+        "needs you, longest run, queued as agent-queue ordered them, newest done"
+    );
+}
+
+#[test]
+fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
+    use crate::table::{Row, Val, View};
+    let q = Queue {
+        items: parse(concat!(
+            // An older agent-queue's hold line rides along unread: the item has a place.
+            r#"{"slug":"old","state":"queued","priority":"urgent","hold":"ask:pHqQtl=repro+location (pending)","from":"human","task":"t"}"#,
+            "\n",
+            r#"{"slug":"first","state":"queued","priority":"urgent","from":"board:apociseum:apo-120","row":"apociseum:apo-120","task":"apo-120: base UI screens"}"#,
+            "\n",
+            r#"{"slug":"second","state":"queued","priority":"low","from":"human","task":"Diversity p5"}"#,
+            "\n",
+            r#"{"slug":"ask","state":"waiting","priority":"high","ask":"pHqQtl=a","from":"item:x","task":"t"}"#,
+            "\n",
+            r#"{"slug":"run","state":"running","priority":"urgent","from":"human","task":"t"}"#,
+        )),
+        ..Queue::default()
+    };
+    let rows = q.rows(at("2026-11-06T12:00:00Z"));
+    let get = |slug: &str, col: &str| {
+        let r = rows.iter().find(|r| r.item.slug == slug).unwrap();
+        match r.val(col) {
+            Val::Text(t) => t,
+            Val::Num(n) => n.to_string(),
+            Val::None => "-".into(),
+        }
+    };
+    let starts: Vec<(&str, Option<usize>)> = rows
+        .iter()
+        .map(|r| (r.item.slug.as_str(), r.start))
+        .filter(|(_, n)| n.is_some())
+        .collect();
+    assert_eq!(
+        starts,
+        [("old", Some(1)), ("first", Some(2)), ("second", Some(3))]
+    );
+    assert_eq!(get("old", "state"), "ready");
+    assert_eq!(get("run", "#"), "-");
+    let by_hash: Vec<&str> = View::new::<QueueRow>("", "", "#", "")
+        .apply(&rows)
+        .iter()
+        .take(2)
+        .map(|r| r.item.slug.as_str())
+        .collect();
+    assert_eq!(
+        by_hash,
+        ["old", "first"],
+        "the first click on # reads what starts next"
+    );
+    let holds: Vec<String> = ["ask", "old", "first"]
+        .iter()
+        .map(|s| get(s, "hold"))
+        .collect();
+    assert_eq!(
+        holds,
+        ["ask pHqQtl", "-", "-"],
+        "a queued item waits on nothing"
+    );
+    assert_eq!(get("first", "from"), "board");
+    assert_eq!(get("ask", "from"), "item");
+    assert_eq!(get("first", "row"), "apo-120");
+    assert_eq!(get("first", "title"), "base UI screens");
+    let first = rows.iter().find(|r| r.item.slug == "first").unwrap();
+    assert_eq!(first.link("row"), Some(Link::to(Kind::Row, "apo-120")));
+    let by_prio: Vec<&str> = View::new::<QueueRow>("", "", "priority", "")
+        .apply(&rows)
+        .iter()
+        .map(|r| r.item.priority.as_str())
+        .collect();
+    assert_eq!(by_prio.first(), Some(&"urgent"));
+    assert_eq!(by_prio.last(), Some(&"low"));
+    let slugs = |q: &str, s: &str| -> Vec<String> {
+        View::new::<QueueRow>(q, s, "", "")
+            .apply(&rows)
+            .iter()
+            .map(|r| r.item.slug.clone())
+            .collect()
+    };
+    assert_eq!(slugs("hold:ask", ""), ["ask"]);
+    assert_eq!(slugs("from:board priority:urgent", ""), ["first"]);
+    assert_eq!(slugs("", "ready"), ["old", "first", "second"]);
+    // NEGATIVE CONTROL: `held` is no chip; a saved `?s=held` opens the default, every active item.
+    assert_eq!(slugs("", "held"), slugs("", ""));
+    assert_eq!(
+        slugs("pHqQtl", ""),
+        Vec::<String>::new(),
+        "a bare word does not read an old hold line"
+    );
+    let facets = View::default().facets(&rows);
+    let keys: Vec<&str> = facets.iter().map(|f| f.key).collect();
+    assert_eq!(
+        keys,
+        ["project", "priority", "state", "hold", "from", "ci", "kind", "acct", "plan"]
+    );
+    let hold: Vec<&str> = facets[3].values.iter().map(|v| v.value.as_str()).collect();
+    assert_eq!(hold, ["ask"], "the kinds, not each object");
+}
+
+#[test]
+fn an_old_section_id_opens_its_state_chip() {
+    assert_eq!(section_chip("Waiting"), Some("needs you"));
+    assert_eq!(section_chip("queued"), Some("ready"));
+    assert_eq!(section_chip("table"), None, "a live section is no alias");
+    for (_, chip) in SECTION_ALIASES {
+        assert!(<QueueRow as crate::table::Row>::STATES.contains(&chip));
+    }
+}
+#[test]
+fn the_timeline_lists_each_stamp_with_minutes_since_the_one_before() {
+    let items = parse(concat!(
+        r#"{"slug":"a","state":"done","queued":"2026-11-06T09:00:00Z","ready":"2026-11-06T09:00:00Z","started":"2026-11-06T09:14:00Z","finished":"2026-11-06T10:00:00Z","merged":"abc123","task":"t"}"#,
+        "\n",
+        r#"{"slug":"b","state":"queued","task":"t"}"#,
+    ));
+    let t = items[0].timeline();
+    let got: Vec<(&str, Option<i64>)> = t.iter().map(|s| (s.step, s.gap_min)).collect();
+    assert_eq!(
+        got,
+        [
+            ("queued", None),
+            ("ready", Some(0)),
+            ("started", Some(14)),
+            ("finished", Some(46)),
+            ("merged", None)
+        ]
+    );
+    assert_eq!(t[4].sha.as_deref(), Some("abc123"));
+    assert!(items[1].timeline().is_empty(), "no stamp, no step");
+}
+
+#[test]
+fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
+    use crate::table::{Row, View};
+    let q = Queue {
+        items: parse(concat!(
+            r#"{"slug":"a","state":"done","status":"cancelled","cancelled_by":"9fd0d2fd","cancel_why":"dead chain","finished":"2026-11-12T10:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"b","state":"done","status":"cancelled","finished":"2026-11-12T11:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"c","state":"done","status":"ok","finished":"2026-11-12T12:00:00Z","task":"t"}"#,
+            "\n",
+            r#"{"slug":"d","state":"queued","task":"t"}"#,
+        )),
+        ..Default::default()
+    };
+    let rows = q.rows(chrono::Utc::now());
+    let slugs = |v: View| -> Vec<String> {
+        v.summary(&rows)
+            .0
+            .iter()
+            .map(|r| r.item.slug.clone())
+            .collect()
+    };
+    assert_eq!(
+        slugs(View::new::<QueueRow>("", "cancelled", "", "")),
+        ["b", "a"],
+        "newest first, and only the cancelled"
+    );
+    assert_eq!(slugs(View::new::<QueueRow>("", "done", "", "")).len(), 3);
+    let why = |slug: &str| {
+        rows.iter()
+            .find(|r| r.item.slug == slug)
+            .and_then(|r| r.state_why())
+    };
+    assert_eq!(
+        why("a").as_deref(),
+        Some("cancelled by 9fd0d2fd: dead chain")
+    );
+    assert_eq!(
+        why("b").as_deref(),
+        Some("cancelled by an unrecorded canceller: no reason recorded"),
+        "an old cancel says it is unrecorded, never a blank"
+    );
+    assert_eq!(why("c"), None, "a finish that ran says nothing");
+    assert!(!rows
+        .iter()
+        .find(|r| r.item.slug == "c")
+        .unwrap()
+        .item
+        .cancelled());
+    assert!(<QueueRow as Row>::STATES.contains(&"cancelled"));
+}
+
+#[test]
+fn an_unchanged_store_runs_list_and_stats_once_for_every_view() {
+    let r = Rig::new("hit", true);
+    r.touch("queue/queued/q.md", "x", 0);
+    for _ in 0..3 {
+        assert_eq!(list(&r, "all").unwrap().len(), 1);
+        assert_eq!(list(&r, "active").unwrap().len(), 1);
+        assert_eq!(list_since(&r, "all", &days_ago(2)).unwrap().len(), 1);
+        assert_eq!(stats(&r).unwrap().since, "2026-11-21");
+    }
+    assert_eq!(r.runs(), 2, "one list and one stats run, not one per read");
+}
+
+#[test]
+fn the_same_reads_with_no_memo_run_every_time() {
+    let r = Rig::new("control", false);
+    r.touch("queue/queued/q.md", "x", 0);
+    for _ in 0..3 {
+        list(&r, "all").unwrap();
+        stats(&r).unwrap();
+    }
+    assert_eq!(r.runs(), 6, "the negative control: no memo, a run per read");
+}
+
+#[test]
+fn a_store_change_reads_again() {
+    let r = Rig::new("store", true);
+    r.touch("queue/queued/q.md", "x", 0);
+    list(&r, "all").unwrap();
+    stats(&r).unwrap();
+    assert_eq!(r.runs(), 2);
+    r.touch("queue/running/q.md", "y", 10);
+    list(&r, "all").unwrap();
+    stats(&r).unwrap();
+    assert_eq!(
+        r.runs(),
+        4,
+        "an item that moved state is a new list and stats"
+    );
+}
+
+#[test]
+fn an_item_finished_today_reads_again() {
+    let r = Rig::new("done", true);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 1);
+    let day = r.root.join("queue/done").join(days_ago(0));
+    std::fs::create_dir_all(&day).unwrap();
+    r.touch(&format!("queue/done/{}/d.md", days_ago(0)), "z", 5);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 2);
+}
+
+#[test]
+fn a_board_change_reads_again_because_the_sizes_come_from_it() {
+    let r = Rig::new("board", true);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 1);
+    r.touch("boards/game/agent/README.md", "- [ ] row", 10);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 2, "a new sheet is a miss");
+    r.touch("boards/game/agent/README.md", "- [x] row", 20);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 3, "an edited sheet is a miss");
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 3);
+}
+
+#[test]
+fn a_failed_read_is_shown_every_time_and_not_kept() {
+    let r = Rig::new("err", true);
+    r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    for n in 1..=2 {
+        assert_eq!(
+            list(&r, "all").unwrap_err(),
+            "agent-queue: store unreadable"
+        );
+        assert!(stats(&r).is_err());
+        assert_eq!(r.runs(), 2 * n, "the error is not cached");
+    }
+    r.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        list(&r, "all").unwrap().len(),
+        1,
+        "the next good read is served"
+    );
+}
+
+#[test]
+fn a_store_that_cannot_be_read_shows_agent_queues_error_not_the_kept_list() {
+    let r = Rig::new("broken", true);
+    list(&r, "all").unwrap();
+    assert_eq!(r.runs(), 1);
+    // A file where the store was: its listing fails, whoever runs it.
+    std::fs::remove_dir_all(r.root.join("queue")).unwrap();
+    std::fs::write(r.root.join("queue"), "").unwrap();
+    r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        list(&r, "all").unwrap_err(),
+        "agent-queue: store unreadable"
+    );
+    assert_eq!(
+        list(&r, "all").unwrap_err(),
+        "agent-queue: store unreadable"
+    );
+    assert_eq!(
+        r.runs(),
+        3,
+        "every read runs while the store cannot be read"
+    );
+}
+
+#[test]
+fn a_list_from_before_the_window_runs_agent_queue() {
+    let r = Rig::new("old", true);
+    list_since(&r, "all", &days_ago(DONE_DAYS + 3)).unwrap();
+    list_since(&r, "all", &days_ago(DONE_DAYS + 3)).unwrap();
+    assert_eq!(r.runs(), 2, "the memo holds only the window");
+}
+
+#[test]
+fn a_done_list_from_the_memo_holds_only_finished_items() {
+    let r = Rig::new("done-only", true);
+    assert!(list_since(&r, "done", &days_ago(0)).unwrap().is_empty());
+}
+
+#[test]
+fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
+    let r = Rig::new("pair", true);
+    for _ in 0..4 {
+        let (items, st) = list_and_stats(&r);
+        assert_eq!((items.unwrap().len(), st.is_ok()), (1, true));
+    }
+    assert_eq!(r.runs(), 2);
+}

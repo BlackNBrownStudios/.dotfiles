@@ -27,13 +27,43 @@ load 'fleet_bench/common'
   refute_output --partial freqtrade
 }
 
-@test "fleet-sessions failing writes nothing and publishes FAILED with exit 1" {
+@test "unreadable session rows write no progress line, still run the steps that need none, and publish FAILED with exit 1" {
   printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/sessions-stub"
   run sample_at 0
   assert_failure
   [ ! -e "$FLEET_BENCH_DIR/progress.jsonl" ]
+  assert_output --partial "the session rows are unreadable; no progress line written"
+  refute_output --partial "no live session"
+  # publish_window ran: it wrote the snapshot or said why it kept the last one
+  [ -s "$PIPELINE_SNAPSHOT" ] || assert_output --partial "pipeline: the rollup failed"
   run outcome
   assert_output --partial FAILED
+}
+
+@test "sample reads the session rows from the state document, and a stale or missing one fails naming fleet-state.timer" {
+  unset BENCH_SESSIONS_CMD
+  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_CONF="$SANDBOX/state.conf"
+  echo FLEET_STATE_STALE_SECS=300 > "$FLEET_STATE_CONF"
+  jq -n --argjson e "$T0" --argjson r "$(rowj 'labels: ["manual"]')" '{generated_epoch: $e, sessions: [$r]}' > "$FLEET_STATE_FILE"
+  run sample_at 300
+  assert_success
+  assert_equal "$(jq -r '[.session_id, .held, .epoch] | @tsv' "$FLEET_BENCH_DIR/progress.jsonl")" "$(printf 'a	true	%s' $((T0 + 300)))"
+  # one second past the bound: no rows are written, and the stale age and the timer are named
+  run sample_at 301
+  assert_failure
+  assert_output --partial "the state document is 5m old: check fleet-state.timer"
+  assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 1
+  run outcome
+  assert_output --partial FAILED
+  # a conf without the number reads every document stale and names the conf
+  echo '# no number' > "$FLEET_STATE_CONF"
+  run sample_at 300
+  assert_failure
+  assert_output --partial "FLEET_STATE_STALE_SECS is not set to a number in $FLEET_STATE_CONF"
+  rm "$FLEET_STATE_FILE"
+  run sample_at 0
+  assert_failure
+  assert_output --partial "no state document at $FLEET_STATE_FILE"
 }
 
 @test "no live session is NOOP" {
@@ -1373,7 +1403,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -1564,7 +1594,7 @@ ask_row() {
   run jq -sc '[map(.sessions), (map(.date) | unique | length)]' <<<"$output"
   assert_output '[[0,1,1],3]'
   run "$SUBJECT" kpi --trend 3
-  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr | churn_admitted_per_day | churn_refused_per_day |'
+  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr | churn_admitted_per_day | churn_refused_per_day |'
   run "$SUBJECT" kpi --trend 0
   assert_failure 2
   run "$SUBJECT" kpi --at 'not a time'
@@ -1579,7 +1609,7 @@ ask_row() {
   run "$SUBJECT" effect $((T0 - 1728000)) --days 10 --json
   assert_success
   run jq -c '.kpis | map([.kpi, .before, .after, .verdict])' <<<"$output"
-  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["canary_runs",0,0,"-"],["canary_pass_rate",null,null,"-"],["canary_cost_per_task",null,null,"-"],["canary_min_per_task",null,null,"-"],["canary_turns_per_task",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
+  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["canary_runs",0,0,"-"],["canary_pass_rate",null,null,"-"],["canary_cost_per_task",null,null,"-"],["canary_min_per_task",null,null,"-"],["canary_turns_per_task",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
   run "$SUBJECT" effect $((T0 - 432000)) --days 10 --json
   assert_success
   run jq -c '([.kpis[] | .verdict] | unique), ([.kpis[] | .after] | unique)' <<<"$output"
@@ -1632,6 +1662,7 @@ tok_fixture() {
   local i
   for i in 1 2 4 5 6 7 8 9 10; do   # after the change at T0 - 10d, and the 7d window
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, context_split: {start: 400}, start_context_median: 44000,
+      hand_to_compact: {prompts: [3, 4, 5], responses: [90, 100, 200]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 200, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 52, reread_same_lines: 10}}'
   done
@@ -1639,6 +1670,7 @@ tok_fixture() {
   tok_day 3 '{merged_prs: null, start_context_median: null, totals: {responses: 99999, context: 0}}'
   for i in 11 12 13 14 15; do       # before the change; no context split yet
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, start_context_median: 50000,
+      hand_to_compact: {prompts: [2], responses: [80]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 300, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 50, reread_same_lines: 5}}'
   done
@@ -1649,16 +1681,18 @@ tok_fixture() {
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.responses_per_merged_pr, .context_per_merged_pr, .tool_chars_per_call, .locate_read_share, .reread_share,
-              .cache_write_share, .start_share, .compactions_per_session, .start_context_median] | map(.["7d"])' <<<"$output"
-  assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000]'
+              .cache_write_share, .start_share, .compactions_per_session, .start_context_median,
+              .hand_prompts_to_compact, .hand_responses_to_compact] | map(.["7d"])' <<<"$output"
+  # the hand medians pool every listed session of the window's days, the day burn failed (no list) adds none
+  assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000,4,100]'
 }
 
 @test "effect: a token lever gets a verdict from the snapshots before and after it" {
   kpi_setup; tok_fixture
   run "$SUBJECT" effect $((T0 - 864000)) --days 5 --json
   assert_success
-  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
-  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"]]'
+  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median", "hand_prompts_to_compact")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
+  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"],["hand_prompts_to_compact",2,4,"improved"]]'
 }
 
 @test "retro check: a claimed token KPI gets its verdict like any other" {
@@ -2070,6 +2104,24 @@ key_of() {
 @test "board keys: a red row's key is its item, one word or two, and 'is red'" {
   assert_equal "$(key_of 'check(red): watch voice-puck is red')" 'check(red): watch voice-puck is red'
   assert_equal "$(key_of 'check(red): voice-puck is red')" 'check(red): voice-puck is red'
+}
+@test "board keys: a flipped-red watch row's key carries its row prefix, name and trip day" {
+  assert_equal "$(key_of 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: flake.json is fresh. #high')" 'fix(tests): flake-json-stale flipped red 2026-11-30'
+}
+@test "board keys: key_watch names the watch in either watch row shape, and nothing in another row" {
+  . "$REPO_ROOT/.local/lib/board-keys.sh"
+  assert_equal "$(key_watch 'check(watch): spend tripped since 2026-11-01, expected: -')" spend
+  assert_equal "$(key_watch 'fix(tests): playground-false-red flipped red 2026-11-30, expected: -')" playground-false-red
+  run key_watch 'fix(hold): liveness-179 went red after cleanup merges nc-76'
+  assert_failure
+}
+@test "watch-item: item_watch names a red item's watch by either title shape, a short check(watch) title too" {
+  . "$REPO_ROOT/.local/lib/watch-item.sh"
+  assert_equal "$(item_watch 'red watch cause:ab' 'check(watch): board-chain tripped')" board-chain
+  assert_equal "$(item_watch 'red watch' 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: -')" flake-json-stale
+  # NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
+  assert_equal "$(item_watch 'watch' 'check(watch): board-chain tripped')" ''
+  assert_equal "$(item_watch 'red' 'fix(hold): liveness-1 went red')" ''
 }
 @test "board keys: a lesson guard row's key ends at its hash's colon" {
   assert_equal "$(key_of 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps')" 'check(lesson): guard 0a1b2c3d:'
@@ -2926,6 +2978,74 @@ fix_item() {
   [ ! -s "$BOARD.agent-runtime" ]
   run grep -c 'check(watch): links tripped' "$BOARD"
   assert_output 1
+}
+
+# ar-6249: a manifest's `row:` names the row a trip files, and the trip day in its key makes each trip its own row
+@test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
+  triage_setup
+  watch tests-x TRIP -25200 high
+  parses 'fix(tests): x' fix tests x
+  echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
+  local day old
+  day=$(date -d "@$((T0 - 25200))" +%F)
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c "fix(tests): tests-x flipped red $day, expected: tests-x is healthy" "$BOARD"
+  assert_output 1
+  run grep -c 'check(watch)' "$BOARD"
+  assert_output 0
+  # a second pass on the same trip adds no row
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 1
+  # a re-trip on another day files a new row; the earlier trip's row, no longer red, closes with a run proof
+  old=$day; printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/tests-x.since"
+  day=$(date -d "@$((T0 - 200000))" +%F)
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 2
+  run grep -c "fix(tests): tests-x flipped red $day" "$BOARD"
+  assert_output 1
+  run grep -c "flipped red $old" "$BOARD"
+  assert_output 0
+  run grep -c -- "--agent done fix(tests): tests-x flipped red $old --proof run:fleet-bench-triage-" "$NLOG"
+  assert_output 1
+}
+
+@test "triage: a watch whose row: is not a <type>(<area>) prefix files the check(watch) row" {
+  triage_setup
+  watch tests-y TRIP -25200 high
+  echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
+  # a prefix another row kind owns would be closed on that kind's signal: the plain row too
+  watch tests-z TRIP -25200 high
+  parses 'fix(logs): x' fix logs x
+  echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c 'check(watch): tests-[yz] tripped since' "$BOARD"
+  assert_output 2
+}
+
+@test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
+  triage_setup
+  watch tests-x TRIP -25200 high
+  parses 'fix(tests): x' fix tests x
+  echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
+  board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
+  rm "$TRIAGE_WATCH_STATE/tests-x.since"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: fix(tests)'
+  printf ERROR > "$TRIAGE_WATCH_STATE/tests-x.state"
+  run "$SUBJECT" triage --dry-run
+  refute_output --partial 'retire: fix(tests)'
+  # NEGATIVE CONTROL: at OK the same row is a recovered red
+  printf OK > "$TRIAGE_WATCH_STATE/tests-x.state"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --partial 'retire: fix(tests): tests-x flipped red'
 }
 
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
@@ -4057,6 +4177,18 @@ liveness_runner() {
   watch fleet-liveness TRIP -3600 urgent
   run "$SUBJECT" triage --dry-run
   assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+}
+
+@test "hold: a fleet-liveness with a row: key is folded into the hold row too" {
+  hold_setup
+  liveness_runner tool o/r x
+  cleanup near -7200 5 aaa11111 x
+  watch fleet-liveness TRIP -3600 urgent
+  parses 'fix(liveness): x' fix liveness x
+  echo 'row: fix(liveness)' >> "$TRIAGE_WATCHES/fleet-liveness.yaml"
+  run "$SUBJECT" triage --dry-run
+  assert_output --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"
+  refute_output --partial 'flipped red'
 }
 
 @test "hold: fleet-liveness names no cleanup merge that cannot reach the tripped runner (ar-1332)" {
