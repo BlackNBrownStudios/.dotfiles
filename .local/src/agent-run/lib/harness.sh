@@ -1,0 +1,26 @@
+# shellcheck shell=bash
+# lib/harness.sh - what the harnesses that take the prompt as a string share (agy, codex): reading it
+# out of the caller's claude-dialect args and opening it with the headless rule, which claude.sh
+# passes as a system prompt instead.
+
+HARNESS_HEADLESS_RULE="You are running headless with no human present. Never ask for approval or wait on anyone: execute the task directly and report what you did."
+
+# harness_prompt <claude-dialect args...> -> sets HARNESS_INPUT (the prompt under the headless rule)
+# and HARNESS_REST (every other arg, in order). The prompt is -p/--print's value, else the first
+# bare word, else stdin when it is not a terminal.
+harness_prompt() {
+  local a input="" i args=("$@")
+  HARNESS_REST=()
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    a="${args[i]}"
+    case "$a" in
+      -p|--print)
+        if [ $((i + 1)) -lt ${#args[@]} ] && [ "${args[i + 1]:0:1}" != - ]; then input="${args[i + 1]}"; i=$((i + 1)); fi ;;
+      *) if [ -z "$input" ] && [ "${a:0:1}" != - ]; then input="$a"; else HARNESS_REST+=("$a"); fi ;;
+    esac
+  done
+  [ -n "$input" ] || [ -t 0 ] || input="$(cat)"
+  HARNESS_INPUT="$HARNESS_HEADLESS_RULE
+
+$input"
+}

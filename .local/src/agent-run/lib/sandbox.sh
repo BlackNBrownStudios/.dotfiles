@@ -313,7 +313,7 @@ SANDBOX_AGY_STATE="${SANDBOX_AGY_STATE:-$HOME/.gemini/antigravity-cli}"
 
 # sandbox_agy_settings <tmp dir> -> the srt --settings JSON for an agy run from the cwd, or rc 1.
 sandbox_agy_settings() {
-  local bin; bin=$(realpath -e -- "$(command -v agy)" 2>/dev/null) || return 1
+  local bin; bin=$(realpath -e -- "$(command -v "${AGY_BIN:-agy}")" 2>/dev/null) || return 1
   sandbox_srt_settings --ro "$bin" --rw "$SANDBOX_AGY_STATE" --rw "$1"
 }
 

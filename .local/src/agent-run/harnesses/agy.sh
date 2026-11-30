@@ -71,19 +71,8 @@ harness_exec() {
 
   # Callers speak claude's dialect (-p "<prompt>"); the prompt, with the headless rule, is -p's
   # value, so it goes last.
-  local a input="" rest=() i args=("$@")
-  for ((i = 0; i < ${#args[@]}; i++)); do
-    a="${args[i]}"
-    case "$a" in
-      -p|--print)
-        if [ $((i + 1)) -lt ${#args[@]} ] && [ "${args[i + 1]:0:1}" != - ]; then input="${args[i + 1]}"; i=$((i + 1)); fi ;;
-      *) if [ -z "$input" ] && [ "${a:0:1}" != - ]; then input="$a"; else rest+=("$a"); fi ;;
-    esac
-  done
-  [ -n "$input" ] || [ -t 0 ] || input="$(cat)"
-  input="You are running headless with no human present. Never ask for approval or wait on anyone: execute the task directly and report what you did.
-
-$input"
+  harness_prompt "$@"
+  local input="$HARNESS_INPUT" rest=("${HARNESS_REST[@]+"${HARNESS_REST[@]}"}")
   local bytes; bytes=$(printf %s "$input" | wc -c)
   if [ "$bytes" -gt "$AGY_PROMPT_MAX" ]; then
     echo "agentctl-run: the prompt is $bytes bytes; agy takes it as one argument, capped near 128 KiB." >&2

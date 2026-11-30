@@ -3,9 +3,7 @@
 Git Token Generator - A tool to programmatically generate tokens for various Git platforms.
 """
 
-import os
 import sys
-import json
 import argparse
 import getpass
 import logging
@@ -16,10 +14,13 @@ from datetime import datetime, timedelta
 import requests
 import yaml
 from rich.console import Console
-from rich.table import Table
 from rich.logging import RichHandler
 from dotenv import load_dotenv
-from cryptography.fernet import Fernet
+
+# python -I leaves the script's own directory off sys.path, and its siblings live there.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import token_store  # noqa: E402
+from view_tokens import display_tokens  # noqa: E402
 
 # Configure logging
 logging.basicConfig(
@@ -31,100 +32,41 @@ logging.basicConfig(
 logger = logging.getLogger("git_token_generator")
 console = Console()
 
-# Token storage configuration
-CONFIG_DIR = Path.home() / ".config" / "git-token-generator"
-TOKENS_FILE = CONFIG_DIR / "tokens.json"
-KEY_FILE = CONFIG_DIR / "key.key"
-
-# Ensure configuration directory exists
-CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-
 
 class TokenManager:
     """Manages secure storage and retrieval of tokens."""
     
     def __init__(self):
-        """Initialize the token manager."""
-        self._ensure_key_exists()
+        """Initialize the token manager, creating the key on first use."""
+        self._cipher = token_store.cipher(create=True)
         self._load_tokens()
-    
-    def _ensure_key_exists(self) -> None:
-        """Ensure encryption key exists, create if it doesn't."""
-        if not KEY_FILE.exists():
-            key = Fernet.generate_key()
-            with open(KEY_FILE, "wb") as key_file:
-                key_file.write(key)
-            # Set restrictive permissions
-            os.chmod(KEY_FILE, 0o600)
-    
-    def _get_key(self) -> bytes:
-        """Get the encryption key."""
-        with open(KEY_FILE, "rb") as key_file:
-            return key_file.read()
-    
-    def _get_cipher(self) -> Fernet:
-        """Get the cipher for encryption/decryption."""
-        return Fernet(self._get_key())
-    
+
     def _load_tokens(self) -> None:
-        """Load tokens from storage."""
+        """Load and decrypt the stored tokens."""
         self.tokens = {}
-        if TOKENS_FILE.exists():
-            try:
-                with open(TOKENS_FILE, "r") as f:
-                    encrypted_data = json.load(f)
-                    
-                cipher = self._get_cipher()
-                for platform, entries in encrypted_data.items():
-                    self.tokens[platform] = []
-                    for entry in entries:
-                        decrypted_token = cipher.decrypt(entry["token"].encode()).decode()
-                        entry["token"] = decrypted_token
-                        self.tokens[platform].append(entry)
-            except Exception as e:
-                logger.error(f"Error loading tokens: {e}")
-                self.tokens = {}
-    
-    def save_token(self, platform: str, token: str, name: str, scopes: List[str], 
+        try:
+            stored = token_store.load()
+            if stored is not None:
+                self.tokens = token_store.decrypt(self._cipher, stored)
+        except Exception as e:
+            logger.error(f"Error loading tokens: {e}")
+            self.tokens = {}
+
+    def save_token(self, platform: str, token: str, name: str, scopes: List[str],
                   expires_at: Optional[str] = None) -> None:
         """Save a token securely."""
-        if platform not in self.tokens:
-            self.tokens[platform] = []
-        
-        # Encrypt the token
-        cipher = self._get_cipher()
-        encrypted_token = cipher.encrypt(token.encode()).decode()
-        
-        token_data = {
+        self.tokens.setdefault(platform, []).append({
             "name": name,
-            "token": token,  # Store unencrypted in memory
-            "encrypted_token": encrypted_token,
+            "token": token,  # plain in memory, encrypted on disk
             "scopes": scopes,
             "created_at": datetime.now().isoformat(),
             "expires_at": expires_at
-        }
-        
-        self.tokens[platform].append(token_data)
-        self._save_tokens()
-        
-    def _save_tokens(self) -> None:
-        """Save tokens to disk."""
-        # Convert to format for saving (with encrypted tokens)
-        save_data = {}
-        for platform, entries in self.tokens.items():
-            save_data[platform] = []
-            for entry in entries:
-                save_entry = entry.copy()
-                save_entry["token"] = entry["encrypted_token"]
-                del save_entry["encrypted_token"]
-                save_data[platform].append(save_entry)
-        
-        with open(TOKENS_FILE, "w") as f:
-            json.dump(save_data, f, indent=2)
-        
-        # Set restrictive permissions
-        os.chmod(TOKENS_FILE, 0o600)
-    
+        })
+        token_store.save({
+            plat: [{**entry, "token": token_store.encrypt(self._cipher, entry["token"])} for entry in entries]
+            for plat, entries in self.tokens.items()
+        })
+
     def list_tokens(self, platform: Optional[str] = None) -> Dict[str, List[Dict[str, Any]]]:
         """List all tokens or tokens for a specific platform."""
         if platform:
@@ -361,29 +303,6 @@ class BitbucketTokenGenerator:
             "snippet", "snippet:write", "issue", "issue:write", "wiki", "wiki:write", 
             "webhook", "webhook:write", "project", "project:write"
         ]
-
-
-def display_tokens(tokens: Dict[str, List[Dict[str, Any]]]) -> None:
-    """Display tokens in a formatted table."""
-    for platform, platform_tokens in tokens.items():
-        if not platform_tokens:
-            console.print(f"No tokens found for {platform}")
-            continue
-            
-        table = Table(title=f"{platform} Tokens")
-        table.add_column("Name")
-        table.add_column("Scopes")
-        table.add_column("Created")
-        table.add_column("Expires")
-        
-        for token in platform_tokens:
-            scopes = ", ".join(token.get("scopes", []))
-            created = token.get("created_at", "Unknown")
-            expires = token.get("expires_at", "Never")
-            
-            table.add_row(token["name"], scopes, created, expires)
-        
-        console.print(table)
 
 
 def main():
