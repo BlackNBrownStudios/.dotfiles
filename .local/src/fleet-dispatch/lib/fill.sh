@@ -341,6 +341,20 @@ take_epic() {
   return 0
 }
 
+# parent_gate <project> <key> -- refuse (return 1, the why said) a row the board feed's open_of names as a
+# parent: one closes when its children do, so its own session runs empty (ar-1836, started three times under
+# its open child ar-5600). `start --now` (START_NOW) takes one and logs it. A feed it cannot read, or one
+# with no open_of (an old notes), is said and passes: load_extras already holds a pass on it, and a failed
+# read must not stop every hand start and triage restart over a check that matters to few rows.
+parent_gate() {
+  local feed kids=''
+  feed=$(notes board --json 2>/dev/null) && kids=$(jq -r --arg k "$2" '.open_of // empty | .[$k] // 0' <<<"$feed" 2>/dev/null)
+  [[ "$kids" =~ ^[0-9]+$ ]] || { say "promote $2: no open_of from notes board --json, so it may be a parent (an old notes? notes-bootstrap --build-only)"; return 0; }
+  [ "$kids" != 0 ] || return 0
+  [ -n "${START_NOW:-}" ] || { say "skip $1: $2 is a parent: $kids open row(s) name it in #of/, so it closes when they do (start a child, or start --now)"; return 1; }
+  logline "human start past a parent: $1 $2 ($kids open child row(s))"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -348,10 +362,7 @@ take_epic() {
 # (load_gates) is refused before the start, the human's Start too: the gate is the row's own word that
 # it waits. One exception: `start --now` (START_NOW, set by cmd_start alone, never a fill) takes a
 # pending #after/ as clear and logs it, since an order between rows is not a decision; an ask, rbw,
-# hold or dead gate still refuses. A parent (an open row names it in #of/, the feed's open_of, any release) is
-# refused the same way, for the same reason: it closes when its children do, so its own session runs empty
-# (ar-1836, started by hand three times under its open child ar-5600); `start --now` takes one too and logs it.
-# The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
+# hold or dead gate still refuses. A parent is refused the same way (parent_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
 # reads), all but a time of day, which would hold the item again the next morning; once the item is
 # queued their hashtags come off the row. A hand start (PROMOTE_RESTART, cmd_start alone) also takes a row
 # left started by its own item that closed cancelled or failed (row_restart), filing a fresh item, never claiming it again;
@@ -407,15 +418,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  local board kids
-  board=$(notes board --json 2>/dev/null) || { say "skip $project: notes board --json failed, so whether $key is a parent cannot be read"; return 1; }
-  kids=$(jq -r --arg k "$key" 'if has("open_of") then .open_of[$k] // 0 else "-" end' <<<"$board")
-  case "$kids" in
-    0) ;;
-    -) say "skip $project: notes board --json has no open_of, so whether $key is a parent cannot be read (an old notes? notes-bootstrap --build-only)"; return 1 ;;
-    *) if [ -n "${START_NOW:-}" ]; then logline "human start past a parent: $project $key ($kids open child row(s))"
-       else say "skip $project: $key is a parent: $kids open row(s) name it in #of/, so it closes when they do (start a child, or start --now)"; return 1; fi ;;
-  esac
+  parent_gate "$project" "$key" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -436,13 +439,11 @@ promote() {
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
   # The row's words are the item's title: no checkbox, id comment or #tags.
-  local title brief rest=''
+  local title board brief rest=''
   title=$(sed -E 's/^- \[.\] //; s/<!--[^>]*-->//g; s/(^| )#[A-Za-z0-9_/:.-]+//g; s/ +$//' <<<"$line")
-  # The row is the task's record (QUEUE.md): the item's body is the task's first line, the row's
-  # brief, then the rest of the task (the lines after its first), a snapshot of what it starts
-  # with. A brief the task already carries (a --brief written from the row) is not repeated. The
-  # parent check's read serves unless the start stamped the row's id, which that read cannot know.
-  [ "$id" = "$key" ] || board=$(notes board --json 2>/dev/null) || say "promote $id: notes board --json failed, so the item has no brief from its row"
+  # The row is the task's record (QUEUE.md): the item's body is the task's first line, the row's brief, then
+  # the rest of the task, a snapshot. A brief the task already carries (a --brief from the row) is not repeated.
+  board=$(notes board --json 2>/dev/null) || say "promote $id: notes board --json failed, so the item has no brief from its row"
   brief=$(jq -r --arg p "$project" --arg k "$id" \
     'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' <<<"$board" 2>/dev/null)
   # A #requested row's created date rides as `asked:`, what a fresh ask is measured from (ASK_JQ).
