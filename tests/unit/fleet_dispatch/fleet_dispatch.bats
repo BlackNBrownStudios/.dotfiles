@@ -676,9 +676,10 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
   row game agent gk-2 "- [ ] check(alert): game Disk firing since 2026-11-25 #size/l $T <!-- id:gk-2 -->"
   row game agent gk-3 "- [ ] fix(runner): briefing is STALLED: no detail #high $T <!-- id:gk-3 -->"
-  board_row game agent gk-1 '[]' '[]'; board_row game agent gk-2 '[]' '[]'; board_row game agent gk-3 '[]' '[]'
+  row game agent gk-4 "- [ ] fix(tests): game-flake flipped red 2026-11-24, expected: x #high $T <!-- id:gk-4 -->"
+  board_row game agent gk-1 '[]' '[]'; board_row game agent gk-2 '[]' '[]'; board_row game agent gk-3 '[]' '[]'; board_row game agent gk-4 '[]' '[]'
   jq -c 'if .id == "gk-2" then .size = "l" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  skipv gk-1 needs-person 'Watch pages the human and pace is their call.'; skipv gk-3 design
+  skipv gk-1 needs-person 'Watch pages the human and pace is their call.'; skipv gk-3 design; skipv gk-4 needs-person 'flake pages the human'
   : > "$NOTES_FIXTURE/calls.log"
   run skip_exits --dry-run
   assert_success
@@ -686,7 +687,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   # NEGATIVE CONTROL: the plain needs-person row in the same pass still takes its exit
   assert_line 'improve	game	gx-3	needs-person'
   skip_exits
-  run grep -E 'gk-[123]|check\((watch|alert)\)|fix\(runner\)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'gk-[1234]|check\((watch|alert)\)|fix\((runner|tests)\)' "$NOTES_FIXTURE/calls.log"
   assert_failure
   assert_equal "$(jq -r 'select((.key | startswith("gk-")) and .exit) | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
   grep -q 'id:gk-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "gk-1 left the agent board: $(grep gk-1 "$NOTES_FIXTURE/rows.game.agent")"

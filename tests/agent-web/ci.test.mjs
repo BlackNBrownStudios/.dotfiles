@@ -498,6 +498,66 @@ test("a Quarantine chip re-reads the tests under the q keys, and the suites' key
   tests = {};
 });
 
+const FCOLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
+const fcase = (o) => ({ case: "P.Gate.Opens", class: "P.Gate", verdict: "flaky", level: "warn", f: 9, n: 400, fails: "9/400", upper: 0.041, bound: "4.1%", flip_count: 3, flips: "3o", cause: "clock", patterns: ["wait", "clock"], ...o });
+const FSAYS = "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%";
+const fdata = (o = {}) => ({
+  repo: "O/yard", scored: NOW() - 120, cases: 4, gate: { says: FSAYS, level: "bad" }, stale: null, error: null,
+  rows: [
+    fcase({ case: "P.Gate.Locks", verdict: "broken", level: "bad", f: 50, n: 50, fails: "50/50", upper: 1, bound: "100.0%", flip_count: 0, flips: "0", cause: "", patterns: [] }),
+    fcase(),
+    fcase({ case: "P.Fence.Shuts", fails: "4/200", bound: "8.0%", flip_count: 2, flips: "2", cause: "order", patterns: ["static"] }),
+  ],
+  table: { q: "", state: "", sort: "", dir: "", total: 3, shown: 3, states: [{ name: "flagged", n: 3 }, { name: "flaky", n: 2 }, { name: "broken", n: 1 }, { name: "thin", n: 0 }, { name: "stable", n: 1 }, { name: "all", n: 4 }], columns: FCOLS.map(tcol),
+    facets: [{ key: "verdict", on: [], clear: "", values: [{ value: "flaky", n: 2, pct: 67, on: false, q: "verdict:flaky" }, { value: "broken", n: 1, pct: 33, on: false, q: "verdict:broken" }] }] },
+  ...o,
+});
+
+test("the Flake table lists each case with its verdict, fails/runs, bound, flips, cause and patterns, and the gate footer", () => {
+  showTests(tdata({ quarantine: qdata(), flake: fdata() }));
+  const b = tests_.innerHTML;
+  assert.ok(b.indexOf('id="sec-quarantine"') < b.indexOf('id="sec-tests-flake"'), "below the quarantine");
+  assert.match(b, /<div data-tbl="f">.*id="flk-q"/s, "its own search box under the f keys");
+  for (const h of ["case", "verdict", "fails/runs", "bound95", "flips", "cause", "patterns"]) assert.match(b.slice(b.indexOf('data-tbl="f"')), new RegExp(`data-label="${h.replace("/", "\\/")}"`), `${h} header`);
+  assert.match(b, /data-ts="flaky"/, "the verdict chip");
+  assert.match(b, /data-ts="broken"/);
+  assert.match(b, /class="tfilters"/, "the facet row");
+  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Locks<\/td><td class="bad">broken<\/td><td class="n">50\/50<\/td><td class="n">100\.0%<\/td><td class="n">0<\/td><td class="muted">-<\/td><td class="wrap muted">-<\/td>/);
+  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Opens<\/td><td class="warn">flaky<\/td><td class="n">9\/400<\/td><td class="n">4\.1%<\/td><td class="n" title="[^"]*order flip[^"]*">3o<\/td><td class="">clock<\/td><td class="wrap muted">wait clock<\/td>/);
+  assert.match(b, new RegExp(`<div class="cline bad">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
+  assert.doesNotMatch(b, /flake\.json is/);
+});
+
+test("a stale score shows the stale line and a malformed file the parse-error line; no file draws nothing", () => {
+  const stale = "flake.json is 40 h old (over 36 h): the score runs after each schedules-sync, so it has stopped";
+  showTests(tdata({ flake: fdata({ stale }) }));
+  assert.match(tests_.innerHTML, new RegExp(`<div class="panel down">${stale.replace(/[()]/g, "\\$&")}</div>`));
+  assert.match(tests_.innerHTML, /P\.<wbr>Gate\.<wbr>Opens/, "the rows still list");
+  showTests(tdata({ flake: fdata({ repo: null, error: "flake.json: expected value at line 1 column 1", rows: [], cases: 0, gate: null, scored: null, table: { ...fdata().table, total: 0, shown: 0, facets: [] } }) }));
+  assert.match(tests_.innerHTML, /<div class="panel down">flake\.json: expected value at line 1 column 1<\/div>/);
+  assert.match(tests_.innerHTML, /No score to list\./);
+  assert.doesNotMatch(tests_.innerHTML, /scored .* ago/);
+  showTests(tdata({ flake: fdata({ repo: null, rows: [], cases: 0, gate: null, scored: null, table: { ...fdata().table, total: 0, shown: 0 } }) }));
+  assert.doesNotMatch(tests_.innerHTML, /sec-tests-flake/, "negative control: no file, no block");
+  // a file from before the window was scored has no gate line
+  showTests(tdata({ flake: fdata({ gate: null }) }));
+  assert.doesNotMatch(tests_.innerHTML, /gate false-red/);
+});
+
+test("a Flake chip re-reads the tests under the f keys, and the other tables' keys ride along", async () => {
+  showTests(tdata({ quarantine: qdata(), flake: fdata() }));
+  run("st.views.infra = 'tq=tier%3Aui&qs=ended'");
+  tests = tdata({ quarantine: qdata(), flake: fdata() });
+  asked.length = 0;
+  const chip = { dataset: {}, closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "f" } } : sel === "[data-ts]" ? { dataset: { ts: "broken" } } : null) };
+  fire(tests_, "click", { type: "click", target: chip });
+  await settled();
+  assert.deepEqual(asked, ["/api/tests?tq=tier%3Aui&qs=ended&fs=broken"]);
+  assert.equal(run("tblParams(st.views.infra, FLK_PRE).toString()"), "fs=broken");
+  run("st.views.infra = ''");
+  tests = {};
+});
+
 test("the repo picker sits above the lanes, and a new repo drops the picked runs", () => {
   showTests(tdata({ repos: ["o/play", "o/binks"], repo: "o/binks" }));
   assert.match(tests_.innerHTML, /<select data-twin="repo" data-tclear="run" aria-label="repo"><option value="o\/play">o\/play<\/option><option value="o\/binks" selected>o\/binks<\/option><\/select><\/div>/);

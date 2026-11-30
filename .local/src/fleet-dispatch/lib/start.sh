@@ -398,12 +398,25 @@ cause_line() {
   local c q w out fixes probe
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
-  w=$(jq -r '.title // .task // ""' <<<"$1" | sed -nE '1s/^check\(watch\): ([^ ]+).*/\1/p')
+  w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
   out=$([ -z "$c" ] || [ -z "$q" ] || fleet-bench triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
   echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage asks the human once."
+}
+
+# measure_item <slug> <tags> <item json>: a measure-only item, which closes on a report, not a PR: a `measure` tag, or
+# a headline that opens with measure or re-measure after its type. The headline is read by `notes row parse`, the
+# one row grammar, not by a regex of ours; a parse that fails says so, since the item would otherwise be briefed as
+# a PR item with no diff to merge.
+measure_item() {
+  local _t _a head_title head_ok parsed
+  [[ "$2" != *" measure "* ]] || return 0
+  parsed=$(jq -r '(.title // .task // "") | split("\n")[0]' <<<"$3" | notes row parse 2>/dev/null) ||
+    say "item_brief $1: notes row parse failed, so a measure headline is briefed as a PR item"
+  IFS=$'\t' read -r _t _a head_title head_ok <<<"$parsed"
+  [ "${head_ok:-0}" = 1 ] && [[ "${head_title,,}" =~ ^(re-?)?measure([^a-z0-9_]|$) ]]
 }
 
 # item_brief <item json> [harness] -> the prompt a queue item's session starts on: plan mode gets
@@ -454,13 +467,8 @@ item_brief() {
   # A verify item (reconcile_epics) carries its whole method in its task: no entry skill, and it
   # closes on proof, whatever kind its title parses as.
   [[ "$tags" != *" verify "* ]] || { entry='' exit_=proof kind=verify; }
-  # So does a measure-only item: a `measure` tag, or a headline that opens with measure or re-measure
-  # after its type. Why: perf and chore exit on a PR, so ar-793's re-measure got a tier-3 PR brief
-  # with no diff to merge (ar-1079).
-  if [ "${exit_:-pr}" = pr ] && { [[ "$tags" == *" measure "* ]] ||
-    jq -e '(.title // .task // "") | split("\n")[0] | test("^[a-z]+\\([^)]*\\): *(re-?)?measure\\b"; "i")' <<<"$it" >/dev/null; }; then
-    entry='' exit_=proof kind=measure
-  fi
+  # So does a measure-only item (measure_item): ar-793's re-measure got a tier-3 PR brief with no diff to merge (ar-1079).
+  if [ "${exit_:-pr}" = pr ] && measure_item "$slug" "$tags" "$it"; then entry='' exit_=proof kind=measure; fi
   # A kind that opens no PR has no PR to stop at, and no tier-3 merge gate to name.
   case "$exit_" in doc+ask | proof) nopr=1 pr_only='' ;; esac
   if headless "$harness"; then
