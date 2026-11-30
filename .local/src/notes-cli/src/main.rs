@@ -586,7 +586,8 @@ struct ProjectsArgs {
     commit: Option<String>,
     /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
-    /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
+    /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
+    /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
     /// end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
@@ -718,8 +719,8 @@ struct TagArgs {
 /// `notes ptask <name> ...` verbs - the project analog of `FocusCmd`, on the sheet's `## Tasks`.
 #[derive(clap::Subcommand)]
 enum PtaskCmd {
-    /// List the open version's rows (TSV: `path<TAB>line<TAB>key<TAB>text`;
-    /// with --version/--all a fifth `version` column is appended)
+    /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
+    /// with --version/--all a fifth `version` column is appended). Epics are listed by `epics`
     List {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
@@ -922,6 +923,8 @@ enum PtaskCmd {
     },
     /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
     Split,
+    /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
+    Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead
