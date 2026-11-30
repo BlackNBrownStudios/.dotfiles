@@ -41,7 +41,7 @@ def sh(args, cwd=None, check=True):
     return r.stdout
 
 
-def repo_list(path):
+def gate_repos(path):
     """[(owner/name, checkout path or None)] from the list."""
     out = []
     for raw in open(path).read().splitlines():
@@ -219,7 +219,7 @@ def report_main(gg, argv):
     until = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     since = until - datetime.timedelta(days=days)
     changes, unread = [], {}
-    for repo, path in repo_list(repos_file):
+    for repo, path in gate_repos(repos_file):
         try:
             changes += read_repo(gg, repo, path, since)
         except (RuntimeError, OSError, ValueError) as e:
