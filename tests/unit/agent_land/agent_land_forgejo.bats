@@ -1,0 +1,241 @@
+#!/usr/bin/env bats
+# agent-land: a Forgejo origin: the merge through its API, the prs store host, catch-up, status reads, the bouncer and token handling.
+# gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 16 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
+
+load 'common'
+
+@test "a PR on a Forgejo origin (bnb-game-servers): merged through the API pinned to HEAD, recorded on the item, no gh" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item-line: added "Item: ship" to the body'
+  assert_line 'checks: green'
+  assert_line 'merge: #42 MERGED at 01234567'
+  assert_line 'item: ship done with pr:o/r#42'
+  assert_line --index -1 'landed #42'
+  run grep -c '^gh ' "$LOG"
+  assert_output 0
+  run grep -c '^curl POST pulls/42/merge {"Do":"squash","head_commit_id":"0123456789abcdef"}$' "$LOG"
+  assert_output 1
+  run grep -c '^git -C . fetch -q origin +refs/heads/main:refs/remotes/origin/main$' "$LOG"
+  assert_output 1
+  run grep -c '^curl GET pulls/42/files?limit=50&page=1$' "$LOG"
+  assert_output 1
+  run agent-queue show ship --json
+  assert_output --partial '"pr":"o/r#42"'
+  assert_output --partial '"merged":"fedcba9876543210fedcba9876543210fedcba98"'
+  assert_output --partial '"state":"done"'
+}
+
+@test "prs: a Forgejo PR's store is named by the project map's forges.forgejo host, not the html_url host (ar-4530)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '{"forges":{"forgejo":"store.example"}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  run grep '^schedules-sync' "$LOG"
+  assert_output 'schedules-sync sync-prs store.example/o/r'
+}
+
+@test "prs: a Forgejo PR with no readable project map keeps the html_url host (ar-4530)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf 'not json\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  run grep '^schedules-sync' "$LOG"
+  assert_output 'schedules-sync sync-prs forgejo.example/o/r'
+  : >"$LOG"
+  SO_PROJECT_MAP="$SANDBOX/none.json" run "$LAND" 42 --item ship
+  run grep '^schedules-sync' "$LOG"
+  assert_output 'schedules-sync sync-prs forgejo.example/o/r'
+}
+
+@test "a Forgejo-canonical checkout (home-config): its forgejo remote, not the GitHub origin, carries every git step" {
+  forgejo
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  printf '%s\n' "$SANDBOX/hc" >"$NOTES_FIXTURE/toplevel"
+  printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/forgejo.url"
+  printf '1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship --merge-commit
+  assert_success
+  assert_line 'fetch: merged forgejo/main (1 behind) into the head and pushed it'
+  assert_line 'proof: evidence commit 0123456789abcdef is an ancestor of forgejo/main'
+  run grep -c '^gh \|origin' "$LOG"
+  assert_output 0
+  run grep -c '^git push -q forgejo HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
+  run grep -c '"Do":"merge"' "$LOG"
+  assert_output 1
+}
+
+@test "Forgejo: the base moves on again during the merged-up head's checks: merged up and re-checked again, not landed behind it (ar-6115)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'landing that green head behind it'
+  assert_line 'fetch: merged origin/main (1 behind) into the head and pushed it'
+  assert_line 'fetch: merged origin/main (3 behind) into the head and pushed it'
+  assert_line 'fetch: current with origin/main'
+  assert_line 'landed #42'
+  run grep -c '^checks: green$' <<<"$output"
+  assert_output 3
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 2
+  # The merge comes after the last push and the status read of that head.
+  [ "$(grep -n '^git push -q origin' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^curl GET commits/.*/status' "$LOG" | tail -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^curl GET commits/.*/status' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^curl POST pulls/42/merge' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "Forgejo: a base that keeps moving through FJ_CATCHUP_MAX merged-up runs exits 3 with nothing merged (ar-6115)" {
+  forgejo
+  export AGENT_LAND_FJ_CATCHUP_MAX=2
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '1\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'origin/main moved on by 1 during each of 2 merged-up check runs'
+  assert_output --partial 'nothing merged'
+  refute_output --partial 'landing that green head behind it'
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 2
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
+@test "Forgejo --dry-run says a moved base is merged up and re-checked, landed behind only when the pick clears it (ar-6115)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  run "$LAND" 42 --item ship --dry-run
+  assert_success
+  assert_output --partial 'fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time'
+}
+
+@test "a Forgejo check that failed stops at checks, naming it; nothing merged" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '[{"id":1,"status":"success","context":"lint"},{"id":2,"status":"failure","context":"checks / test"}]' >"$NOTES_FIXTURE/fj.status"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: checks / test'
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
+@test "a Forgejo status read that loses its connection reads again and lands" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  : >"$NOTES_FIXTURE/fj.status.reset"
+  AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'checks: lost the connection to the API (1 of 5 retries), reading again'
+  run grep -c 'POST pulls/42/merge' "$LOG"
+  assert_output 1
+}
+
+@test "a Forgejo status read the bouncer refuses (a plain Forbidden) is sent again, and again after its tries run out, then lands" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo 6 >"$NOTES_FIXTURE/fj.status.gate"
+  SO_FORGEJO_GATE_WAIT=0 AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'checks: lost the connection to the API (1 of 5 retries), reading again'
+  assert_line 'checks: green'
+  run grep -c 'POST pulls/42/merge' "$LOG"
+  assert_output 1
+}
+
+@test "a Forgejo status read the bouncer refuses every time stops at checks naming the proxy; nothing merged" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo 999 >"$NOTES_FIXTURE/fj.status.gate"
+  SO_FORGEJO_GATE_WAIT=0 AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'lost the connection to the API 6 times: forgejo.example: the proxy in front of Forgejo refused'
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
+@test "a Forgejo base whose protection rule requires statuses refuses a head with none; with no rule it lands" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '[]' >"$NOTES_FIXTURE/fj.status"
+  export AGENT_LAND_CHECKS_TRIES=1 AGENT_LAND_CHECKS_POLL=0
+  echo '[{"rule_name":"main","enable_status_check":true,"block_on_outdated_branch":false}]' >"$NOTES_FIXTURE/fj.protections"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'origin/main requires checks, so Forgejo would refuse the merge'
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+  echo '[{"rule_name":"release","enable_status_check":true}]' >"$NOTES_FIXTURE/fj.protections"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: none reported'
+}
+
+@test "a Forgejo merge refusal ends with Forgejo's reason, not only curl's status line" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '{"message":"Please try again later","url":"https://forgejo.example/api/swagger"}' >"$NOTES_FIXTURE/fj.refuse"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'Forgejo: Please try again later'
+}
+
+@test "a body edit the proxy's bouncer refuses (a plain Forbidden, not Forgejo's) is sent again and lands" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo 2 >"$NOTES_FIXTURE/fj.gate"
+  SO_FORGEJO_GATE_WAIT=0 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item-line: added "Item: ship" to the body'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl PATCH pulls/42 ' "$LOG"
+  assert_output 3
+}
+
+@test "a body edit the bouncer refuses every time fails at item-line naming the proxy, not Forgejo; nothing merged" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo 9 >"$NOTES_FIXTURE/fj.gate"
+  SO_FORGEJO_GATE_WAIT=0 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'item-line failed: Forgejo pr edit: forgejo.example: the proxy in front of Forgejo refused pulls/42 4 times with a plain-text 403 "Forbidden", not Forgejo'"'"'s'
+  refute_output --partial 'curl: (22)'
+  refute_output --partial 'Forgejo: Forbidden'
+  run grep -c '^curl PATCH pulls/42 ' "$LOG"
+  assert_output 4
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
+@test "a Forgejo dry run reads no token and calls nothing" {
+  forgejo
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$SANDBOX/bin/rbw"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  run "$LAND" 42 --item ship --dry-run
+  assert_success
+  assert_line --partial 'forge: Forgejo forgejo.example/o/r on remote origin'
+  run grep -c '^curl ' "$LOG"
+  assert_output 0
+}
+
+@test "a Forgejo-canonical checkout with no remote on a listed host stops before anything, never falling back to gh" {
+  forgejo
+  export SO_FORGEJO_HOSTS=elsewhere.example
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  printf '%s\n' "$SANDBOX/hc" >"$NOTES_FIXTURE/toplevel"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists'
+  run grep -c '^gh \|^curl ' "$LOG"
+  assert_output 0
+}
