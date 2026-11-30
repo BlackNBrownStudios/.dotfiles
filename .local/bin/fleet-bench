@@ -2441,8 +2441,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
-# shellcheck source=../src/fleet-bench/chain-held.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-held.sh"   # chain_held: a past chain KPI whose clearing step the dispatch conf switched off
+# shellcheck source=../src/fleet-bench/chain-check.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -4643,19 +4643,6 @@ chain_snapshot() {
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"
-}
-
-# chain_check <json> <counts> -> kpi_past, then an `unreadable:` line naming each bounded KPI of
-# <json> that <counts> holds no reading of (`<key>=?`, or no `<key>=` line), exit 2: a KPI that
-# could not be counted is not one under its bound, and Sentinel reads the line as UNKNOWN (ar-5413).
-# A KPI past its bound still exits 1 first. A share over nothing (`<key>=-`) is null in <json> too,
-# but read, so it is no unreadable one.
-chain_check() {
-  local unread
-  kpi_past "$1" || { chain_held "$1"; return 1; }
-  unread=$(jq -r --arg c "$2" '($c | split("\n") | map(select(test("^[a-z0-9_]+=") and (endswith("=?") | not)) | sub("=.*"; ""))) as $read
-    | [to_entries[] | select(.value.bound != null and (.key | IN($read[]) | not)) | .key] | join(" ")' <<<"$1") || unread='?'
-  [ -z "$unread" ] || { echo "unreadable: $unread could not be counted"; return 2; }
 }
 
 # chain [--json|--check] [--kpi <key>] -- the KPI_CHAIN rows of the KPI table, counted now. --check
