@@ -141,9 +141,6 @@ pub struct Job {
     /// Runs of this job in the window that this row stands for (see `collapse`); 1 for a row
     /// that is one run.
     pub runs: u32,
-    /// A scheduled job's next start, when systemd knows it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<i64>,
 }
 
 impl Job {
@@ -162,8 +159,19 @@ impl Job {
             url: None,
             log: None,
             runs: 1,
-            next: None,
         }
+    }
+}
+
+impl Job {
+    /// Whether the Schedules tab has a row for this job, by its name: agentctl runners and timers.
+    pub fn scheduled(&self) -> bool {
+        matches!(self.source, Source::Agentctl | Source::Timer)
+    }
+
+    /// Every run of this job, as Jobs lists them: its history, which Jobs keeps.
+    pub fn history(&self) -> crate::links::Link {
+        crate::links::Link::to(crate::links::Kind::Job, self.name.clone())
     }
 }
 
@@ -205,13 +213,24 @@ impl crate::table::Row for Job {
         }
     }
 
-    /// The name opens every run of the job, the host its machine.
+    /// The name opens the job's Schedules row, where its last and next run are (a runner or a
+    /// timer has one); a job with no schedule opens its runs. The host opens its machine.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
-            "name" => Some(Link::to(Kind::Job, self.name.clone())),
+            "name" if self.scheduled() => Some(Link::to(Kind::Schedule, self.name.clone())),
+            "name" => Some(self.history()),
             "host" if !self.host.is_empty() => Some(Link::to(Kind::Machine, self.host.clone())),
             _ => None,
+        }
+    }
+
+    /// A row that stands for several runs links to all of them: `history`.
+    fn extra_links(&self) -> Vec<(&'static str, crate::links::Link)> {
+        if self.runs > 1 {
+            vec![("history", self.history())]
+        } else {
+            Vec::new()
         }
     }
 
@@ -353,6 +372,36 @@ pub fn timer_starts() -> Result<std::collections::HashMap<String, i64>, String> 
     systemd::timers_next()
 }
 
+/// The Jobs search that lists the local Unity gates that failed: the one query Runners' Local Unity
+/// line counts and links to, so its count is this view's count.
+pub const UNITY_FAILED: &str = "source:unity result:fail result:timeout result:error";
+
+/// Runners' Local Unity line: the failed local gates of `DEFAULT_WINDOW_SECS`, counted from the
+/// run ledger, the one home of a gate that ran on a workstation (it never reaches GitHub), and
+/// linked to the Jobs view of them. An unreadable ledger says `not read`, never zero.
+pub fn unity_failed_line(paths: &Paths, at: i64) -> crate::count_line::CountLine {
+    let (jobs, errs) = local::unity(paths, at - DEFAULT_WINDOW_SECS);
+    unity_line(&jobs, &errs)
+}
+
+fn unity_line(jobs: &[Job], errs: &[String]) -> crate::count_line::CountLine {
+    use crate::count_line::CountLine;
+    use crate::links::{Kind, Link};
+    let link = Link::to(Kind::JobsView, UNITY_FAILED);
+    // A skipped line is a partial read; an error with nothing read is the ledger itself failing.
+    if jobs.is_empty() && !errs.is_empty() {
+        return CountLine::unread("Local Unity", link);
+    }
+    let view = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "");
+    let n = view.apply(jobs).len();
+    let level = if n > 0 {
+        crate::vocab::Level::Bad
+    } else {
+        crate::vocab::Level::Ok
+    };
+    CountLine::new(format!("Local Unity: {n} failed in 24h"), n, level, link)
+}
+
 /// Collect every source in parallel: the slow ones are network (Prometheus) and journald.
 pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
     let at = now();
@@ -469,6 +518,85 @@ mod tests {
         j
     }
 
+    /// A unity ledger over `NOW`: a failed gate, a pass, a timeout (a failure, whatever its word) and an
+    /// old failure outside the window.
+    fn unity_ledger(now: i64) -> String {
+        [
+            format!(
+                "{}\t{}\tfail\tEditMode\twt1\tfeat/a\tgame",
+                now - 60,
+                now - 120
+            ),
+            format!(
+                "{}\t{}\tpass\tEditMode\twt1\tfeat/a\tgame",
+                now - 30,
+                now - 90
+            ),
+            format!(
+                "{}\t{}\ttimeout\tPlayMode\twt2\tfeat/b\tgame",
+                now - 20,
+                now - 80
+            ),
+            format!(
+                "{}\t{}\tfail\tEditMode\twt3\tfeat/c\tgame",
+                now - 90_000,
+                now - 90_100
+            ),
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn the_local_unity_count_is_the_jobs_view_of_failed_unity_runs_over_24h() {
+        let now = 1_000_000;
+        let dir = std::env::temp_dir().join(format!("hub-unity-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("unity.tsv"), unity_ledger(now)).unwrap();
+        let paths = Paths {
+            unity_runs: dir.join("unity.tsv"),
+            ..Paths::from_env()
+        };
+        let line = unity_failed_line(&paths, now);
+        // The Jobs tab's own read and query: what the line links to lists as many rows.
+        let (jobs, _) = local::unity(&paths, now - DEFAULT_WINDOW_SECS);
+        let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "")
+            .apply(&jobs)
+            .len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            listed, 2,
+            "the fail and the timeout list; the pass and the old failure do not"
+        );
+        assert_eq!(line.n, Some(listed));
+        assert_eq!(line.says, "Local Unity: 2 failed in 24h");
+        assert_eq!(
+            line.href,
+            "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror"
+        );
+        assert_eq!(line.level, crate::vocab::Level::Bad);
+    }
+
+    #[test]
+    fn an_unreadable_unity_ledger_says_not_read_never_zero() {
+        // A directory where the ledger should be is a read error, not an absent file.
+        let dir = std::env::temp_dir().join(format!("hub-unity-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths {
+            unity_runs: dir.clone(),
+            ..Paths::from_env()
+        };
+        let line = unity_failed_line(&paths, 1_000_000);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(line.says, "Local Unity: not read");
+        assert_eq!(line.n, None);
+        // An absent ledger is a quiet host: zero, said as zero.
+        let none = Paths {
+            unity_runs: "/nonexistent/unity.tsv".into(),
+            ..Paths::from_env()
+        };
+        assert_eq!(unity_failed_line(&none, 1_000_000).n, Some(0));
+    }
+
     #[test]
     fn a_job_opens_its_runs_and_the_machine_it_ran_on() {
         use crate::links::{Kind, Link};
@@ -479,6 +607,10 @@ mod tests {
             Some(Link::to(Kind::Job, "pg-agent-9 EditMode"))
         );
         assert_eq!(j.link("host"), None, "no host, no link");
+        // A runner's name opens its Schedules row (last and next); its runs stay one link away.
+        let r = done(Source::Agentctl, "dream", 100, true);
+        assert_eq!(r.link("name"), Some(Link::to(Kind::Schedule, "dream")));
+        assert_eq!(r.history(), Link::to(Kind::Job, "dream"));
         j.host = "workstation".into();
         assert_eq!(j.link("host"), Some(Link::to(Kind::Machine, "workstation")));
         let v = crate::table::View::new::<Job>("host:=workstation", "", "", "");

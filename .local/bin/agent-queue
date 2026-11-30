@@ -2057,7 +2057,7 @@ overflow_row() {
 # priority and tags up to date. A project with no lab sheet or no row
 # code files nothing, and a failed write never stops the add. The row is the task: the item's
 # <body> is its brief (row_brief), and the item keeps a snapshot of it beside the run.
-# A plan phase's row also carries `#takes/<id>` for each row it takes (AQ_ITEM_TAKES, ar-3886).
+# A plan phase runs on the rows it takes (AQ_ITEM_TAKES) and files no stand-in for them (ar-6672).
 # <want> is the channel of a human's want, or empty: the notes writer then stamps #requested.
 # An empty <priority> files the row untagged: a machine filer's, judged by the priority rubric.
 # <keep> non-empty files the row un-started (an add over the cap, see overflow_row). <gates>, board gate
@@ -2086,7 +2086,7 @@ story_owed() {
 }
 
 file_story() {
-  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=()
+  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=() tk=() tp
   ! interrupt_tag "${9:-}" || gates+="${gates:+ }interrupt"
   for g in $gates; do gt+=" #$g"; done
   [ -z "${5:-}" ] || want=(--want "$5")
@@ -2098,10 +2098,42 @@ file_story() {
   IFS=$'\t' read -r project lab code < <(project_board "$1")
   [ -n "$lab" ] && [ -n "$code" ] || return 0
   command -v notes >/dev/null || { echo "agent-queue: no story row filed: no notes on PATH" >&2; return 0; }
+  # A plan phase runs on the rows it takes and files no stand-in (ar-6672): a `#takes/<id>` row beside the
+  # taken one was a second copy of the same work, which nothing read and dispatch could pick as well (96
+  # copies in one reconcile pass, 2026-11-29). It runs on the first taken row that is open and that no live
+  # item runs, on whichever board it lives; that row keeps its own brief, as a linked twin does (ar-2943),
+  # and takes the phase's gates, so a held phase still waits on the board. Each other open taken row waits
+  # on it (#after/<that row>), so dispatch never picks it beside the phase, and the phase's landing closes
+  # it (agent-land --plan --phase, phase_takes). A closed taken row adds nothing; a phase with no open row
+  # to take files its own row, like a phase that takes none.
+  read -ra tk <<<"${AQ_ITEM_TAKES:-}"
+  if [ "${#tk[@]}" -gt 0 ]; then
+    local tb take="" tlab tproj rp rl rc2 rest=() r
+    tb="$(notes board --json 2>/dev/null | jq -r --args '. as $b | $ARGS.positional[] | . as $id
+      | select(test("^[a-z0-9]+-[0-9]+$")) | first($b.rows[]? | select(.id == $id and .state == "open")) | "\(.id)\t\(.project)"' "${tk[@]}" 2>/dev/null)" || tb=""
+    while IFS=$'\t' read -r r tp; do
+      [ -n "$r" ] || continue
+      IFS=$'\t' read -r rp rl rc2 < <(project_board "$tp")
+      [ -n "$rl" ] && [ -z "$(live_owner row "$rp:$r" 2>/dev/null)" ] || continue
+      if [ -z "$take" ]; then take=$r tproj=$rp tlab=$rl; else rest+=("$rl:$rp:$r"); fi
+    done <<<"$tb"
+    if [ -n "$take" ]; then
+      if [ -n "$gates" ] && ! gate_row "$tproj:$take" "$tlab" agent $gates; then
+        echo "agent-queue: taken row $take did not take its gates ($gates); add them by hand: $GATE_HINT" >&2
+        return 0
+      fi
+      [ -n "$keep" ] || notes --profile "$tlab" ptask "$tproj" --agent start "$take" >/dev/null 2>&1 ||
+        echo "agent-queue: taken row $take on $tproj could not be started" >&2
+      for r in ${rest[@]+"${rest[@]}"}; do
+        IFS=: read -r rl rp rc2 <<<"$r"
+        gate_row "$rp:$rc2" "$rl" agent "after/$take" ||
+          echo "agent-queue: taken row $rc2 on $rp did not take #after/$take, so dispatch may pick it beside the phase: $GATE_HINT" >&2
+      done
+      printf '%s\t%s\t%s\n' "$tproj" "$tlab" "$take"
+      return 0
+    fi
+  fi
   [ "${4%-*}" = "$code" ] && of=" #of/$4"
-  # A plan phase that takes rows (add_plan sets AQ_ITEM_TAKES) tags its new row #takes/<id> for each: the taken row is handed
-  # over. A twin row linked instead of filed keeps its own tags.
-  for g in ${AQ_ITEM_TAKES:-}; do [[ "$g" =~ ^[a-z0-9]+-[0-9]+$ ]] && of+=" #takes/$g"; done
   # The row's words: no markers or #tags of the task's own. The board refuses untyped text, so the
   # row is `notes`'s typed form of them, cut to the board's 80.
   text="$(bare_words <<<"$text")"

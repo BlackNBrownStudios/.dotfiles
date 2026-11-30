@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# gate-guard: a PR that loosens a gate is held until the human's label (plan
+# gate-guard: a PR that loosens a gate is reported, and with --hold held until the human's label (plan
 # everything-should-wondrous-snail P3). Each hold has its passing twin: the same file changed the
 # tightening way. The repo is a fixture built here; the check reads git alone.
 
@@ -23,7 +23,15 @@ setup() {
 }
 
 commit() { git add -A && git -c user.name=t -c user.email=t@t commit -qm "$1"; }
-check() { python3 "$GG" check "$@" main HEAD; }
+check() { python3 "$GG" check --hold "$@" main HEAD; }
+
+@test "without --hold a gate change is reported as a warning and passes, label or not" {
+  echo 'echo loosened' > tools/check.sh && commit loosen
+  run python3 "$GG" check --labels '' main HEAD
+  assert_success
+  assert_output --partial '::warning::gate-guard: edits tools/check.sh, a listed gate file'
+  assert_output --partial 'reported only: the hold is off'
+}
 
 @test "a change to no gate passes and says how many patterns it read" {
   echo more >> README.md && commit readme

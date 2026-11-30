@@ -8,7 +8,8 @@
 //! column, and the same key repeated means any of them (`source:unity source:k8s`). `-key:value`
 //! excludes, `-word` excludes text. A bare word matches the row's text. Values match without
 //! case, `key:value` by prefix (`key:=value` the whole value, for one record by its id) and a
-//! word anywhere in the text; `key:"two words"` quotes. A key
+//! word anywhere in the text; `key:"two words"` quotes. `key:*` is any value in that column (so
+//! `-key:*` is none), the way a count line links to "every run tied to a release". A key
 //! that is not one of the table's columns is read as a bare word, so `http://x` still searches.
 
 use std::cmp::Ordering;
@@ -132,6 +133,11 @@ pub trait Row {
     fn link(&self, _col: &str) -> Option<Link> {
         None
     }
+    /// Links beside the columns', by their own name, for a row that points somewhere a cell does
+    /// not (a collapsed job's `history`): served with `link`'s, so the surface builds no address.
+    fn extra_links(&self) -> Vec<(&'static str, Link)> {
+        Vec::new()
+    }
 }
 
 /// A table over rows borrowed from a longer list: a surface narrows to its scope first (one
@@ -167,6 +173,9 @@ impl<T: Row> Row for &T {
     fn link(&self, col: &str) -> Option<Link> {
         (*self).link(col)
     }
+    fn extra_links(&self) -> Vec<(&'static str, Link)> {
+        (*self).extra_links()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,6 +197,9 @@ pub struct View {
     pub sort: String,
     pub dir: Dir,
 }
+
+/// The value a `key:` term takes to match any value of that column.
+pub const ANY: &str = "*";
 
 /// One term of a query, as typed (`raw`) and as read.
 #[derive(Debug, Clone, PartialEq)]
@@ -283,7 +295,7 @@ impl Term {
                     if self.exact {
                         t == self.value
                     } else {
-                        t.starts_with(&self.value)
+                        self.value == ANY || t.starts_with(&self.value)
                     }
                 })
             }),
@@ -417,7 +429,6 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::machines::Pool>(),
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
-        phone_table::<crate::ci::LocalFail>(),
     ];
     rows.into_iter().chain(cuts).collect()
 }
@@ -535,6 +546,7 @@ pub fn links<R: Row>(rows: &[&R]) -> Vec<BTreeMap<&'static str, String>> {
             R::COLUMNS
                 .iter()
                 .filter_map(|c| r.link(c).map(|l| (*c, l.href())))
+                .chain(r.extra_links().into_iter().map(|(k, l)| (k, l.href())))
                 .collect()
         })
         .collect();
@@ -1002,6 +1014,17 @@ mod tests {
         );
         assert_eq!(names(&q("   ")).len(), 4);
         assert_eq!(names(&q("project: -")).len(), 4, "empty terms are dropped");
+    }
+
+    #[test]
+    fn a_star_value_is_any_value_in_the_column_and_its_negation_is_none() {
+        assert_eq!(names(&q("n:*")), ["nightly fix", "queue table", "ci cost"]);
+        assert_eq!(names(&q("-n:*")), ["hub sort"], "the row with no n");
+        assert_eq!(
+            names(&q("project:play")),
+            ["nightly fix"],
+            "a prefix still narrows"
+        );
     }
 
     #[test]
