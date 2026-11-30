@@ -183,8 +183,8 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
 });
 
 // A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so does an
-// opened run's job list, which app.css draws a job per block (.rdjobs).
-const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>");
+// opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
+const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
 test("every literal hand-written table header names a lead and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));

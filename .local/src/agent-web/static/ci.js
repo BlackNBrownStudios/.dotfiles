@@ -29,7 +29,7 @@ const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
 // above the runs, each cell worded by hub-core (`Window::says`).
 function classTotals(rows, folds) {
   if (!(rows || []).length) return "";
-  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(c.day.says)}</td><td class="n">${esc(c.month.says)}</td></tr>`;
+  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(shownFull(c.day.says))}</td><td class="n">${esc(shownFull(c.month.says))}</td></tr>`;
   const t = `<table class="tbl"><tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>${rows.map(tr).join("")}</table>`;
   return cfold("bld-classes", "<b>Cost by class</b>", t, folds);
 }

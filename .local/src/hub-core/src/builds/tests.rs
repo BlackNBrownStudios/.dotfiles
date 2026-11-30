@@ -915,7 +915,7 @@ fn the_read_totals_each_class_and_the_opened_run_names_its_class_and_cost() {
     assert_eq!(read.class_totals.len(), 1);
     assert_eq!(read.class_totals[0].class, "gate");
     assert_eq!(
-        read.class_totals[0].month.says(),
+        read.class_totals[0].month.words(),
         "1 run, 0.6h, 35m no rate"
     );
     let got = got.unwrap();

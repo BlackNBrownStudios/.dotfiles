@@ -182,7 +182,7 @@ fn class_totals_line(t: &[builds::ClassTotal]) -> Option<String> {
     let parts: Vec<String> = t
         .iter()
         .filter(|c| c.month.fetched > 0)
-        .map(|c| format!("{}: {}", c.class, c.month.says))
+        .map(|c| format!("{}: {}", c.class, c.month.says.text()))
         .collect();
     (!parts.is_empty()).then(|| format!("{KEEP_DAYS} days by class: {}", parts.join("; ")))
 }
@@ -718,7 +718,7 @@ pub mod tests {
                 cost_usd: usd,
                 ..Default::default()
             };
-            w.says = w.says();
+            w.says = hub_core::display::Shown::note(&w.words());
             w
         };
         b.class_totals = vec![builds::ClassTotal {

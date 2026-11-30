@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::{Run, RECENT_SECS};
+use crate::display::Shown;
 use crate::run_detail::money_text;
 
 /// One class's totals over one span of time.
@@ -26,8 +27,8 @@ pub struct Window {
     pub cost_usd: Option<f64>,
     /// Minutes of the fetched runs that have no price.
     pub unpriced_min: f64,
-    /// `12 runs, 4.2h, $3.10` (`says`), so no surface words the totals again.
-    pub says: String,
+    /// `words()` as a note, so no surface words the totals again.
+    pub says: Shown,
 }
 
 impl Window {
@@ -50,7 +51,7 @@ impl Window {
 
     /// `12 runs, 4.2h, $3.10`; the dollars read `-` when nothing is priced, `+ 40m no rate` for
     /// the unpriced rest, and `(3 not fetched)` for runs with no job record yet.
-    pub fn says(&self) -> String {
+    pub fn words(&self) -> String {
         let mut out = format!(
             "{}, {:.1}h, {}",
             crate::display::fmt::counted(self.runs, "run"),
@@ -89,8 +90,8 @@ pub fn class_totals(rows: &[Run], now: i64) -> Vec<ClassTotal> {
     }
     let mut out: Vec<ClassTotal> = by.into_values().collect();
     for t in &mut out {
-        t.day.says = t.day.says();
-        t.month.says = t.month.says();
+        t.day.says = Shown::note(&t.day.words());
+        t.month.says = Shown::note(&t.month.words());
     }
     out.sort_by(|a, b| {
         b.month
@@ -133,7 +134,7 @@ mod tests {
         assert_eq!(gate.month.runner_min, 120.0);
         assert_eq!(gate.month.runner_hours(), 2.0);
         assert!((gate.month.cost_usd.unwrap() - 0.96).abs() < 1e-9);
-        assert_eq!(gate.month.says(), "2 runs, 2.0h, $0.96");
+        assert_eq!(gate.month.words(), "2 runs, 2.0h, $0.96");
     }
 
     #[test]
@@ -146,9 +147,9 @@ mod tests {
         let t = class_totals(&rows, NOW);
         let release = t.iter().find(|c| c.class == "release").unwrap();
         assert_eq!(release.month.cost_usd, None, "nothing priced is not $0");
-        assert_eq!(release.month.says(), "1 run, 0.8h, 45m no rate");
+        assert_eq!(release.month.words(), "1 run, 0.8h, 45m no rate");
         let checks = t.iter().find(|c| c.class == "checks").unwrap();
-        assert_eq!(checks.month.says(), "2 runs, 0.4h, $0.04 + 20m no rate");
+        assert_eq!(checks.month.words(), "2 runs, 0.4h, $0.04 + 20m no rate");
     }
 
     #[test]
@@ -159,15 +160,15 @@ mod tests {
         ];
         let t = class_totals(&rows, NOW);
         assert_eq!(t[0].month.fetched, 1);
-        assert_eq!(t[0].month.says(), "2 runs, 0.2h, $0.08 (1 not fetched)");
+        assert_eq!(t[0].month.words(), "2 runs, 0.2h, $0.08 (1 not fetched)");
         let none = class_totals(&[run("gate", 600, None)], NOW);
-        assert_eq!(none[0].month.says(), "1 run, 0.0h, - (1 not fetched)");
+        assert_eq!(none[0].month.words(), "1 run, 0.0h, - (1 not fetched)");
     }
 
     #[test]
     fn a_run_that_never_started_cost_nothing_and_says_so() {
         let t = class_totals(&[run("gate", 600, Some((0.0, None)))], NOW);
-        assert_eq!(t[0].month.says, "1 run, 0.0h, $0.00");
+        assert_eq!(t[0].month.says.text(), "1 run, 0.0h, $0.00");
     }
 
     #[test]

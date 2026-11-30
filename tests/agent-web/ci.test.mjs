@@ -288,7 +288,7 @@ test("the runs carry no Run times fold, and their counts are Runners' failed 24h
 });
 
 test("the runs total each class over 24 hours and the window, worded by the server", () => {
-  const w = (says) => ({ runs: 2, says });
+  const w = (says) => ({ runs: 2, says: sh(says) });
   showBuilds(bdata({ class_totals: [
     { class: "gate", day: w("1 run, 0.5h, $0.24"), month: w("2 runs, 2.0h, $0.96") },
     { class: "release", day: w("0 runs, 0.0h, -"), month: w("2 runs, 2.0h, 45m no rate (1 not fetched)") },
