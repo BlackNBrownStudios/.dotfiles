@@ -26,8 +26,20 @@ cmd_bump() {
   esac
 }
 
+# check_set_enum <key> <value>: the fields whose value is one of a few words or a sha; any other key passes.
+check_set_enum() {
+  case "$1" in
+    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
+    review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
+    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
+    verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
+    verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
+    effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
+  esac
+}
+
 cmd_set() {
-  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k
+  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k takes_set="" old_takes=""
   shift
   [ $# -gt 0 ] || die "usage: agent-queue set <slug> <key=value>..."
   for kv in "$@"; do
@@ -35,6 +47,8 @@ cmd_set() {
     [ "$k" != "$kv" ] || die "not key=value: $kv"
     case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
     [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
+    # takes: the rows it names, resolved to <board>:<id> before the lock (notes reads the board); empty clears it.
+    [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is urgent, high, normal or low, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
@@ -45,12 +59,7 @@ cmd_set() {
     # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
     [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
-    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
-    [ "$k" != review_fix ] || [[ "${kv#*=}" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not ${kv#*=}"
-    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
-    [ "$k" != verdict ] || [[ "${kv#*=}" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not ${kv#*=}"
-    [ "$k" != verdict_head ] || [[ "${kv#*=}" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not ${kv#*=}"
-    [ "$k" != effort ] || [[ "${kv#*=}" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not ${kv#*=}"
+    check_set_enum "$k" "${kv#*=}"
     # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
     # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
     [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
@@ -95,8 +104,10 @@ cmd_set() {
       { [ "${#new_refs[@]}" -eq 0 ] || [ "${#new_refs[@]}" -eq "${#old_oids[@]}" ]; } ||
       header_del "$f" merged
   fi
+  old_takes="$(item_takes "$f" | paste -sd' ')"
   for kv in "$@"; do
     case "$kv" in
+      takes=*) kv="takes=$takes_set" ;;
       session=*) kv="session=$(qualified "${kv#*=}")" || exit 1 ;;
       after=*) kv="after=$(word_list "${kv#*=}")" ;;
       # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
@@ -128,9 +139,33 @@ cmd_set() {
   done
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
+  case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
   [ -n "$gate" ] || return 0
   ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
     die "$slug is queued with a gate ($gate) it could not take back to its board row: agent-queue return $slug --why <why>, or set it back"
+}
+
+# takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows
+# (<board>:<id>, as takes_resolve gives them).
+takes_owner() {
+  local t own
+  for t in $1; do
+    own="$(live_owner row "$t" "$2" 2>/dev/null)" || own=""
+    own="${own%%$'\t'*}"
+    [ -z "$own" ] || die "takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
+  done
+}
+
+# repoint_takes <slug> <file> <old takes> -- a `set takes=` marks each row the item newly takes as a move to its
+# state would mark it (mark_takes's verb), and un-starts each it no longer takes (unstart_takes: not one another
+# live item holds). Warns, never fails: the item is the state.
+repoint_takes() {
+  local t new add=() gone=()
+  new="$(item_takes "$2" | paste -sd' ')"
+  for t in $new; do [[ " $3 " == *" $t "* ]] || add+=("$t"); done
+  for t in $3; do [[ " $new " == *" $t "* ]] || gone+=("$t"); done
+  case "$(state_of "$2")" in queued) takes_do start ${add[@]+"${add[@]}"} ;; *) takes_do run ${add[@]+"${add[@]}"} ;; esac
+  [ "${#gone[@]}" -eq 0 ] || unstart_takes "${gone[@]}" || true
 }
 
 # set_owners <slug> <item file> <key=value>...: the owner checks of a set on a live item (live_owner): a
@@ -145,6 +180,7 @@ set_owners() {
   for kv in "$@"; do
     case "${kv%%=*}" in
       tags) cause_owner "${kv#*=}" "$slug" ;;
+      takes) takes_owner "$takes_set" "$slug" ;;
       plan) plan="${kv#*=}" ;;
       phases) ph="$(word_list "${kv#*=}")" ;;
     esac
@@ -231,6 +267,25 @@ unstart_row() {
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
   command -v notes >/dev/null &&
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
+}
+
+# unstart_takes <board>:<id>... -- each taken row un-started on its own sheet and lane, unless a live item still
+# takes or works it (live_owner row). A row no longer open is left. Fails when notes does, naming the row.
+unstart_takes() {
+  local t feed hit prof lane flag rc=0
+  command -v notes >/dev/null || return 0
+  feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not un-started: notes board --json failed" >&2; return 1; }
+  for t in "$@"; do
+    [ -z "$(live_owner row "$t" 2>/dev/null)" ] || continue
+    hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
+    [ -n "$hit" ] || continue
+    IFS=$'\x1f' read -r prof lane <<<"$hit"
+    flag=()
+    [ "$lane" != agent ] || flag=(--agent)
+    notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" unstart "${t#*:}" >/dev/null 2>&1 ||
+      { echo "agent-queue: taken row ${t#*:} on ${t%%:*} not un-started: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} unstart ${t#*:}" >&2; rc=1; }
+  done
+  return "$rc"
 }
 
 # retask <slug> [task...] -- replace a queued item's task, from args or stdin like add: the correction

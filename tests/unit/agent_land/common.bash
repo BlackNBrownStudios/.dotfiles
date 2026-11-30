@@ -267,6 +267,7 @@ item() {
     printf 'queued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n'
     [ -z "${3:-}" ] || printf 'lane: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'profile: %s\n' "$4"
+    [ -z "${5:-}" ] || printf 'takes: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }
