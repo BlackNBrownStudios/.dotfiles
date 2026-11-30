@@ -137,9 +137,8 @@ function propRow(p) {
     `<button class="btn sm" data-reject="${esc(p.id)}"${busy}>Reject</button></td></tr>`;
   if (hst.prop.open !== p.id) return row;
   const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
-  const line = (k, v) => v ? `<div><b>${k}</b> ${v}</div>` : "";
-  return row + `<tr class="wdet"><td colspan="5">${line("Why", esc(p.why))}${line("Evidence", link)}` +
-    `${line("Accept runs", `<code>${esc(p.does)}</code>`)}${line("Last accept failed", esc(p.error || ""))}${line("Expires", esc(p.expires))}</td></tr>`;
+  return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(p.why))}${kvLine("Evidence", link)}` +
+    `${kvLine("Accept runs", `<code>${esc(p.does)}</code>`)}${kvLine("Last accept failed", esc(p.error || ""))}${kvLine("Expires", esc(p.expires))}</td></tr>`;
 }
 
 // The section: one line when nothing is open, else the shared table. The search box keeps
@@ -204,7 +203,7 @@ function needCard(n) {
 const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
 function sheetClose(n) {
-  if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="#projects/all">Open the board</a></div>`;
+  if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="${hrefTo("section", "projects/all")}">Open the board</a></div>`;
   const c = hst.close[n.id] || {};
   const how = c.how || SHEET_CLOSE[0][0];
   return `<div class="opts"><select data-closehow>${SHEET_CLOSE.map(([v, l]) => `<option value="${v}"${v === how ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +

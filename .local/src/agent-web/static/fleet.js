@@ -57,7 +57,6 @@ const cut = (s, n = FLEET_CLIP) => (s.length > n ? `<span title="${esc(s)}">${es
 
 const okClass = (ok) => (ok === false ? "bad" : ok == null ? "warn" : "");
 
-const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
 const base = (p) => p.split("/").pop();
 
 // A judge's per-rule table, judge-eval's numbers under its current prompt, each rule live or not.
@@ -78,7 +77,7 @@ function registryLine(r) {
 
 // Calls newest first, each with its Langfuse trace.
 const callsTable = (recent) => `<table class="tbl"><tr><th class="n" data-role="lead">when</th><th class="n">took</th><th>model</th><th class="n" data-role="glance">$</th><th class="n">tokens</th><th data-role="glance">ok</th><th data-role="glance">trace</th></tr>${recent.map((x) =>
-  `<tr><td class="n">${when(x.at)}</td><td class="n">${secs(x.ms / 1000)}</td><td class="muted">${esc(x.model)}</td><td class="n">${usd(x.cost)}</td><td class="n">${kTok(x.tokens)}</td>` +
+  `<tr><td class="n">${when(x.at)}</td><td class="n">${secs(x.ms / 1000)}</td><td class="muted">${esc(x.model)}</td><td class="n">${usd(x.cost)}</td><td class="n">${kfmt(x.tokens)}</td>` +
   `<td class="${x.ok ? "" : "bad"}">${x.ok ? "ok" : "error"}</td><td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">Langfuse</a>` : `<span class="muted">${esc(x.id)}</span>`}</td></tr>`).join("")}</table>`;
 
 // The table's headers: hub_core::fleet::who::Who::COLUMNS (checked by assets.rs).
@@ -87,7 +86,7 @@ const STATE_CLASS = { failed: "bad", held: "bad", stalled: "warn", idle: "muted"
 // A runner opens its page, one line a row (clamp1). `l`: the row's links (tblLinks), its who to that page.
 function whoRow(r, l) {
   return `<tr class="wr" data-href="${esc(l.who || "")}"><td class="muted">${esc(r.kind)}</td><td>${tblLink(l.who, r.who)}</td>` +
-    `<td class="${STATE_CLASS[r.state] || ""}">${esc(r.state)}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="#costs">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
+    `<td class="${STATE_CLASS[r.state] || ""}">${esc(r.state)}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
     `<td>${clamp1(esc(r.for), r.for)}</td><td>${clamp1(esc(r.doing), r.doing)}</td><td class="muted">${clamp1(esc(r.under), r.under)}</td></tr>`;
 }
 
@@ -102,7 +101,7 @@ function fleetHead(d) {
   const errs = [...(fst.err ? [fst.err] : []), ...(d.errors || [])];
   return pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).join(" | ") || "-")}</div>`) +
     (errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "") +
-    (d.unled ? `<div class="cline warn"><a class="tl" href="#sessions/sessions">${esc(d.unled)}</a></div>` : "");
+    (d.unled ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(d.unled)}</a></div>` : "");
 }
 
 const VERDICT_COLOR = { dispatch: "var(--b-done)", skip: "var(--c-other)", failed: "var(--b-needs)", error: "var(--b-needs)" };
@@ -131,7 +130,7 @@ function dispatchList(d) {
 // The runner whose page draws a judge's tiles is the one whose conf names that extras block
 // (DETAIL=); no such conf, no link. Log's verdict headers link there.
 const pageFor = (d, detail) => (d.workers || []).find((w) => w.detail === detail)?.name;
-const pageLink = (name, label) => name ? `<a href="${runnerHref(name)}">${label}</a>` : label;
+const pageLink = (name, label) => name ? `<a href="${hrefTo("runner", name)}">${label}</a>` : label;
 
 // judge-eval's numbers under the judge's current prompt; nothing is recounted here.
 function judgeTiles(j) {
@@ -202,13 +201,13 @@ function runnerExtras(x) {
     case "dispatch-verdicts":
       return secHead("", "Dispatch judge") + dispatchTiles(x.dispatch) +
         dispatchList({ ...x.dispatch, recent: firstRows(x.dispatch.recent, rst.data.shown) }) +
-        (x.dispatch.recent.length > rst.data.shown ? onLog("#log/verdicts") : "");
+        (x.dispatch.recent.length > rst.data.shown ? onLog(hrefTo("section", "log/verdicts")) : "");
     case "ask-judge": {
       const t = x.judge.table, v = tblParams(st.views.sessions, VERDICTS_PRE).toString();
       return secHead("", "Answer judge") + judgeTiles(x.judge) + judgeCells({ ...x.judge, cells: pageRows(x.judge.cells, "cells") }) +
         pageMore(x.judge.cells, "cells") + judgeWeek(x.judge) +
         `<div data-tbl="${VERDICTS_PRE}">${tblTiles(t)}${judgeRows(x.judge)}</div>` +
-        (t.shown > x.judge.verdicts.length ? onLog("#log/verdicts" + (v ? "?" + v : ""), t.shown) : "");
+        (t.shown > x.judge.verdicts.length ? onLog(withQuery(hrefTo("section", "log/verdicts"), v), t.shown) : "");
     }
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
@@ -217,7 +216,7 @@ function runnerExtras(x) {
       return secHead("", "Intake") +
         (tiles ? `<div class="tiles">${tiles}</div>` : "") +
         `<div class="panel scroll">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>${rows}</table>` : `<div class="empty">No intake step in 7 days.</div>`}</div>` +
-        (x.steps.length > rst.data.shown ? onLog("#log/actions?q=source:ingest&hours=168") : "");
+        (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
     case "sentinel-watches": {
       // Every watch, its state and owner are on Alerts; Runners keeps the count, and a tripped one
@@ -225,7 +224,7 @@ function runnerExtras(x) {
       // Alerts card's Watches tripped figure; a payload without it reads ?, never 0.
       const trip = x.tripped ?? "?";
       return secHead("", "Watches", x.watches.length, trip ? "warn" : "") +
-        (trip ? `<div class="cline warn"><a href="#alerts/watches">${trip} tripped</a></div>` : "");
+        (trip ? `<div class="cline warn"><a href="${hrefTo("section", "alerts/watches")}">${trip} tripped</a></div>` : "");
     }
     default:
       return "";
@@ -237,7 +236,7 @@ function runnerExtras(x) {
 function renderRunner(el) {
   // Back to the list with the Runners view only: the page's own `v` keys stay on the page.
   const rv = tblParams(st.views.sessions, RUNNERS_PRE).toString();
-  const back = `<a class="btn sm" href="#sessions/runners${rv ? "?" + rv : ""}">All runners</a>`;
+  const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "sessions/runners"), rv)}">All runners</a>`;
   const r = rst.data;
   if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`); return; }
   const g = r.registry, day = r.calls.day, week = r.calls.week;
@@ -275,7 +274,7 @@ function renderRunner(el) {
     (act ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="glance">when</th><th data-role="glance">outcome</th><th data-role="lead">text</th></tr>${act}</table></div>` + pageMore(r.activity, "activity") : "");
 
   const plus = r.calls.partial ? "+" : "";
-  const trow = (l, t, p = "") => `<tr><td>${l}</td><td class="n">${t.calls}${p}</td><td class="n${t.errors ? " bad" : ""}">${t.errors}${p}</td><td class="n">${kTok(t.tokens)}${p}</td><td class="n">${usd(t.cost)}${t.cost == null ? "" : p}</td><td class="n">${secs(t.p50_ms && t.p50_ms / 1000)}</td></tr>`;
+  const trow = (l, t, p = "") => `<tr><td>${l}</td><td class="n">${t.calls}${p}</td><td class="n${t.errors ? " bad" : ""}">${t.errors}${p}</td><td class="n">${kfmt(t.tokens)}${p}</td><td class="n">${usd(t.cost)}${t.cost == null ? "" : p}</td><td class="n">${secs(t.p50_ms && t.p50_ms / 1000)}</td></tr>`;
   h += secHead("", "Calls", null, day.errors ? "warn" : "") + (plus ? `<div class="cline warn">7d is a floor: the week starts past the tail read</div>` : "") +
     `<div class="panel scroll"><table class="tbl"><tr><th></th><th class="n">calls</th><th class="n">errors</th><th class="n">tokens</th><th class="n">$</th><th class="n">p50</th></tr>${trow("24h", day)}${trow("7d", week, plus)}</table>` +
     (r.calls.recent.length ? callsTable(pageRows(r.calls.recent, "calls")) : "") + `</div>` + pageMore(r.calls.recent, "calls");

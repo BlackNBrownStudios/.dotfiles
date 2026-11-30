@@ -139,7 +139,7 @@ function handledHtml(v) {
   return head + tblRec(v.handled.map((s) => {
     const warn = s.action === "left" || s.action === "refused";
     const id = s.id ? " " + s.id : "";
-    const to = s.to ? ` in <a class="wl" href="#projects/${encodeURIComponent(s.to)}">${esc(s.to)}</a>` : "";
+    const to = s.to ? ` in <a class="wl" href="${hrefTo("project", s.to)}">${esc(s.to)}</a>` : "";
     const why = s.why ? ` <span class="muted">(why: ${esc(s.why)})</span>` : "";
     return { cells: [`<span class="muted">${esc(String(s.ts).slice(11, 16))}</span>`, `${esc(s.action)}${esc(id)}${to}: ${esc(s.text)}${why}`], cls: warn ? "warn" : "" };
   }), "o-steps");

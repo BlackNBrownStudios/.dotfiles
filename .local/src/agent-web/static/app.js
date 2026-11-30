@@ -315,19 +315,34 @@ async function sendText() {
 $("send").onclick = sendText;
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendText(); } });
 
-// hub_core::layout's tabs, in its order (its `TABS`); agent-web's
-// tab_names_are_the_layout test fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
+// hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
+// the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
 const TAB_NAMES = ["home", "daily", "reports", "log", "queue", "sessions", "projects", "releases", "alerts", "infra", "schedules", "costs", "stack"];
-const RETIRED_TABS = { "waiting": "home", "asks": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "numbers": "home", "board": "projects" };
+const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
-const MOVED = { "fleet/accounts": ["costs", "burn"], "fleet/tokens": ["costs", "tokens"], "fleet/langfuse": ["costs", "langfuse"], "fleet/workers": ["sessions", "fleet"],
-  "infra/health": ["alerts", "health"], "infra/red": ["alerts", "firing"], "infra/fixes": ["alerts", "fixes"], "infra/reds": ["alerts", "fixes"],
-  "infra/governor": ["infra", "machines"], "infra/cloud": ["infra", "machines", "ms=cloud"],
-  "releases/builds": ["infra", "runs"], "releases/tests": ["infra", "tests"],
-  "releases/runs": ["infra", "runs", "bq=release:*"], "costs/models/sections": ["costs", "sections"],
+const MOVED = {
+  "fleet/accounts": ["costs", "burn"],
+  "fleet/tokens": ["costs", "tokens"],
+  "fleet/langfuse": ["costs", "langfuse"],
+  "fleet/workers": ["sessions", "fleet"],
+  "infra/health": ["alerts", "health"],
+  "infra/red": ["alerts", "firing"],
+  "infra/fixes": ["alerts", "fixes"],
+  "infra/reds": ["alerts", "fixes"],
+  "infra/governor": ["infra", "machines"],
+  "infra/cloud": ["infra", "machines", "ms=cloud"],
+  "releases/builds": ["infra", "runs"],
+  "releases/tests": ["infra", "tests"],
+  "releases/runs": ["infra", "runs", "bq=release:*"],
+  "costs/models/sections": ["costs", "sections"],
   "home/running": ["queue", "running"],
-  "queue/table": ["queue", "needs"], "queue/waiting": ["queue", "needs"], "queue/review": ["queue", "pr"], "queue/queued": ["queue", "next"], "queue/done": ["log", "work"] };
+  "queue/table": ["queue", "needs"],
+  "queue/waiting": ["queue", "needs"],
+  "queue/review": ["queue", "pr"],
+  "queue/queued": ["queue", "next"],
+  "queue/done": ["log", "work"],
+};
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
 const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","pace","consumers"]],["models","Models",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]}};
@@ -348,9 +363,6 @@ const ENTITY_PAGES = {"sessions":{"runners":"runners","sessions":"sessions"},"in
 // is `#sessions/runners/<runner>` and `#fleet?s=failed` is `#sessions/runners?rs=failed`.
 // assets.rs `retired_tab_pages_are_the_links` fails when this line drifts.
 const RETIRED_TAB_PAGES = {"fleet":["sessions","runners","r"]};
-// A runner's page (hub_core::links Kind::Runner), for a page that holds a runner's name and no
-// server link: Schedules' agentctl rows and Log's judge headers.
-const runnerHref = (name) => "#sessions/runners/" + encodeURIComponent(name);
 // Open a session's page (hub_core::links Kind::Session, `#sessions/sessions/<id>`) from any tab.
 function openSessionId(id) {
   setTab("sessions", "sessions", undefined, "sessions/" + id);

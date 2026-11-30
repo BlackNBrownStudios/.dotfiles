@@ -103,12 +103,11 @@ function alertCount(a) {
 
 function alertDetail(a) {
   if ((a.pages || []).length) return alertPages(a);
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${esc(v)}</div>` : "");
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
   const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
   const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + line("What it checks", a.about) + line("Where", a.place) +
-    line("What to do", a.action) + pr + ev + none + `</div></td></tr>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("Where", esc(a.place)) +
+    kvLine("What to do", esc(a.action)) + pr + ev + none + `</div></td></tr>`;
 }
 
 function alertsBody(d) {
@@ -124,8 +123,7 @@ function alertPages(a) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
   const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(p.what)}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${esc(v)}</div>` : "");
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + line("What it checks", a.about) + line("What to do", a.action) +
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
     `<table class="tbl"><tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>${rows}</table></div></td></tr>`;
 }
 
@@ -155,7 +153,7 @@ function alertsFixes(d) {
 const HIST_COLS = { when: ["when", "n"], verb: ["verb"], text: ["text"] };
 function historyBody(d) {
   const t = d.history_table, rows = d.history || [], older = d.counts.history_older;
-  const more = older ? `<div class="muted more">+${older} older on <a href="#log/actions">Log</a></div>` : "";
+  const more = older ? `<div class="muted more">+${older} older on <a href="${hrefTo("section", "log/actions")}">Log</a></div>` : "";
   return (rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, HIST_COLS)}${rows.map((a) =>
     `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`).join("")}</table></div>`
     : `<div class="panel muted">${t.total ? "No page matches." : "No alert paged this week."}</div>`) + more;
