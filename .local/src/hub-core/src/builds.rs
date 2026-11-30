@@ -360,6 +360,8 @@ pub struct Builds {
     pub rows: Vec<Run>,
     /// Why the ledger or a repo could not be read: a red line, never a silent blank.
     pub errors: Vec<String>,
+    /// The run ledger itself could not be read, so no count over `rows` is a count of anything.
+    pub unread: bool,
     /// Each repo's test quarantine: Tests' Quarantine table, none when no repo has one.
     pub quarantine: Vec<quarantine::Lane>,
     /// Why quarantine.json did not parse: Tests' red line, not the runs'.
@@ -430,6 +432,26 @@ impl Builds {
     /// on the inner tab those runs are on. Older reds are history, as `Counts::level` says.
     pub fn needs_look(&self, scope: Scope) -> bool {
         !self.errors.is_empty() || self.counts_in(scope).level() == Level::Bad
+    }
+
+    /// The Releases tab's footer: how many release runs the window holds and how many failed,
+    /// linked to Infra's Runs table filtered to `release:*`, the one full home of those rows. A
+    /// ledger that could not be read says `not read`, never a count of zero (rule 6).
+    pub fn release_line(&self) -> crate::count_line::CountLine {
+        let link = Link::to(Kind::ReleaseRuns, "");
+        if self.unread {
+            return crate::count_line::CountLine::unread("Release runs", link);
+        }
+        let c = self.counts_in(Scope::Release);
+        crate::count_line::CountLine::new(
+            format!(
+                "Release runs: {} in {KEEP_DAYS}d, {} failed",
+                c.total, c.red
+            ),
+            c.total,
+            c.level(),
+            link,
+        )
     }
 
     /// The collector has not finished a pass in longer than its cadence explains.
@@ -568,7 +590,10 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
             }
             out.rows = rows;
         }
-        Err(e) => out.errors.push(format!("{e} (schedules-sync writes it)")),
+        Err(e) => {
+            out.unread = true;
+            out.errors.push(format!("{e} (schedules-sync writes it)"));
+        }
     }
     match read_text(&paths.sync).and_then(|t| synced(&t)) {
         Ok((at, errors)) => {
@@ -1630,6 +1655,52 @@ mod tests {
         assert_eq!(r.rows[0].val("release"), Val::Text("v1.2.0".into()));
         assert!(r.rows[0].text().contains("v1.2.0"));
         assert_eq!(b.rows[0].val("release"), Val::None);
+    }
+
+    #[test]
+    fn the_release_footer_counts_what_infra_runs_lists_with_the_release_facet() {
+        let runs: Vec<String> = (1..=4)
+            .map(|i| timed(i, "Tests", if i == 3 { "failure" } else { "success" }, 60))
+            .collect();
+        let (d, p) = opened("relline", &runs, "");
+        let mut b = read(&p, None, NOW);
+        std::fs::remove_dir_all(&d).unwrap();
+        for i in [1, 2] {
+            b.rows[i].release = Some(crate::release_graph::RunRelease {
+                project: "app".into(),
+                tag: "v1.2.0".into(),
+            });
+        }
+        b.released = Counts::of(b.rows_in(Scope::Release), NOW);
+        // The Runs table's own query, as the footer's link carries it.
+        let view = crate::table::View::new::<Run>("release:*", "", "", "");
+        let (listed, _) = view.summary(&b.rows);
+        let red = listed.iter().filter(|r| r.state == "red").count();
+        let line = b.release_line();
+        assert_eq!(
+            line.says(),
+            format!(
+                "Release runs: {} in {KEEP_DAYS}d, {red} failed",
+                listed.len()
+            )
+        );
+        assert_eq!(listed.len(), 2);
+        assert_eq!(line.n, Some(listed.len()));
+        assert_eq!(line.href, "#infra/runs?bq=release:*");
+    }
+
+    #[test]
+    fn a_ledger_that_cannot_be_read_says_not_read_on_the_release_footer_never_zero() {
+        let p = Paths {
+            ledger: "/nonexistent/runs.jsonl".into(),
+            ..Paths::from_env()
+        };
+        let b = read(&p, None, NOW);
+        assert!(b.unread);
+        let line = b.release_line();
+        assert_eq!(line.says(), "Release runs: not read");
+        assert_eq!(line.n, None);
+        assert!(!line.says().contains('0'));
     }
 
     /// A finished run of `workflow` that took `secs`, begun an hour before `NOW`.
