@@ -38,9 +38,11 @@ test("every tab draws its section heads through secHead", () => {
 // never drawn inline above a view's tiles. A primary button is that one action, so it is drawn
 // only by pageHead's action (or the dialog's submit, which the kit draws). The few drawn in place
 // are named here with why; `qadd` was the inline composer's class, gone with epic ar-6924.
+// Each allowed one by its file and the line that draws it, so a second primary button in the
+// same file is still refused.
 const PRIMARY_IN_PLACE = {
-  "app.js": "a session action's Yes, the confirm step of the action picked on that session",
-  "costs.js": "the allowance's Set, a setting edited on its own card (ui.md rule 7 covers create forms)",
+  "app.js": [/ data-go /, "a session action's Yes, the confirm step of the action picked on that session"],
+  "costs.js": [/id="pace-set"/, "the allowance's Set, a setting edited on its own card (ui.md rule 7 covers create forms)"],
 };
 
 test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {
@@ -48,7 +50,7 @@ test("no tab draws a create form inline, and only the kit draws a page head or a
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
     readFileSync(new URL(f, dir), "utf8").split("\n").forEach((l, i) => {
       if (/\bqadd\b/.test(l)) bad.push(`${f}:${i + 1} inline form`);
-      if (/class="btn primary/.test(l) && !/pageHead\(/.test(l) && !PRIMARY_IN_PLACE[f]) bad.push(`${f}:${i + 1} primary action outside the page head`);
+      if (/class="btn primary/.test(l) && !/pageHead\(/.test(l) && !(PRIMARY_IN_PLACE[f] && PRIMARY_IN_PLACE[f][0].test(l))) bad.push(`${f}:${i + 1} primary action outside the page head`);
       if (/class="kb-phead|<dialog\b/.test(l)) bad.push(`${f}:${i + 1} hand-built head or dialog`);
     });
   }

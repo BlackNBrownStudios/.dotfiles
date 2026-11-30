@@ -526,7 +526,7 @@ async function qAdd() {
   const d = qst.draft;
   if (!d.project) { dialogSay(Q_DLG, "Pick a project."); $("q-project").focus(); return; }
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
-  qst.busy = true; dialogSay(Q_DLG, "", true, "Adding...");
+  qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
   try {
     const r = await post("/api/queue", d);
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.

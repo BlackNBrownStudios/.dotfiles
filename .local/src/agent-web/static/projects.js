@@ -31,7 +31,7 @@ const pst = tblTab({
 // until:` and past it the project runs no sprints. pfocus keeps the picks across a close; pfmsg is
 // the last line write's refusal.
 const P_FOCUS_DLG = "p-focus";
-pst.pfocus = { key: "", hours: "" }; pst.pfmsg = ""; pst.pfkey = null;
+pst.pfocus = { key: "", hours: "" }; pst.pfmsg = ""; pst.pfkey = null; pst.pff = null;
 const pFocusKey = (o) => o.profile + "/" + o.name;
 function pFocus(f) {
   if (!f) return "";
@@ -46,14 +46,18 @@ function pFocusFields(f) {
     `<div class="muted">A focus always ends; past its end the project runs no sprints. A project already on focus gets a new end.</div>`;
 }
 // Mount the dialog once; draw its fields again when the projects or lengths change, never while it
-// is open (a change that came while it was open is drawn on the next head after it closes).
+// is open (a change that came while it was open is drawn when it closes). A picked project that
+// left the list is dropped, so Focus never posts one the select no longer shows.
 function pFocusDialog(f) {
   const dlg = dialogMount(P_FOCUS_DLG, "Focus a project", "", { submit: "Focus" });
+  pst.pff = f;
   if (!dlg.dataset.wired) {
     dlg.dataset.wired = "1";
     $(P_FOCUS_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); pFocusGo(); });
     dlg.addEventListener("change", (e) => { const w = e.target.dataset?.pfpick; if (w) pst.pfocus[w] = e.target.value; });
+    dlg.addEventListener("close", () => { pst.pfkey = null; pFocusDialog(pst.pff); });
   }
+  if (pst.pfocus.key && !f.all.some((o) => pFocusKey(o) === pst.pfocus.key)) { pst.pfocus.key = ""; pst.pfkey = null; }
   const key = f.all.map(pFocusKey).join(",") + "|" + f.hours.join(",");
   if ((key === pst.pfkey && $(P_FOCUS_DLG + "-body").innerHTML) || dlg.open) return;
   pst.pfkey = key;
