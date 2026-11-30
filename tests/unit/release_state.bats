@@ -850,12 +850,15 @@ commit_tag() {
   echo more >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "fourth (#4)"
   d=$(git -C "$CLONE" rev-parse HEAD)
   at=$(git -C "$CLONE" log -1 --format=%ct web-v1.1.0)
-  run "$RS" released web "$b" "$d" 0123456789abcdef '--all'
+  # one walk places them all: a short sha reads as its commit, and a repeat answers again
+  run "$RS" released web "$b" "$d" 0123456789abcdef '--all' "${b:0:10}" "$d"
   assert_success
   assert_line --index 0 "{\"sha\":\"$b\",\"tag\":\"web-v1.1.0\",\"at\":$at}"
   assert_line --index 1 "{\"sha\":\"$d\",\"tag\":null,\"at\":null}"
   assert_line --index 2 '{"sha":"0123456789abcdef","tag":null,"at":null,"error":"commit not in the checkout"}'
   assert_line --index 3 '{"sha":"--all","tag":null,"at":null,"error":"not a commit sha"}'
+  assert_line --index 4 "{\"sha\":\"${b:0:10}\",\"tag\":\"web-v1.1.0\",\"at\":$at}"
+  assert_line --index 5 "{\"sha\":\"$d\",\"tag\":null,\"at\":null}"
   run "$RS" released lonely "$b"
   assert_failure 2
   assert_output --partial 'no checkout'
