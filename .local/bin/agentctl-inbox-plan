@@ -146,7 +146,6 @@ plan_row() {
     say "$p $id: $held split rows held on the plan, $(door_reason)"
     proof_why "$p $id: $held split rows held, $(door_reason)"
   fi
-  [ "${#rows[@]}" -gt 0 ] && dets+=(--detail "split: ${#rows[@]} rows under $id")
   size="$(jq -r '.size // "" | tostring' <<<"$ans")"
   # The row's words without #plan, its size the plan's.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
@@ -174,6 +173,10 @@ plan_row() {
   elif [ "${#tags[@]}" = 0 ] && [ -n "$parent" ] && [ -n "$epic" ] && [ "$epic" != "$parent" ]; then
     say "$p $id: stays under $parent, not the plan's $epic"
   fi
+  # A split row the board does not take stays on the plan as a `held split:` line, as the door's
+  # held rows do, and the `split:` line counts only the rows added (ar-6670 and ar-6675 said
+  # "split: 5 rows" with none under them).
+  local -a after=(); local capped=0
   for r in "${rows[@]}"; do
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
     notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
@@ -184,13 +187,18 @@ plan_row() {
       say "$p $id: split row already open: $r"
     elif [ "$rc" = 6 ]; then
       # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
-      say "$p $id: split row held by the board's daily cap: $r"
+      say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
     else
-      say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1))
+      say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
     fi
   done
+  [ "$n" -gt 0 ] && after=(--detail "split: $n rows under $id" "${after[@]}")
+  if [ "${#after[@]}" -gt 0 ] && ! notes ptask "$p" "${lanes[@]}" edit "${after[@]}" -- "$id" >/dev/null 2>&1; then
+    say "$p $id: planned, but its split lines were not written"; FAILED=$((FAILED + 1))
+  fi
   [ "$n" -gt 0 ] && why="$why, split into $n rows"
   [ "$held" -gt 0 ] && why="$why, $held held by the door allowance"
+  [ "$capped" -gt 0 ] && { why="$why, $capped held by the daily cap"; proof_why "$p $id: $capped split rows held by the board's daily cap"; }
   notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null 2>&1 \
     || say "$p $id: not recorded as planned"
 }
