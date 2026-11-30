@@ -23,6 +23,9 @@ pub const LEGEND: &str =
 /// The track word of an epic whose every task has landed and waits on proof of its outcome.
 pub const VERIFY: &str = "verify";
 
+/// The chain steps in order, which is how the STEP column sorts (progress, not the alphabet).
+const STEPS: [&str; 6] = ["epic", "brief", "plan", "rows", "landed", "verified"];
+
 /// One open feature epic.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Deliverable {
@@ -41,6 +44,17 @@ pub struct Deliverable {
     pub eta_day: String,
     /// The done cell as both surfaces print it: `60% 8/19`, `-` for the percent of an epic with no rows.
     pub done_says: String,
+    /// The chain step the epic has reached (`epic`, `brief`, `plan`, `rows`, `landed`,
+    /// `verified`), as `fleet-bench epics` derived it; blank from an older reader.
+    pub step: String,
+    /// Whether a brief names the epic, as the cell prints it: `yes` or `no`.
+    pub brief_says: String,
+    /// Plan phases ticked of all, over every plan naming the epic, as `2 of 7`; blank with no plan.
+    pub plan_says: String,
+    /// The plan's phases ticked over all, for sorting; None with no plan.
+    pub plan_share: Option<f64>,
+    /// PRs on the epic's rows.
+    pub prs: u32,
     /// `behind` or `on track` against the frozen baseline, `verify` when every task has landed,
     /// blank when the epic has neither.
     pub track: String,
@@ -66,7 +80,9 @@ impl Deliverable {
 /// The table's own order is worst first (`track_rank`), then the soonest ETA, so no column is
 /// sorted until asked.
 impl Row for Deliverable {
-    const COLUMNS: &'static [&'static str] = &["project", "epic", "sys", "done", "eta", "track"];
+    const COLUMNS: &'static [&'static str] = &[
+        "project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track",
+    ];
     const STATES: &'static [&'static str] = &["all", "behind", "on track", VERIFY];
     const FACETS: &'static [&'static str] = &["project", "sys"];
     const LEAD: &'static str = "epic";
@@ -77,6 +93,10 @@ impl Row for Deliverable {
             "project" => Val::word(&self.project),
             "epic" => Val::word(self.title.full()),
             "sys" => Val::word(&self.system),
+            "step" => Val::word(&self.step),
+            "brief" => Val::word(&self.brief_says),
+            "plan" => self.plan_share.map_or(Val::None, Val::Num),
+            "prs" => Val::Num(f64::from(self.prs)),
             "done" => self.percent.map_or(Val::None, |p| Val::Num(f64::from(p))),
             "eta" => self.eta.map_or(Val::None, |e| Val::Num(e as f64)),
             "track" => Val::word(&self.track),
@@ -103,6 +123,12 @@ impl Row for Deliverable {
     fn rank(&self, col: &str) -> Val {
         match col {
             "track" => Val::Num(f64::from(self.track_rank())),
+            "step" => Val::Num(
+                STEPS
+                    .iter()
+                    .position(|s| *s == self.step)
+                    .map_or(-1.0, |i| i as f64),
+            ),
             _ => self.val(col),
         }
     }
@@ -160,7 +186,20 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
     } else {
         e.track.clone().unwrap_or_default()
     };
+    let (plan_done, plan_total) = e
+        .plans
+        .iter()
+        .fold((0, 0), |(d, t), p| (d + p.done, t + p.total));
     Deliverable {
+        step: e.step.clone(),
+        brief_says: if e.brief.is_some() { "yes" } else { "no" }.to_string(),
+        plan_says: if plan_total > 0 {
+            format!("{plan_done} of {plan_total}")
+        } else {
+            String::new()
+        },
+        plan_share: (plan_total > 0).then(|| f64::from(plan_done) / f64::from(plan_total)),
+        prs: e.prs.len() as u32,
         project: c.project.clone(),
         profile: c.profile.clone(),
         id: e.id.clone(),
@@ -294,7 +333,9 @@ mod tests {
     const OUT: &str = r#"{"made_epoch":1,"projects":[
       {"project":"dodginballs","profile":"personal","unlinked":{"rows":["a","b"],"plans":[]},"epics":[
         {"id":"db-230","title":"school days","system":"gameplay","state":"open","open":11,"done":8,"open_weight":23,"done_weight":34,
-         "step":"rows","eta":{"p50":1794537535,"slow":1794537535,"basis":"pace","cal_p50":null},"track":"behind"},
+         "step":"rows","brief":"docs/briefs/school.md","prs":["o/r#1","o/r#2","o/r#3"],
+         "plans":[{"file":"a.md","done":2,"total":5,"open":[],"queued":0},{"file":"b.md","done":0,"total":2,"open":[],"queued":0}],
+         "eta":{"p50":1794537535,"slow":1794537535,"basis":"pace","cal_p50":null},"track":"behind"},
         {"id":"db-276","title":"gameplay to standard","system":"gameplay","state":"open","open":54,"done":0,"open_weight":174,"done_weight":0,
          "step":"rows","eta":{"p50":1794721135,"slow":1,"basis":"pace"},"track":"on track"},
         {"id":"db-1","title":"old","system":"ui","state":"closed","open":0,"done":3,"open_weight":0,"done_weight":9,"step":"verified"}]},
@@ -345,6 +386,48 @@ mod tests {
             d.rows[1].track, VERIFY,
             "every task landed reads as waiting on proof"
         );
+    }
+
+    #[test]
+    fn a_row_says_its_step_brief_plan_and_prs_and_says_no_where_there_is_none() {
+        let d = got();
+        let r = &d.rows[0];
+        // two plans sum: 2 of 5 and 0 of 2 phases ticked
+        assert_eq!(
+            (
+                r.step.as_str(),
+                r.brief_says.as_str(),
+                r.plan_says.as_str(),
+                r.prs
+            ),
+            ("rows", "yes", "2 of 7", 3)
+        );
+        // NEGATIVE CONTROL: an epic with no brief, plan or PR says no brief and leaves the rest blank
+        let bare = &d.rows[1];
+        assert_eq!(
+            (
+                bare.brief_says.as_str(),
+                bare.plan_says.as_str(),
+                bare.prs,
+                bare.plan_share
+            ),
+            ("no", "", 0, None)
+        );
+        let v = View::new::<Deliverable>("step:landed", "", "", "");
+        assert_eq!(
+            v.apply(&d.rows).len(),
+            1,
+            "the step is a column a query can name"
+        );
+        let v = View::new::<Deliverable>("", "", "step", "asc");
+        let ids: Vec<_> = v.apply(&d.rows).iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            ids,
+            ["db-230", "u-2", "u-1"],
+            "rows before landed, not alphabetical"
+        );
+        let v = View::new::<Deliverable>("", "", "prs", "desc");
+        assert_eq!(v.apply(&d.rows)[0].id, "db-230", "PRs sort as numbers");
     }
 
     #[test]

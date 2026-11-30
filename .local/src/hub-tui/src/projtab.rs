@@ -1049,7 +1049,9 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
 /// How many deliverables show at once; the rest scroll under the selection once `d` has the keys.
 const DELIVERABLE_ROWS: usize = 12;
 
-const DHEADER: [&str; 6] = ["PROJECT", "EPIC", "SYS", "DONE", "ETA", "TRACK"];
+const DHEADER: [&str; 10] = [
+    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
+];
 
 /// The Deliverables section: its head, the chips, the table, the coverage line, a blank line;
 /// and the line the selected row is on when `d` has the keys. A failed read says so, never an
@@ -1102,8 +1104,8 @@ fn deliverables(
                 let mut t = Table {
                     header: DHEADER.to_vec(),
                     rows: seen.iter().map(|r| drow(r, p)).collect(),
-                    keep: vec![1, 0, 5, 3, 4, 2],
-                    right: vec![3, 4],
+                    keep: vec![1, 0, 9, 6, 8, 2, 3, 5, 4, 7],
+                    right: vec![5, 6, 7, 8],
                     cap: vec![(0, 16), (1, 44)],
                     mark: dv.mark::<Deliverable>(),
                     ..Default::default()
@@ -1147,7 +1149,11 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         r.project.clone().into(),
         r.title.text().into(),
         dash(&r.system).into(),
+        dash(&r.step).into(),
+        r.brief_says.clone().into(),
+        dash(&r.plan_says).into(),
         r.done_says.clone().into(),
+        r.prs.to_string().into(),
         dash(&r.eta_day).into(),
         cell(dash(&r.track), warn_if(r.track == "behind", p)),
     ]
