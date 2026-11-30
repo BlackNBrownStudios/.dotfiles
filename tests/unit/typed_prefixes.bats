@@ -11,19 +11,21 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/tool_text'
   sandbox_init basic
   . "$REPO_ROOT/.local/lib/typed-prefixes.sh"
 }
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
-  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" d="$REPO_ROOT/.local/src/fleet-dispatch"
+  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" d="$REPO_ROOT/.local/src/fleet-dispatch" shep ask acct
+  shep="$(tool_file fleet-shepherd)" ask="$(tool_file agent-ask)" acct="$(tool_file claude-acct)" # split tools: the whole text
   sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$d"/fleet-dispatch "$d"/lib/*.sh "$d"/validate.sh
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$d"/fleet-dispatch "$d"/lib/*.sh "$d"/validate.sh | sort -u
-  sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$b/fleet-shepherd"
-  sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$b/fleet-shepherd"
-  sed -n 's/.*"\(Answer to ask \)\$.*/\1/p' "$b/agent-ask" | sort -u
-  sed -n 's/.*p="\(This session was [a-z]*\) .*/\1/p' "$b/claude-acct"
+  sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$shep"
+  sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$shep"
+  sed -n 's/.*"\(Answer to ask \)\$.*/\1/p' "$ask" | sort -u
+  sed -n 's/.*p="\(This session was [a-z]*\) .*/\1/p' "$acct"
 }
 
 every_writer_typed() {

@@ -4,7 +4,7 @@
 # One of two files, split so CI shards can spread them (the other is fleet_sessions_part2.bats): as one file it was
 # a shard by itself (ar-5740). The setup and fixtures both use are in fleet_sessions/common.bash.
 
-load 'fleet_sessions/common'
+load 'common'
 
 @test "a finished plan waits 20m idle before DONE: all phases, removed worktree, plan-less merge (ar-167)" {
   FLEET_IDLE_MIN=20
@@ -923,7 +923,7 @@ load 'fleet_sessions/common'
   # conf, not a copy, so dropping the `test agentctl-playground-night` line fails here.
   mkdir -p "$SANDBOX/wt" "$SANDBOX/bin"
   printf 'sleep 60\n' > "$SANDBOX/bin/agentctl-playground-night"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
   # root stands in for the session's claude; the night run sits below it, outside the session's worktree
   (cd "$SANDBOX/bin" && exec setsid bash -c 'bash agentctl-playground-night --sha a99a6eb5b; :') >/dev/null 2>&1 3>&- &
   local root=$!; LIVE_PIDS="-$root"
@@ -946,7 +946,7 @@ load 'fleet_sessions/common'
   # The sourced preview_gate_run form is seen only from the transcript (open_job), pinned by tests/fixtures/time-use-commands.tsv.
   mkdir -p "$SANDBOX/wt" "$SANDBOX/plat/scripts"
   printf 'sleep 60\n' > "$SANDBOX/plat/scripts/preview-gate.sh"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
   # root stands in for the session's claude; the gate sits below it, outside the session's worktree
   (cd "$SANDBOX/plat" && exec setsid bash -c 'bash scripts/preview-gate.sh --no-e2e; :') >/dev/null 2>&1 3>&- &
   local root=$!; LIVE_PIDS="-$root"
@@ -968,7 +968,7 @@ load 'fleet_sessions/common'
   # so `vim x.bats` and `grep make test` read as a test run. The shipped conf, as the other three readers match it.
   # `exec -a <argv0> bash <script> <args>` makes /proc show exactly `<argv0> <script> <args>`, the argv a real run has.
   mkdir -p "$SANDBOX/wt/scripts/test"
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
   local row a0 script rest want pid
   # argv0|script|args|class: first the commands that only name a test or a gate, then the real runs, wrapped and not
   for row in 'vim|x.bats||' 'grep|make|test|' 'grep|gh|pr view|' 'less|pytest.log||' 'vim|scripts/test/run.sh||' \

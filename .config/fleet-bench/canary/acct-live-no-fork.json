@@ -12,13 +12,13 @@
   ],
   "oracle": {
     "paths": [
-      "tests/unit/claude_acct.bats"
+      "tests/unit/claude_acct/claude_acct.bats"
     ],
     "cmd": [
       "tests/vendor/bats-core/bin/bats",
       "-f",
       "^(live_of forks no tool per process)$",
-      "tests/unit/claude_acct.bats"
+      "tests/unit/claude_acct/claude_acct.bats"
     ]
   }
 }
