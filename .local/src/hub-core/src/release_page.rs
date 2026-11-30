@@ -98,6 +98,21 @@ pub struct Stage {
     pub actions: Vec<Action>,
 }
 
+/// One workflow's run in a cut, timed against the nearest older cut that ran the same workflow.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+pub struct Timing {
+    /// How long the newest run took, seconds; none while it runs or when the cut did not run it.
+    pub took: Option<i64>,
+    pub took_text: String,
+    /// Its runner wait (created to started), seconds.
+    pub wait: Option<i64>,
+    pub wait_text: String,
+    /// The attempt of its newest run: above 1 means it was re-run.
+    pub attempts: u32,
+    /// `took` minus the older cut's, `+2m10`, `-45s`, `same`; `-` when either has no time.
+    pub vs_text: String,
+}
+
 /// One cut of the version, a row of the history: its result per workflow.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Cut {
@@ -108,6 +123,15 @@ pub struct Cut {
     pub level: Level,
     /// The state of its newest run of each of the page's `workflows`, `-` for one it did not run.
     pub results: Vec<String>,
+    /// Each of the page's `workflows` timed, in the same order as `results`.
+    pub times: Vec<Timing>,
+    /// First start to last end over all its runs, seconds; none while any run is live or it has none.
+    pub wall: Option<i64>,
+    pub wall_text: String,
+    /// `wall` against the nearest older cut's.
+    pub wall_vs_text: String,
+    /// Runner wait summed over its runs.
+    pub wait_text: String,
     pub reached_text: String,
     pub prs_text: String,
     /// This cut drawn as the pipeline.
@@ -250,6 +274,136 @@ pub(crate) fn worst(rs: &[&Run]) -> (String, Level) {
     ("other".into(), Level::default())
 }
 
+/// The newest run of the workflow `w` among a cut's runs (oldest start first), if it ran one.
+fn newest_of<'a>(rs: &[&'a Run], w: &str) -> Option<&'a Run> {
+    rs.iter()
+        .rev()
+        .find(|r| crate::builds::timed_as(&r.workflow, &r.path) == w)
+        .copied()
+}
+
+/// How long a finished run took; none while it is live, when `took` is the time so far.
+fn took_of(r: &Run) -> Option<i64> {
+    r.done().then_some(r.took).flatten()
+}
+
+/// How long a started run sat before a runner took it. A re-run keeps its first attempt's
+/// `created_at`, so its wait is unknown: measured from there it would hold the whole first attempt.
+fn wait_of(r: &Run) -> Option<i64> {
+    if r.attempt > 1 {
+        return None;
+    }
+    let began = r.started_at.as_deref().and_then(crate::fleet::ts)?;
+    let made = crate::fleet::ts(&r.created_at)?;
+    Some((began - made).max(0))
+}
+
+/// When a run's work began for the cut's clock: a re-run's first attempt began at its `created_at`,
+/// so a cut that was re-run reads as long as it took to ship.
+fn began_of(r: &Run) -> i64 {
+    if r.attempt > 1 {
+        crate::fleet::ts(&r.created_at).map_or(r.started, |c| c.min(r.started))
+    } else {
+        r.started
+    }
+}
+
+/// First start to last end of a cut's runs; none while any is live, or with no run.
+fn wall_of(rs: &[&Run]) -> Option<i64> {
+    if rs.is_empty() || !rs.iter().all(|r| r.done()) {
+        return None;
+    }
+    let end = rs
+        .iter()
+        .filter_map(|r| r.ended_at.as_deref().and_then(crate::fleet::ts))
+        .max()?;
+    let start = rs.iter().map(|r| began_of(r)).min()?;
+    Some((end - start).max(0))
+}
+
+/// `now` against `before`, signed: `+2m10`, `-45s`, `same`; `-` when either is unknown.
+fn vs_text(now: Option<i64>, before: Option<i64>) -> String {
+    let (Some(a), Some(b)) = (now, before) else {
+        return "-".into();
+    };
+    match a - b {
+        0 => "same".into(),
+        d => format!(
+            "{}{}",
+            if d > 0 { "+" } else { "-" },
+            took_text(Some(d.abs()))
+        ),
+    }
+}
+
+/// One cut's workflows timed, each against the nearest older cut (`older`, newest first) that ran it.
+fn timed(rs: &[&Run], workflows: &[String], older: &[&Vec<&Run>]) -> Vec<Timing> {
+    workflows
+        .iter()
+        .map(|w| {
+            let r = newest_of(rs, w);
+            let took = r.and_then(took_of);
+            let wait = r.and_then(wait_of);
+            let before = older.iter().find_map(|o| newest_of(o, w)).and_then(took_of);
+            Timing {
+                took,
+                took_text: took_text(took),
+                wait,
+                wait_text: took_text(wait),
+                attempts: r.map_or(0, |r| r.attempt),
+                vs_text: vs_text(took, before),
+            }
+        })
+        .collect()
+}
+
+/// The runner wait of a cut's runs that have one, summed; none when no run has one.
+fn wait_sum(rs: &[&Run]) -> Option<i64> {
+    let waits: Vec<i64> = rs.iter().filter_map(|r| wait_of(r)).collect();
+    (!waits.is_empty()).then(|| waits.iter().sum())
+}
+
+/// Every cut as a history row: its result per workflow and its times against the older cuts.
+fn cut_rows(
+    project: &str,
+    cuts: &[&Shipment],
+    by_cut: &[Vec<&Run>],
+    workflows: &[String],
+) -> Vec<Cut> {
+    cuts.iter()
+        .zip(by_cut)
+        .enumerate()
+        .map(|(i, (s, rs))| {
+            let (state, level) = worst(rs);
+            let results = workflows
+                .iter()
+                .map(|w| newest_of(rs, w).map_or("-".into(), |r| r.state.clone()))
+                .collect();
+            let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().collect();
+            let wall = wall_of(rs);
+            let before = older
+                .iter()
+                .find(|o| !o.is_empty())
+                .and_then(|o| wall_of(o));
+            Cut {
+                tag: s.tag.clone(),
+                at_text: s.at_text.clone(),
+                state,
+                level,
+                results,
+                times: timed(rs, workflows, &older),
+                wall,
+                wall_text: took_text(wall),
+                wall_vs_text: vs_text(wall, before),
+                wait_text: took_text(wait_sum(rs)),
+                reached_text: s.reached_text.clone(),
+                prs_text: s.prs_text.clone(),
+                href: link(project, &s.tag).href(),
+            }
+        })
+        .collect()
+}
+
 fn reached_word(x: &Reached) -> String {
     match x.at {
         Some(a) => format!("{} {}", x.how, dated(a)),
@@ -325,32 +479,7 @@ pub fn build(
     } else {
         String::new()
     };
-    let cuts_rows = cuts
-        .iter()
-        .zip(&by_cut)
-        .map(|(s, rs)| {
-            let (state, level) = worst(rs);
-            let results = workflows
-                .iter()
-                .map(|w| {
-                    rs.iter()
-                        .rev()
-                        .find(|r| crate::builds::timed_as(&r.workflow, &r.path) == *w)
-                        .map_or("-".into(), |r| r.state.clone())
-                })
-                .collect();
-            Cut {
-                tag: s.tag.clone(),
-                at_text: s.at_text.clone(),
-                state,
-                level,
-                results,
-                reached_text: s.reached_text.clone(),
-                prs_text: s.prs_text.clone(),
-                href: link(&app.project, &s.tag).href(),
-            }
-        })
-        .collect();
+    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &workflows);
     Some(Page {
         project: app.project.clone(),
         version: want.to_string(),
@@ -416,6 +545,25 @@ pub fn lines(p: &Page) -> Vec<String> {
             c.at_text,
             c.state,
             c.results.join(" ")
+        ));
+    }
+    out.push(
+        "  Timings against the older cut (wall, runner wait, then took and change per workflow)"
+            .into(),
+    );
+    for c in &p.cuts {
+        let per: Vec<String> = c
+            .times
+            .iter()
+            .map(|t| format!("{} {}", t.took_text, t.vs_text))
+            .collect();
+        out.push(format!(
+            "    {}  wall {} {}  wait {}  {}",
+            c.tag,
+            c.wall_text,
+            c.wall_vs_text,
+            c.wait_text,
+            per.join("  ")
         ));
     }
     if !p.note.is_empty() {
@@ -656,6 +804,73 @@ mod tests {
             );
         }
         assert!(build(&a, &[], &HashMap::new(), "binks").is_none());
+    }
+
+    /// A run that waited `wait` seconds for a runner, then took `took`, as the ledger spells it.
+    fn timed_run(id: u64, wf: &str, tag: &str, at: i64, wait: i64, took: i64, attempt: u32) -> Run {
+        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let mut r = run(id, wf, tag, "green", "push", at + wait);
+        r.attempt = attempt;
+        r.created_at = iso(at);
+        r.started_at = Some(iso(at + wait));
+        r.ended_at = Some(iso(at + wait + took));
+        r.took = Some(took);
+        r
+    }
+
+    /// Each cut's workflows are timed against the nearest older cut that ran the same one, and the
+    /// cut's wall runs from its first start to its last end; a live run leaves a wall unknown.
+    #[test]
+    fn each_cut_is_timed_per_workflow_against_the_older_cut() {
+        let t = 1_700_000_000;
+        let runs = vec![
+            timed_run(1, "Release builds", "v0.5.3-game3", t + 1000, 30, 700, 2),
+            timed_run(2, "iOS release", "v0.5.3-game3", t + 1010, 90, 400, 1),
+            timed_run(3, "Release builds", "v0.5.3-game2", t, 10, 600, 1),
+        ];
+        let p = build(&app(), &runs, &HashMap::new(), "0.5.3").unwrap();
+        assert_eq!(p.workflows, vec!["Release builds", "iOS release"]);
+        let (new, old) = (&p.cuts[0], &p.cuts[1]);
+        assert_eq!(new.times[0].took_text, "11m40");
+        assert_eq!(new.times[0].vs_text, "+1m40");
+        assert_eq!(
+            new.times[0].wait_text, "-",
+            "a re-run has no wait of its own"
+        );
+        assert_eq!(new.times[0].attempts, 2, "a re-run says so");
+        assert_eq!(new.times[1].vs_text, "-", "no older cut ran iOS");
+        assert_eq!(new.times[1].attempts, 1);
+        // The re-run builds began at its first attempt's creation, t+1000; the last end is t+1730.
+        assert_eq!(new.wall, Some(730));
+        assert_eq!(
+            new.wait_text, "1m30",
+            "the re-run's wait is left out of the sum"
+        );
+        assert_eq!(new.wall_vs_text, "+2m10");
+        assert_eq!(old.wall, Some(600));
+        assert_eq!(
+            old.wall_vs_text, "-",
+            "the oldest cut has nothing before it"
+        );
+        assert_eq!(
+            old.times[1].took_text, "-",
+            "a workflow the cut did not run"
+        );
+        let text = lines(&p).join("\n");
+        assert!(text.contains("wall 12m10 +2m10"), "{text}");
+    }
+
+    #[test]
+    fn a_live_run_leaves_the_cuts_wall_and_its_took_unknown() {
+        let t = 1_700_000_000;
+        let mut live = timed_run(1, "Release builds", "v0.5.3-game3", t, 5, 100, 1);
+        live.state = "running".into();
+        live.ended_at = None;
+        let p = build(&app(), &[live], &HashMap::new(), "0.5.3").unwrap();
+        let c = &p.cuts[0];
+        assert_eq!((c.wall, c.wall_text.as_str()), (None, "-"));
+        assert_eq!(c.times[0].took, None);
+        assert_eq!(c.times[0].vs_text, "-");
     }
 
     /// The archive read keeps the asked run by its `run_id`, never a run whose id contains it.

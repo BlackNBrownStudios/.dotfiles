@@ -569,6 +569,38 @@ fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
 }
 
 #[test]
+fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
+    let run = |name: &str| {
+        let filers = vec![name.to_string()];
+        Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
+    };
+    let bench = run("fleet-bench");
+    let judged = |w: &Writer, text: &str| w.judged(Lane::Agent, text, false, false);
+    assert!(judged(&bench, "chore(x): tidy #low #why/upkeep"));
+    assert!(judged(&bench, "chore(x): tidy #low"));
+    // NEGATIVE CONTROLS: a fault, a higher row, an untagged row, the human sheet, a want, and
+    // the writers whose rows are already judged or committed.
+    assert!(!judged(&bench, "fix(x): flake #low #why/minor-fault"));
+    assert!(!judged(&bench, "fix(x): red #high #why/runtime-fault"));
+    assert!(!judged(&bench, "chore(x): tidy"));
+    assert!(
+        !bench.judged(Lane::Agent, "chore(x): tidy #low", false, true),
+        "--to"
+    );
+    assert!(!bench.judged(Lane::Human, "chore(x): tidy #low", false, false));
+    assert!(!bench.judged(Lane::Agent, "chore(x): tidy #low", true, false));
+    for name in ["inbox-triage", "inbox-plan"] {
+        assert!(
+            !judged(&run(name), "chore(x): tidy #low #why/upkeep"),
+            "{name}"
+        );
+    }
+    // A session or a person is no direct filer, so this rule is not theirs.
+    let person = Writer::of(None, None, None, None, &[], false, Vec::new());
+    assert!(!judged(&person, "chore(x): tidy #low"));
+}
+
+#[test]
 fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
     let run = |name: &str| {
         let filers = vec![name.to_string()];
