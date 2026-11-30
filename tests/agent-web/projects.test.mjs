@@ -81,7 +81,7 @@ function board(u) {
   const kept = mine.filter((r) => (q.startsWith("id:") ? (r.id || "").startsWith(q.slice(3)) : r.text.includes(q)));
   // totals is the whole board's, whatever the view: agent 3, never the table's 2; tiers is the scope's agent board and epics.
   // count is the server's heading sentence (hub-core tasks::count::words), drawn as sent.
-  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, playtest: 0, epic_open: 2, epic_backlog: 5 }, count: `${kept.length} row${kept.length === 1 ? "" : "s"} on open`, tiers: scope ? "Today 1 | Epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
+  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, playtest: 0, epic_open: 2, epic_backlog: 5 }, count: `${kept.length} row${kept.length === 1 ? "" : "s"} on ${p.get("s") || "mine"}`, tiers: scope ? "Today 1 | Epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
 }
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
@@ -298,7 +298,7 @@ test("an inner tab is in the URL, a deep link opens on it, and a system opens De
   const o = { dataset: { open: "bnb/demo", epic: "de-9", sys: "ui" } };
   const row = { id: "", dataset: {}, closest: (sel) => (sel === "[data-open]" ? o : null) };
   for (const f of box("projects").on.click) f({ type: "click", target: row });
-  assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui&q=tag%3A%3Dof%2Fde-9|bnb/demo/rows");
+  assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui&q=tag%3A%3Dof%2Fde-9&s=all|bnb/demo/rows");
 });
 
 test("a page that cannot be read says why, and a card with no goal says so", async () => {
@@ -315,7 +315,7 @@ test("opening a card asks for its rows alone and draws them as the shared table"
   const { head, rows: shown } = await drawn(list(), "bnb/demo");
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"), "the server scopes the rows");
   assert.match(head, /^<nav class="crumb"[^>]*><a href="#projects" id="p-back">Projects<\/a> <span class="muted">&gt;<\/span> <b>demo<\/b><\/nav>.*v0\.1\.0 window 1\/4/s, "the breadcrumb, then the card");
-  assert.match(shown, /1 row on open; Today 1 \| Epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words");
+  assert.match(shown, /1 row on mine; Today 1 \| Epics 1 \| Epic backlog 0/, "the project's agent board and epics, the hub's words");
   assert.match(shown, /data-tsort="section".*data-tsort="type".*data-tsort="area".*data-tsort="title".*data-tsort="epic".*data-tsort="priority".*data-tsort="when".*data-tsort="id".*data-tsort="pts"/s);
   assert.doesNotMatch(shown, /data-tsort="(profile|tag|text|version|since)"/, "a query key or a field the opened row holds is not a column");
   // The row leads with its type and area, each its own column, then its title, the whole line
@@ -337,7 +337,7 @@ test("a row opens under itself with its actions, and a second click shuts it", a
 
 test("a row action after the server filtered names the row on screen, not its place in the sheet", async () => {
   await onBoard("q=water");
-  assert.match(read().rows, /1 row on open; Sprint 2\/5 \| Today 3 \| Epics 2 \| Epic backlog 5/);
+  assert.match(read().rows, /1 row on mine; Sprint 2\/5 \| Today 3 \| Epics 2 \| Epic backlog 5/);
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: null }; bst.render();`, ctx);
   assert.doesNotMatch(read().rows, /; (Sprint|Today)/, "an older notes sends no tiers: no line, never a 0");
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: "Today 3 | Epics 2" }; bst.render();`, ctx);
@@ -460,7 +460,7 @@ test("a click into a project or Back clears the query; a deep link keeps its own
 
 test("Board reads every project's rows under its own view, and leaves them behind", async () => {
   ctx.sent = [];
-  assert.match((await onBoard("q=water")).rows, /1 row on open/);
+  assert.match((await onBoard("q=water")).rows, /1 row on mine/);
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "no scope, the Board's own query");
   ctx.sent = [];
   vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; TABS.projects.show();`, ctx);
@@ -569,7 +569,7 @@ test("a link to Board (`#board`) leaves an opened project", async () => {
   await settle(); await settle();
   assert.equal(vm.runInContext(`pst.open`, ctx), null);
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the link's search is read, with no scope");
-  assert.match(read().rows, /1 row on open/);
+  assert.match(read().rows, /1 row on mine/);
 });
 
 test("a repaint with the same counts flips the strip's marks in place, so its focus stays", async () => {
@@ -604,7 +604,7 @@ test("each inner tab keeps its own view: the Board search is back after a look a
   await settle(); await settle();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=water");
   assert.deepEqual(ctx.sent.map((s) => s.u), ["/api/board?q=water"]);
-  assert.match(read().rows, /1 row on open/);
+  assert.match(read().rows, /1 row on mine/);
   vm.runInContext(`setQuery(""); innerGo("projects", "list");`, ctx);
   await settle(); await settle();
 });
@@ -633,8 +633,8 @@ test("the Board count is written only from a current answer with a number", asyn
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", step: "rows", brief_says: "yes", plan_says: "2 of 7", prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", step: "landed", brief_says: "no", plan_says: "", prs: 0, eta: null, eta_day: "", track: "verify" },
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
@@ -642,7 +642,7 @@ const deliv = (o = {}) => {
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
       states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
-      columns: ["project", "epic", "sys", "done", "eta", "track"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })),
+      columns: ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })),
       facets: [{ key: "sys", on: [], clear: "", values: [{ value: "ui", n: 1, pct: 50, on: false, q: "sys:ui" }] }],
     },
     ...o,
@@ -661,9 +661,9 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(await drawDeliv(deliv({ behind: 0 })), /<h2 class="sec" id="sec-deliverables">/, "the control: none behind, a plain head");
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
   assert.match(html, />BEHIND<.*>ON TRACK<.*>VERIFY</s);
-  assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="done".*data-tsort="eta".*data-tsort="track"/s);
+  assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
   assert.match(html, /home-config; percent is by size, then rows done\/all/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2 of 7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);
 });

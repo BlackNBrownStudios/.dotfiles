@@ -768,35 +768,39 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Enter), Some(f), 10)
     }
 
+    /// Board on its `all` chip, every lane's rows: the keys these tests drive are the same on any
+    /// chip, and the fixture's rows span the lanes.
+    fn every_lane() -> TaskView {
+        let mut v = TaskView::default();
+        v.table.view.state = "all".into();
+        v
+    }
+
     #[test]
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
-        let v = TaskView::default();
+        let mut v = TaskView::default();
+        // Board opens on `mine`, the human sheet's open tasks; the agent board and the epics are
+        // the next two chips.
+        let s = text(&f, &v, 120);
+        assert!(
+            s.contains("mine 2  agents 1  epics 0  all 5  in progress 0  held 0"),
+            "{s}"
+        );
+        v.table.view.state = "all".into();
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains(
-                "ALL PROJECTS  4 rows on open, 1 on done; Today 1 | Epics 0 | Epic backlog 0"
-            ),
+            s.contains("ALL PROJECTS  5 rows on all; Today 1 | Epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
-            s.contains("open 4  in progress 0  held 0  epics 0  filed today 0  urgent 1"),
+            s.contains("all 5  in progress 0  held 0  filed today 0  urgent 1"),
             "{s}"
         );
-        // Each section is named once, over its first row. The default chip is the open rows, so
-        // every count above means open; the closed rows, with day and PR, are on `done`.
-        assert!(at("NOW (1)") < at("NEXT UP (1)") && at("NEXT UP (1)") < at("BACKLOG (1)"));
-        assert!(!s.contains("DONE 11-03") && s.contains("done 1"), "{s}");
-        let mut on_done = TaskView::default();
-        on_done.table.view.state = "done".into();
-        let d = text(&f, &on_done, 120);
-        assert!(
-            d.contains("1 row on done;")
-                && d.contains("DONE 11-03 (1)")
-                && d.contains("11-03  pr 63"),
-            "{d}"
-        );
+        // Each section is named once, over its first row, then the closed rows with day and PR.
+        assert!(at("NOW (1)") < at("NEXT UP (1)") && at("BACKLOG (1)") < at("DONE 11-03 (1)"));
+        assert!(s.contains("11-03  pr 63"), "{s}");
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
         assert!(
             at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("LANE"),
@@ -815,15 +819,16 @@ pub(crate) mod tests {
                 "sweep the logs",
                 "water the beds",
                 "jump feels late",
+                "ship the title"
             ]
         );
         let (_, line) = page(&f, &v, Palette { no_color: true }, 120);
         // heading, chips, status, focus count, blank, table header, then the first row.
         assert_eq!(line, Some(6));
         // A closed row is read-only here.
-        on_done.table.sel = 0;
-        assert_eq!(on_done.key(key('s'), Some(&f), 10), Ask::Done);
-        assert!(matches!(&on_done.said, Some(Err(e)) if e.contains("closed row")));
+        v.table.sel = 4;
+        assert_eq!(v.key(key('s'), Some(&f), 10), Ask::Done);
+        assert!(matches!(&v.said, Some(Err(e)) if e.contains("closed row")));
         let one = TaskView {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
@@ -837,7 +842,7 @@ pub(crate) mod tests {
     #[test]
     fn the_view_keys_go_through_the_table_and_the_row_keys_stay_the_rows() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.key(key('/'), Some(&f), 10);
         assert!(v.typing());
         typed(&mut v, &f, "GARDEN");
@@ -847,23 +852,24 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         assert_eq!(
             shown(&f, &v).len(),
-            4,
-            "Esc clears the view to the open rows"
+            2,
+            "Esc clears the view, back to Board's first chip, mine"
         );
+        v.table.view.state = "all".into();
 
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "lane:agent");
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
         assert!(
-            text(&f, &v, 120).contains("  1 row on open, 1 on done;"),
-            "the open agent row, and the closed one waiting on done"
+            text(&f, &v, 120).contains("2 rows on all;"),
+            "the open and the closed agent row"
         );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
 
         // f steps the chips, c the sort column, S its direction; s is still Start.
         v.key(key('f'), Some(&f), 10);
-        assert_eq!(v.table.view.state, "in progress");
+        assert_eq!(v.table.view.state, "agents", "f steps from mine to agents");
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         v.key(key('c'), Some(&f), 10);
         assert_eq!(v.table.view.sort, "section");
@@ -899,7 +905,7 @@ pub(crate) mod tests {
     #[test]
     fn a_write_after_a_search_lands_on_the_row_on_screen() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.table.view.q = "garden".into();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
@@ -911,7 +917,7 @@ pub(crate) mod tests {
     #[test]
     fn writes_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
         };
@@ -993,7 +999,7 @@ pub(crate) mod tests {
     #[test]
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         assert_eq!(v.selected(&f).unwrap().text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
@@ -1096,7 +1102,7 @@ pub(crate) mod tests {
     #[test]
     fn add_goes_to_the_selected_rows_project_and_lane() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         for _ in 0..3 {
             v.key(key('j'), Some(&f), 10);
         }
@@ -1132,7 +1138,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_read_keeps_the_selection_on_its_line() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let mut v = every_lane();
         v.table.sel = 1;
         let was = v.selected(&f).cloned();
         let mut fewer = fixture();
@@ -1153,12 +1159,15 @@ pub(crate) mod tests {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
         };
-        assert_eq!(shown(&f, &v).len(), 3, "only bnb/demo's open rows");
-        let s = text(&f, &v, 60);
-        assert!(
-            s.contains("ROWS  3 rows on open, 1 on done; Today 1 | Epics 0"),
-            "{s}"
+        assert_eq!(
+            shown(&f, &v).len(),
+            1,
+            "a project opens on mine: its human sheet's rows"
         );
+        v.table.view.state = "all".into();
+        assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
+        let s = text(&f, &v, 60);
+        assert!(s.contains("ROWS  4 rows on all; Today 1 | Epics 0"), "{s}");
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),
@@ -1172,7 +1181,7 @@ pub(crate) mod tests {
             !s.contains("SPRINTS") && !s.contains("v0.3.0"),
             "Board shows rows only; the windows are Projects' Sprints tab's:\n{s}"
         );
-        // The chip line (open .. done) clips under 66 columns; the table under it never does.
+        // The chip line (all .. done) clips under 66 columns; the table under it never does.
         let s = text(&f, &v, 60);
         let table = &s[s.find("SECTION").unwrap()..];
         assert!(!table.contains('~'), "no row is clipped:\n{s}");

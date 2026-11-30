@@ -294,29 +294,22 @@ mod tests {
     #[test]
     fn the_scope_narrows_before_the_view_and_the_rows_keep_the_tables_order() {
         let f = fixture();
-        let all = shown(&f, &BoardQuery::default());
-        // The agent sheet's order: Next up by rank, then Board. The default chip is the open
-        // rows, so its counts mean open; the closed row is on `done`, with its day and PR.
-        assert_eq!(texts(&all), ["ship", "water", "tidy"]);
+        // Every lane's rows: Board opens on mine, the human sheet's, and these are the agent's.
+        let every = BoardQuery {
+            s: "all".into(),
+            ..Default::default()
+        };
+        let all = shown(&f, &every);
+        // The agent sheet's order: Next up by rank, Board, then the closed rows.
+        assert_eq!(texts(&all), ["ship", "water", "tidy", "lint"]);
         let labels: Vec<&str> = all["rows"]
             .as_array()
             .unwrap()
             .iter()
             .map(|r| r["label"].as_str().unwrap())
             .collect();
-        assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)"]);
-        assert_eq!(all["count"], "3 rows on open, 1 on done");
-        let done = shown(
-            &f,
-            &BoardQuery {
-                s: "done".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(texts(&done), ["lint"]);
-        assert_eq!(done["count"], "1 row on done");
-        assert_eq!(done["rows"][0]["label"], "DONE 11-05 (1)");
-        assert_eq!(done["rows"][0]["when"], "11-05  pr 63");
+        assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)", "DONE 11-05 (1)"]);
+        assert_eq!(all["rows"][3]["when"], "11-05  pr 63");
         assert_eq!(all["today"], "2026-11-06");
         assert_eq!(all["table"]["total"], 4);
         assert!(
@@ -331,7 +324,7 @@ mod tests {
             ..f.clone()
         };
         assert_eq!(
-            shown(&tiered, &BoardQuery::default())["tiers"],
+            shown(&tiered, &every)["tiers"],
             "Today 3 | Epics 0 | Epic backlog 0"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
@@ -339,15 +332,16 @@ mod tests {
         let q = BoardQuery {
             scope: "bnb/demo".into(),
             q: "priority:low".into(),
+            s: "all".into(),
             ..Default::default()
         };
         let one = shown(&f, &q);
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][5]["name"], "urgent");
+        assert_eq!(one["table"]["states"][7]["name"], "urgent");
         assert_eq!(
-            one["table"]["states"][5]["n"], 0,
+            one["table"]["states"][7]["n"], 0,
             "the query narrows the chips"
         );
     }
@@ -365,13 +359,18 @@ mod tests {
                 ..f.rows[1].clone()
             })
             .collect();
-        let one = shown(&f, &BoardQuery::default());
+        let every = BoardQuery {
+            s: "all".into(),
+            ..Default::default()
+        };
+        let one = shown(&f, &every);
         assert_eq!(texts(&one).len(), per);
         assert_eq!(one["table"]["pager"]["page"], 1);
         assert_eq!(one["table"]["shown"], per + 5, "the count is every page's");
 
         let q = BoardQuery {
             pg: "2".into(),
+            s: "all".into(),
             ..Default::default()
         };
         let two = shown(&f, &q);
@@ -384,7 +383,7 @@ mod tests {
 
         let small = shown(&fixture(), &q);
         assert!(small["table"].get("pager").is_none(), "one page is unpaged");
-        assert_eq!(texts(&small).len(), 3, "the open rows");
+        assert_eq!(texts(&small).len(), 4);
     }
 
     #[test]

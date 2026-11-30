@@ -32,6 +32,14 @@ permissions:
 jobs:
   guard:
     name: gate guard
+    # A new push, label or unlabel on the same PR cancels its older guard run. The group is the PR
+    # number, not github.ref: on pull_request_target the ref is the base branch, so a ref group would
+    # make every PR's guard cancel every other's. Job level, so a repo that calls this workflow keeps
+    # its own workflow-level group. A guard run reads the PR's current labels, so the newest run
+    # is the only one whose verdict counts (ar-6899).
+    concurrency:
+      group: gate-guard-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
     if: github.event.pull_request
     runs-on: ${{ fromJSON(startsWith(inputs.runs-on || 'ubuntu-24.04', '[') && inputs.runs-on || toJSON(inputs.runs-on || 'ubuntu-24.04')) }}
     timeout-minutes: 5
