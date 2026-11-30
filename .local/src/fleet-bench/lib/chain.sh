@@ -233,7 +233,7 @@ chain_links() {
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
       "merged_open_rows=\(n(if $d == null or $b == null or ($parents | type) != "object" then null
-        else $d | map(select(.merged and .status != "cancelled")
+        else $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
@@ -247,7 +247,7 @@ chain_links() {
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
           | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (run_mode_is("canary") | not))) | length; $w | length) end))",
       "requested_unstarted_h=\(n(if $b == null then null else [$b | oldest_request($t) | .h] | first // 0 end))",
-      "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(.merged and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
+      "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(landed and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
         | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
         | if length == 0 then null else add / length * 100 | round / 100 end end))"')
   [ -n "$links" ] && printf '%s\n' "$links"

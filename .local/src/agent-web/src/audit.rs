@@ -199,6 +199,55 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
+        "/api/settings/hold",
+        |_| "hold.set".into(),
+        &["resource"],
+        &["hours", "reason"],
+    ),
+    route(
+        "POST",
+        "/api/settings/release",
+        |_| "hold.released".into(),
+        &["resource"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/pause",
+        |_| "fleet.paused".into(),
+        &[],
+        &["reason"],
+    ),
+    route(
+        "POST",
+        "/api/settings/resume",
+        |_| "fleet.resumed".into(),
+        &[],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/mode",
+        |_| "machine.mode".into(),
+        &["mode"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/watch",
+        |f| {
+            if f.get("paused") == Some(&Value::Bool(false)) {
+                "watch.resumed"
+            } else {
+                "watch.paused"
+            }
+            .into()
+        },
+        &["name"],
+        &["paused"],
+    ),
+    route(
+        "POST",
         "/api/settings/apps/set",
         |_| "settings.flag_flipped".into(),
         &["app", "name"],

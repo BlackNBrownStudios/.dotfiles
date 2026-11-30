@@ -110,10 +110,10 @@ setup() {
 @test "a test file in a tool folder is in the tier and is picked by what it names" {
   run --separate-stderr "$SUBJECT" unit
   assert_success
-  assert_line unit/agent_land/agent_land.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
   PICK_CHANGED=.local/lib/chain-event.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/agent_land/agent_land.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
   # The folder's own helper is not a test file.
   refute_line unit/agent_land/common.bash
 }
@@ -238,13 +238,13 @@ setup() {
   # run (CI run 45759647694 took unit/prepush_hook.bats for this one).
   PICK_CHANGED=.local/src/hub-tui/src/main.rs run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  refute_line unit/agent_land/agent_land.bats
+  refute_line unit/agent_land/agent_land_plan_rows.bats
   [[ "$stderr" != *"(full:"* ]]
 }
 
 @test "notes: a script the job tests picks its file, not the rest" {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  assert_line unit/agent_land/agent_land.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
   refute_line integ/inbox_triage.bats
 }

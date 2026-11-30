@@ -306,7 +306,7 @@ pub(super) fn ptask_add(
     )
 }
 
-/// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z])`.
+/// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(
     prof: &config::Profile,
@@ -317,6 +317,7 @@ pub(super) fn ptask_move(
     project: Option<String>,
     lane: Lane,
     writer: &project_tasks::Writer,
+    children: Option<&project_tasks::Children>,
 ) -> Result<i32> {
     match (project, to) {
         (Some(dest), to) => {
@@ -329,6 +330,7 @@ pub(super) fn ptask_move(
                 to.as_deref(),
                 lane,
                 writer,
+                children,
             )?;
             if rc == 0 {
                 lab_refresh::kick();

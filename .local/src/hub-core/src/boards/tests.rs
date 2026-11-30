@@ -724,6 +724,18 @@ fn parses_ask_rows() {
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
     assert!(!levelled("fleet", "approval").batchable());
+    // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
+    // the title and the level, so a levelled question stays a decision (2026-11-30).
+    let a = levelled("fleet", "question");
+    let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert_eq!(back.title, a.title);
+    assert!(back.batchable());
+    // A title long enough to be cut is written with its `full`, and reads back with it.
+    let mut long = a.clone();
+    long.title = crate::display::Shown::name(&"word ".repeat(80));
+    assert_ne!(long.title.text(), long.title.full());
+    let back: Ask = serde_json::from_value(serde_json::to_value(&long).unwrap()).unwrap();
+    assert_eq!(back.title, long.title);
 }
 
 #[test]
