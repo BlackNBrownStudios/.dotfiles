@@ -8,7 +8,7 @@ import argparse
 import getpass
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import List, Optional
 from datetime import datetime, timedelta
 
 import requests
@@ -66,22 +66,6 @@ class TokenManager:
             plat: [{**entry, "token": token_store.encrypt(self._cipher, entry["token"])} for entry in entries]
             for plat, entries in self.tokens.items()
         })
-
-    def list_tokens(self, platform: Optional[str] = None) -> Dict[str, List[Dict[str, Any]]]:
-        """List all tokens or tokens for a specific platform."""
-        if platform:
-            return {platform: self.tokens.get(platform, [])}
-        return self.tokens
-    
-    def get_token(self, platform: str, name: str) -> Optional[str]:
-        """Get a specific token by platform and name."""
-        if platform not in self.tokens:
-            return None
-        
-        for entry in self.tokens[platform]:
-            if entry["name"] == name:
-                return entry["token"]
-        return None
 
 
 class GitHubTokenGenerator:
@@ -404,8 +388,7 @@ def main():
             sys.exit(1)
             
     elif args.command == "list":
-        tokens = token_manager.list_tokens(args.platform)
-        display_tokens(tokens)
+        display_tokens(token_manager.tokens, args.platform)
         
     elif args.command == "list-scopes":
         if args.platform == "github":

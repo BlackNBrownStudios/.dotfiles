@@ -16,6 +16,7 @@ KEY_FILE = CONFIG_DIR / "key.key"
 
 def _write_private(path, data):
     """Write data to path, readable by its owner only from the first byte."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
@@ -27,7 +28,6 @@ def cipher(create=False):
     if not KEY_FILE.exists():
         if not create:
             return None
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         _write_private(KEY_FILE, Fernet.generate_key())
     return Fernet(KEY_FILE.read_bytes())
 
@@ -42,7 +42,6 @@ def load_stored():
 
 def save_stored(stored):
     """Write the stored form (tokens encrypted) to TOKENS_FILE."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     _write_private(TOKENS_FILE, json.dumps(stored, indent=2).encode())
 
 

@@ -5,7 +5,6 @@
 # measured on 1.5.13), so it runs only inside a lane sandbox, under srt with a cleared env. agy bills
 # the AI Pro plan, so its calls.jsonl lines carry tokens and no cost_usd: MAX_CALLS_HOUR binds it.
 
-AGY_BIN="${AGY_BIN:-agy}"
 # Where the srt settings and the jail's TMPDIR go, fleet-dispatch's agy run dir: outside the jail.
 AGY_RUNS="${AGY_RUNS:-$HOME/.agent/agy/runs}"
 # One argv string is capped at 128 KiB, and agy takes its prompt only as -p's value.

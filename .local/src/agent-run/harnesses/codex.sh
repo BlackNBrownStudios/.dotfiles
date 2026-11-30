@@ -73,8 +73,7 @@ harness_exec() {
   flags+=(--skip-git-repo-check --color never)
 
   # Callers speak claude's dialect (-p "<prompt>"): -p only marks a print call, and the prompt,
-  # with the headless rule claude.sh appends as a system prompt, goes in on stdin (an argument
-  # is capped at 128 KiB).
+  # under lib/harness.sh's headless rule, goes in on stdin (an argument is capped at 128 KiB).
   harness_prompt "$@"
   local input="$HARNESS_INPUT" rest=("${HARNESS_REST[@]+"${HARNESS_REST[@]}"}")
 
