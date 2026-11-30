@@ -124,10 +124,19 @@ setup() {
     '  bash -c "fleet-dispatch kick"' \
     '  [ -x "$SANDBOX/bin/fleet-dispatch" ] && fleet-dispatch kick' \
     '  for c in fleet-dispatch agent-queue; do' \
-    '  run env A=1 fleet-dispatch kick'; do
+    '  run env A=1 fleet-dispatch kick' \
+    '  run timeout 10 fleet-dispatch kick' \
+    '  run sudo -u bob fleet-dispatch kick' \
+    '  run nice -n 5 fleet-dispatch kick' \
+    '    kick) fleet-dispatch kick ;;' \
+    '  printf x > "$SANDBOX/bin/fleet-dispatch" && fleet-dispatch kick' \
+    '  chmod +x "$SANDBOX/bin/fleet-dispatch" && fleet-dispatch kick'; do
     run test_picked .local/bin/fleet-dispatch tests/x.bats <<<"$t"
     assert_success
   done
+  # A changed file with no extension and no bin/ directory is data: read by name, never text.
+  run test_picked .config/claude-acct/accounts tests/x.bats <<<'  run cat accounts'
+  assert_success
   # The real files: agent_land_part2.bats writes a fleet-dispatch fake for every test, and
   # fleet_sessions.bats asserts one sentence that names it, so neither is picked; agent_land.bats
   # runs `fleet-dispatch promote` once for real, so it stays.
@@ -154,6 +163,9 @@ setup() {
   assert_success
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync-age 'store-sync join'"
   assert_success
+  # The same stub body that only echoes the name is text (ci-pr-shard-demand).
+  run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync-age 'echo store-sync'"
+  assert_failure
   run test_picked .local/bin/store-sync tests/x.bats <<<$'  stub store-sync \'exit 0\'\n  run store-sync join'
   assert_success
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync 'exit 0'; run store-sync join"

@@ -15,10 +15,11 @@ _test_pick_names() {
   _TEST_PICK_NAMES_FOR="$1"
   local shared
   shared="$(git -C "$_TEST_PICK_REPO" ls-files 2>/dev/null | grep -v '^tests/' | sed 's#.*/##' | grep -E '.\.' | sort | uniq -d)"
+  # The extensionless files under a bin/ directory, the commands, for _test_pick_bare: a data file
+  # with no extension (a `canary-lanes` list, a Brewfile) is read by name, so it is never text.
+  _TEST_PICK_BARE="$({ grep -E '(^|/)bin/' <<<"$1" || true; } | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } | { grep -v '\.' || true; })"
   # The words as one ERE alternation, bounded by anything but a name character: `-` counts as
   # part of the name, so agentctl is not a word of agentctl-run.
-  # The extensionless ones, the commands, for _test_pick_bare.
-  _TEST_PICK_BARE="$(grep -v '^$' <<<"$1" | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } | { grep -v '\.' || true; })"
   _TEST_PICK_WORDS="$(grep -v '^$' <<<"$1" | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } |
     awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(^|[^A-Za-z0-9_-])(%s)($|[^A-Za-z0-9_-])", o}')"
   # Each of those words with the directory its changed file sits in, `<word><TAB><dir>` (an empty
@@ -140,29 +141,31 @@ _test_pick_unstub() {
 # use: an assertion's expected text (`assert_output 'DONE ... until fleet-dispatch reap closes it'`,
 # the words a report prints or a stub's call log records) when it runs no command ($( or a backtick),
 # and a fake written by redirect (`printf '...' > "$SANDBOX/bin/<name>"`, `cat > "$SANDBOX/bin/<name>" <<EOF`),
-# or the `chmod +x` of one, which shadows <name> as `stub <name>` does (_test_pick_unstub): its target and the uses of <name> on
-# that line go, with every `$VAR/bin/<name>` path on it (the `chmod +x` after the write); another path stays. agent_land/common.bash writes a fleet-dispatch
+# or the `chmod +x` of one, which shadows <name> as `stub <name>` does (_test_pick_unstub): the uses
+# of <name> before the target go, and every `$VAR/bin/<name>` path after it (the `chmod +x` after the
+# write); a use after the target (`> $SANDBOX/bin/x && x kick`) and another path stay. agent_land/common.bash writes a fleet-dispatch
 # fake for every test, so a fleet-dispatch change picked all 114 tests of agent_land_part2.bats, and
 # fleet_sessions.bats asserts one sentence that names it (item ci-pr-shard-demand).
 _test_pick_unfake() {
   awk '{
     if ($0 ~ /^[[:space:]]*(assert_(output|line|equal|called|not_called)|refute_(output|line))([[:space:]]|$)/ && $0 !~ /\$\(|`/) next
     if (match($0, />>?[[:space:]]*"?[^[:space:]">]*\/bin\/[A-Za-z0-9._-]+"?/)) {
-      tgt = substr($0, RSTART, RLENGTH); name = tgt
-      rest = substr($0, 1, RSTART - 1) " " substr($0, RSTART + RLENGTH)
+      name = substr($0, RSTART, RLENGTH)
+      rest = substr($0, 1, RSTART - 1); tl = substr($0, RSTART + RLENGTH)
     } else if ($0 ~ /^[[:space:]]*chmod[[:space:]]/ && match($0, /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\/bin\/[A-Za-z0-9._-]+/)) {
-      name = substr($0, RSTART, RLENGTH); rest = $0
+      name = substr($0, RSTART, RLENGTH)
+      rest = substr($0, 1, RSTART - 1); tl = substr($0, RSTART + RLENGTH)
     } else { print; next }
     sub(/"$/, "", name); sub(/.*\//, "", name); out = ""
     re = name; gsub(/\./, "\\.", re)
-    gsub("\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?/bin/" re "\"?", " ", rest)
+    gsub("\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?/bin/" re "\"?", " ", tl)
     while ((n = index(rest, name)) > 0) {
       pre = substr(rest, n - 1, 1); post = substr(rest, n + length(name), 1)
       if (n > 1 && pre ~ /[A-Za-z0-9_.\/-]/ || post ~ /[A-Za-z0-9_.\/-]/) out = out substr(rest, 1, n + length(name) - 1)
       else out = out substr(rest, 1, n - 1)
       rest = substr(rest, n + length(name))
     }
-    print out rest
+    print out rest " " tl
   }'
 }
 
@@ -186,13 +189,20 @@ _test_pick_bare() {
       split("run exec env then do else elif if while until command time timeout nohup sudo xargs bash sh source . eval watch setsid nice stdbuf flock && || !", w, " ")
       for (i in w) wr[w[i]] = 1
     }
-    function runs(pre,   q, k, t, last, adj) {
+    function runs(pre,   q, k, t, last, adj, j, w1) {
       adj = 0; q = pre
       if (substr(q, length(q), 1) ~ /["'"'"']/) { adj = 1; q = substr(q, 1, length(q) - 1) }
       sub(/[[:space:]]+$/, "", q)
-      if (q == "" || q ~ /[|&;({`!=]$/) return 1
+      if (q == "" || q ~ /[|&;({`!=)]$/) return 1
       k = split(q, t, /[[:space:]]+/); last = t[k]; sub(/^["'"'"'(]+/, "", last)
       if (last in wr || last ~ /^-[0-9]+$|^--separate-stderr$|^--keep-empty-lines$/) return 1
+      # A wrapper keeps its own arguments before the command: `timeout 10 X`, `nice -n 5 X`, `sudo -u u X`.
+      for (j = k; j >= 1; j--) {
+        w1 = t[j]; sub(/^["'"'"'(]+/, "", w1)
+        if (w1 in wr) return 1
+        if (w1 ~ /^-/ || w1 ~ /^[0-9][0-9a-z.]*$/ || (j > 1 && t[j - 1] ~ /^-[A-Za-z]$/)) continue
+        break
+      }
       if (adj && (last == "-c" || q ~ /^[[:space:]]*stub[[:space:]]+[^[:space:]]+$/)) return 1
       if (!adj && last ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return 1
       return 0
@@ -216,9 +226,6 @@ _test_pick_bare() {
     }'
 }
 
-# The hop reads a top-level tests/<name>.sh too: fleet_agent.bats runs fleet-agent-smoke.sh, which greps
-# probe_hosts out of fleet-dispatch, and the assertion words that once picked it are text now (item
-# ci-pr-shard-demand).
 # _test_pick_hop_readable <path>: whether the one-level script hop may read <path> through
 # uncomment, whose awk runs per character. Only a small text file: session_send.bats names the
 # git-ignored 28 MB .local/src/agent-panel/target/debug/agent-panel, and pick.sh ui spun on it for
@@ -365,7 +372,7 @@ test_picked() {
   _test_pick_names "$1"
   if [ -n "$_TEST_PICK_HOP" ]; then
     while read -r ref; do
-      case $ref in tests/*.sh) ;; tests/* | '') continue ;; esac
+      case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
       _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
       # Not a pipe: grep -q stops at the first match, and under the callers' pipefail sed's SIGPIPE
       # on a large script would turn that match into a failure.
