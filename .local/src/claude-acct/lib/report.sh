@@ -408,7 +408,7 @@ cmd_check() {
             # reset. Names the sources to judge (default every paced source); an unread one is
             # check pace's, and a name not in the sources is nothing read, never a quiet green.
             local hours gap now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-            hours=$(pace_get UNDERUSE_HOURS); gap=$(pace_get UNDERUSE_GAP_PCT)
+            hours=$(settings_get pace.UNDERUSE_HOURS); gap=$(settings_get pace.UNDERUSE_GAP_PCT)
             [[ -n "$hours" && -n "$gap" ]] || return 2
             shift
             rows=$(all_json nospend | jq -s --argjson now "$now" --argjson hours "$hours" --argjson gap "$gap" --args '
