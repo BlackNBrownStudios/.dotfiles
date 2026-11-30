@@ -249,7 +249,7 @@ board_starved() {
 # (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
 # samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
 cmd_sprint_stalled() {
-  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0
+  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0 pw
   mkdir -p "$DIR"
   if ! agent-hold check dispatch >/dev/null 2>&1; then
     rm -f "$seen_f"
@@ -280,21 +280,32 @@ cmd_sprint_stalled() {
   last=$(jq -rn --argjson k "$keys" 'reduce (inputs | select(.lane == "agent")) as $v ({};
       "\($v.project)\t\($v.key)" as $x | if ($k | index($x)) != null then .[$x] = "\($v.verdict)\(if ($v.reason // "") != "" then ": \($v.reason)" else "" end)" else . end)
     | to_entries[] | "\(.key)\t\(.value)"' "$verdicts" 2>/dev/null)
+  pw=$(plan_wait)
   echo "open sprint rows with no queue item, no session and nothing they wait on for ${DISPATCH_STARVED_MIN}+ min:"
   while IFS=$'\t' read -r project key first; do
     jq -e --arg k "$project"$'\t'"$key" 'index($k) != null' <<<"$keys" >/dev/null || continue
     n=$(( n + 1 )) out+="${out:+, }$key"
-    jq -r --arg min "$(( (now - first) / 60 ))" --arg v "$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print substr($0, length($1) + length($2) + 3); exit }' <<<"$last")" \
+    jq -r --arg pw "$pw" --arg min "$(( (now - first) / 60 ))" --arg v "$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print substr($0, length($1) + length($2) + 3); exit }' <<<"$last")" \
       --arg p "$project" --arg k "$key" 'select(.project == $p and .key == $k)
       | "  \(.key) (\(.project)\(if (.uncommitted // 0) == 1 then ", uncommitted" else "" end), \($min) min)"
         + (if (.nobody // "") != "" then "; no worker takes it: \(.nobody)" else "" end)
-        + (if .plan == true then "; #plan, waits on inbox-plan" else "" end)
+        + (if .plan == true then "; \($pw)" else "" end)
         + (if $v != "" then "; last verdict \($v)" else "; never judged" end)' <<<"$cands"
   done <<<"$seen"
   stopped=$(cmd_stopped)
   [ -z "$stopped" ] || echo "$stopped"
   echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
   return 1
+}
+
+# plan_wait -> why a #plan row waits, for the stalled probes: inbox-plan splits it, and when that runner is
+# off (`agentctl enabled` rc 1, the human's switch) the line says so, since nothing will split it until it is on
+# (ar-6987: three bnb-studios rows read "waits on inbox-plan" while the human had it off since 2026-11-29).
+plan_wait() {
+  local s='#plan, waits on inbox-plan' rc=0
+  agentctl enabled inbox-plan >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 1 ] || s+=', which is off (agentctl enable inbox-plan turns it on)'
+  printf '%s' "$s"
 }
 
 # requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
@@ -338,12 +349,12 @@ cmd_requested_stalled() {
     grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
-  done < <(jq -r --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
+  done < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
       "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
       | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
       | "\(.project)\t\(.key)\t\(.h)\t"
         + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
-           elif $r.plan == true then "#plan, waits on inbox-plan" else "listed and runnable, no pass started it" end)
+           elif $r.plan == true then $pw else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
   [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
