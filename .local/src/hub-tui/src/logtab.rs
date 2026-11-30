@@ -45,7 +45,7 @@ fn work_row(r: &Work, today: &str, p: Palette) -> Vec<Cell> {
         cell(r.state, st),
         cell(work_when(r.when.as_deref().unwrap_or(""), today), p.dim()),
         r.project.as_str().into(),
-        r.what.replace(['\t', '\n'], " ").into(),
+        r.what.text().replace(['\t', '\n'], " ").into(),
         cell(r.plan.as_deref().unwrap_or(""), p.dim()),
         cell(r.kind.as_deref().unwrap_or(""), p.dim()),
         cell(r.ci.as_deref().unwrap_or(""), p.dim()),
@@ -211,7 +211,7 @@ pub fn rundowns(rs: &[Rundown], total: usize, p: Palette, w: usize) -> Vec<Line<
             clip_line(
                 Line::from(vec![
                     Span::styled(format!("  {}  ", r.stamp), p.dim()),
-                    Span::raw(r.title.clone()),
+                    Span::raw(r.title.text().to_string()),
                 ]),
                 w,
             )
@@ -292,7 +292,7 @@ mod tests {
             state,
             when: Some(when.into()),
             project: "notes".into(),
-            what: what.into(),
+            what: hub_core::display::Shown::name(what),
             plan: None,
             ci: None,
             kind: Some("fix".into()),
@@ -424,7 +424,7 @@ mod tests {
         let p = Palette { no_color: true };
         let r = |n: usize| Rundown {
             file: format!("2026-11-05T12{n:02}Z.md"),
-            title: format!("what needs me {n}"),
+            title: hub_core::display::Shown::name(&format!("what needs me {n}")),
             stamp: format!("2026-11-05 12:{n:02} UTC"),
             body: "x".into(),
         };

@@ -10,7 +10,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button, the open tab's name and, for a `.kb-apps` block, the Apps button |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
-| `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `esc` |
+| `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog` and its calls, `esc` |
 | `inter.woff2`, `jetbrains-mono.woff2` | Latin-subset fonts, with their OFL licences beside them |
 
 ## Markup contract
@@ -73,6 +73,10 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | Call | Draws |
 |---|---|
 | `secHead(id, title, n, level, tag)` | `<h2 class="sec" id="sec-<id>">` with the title and its count; `level` `warn` or `bad` hues the title |
+| `pageHead(id, title, n, action, level)` | a page's head (ui.md rule 7): `.kb-phead`, the `secHead` title on the left and its one action (html) on the right |
+| `dialog(id, title, body, {submit})` | the one create or edit form (ui.md rule 7): a native `<dialog class="kb-dlg">` holding `#<id>-form`, fields (html) in `#<id>-body`, `#<id>-msg` and Cancel and submit in the foot; a centred panel at desktop width, a bottom sheet at phone width |
+| `dialogButton(id, label, kind)` | the head's button that opens dialog `id` (`data-dlgopen`); `data-dlgclose` or a backdrop click closes it, with no wiring |
+| `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg, busy, busyLabel)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with the first field focused; close; say a message and set the submit button busy |
 | `errPanel(msg, {card, tag, id, cls})` | `.err`, the error hue; an empty `msg` keeps a line's height as a live region |
 | `fold(cls, summary, inner, {k, id, open, attrs, sum})` | the one `<details>`; class `cfold` takes `ui.css`'s quiet summary |
 | `tblRec(rows, cls)` | a record list as `table.rec`: each row its cells (html), or `{cells, cls}`; cells are drawn as sent |

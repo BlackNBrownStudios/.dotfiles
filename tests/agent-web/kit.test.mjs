@@ -35,7 +35,9 @@ test("errPanel and fold escape their text and carry their options", () => {
 
 test("every class the renderers draw has a rule in ui.css", () => {
   const css = read("ui.css");
-  const drawn = [tblRec([["a"]]), clamp2("a", "a"), clamp1("a", "a"), rec2("a", "a", "b", "b"), errPanel("e"), fold("cfold", "s", "i"), ctx.kbUi.secHead("x", "T", 1, "warn")].join("");
+  const k = ctx.kbUi;
+  const drawn = [tblRec([["a"]]), clamp2("a", "a"), clamp1("a", "a"), rec2("a", "a", "b", "b"), errPanel("e"), fold("cfold", "s", "i"), k.secHead("x", "T", 1, "warn"),
+    k.pageHead("x", "T", 1, k.dialogButton("d", "New")), k.dialog("d", "T", `<div class="kb-dlg-row"></div>`)].join("");
   const classes = new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(" ")));
   for (const c of classes) assert.match(css, new RegExp(`\\.${c}\\b`), `no ui.css rule for .${c}`);
 });
@@ -43,4 +45,32 @@ test("every class the renderers draw has a rule in ui.css", () => {
 test("ui.css holds only the kit's tokens: no hard-coded colour or font", () => {
   const bad = read("ui.css").match(/#[0-9a-f]{3,8}\b|rgba?\(|font-family/gi);
   assert.equal(bad, null, "use tokens.css values (ui.md rule 1)");
+});
+
+test("a page head is its section head with its one action on the right", () => {
+  const k = ctx.kbUi;
+  assert.equal(k.pageHead("board", "Board", null, k.dialogButton("b-new", "New row")),
+    '<div class="kb-phead"><h2 class="sec" id="sec-board">Board</h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="b-new">New row</button></div></div>');
+  assert.equal(k.pageHead("x", "Rows", 3), '<div class="kb-phead"><h2 class="sec" id="sec-x">Rows <span class="n">3</span></h2></div>', "no action draws no action box");
+});
+
+test("a dialog is a native modal form: escaped title, close, cancel, a submit and a message line", () => {
+  const d = ctx.kbUi.dialog("b-new", "New <row>", "<input id=f>", { submit: "Add row" });
+  assert.match(d, /^<dialog class="kb-dlg" id="b-new" aria-labelledby="b-new-t">/);
+  assert.match(d, /<form id="b-new-form" class="kb-dlg-form" novalidate>/, "a form, so Enter and the phone's Go submit");
+  assert.match(d, /<h2 id="b-new-t">New &lt;row&gt;<\/h2>/);
+  assert.match(d, /<div class="kb-dlg-b" id="b-new-body"><input id=f><\/div>/, "fields are drawn as given");
+  assert.match(d, /class="err" id="b-new-msg"/);
+  assert.match(d, /<button type="submit" class="btn primary" id="b-new-go">Add row<\/button>/);
+  assert.equal((d.match(/data-dlgclose/g) || []).length, 2, "the close glyph and Cancel");
+});
+
+test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fields", () => {
+  const css = read("ui.css");
+  const phone = readFileSync(new URL("../../.local/src/agent-web/static/ui.js", import.meta.url), "utf8").match(/PHONE_WIDTH = "\(max-width: (\d+)px\)"/)[1];
+  const block = css.slice(css.indexOf(`@media (max-width: ${phone}px)`));
+  assert.ok(block.length < css.length, `ui.css has no @media (max-width: ${phone}px) block for the dialog`);
+  assert.match(block, /dialog\.kb-dlg \{[^}]*width: 100vw;[^}]*margin: auto 0 0;/, "full width, at the bottom");
+  assert.match(block, /input, \.kb-dlg-b select, \.kb-dlg-b textarea \{[^}]*font-size: var\(--fs-lg\)/, "16px, or iOS zooms on focus");
+  assert.match(read("tokens.css"), /--fs-lg: 16px;/, "--fs-lg is the 16px the phone fields need");
 });

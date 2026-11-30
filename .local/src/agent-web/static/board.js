@@ -16,16 +16,18 @@ const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // One view serves both places, both on Projects, so what it reads follows the one showing.
 const bOnBoard = () => st.tab === "projects" && !pst.open && pTab() === "all";
 const bScope = () => (bOnBoard() ? "all" : pst.open);
-// The table is drawn under the add form (renderBoard), which a re-read leaves alone.
+// The view's head carries its one action, New row, which opens the add dialog (bDialog): a form
+// never sits above the tiles (ui.md rule 7).
 const bst = tblTab({
   tab: "projects", scroller: "projects",
   id: "board", el: "b-tbl", on: "b-root", refresh: () => refreshBoard(), table: (t) => t.feed?.table,
-  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), hint: "search, or area:ui type:fix lane:agent priority:high -tag:ai",
+  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix lane:agent priority:high -tag:ai",
   state: {
-    feed: null, busy: false, msg: "",
+    // `msg` is the last row action's outcome under the head, `bad` when it failed.
+    feed: null, busy: false, msg: "", bad: false,
     draft: { key: "", lane: "human", priority: "normal", to: "", game: "", text: "" },
     // `sel` is the opened row (bSel); `form` the one row whose done, drop, move, edit or tags form
-    // is open: { k, kind }.
+    // is open: { k, kind }. `controlsKey` is what the add dialog's fields were drawn for.
     form: null, controlsKey: "",
   },
   body: () => bBody(),
@@ -69,21 +71,52 @@ const bOpt = (list, cur, label) => list.map((v) => {
   return `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label ? label(text) : text)}</option>`;
 }).join("");
 
-function bControls() {
-  const d = bst.draft, keys = bst.feed.projects.map(bProjKey);
-  const playtest = d.lane === "playtest";
-  return `<div class="card qadd badd">` +
-    `<input id="b-text" placeholder="New row, one line (Enter to add)" value="${esc(d.text)}">` +
-    `<div class="opts">` +
-    `<select id="b-proj"><option value="">project...</option>${bOpt(keys, d.key)}</select>` +
-    `<select id="b-lane">${bOpt(B_LANES, d.lane)}</select>` +
-    `<select id="b-prio">${bOpt(B_PRIORITIES, d.priority)}</select>` +
-    (playtest
-      ? `<input id="b-game" placeholder="game (optional)" value="${esc(d.game)}">`
-      : `<input id="b-to" placeholder="version vX.Y.Z (optional)" value="${esc(d.to)}">`) +
-    `<button class="btn primary" id="b-add"${bst.busy ? " disabled" : ""}>${bst.busy ? "Adding..." : "Add"}</button>` +
-    `</div>${errPanel(bst.msg, { id: "b-msg" })}</div>`;
+const B_DLG = "b-new";
+
+// The head: Board over every project's rows, Rows under an opened project with its open count.
+function bHead() {
+  const c = !bOnBoard() && pCard(pst.open);
+  return pageHead(bOnBoard() ? "board" : "p-rows", bOnBoard() ? "Board" : "Rows", c ? c.progress.open : null, dialogButton(B_DLG, "New row"));
 }
+
+// The projects a row can go to: none until the board is read, so New row opens before the read
+// lands (or when it fails) and fills its Project list once it does.
+const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
+
+// The add dialog's fields: the row, then where it goes. A playtest row names its game, any other
+// its release.
+function bFields() {
+  const d = bst.draft, keys = bProjKeys();
+  const playtest = d.lane === "playtest";
+  return `<label>Row<input id="b-text" placeholder="One line" value="${esc(d.text)}" autocomplete="off" enterkeyhint="done" autofocus></label>` +
+    `<div class="kb-dlg-row">` +
+    `<label>Project<select id="b-proj"><option value="">Pick one</option>${bOpt(keys, d.key)}</select></label>` +
+    `<label>Lane<select id="b-lane">${bOpt(B_LANES, d.lane)}</select></label>` +
+    `<label>Priority<select id="b-prio">${bOpt(B_PRIORITIES, d.priority)}</select></label></div>` +
+    (playtest
+      ? `<label>Game<input id="b-game" placeholder="optional" value="${esc(d.game)}" autocomplete="off"></label>`
+      : `<label>Release<input id="b-to" placeholder="vX.Y.Z, optional" value="${esc(d.to)}" autocomplete="off"></label>`);
+}
+
+// Mount the dialog once, and draw its fields again when the projects or the default project
+// change, never while it is open (that would eat what is being typed); a change that came while
+// it was open is drawn when it closes.
+function bDialog() {
+  const dlg = dialogMount(B_DLG, "New row", "", { submit: "Add row" });
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(B_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); bAdd(); });
+    for (const ev of ["input", "change"]) dlg.addEventListener(ev, bSaveDraft);
+    dlg.addEventListener("close", bDialog);
+  }
+  const key = bst.draft.key + "|" + bProjKeys().join(",");
+  if (key === bst.controlsKey || dlg.open) return;
+  bst.controlsKey = key;
+  $(B_DLG + "-body").innerHTML = bFields();
+}
+
+// A row action's outcome, under the head: done in muted text, refused in the error hue.
+function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
@@ -177,12 +210,13 @@ const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i)
 // opened row has the whole line.
 function bLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = r.summary ? `<div class="bsum muted">${esc(r.summary)}</div>` : "";
+  const s = shownFull(r.summary);
+  const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   // A task under no epic says so, for triage.
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"><div class="bt">${esc(r.title)}</div>${sum}</td>` +
+    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
@@ -194,11 +228,12 @@ function bLine(r, i) {
 // them (hub-core `Kind::Children`), then priority, project and id. The opened record is bLine's.
 function bEpicLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = r.summary ? `<div class="bsum muted">${esc(r.summary)}</div>` : "";
+  const s = shownFull(r.summary);
+  const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   const c = r.children;
   const rows = c ? tblLink(tblLinks(bst.feed.table, i).rows, `${c.open} open / ${c.done} done`) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
-    `<td class="btitle"><div class="bt">${esc(r.title)}</div>${sum}</td><td class="n">${rows}</td>` +
+    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td><td class="n">${rows}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${bDash(r.project)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${E_ORDER.length}">${bRow(r, i)}</td></tr>` : line;
@@ -212,7 +247,8 @@ function bBody() {
   const focus = one ? [] : bst.feed.focus || [];
   const fbadge = focus.length ? `<a class="btn sm" href="${hrefTo("tab", "daily")}">Daily: ${focus.map((c) => `${esc(c.profile)} ${c.open}`).join(", ")} open</a>` : "";
   const tiers = bst.feed.tiers ? `; ${esc(bst.feed.tiers)}` : "";
-  return `<div class="muted qstats">${esc(bst.feed.count || "")}${tiers}${waiting ? `, ${waiting} still waiting in the inboxes` : ""} ${fbadge}` +
+  const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
+  return said + `<div class="muted qstats">${esc(bst.feed.count || "")}${tiers}${waiting ? `, ${waiting} still waiting in the inboxes` : ""} ${fbadge}` +
     ` <button class="btn sm" id="b-refresh">Refresh</button></div>` +
     (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
     (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +
@@ -224,18 +260,8 @@ function bBody() {
 }
 
 function renderBoard() {
-  const el = $("b-root");
-  if (!bst.feed) { el.innerHTML = `<div class="empty">${bst.err ? esc(bst.err) : "Loading..."}</div>`; return; }
-  // The add form is drawn once per project list, so a re-read never eats what is being typed.
-  const key = bst.feed.projects.map(bProjKey).join(",");
-  if (key !== bst.controlsKey || !$("b-tbl")) {
-    bst.controlsKey = key;
-    el.innerHTML = bControls() + `<div id="b-tbl"></div>`;
-  } else {
-    $("b-msg").textContent = bst.msg;
-    $("b-add").disabled = bst.busy;
-    $("b-add").textContent = bst.busy ? "Adding..." : "Add";
-  }
+  if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
+  bDialog();
   bst.render();
 }
 
@@ -246,44 +272,48 @@ function bSaveDraft() {
   if ($("b-to")) d.to = $("b-to").value;
   if ($("b-game")) d.game = $("b-game").value;
   const lane = $("b-lane").value;
-  if (lane !== d.lane) { d.lane = lane; bst.controlsKey = ""; renderBoard(); }
+  // A playtest row names a game where any other names a release: swap that field, keep focus.
+  if (lane !== d.lane) { d.lane = lane; $(B_DLG + "-body").innerHTML = bFields(); $("b-lane").focus(); }
 }
 
-// One write; the reply is notes' own line, and any failure (a stale row most often) is shown
-// as notes said it, then the board is read again.
-async function bWrite(body, okMsg) {
+// One write; the reply is notes' own line, and any failure (a stale row most often) is said as
+// notes said it, by `say` (bSay for a row action, the dialog's line for an add), then the board
+// is read again.
+async function bWrite(body, okMsg, say = bSay) {
+  let ok = true;
   try {
     const r = await post("/api/board", body);
-    bst.msg = okMsg || (r && r.out) || "";
-    return true;
+    say(okMsg || (r && r.out) || "", false);
   } catch (e) {
-    bst.msg = e.message;
-    return false;
-  } finally {
-    renderBoard();
-    refreshBoard();
-    refreshProjects();
+    ok = false;
+    say(e.message, true);
   }
+  refreshBoard();
+  refreshProjects();
+  return ok;
 }
 
+// Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
+// under the head.
 async function bAdd() {
+  if (bst.busy) return;
   bSaveDraft();
   const d = bst.draft;
-  if (!d.key) { bst.msg = "Pick a project."; renderBoard(); return; }
-  if (!d.text.trim()) { bst.msg = "Type the row."; renderBoard(); return; }
+  if (!d.text.trim()) { dialogSay(B_DLG, "Type the row."); $("b-text").focus(); return; }
+  if (!d.key) { dialogSay(B_DLG, "Pick a project."); $("b-proj").focus(); return; }
   const [profile, project] = d.key.split("/");
-  bst.busy = true; bst.msg = ""; renderBoard();
+  bst.busy = true; dialogSay(B_DLG, "", true, "Adding...");
   const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority };
   if (d.lane === "playtest") body.game = d.game.trim(); else body.to = d.to.trim();
-  const ok = await bWrite(body, `Added to ${d.key} (${d.lane}).`);
+  const ok = await bWrite(body, `Added to ${d.key} (${d.lane}).`, (msg, bad) => (bad ? dialogSay(B_DLG, msg) : bSay(msg)));
   bst.busy = false;
-  if (ok) { d.text = ""; if ($("b-text")) $("b-text").value = ""; }
-  renderBoard();
+  if (!ok) return;
+  d.text = ""; $("b-text").value = "";
+  dialogClose(B_DLG);
 }
 
 $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
-  if (t.id === "b-add") { bAdd(); return; }
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
   const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.formgo || d.formcancel];
@@ -326,28 +356,26 @@ $("b-root").addEventListener("click", (e) => {
     let body, ok;
     if (kind === "done" || kind === "drop") {
       const how = q("formkind").value;
-      if (!v) { bst.msg = CLOSE_NEED[how]; renderBoard(); return; }
+      if (!v) { bSay(CLOSE_NEED[how], true); return; }
       body = { verb: kind, [how]: v }; ok = kind === "done" ? "Done." : "Dropped.";
     } else if (kind === "move") {
       const dest = q("movedest").value;
-      if (!dest && !v) { bst.msg = "Pick a project, a version, or both."; renderBoard(); return; }
+      if (!dest && !v) { bSay("Pick a project, a version, or both.", true); return; }
       body = { verb: "move", dest, to: v }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
     } else if (kind === "tag") {
       const rm = q("formremove").value.trim();
-      if (!v && !rm) { bst.msg = "Type a tag to add or remove."; renderBoard(); return; }
+      if (!v && !rm) { bSay("Type a tag to add or remove.", true); return; }
       body = { verb: "tag", add: v, remove: rm }; ok = "Tags saved.";
     } else {
-      if (!v) { bst.msg = "Type the new text."; renderBoard(); return; }
+      if (!v) { bSay("Type the new text.", true); return; }
       body = { verb: "edit", text: v }; ok = "Edited.";
     }
     bst.form = null;
     bWrite(Object.assign(body, rowTarget(r)), ok);
   }
 });
-for (const ev of ["input", "change"]) $("b-root").addEventListener(ev, (e) => { if (e.target.closest(".badd")) bSaveDraft(); });
 $("b-root").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
-  if (e.target.id === "b-text") { e.preventDefault(); bAdd(); return; }
   const i = e.target.dataset.forminput || e.target.dataset.formremove;
   if (i != null) { e.preventDefault(); const b = $("b-root").querySelector(`[data-formgo="${i}"]`); if (b) b.click(); }
 });

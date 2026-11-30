@@ -103,12 +103,12 @@ fn a_page() -> Page {
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
-            says: "1 epic landed with no live proof".into(),
+            says: hub_core::display::Shown::note("1 epic landed with no live proof"),
             items: vec!["Saves (4 of 4 rows landed)".into()],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
-            says: "7d: 1 commit (1 red on CI)".into(),
+            says: hub_core::display::Shown::note("7d: 1 commit (1 red on CI)"),
             lines: vec![hub_core::timeline::Line {
                 line: "14:02  commit  fix(web): keep the cart (#12)  CI red".into(),
                 level: hub_core::releases::Level::Bad,
@@ -180,7 +180,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     let mut busy = pr.cards[0].clone();
     busy.running = vec![hub_core::home::Running {
         slug: "s1".into(),
-        title: "wire the bar".into(),
+        title: hub_core::display::Shown::name("wire the bar"),
         project: busy.name.clone(),
         ..Default::default()
     }];

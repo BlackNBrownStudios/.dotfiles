@@ -13,7 +13,8 @@ pub struct Proposal {
     pub id: String,
     pub stream: String,
     pub project: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub why: String,
     pub evidence: String,
     pub verb: String,
@@ -47,7 +48,7 @@ impl Row for Proposal {
         match col {
             "stream" => text(&self.stream),
             "project" => text(&self.project),
-            "proposal" => text(&self.title),
+            "proposal" => text(self.title.full()),
             "verb" => text(&self.verb),
             "created" => self.at().map_or(Val::None, |t| Val::Num(t as f64)),
             _ => Val::None,

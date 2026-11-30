@@ -74,7 +74,8 @@ pub struct Project {
     pub name: String,
     pub profile: String,
     pub stage: String,
-    pub next: String,
+    #[serde(deserialize_with = "crate::display::read::next")]
+    pub next: crate::display::Shown,
     #[serde(rename = "type")]
     pub kind: Option<String>,
     pub met: u32,
@@ -168,7 +169,7 @@ impl Row for Project {
             "project" => Val::word(&self.name),
             "type" => Val::word(self.kind.as_deref().unwrap_or("")),
             "stage" => Val::word(&self.stage),
-            "next" => Val::word(&self.next),
+            "next" => Val::word(self.next.full()),
             "met" if self.error.is_some() || self.total == 0 => Val::None,
             "met" => Val::Num(f64::from(self.met) / f64::from(self.total)),
             "failing" if self.error.is_some() => Val::None,
@@ -332,7 +333,8 @@ struct Filed {
 #[serde(default)]
 pub struct Department {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub question: String,
     pub owns: String,
 }
@@ -563,7 +565,7 @@ pub(crate) fn stages_md_departments() -> Vec<Department> {
             let c: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
             Department {
                 id: c[0].into(),
-                title: c[1].into(),
+                title: crate::display::Shown::name(c[1]),
                 question: c[2].into(),
                 owns: c[3].into(),
             }

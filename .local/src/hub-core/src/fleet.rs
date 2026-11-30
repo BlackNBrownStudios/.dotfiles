@@ -180,7 +180,8 @@ pub struct RunnerScore {
     /// "93% untouched", "n<30" under the bar, "-" for a lane with no counted outcome.
     pub text: String,
     /// "7d, 41 of 44 right, 3 pending, triage-untouched".
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub title: crate::display::Shown,
 }
 
 /// One runner as its conf defines it (`~/.config/agentctl/README.md`, "What an agent is"), and

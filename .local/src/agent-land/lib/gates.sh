@@ -10,20 +10,33 @@
 # dispatched session cannot pass by landing through an item it filed itself with no origin.
 admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
 
-# workflow_gate: GitHub refuses to merge a PR that changes .github/workflows for an OAuth token with no
-# `workflow` scope, and says so only at the merge, after the checks (platform#1672, ar-5191: this
-# workstation's gh has admin:org, gist and repo). So before the wait such a PR fails with the way out. A
-# token whose scopes GitHub does not list (fine-grained, app) passes, as do a file list or a user call
-# that cannot be read: the merge itself still says what it lacks. Forgejo has no such scope.
+# workflow_gate: the human merges a GitHub PR that changes .github/workflows (capabilities.md,
+# `workflow-merge`). Before the checks, so no session waits on them, an open item whose only PR this is
+# records it, takes pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in
+# review, and the landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial
+# landing, a done item or one recording other PRs is left as it is, and the stop names the agent-land
+# run that records the merge. A file list that cannot be read refuses. Forgejo runs no
+# .github/workflows. Why: the human, 2026-11-30 (row ar-6313), over keeping a workflow-scoped token
+# for agents (ar-5191).
 workflow_gate() {
-  pr_scoped_tokens || return 0
-  local files scopes
-  files=$(pr_files 2>/dev/null) || return 0
+  pr_runs_workflows || return 0
+  local files refs out flag=''
+  files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")), so whether the human merges it is unknown; re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
-  scopes=$(pr_token_scopes) || return 0
-  [[ ",$scopes," != *,workflow,* ]] || return 0
   # gate: al-workflow-gate
-  fail workflow "#$pr changes .github/workflows and this gh token's scopes ($scopes) have no workflow, so GitHub would refuse its merge after the checks: run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} from a host whose gh token has the scope, or ask the human to run gh auth refresh -s workflow here and re-run it"
+  refs=$(jq -r '.pr // ""' <<<"$it")
+  [ "$partial" -eq 0 ] || flag=' --partial'
+  if [ "$partial" -eq 1 ] || [ -n "$done_as" ] || { [ -n "$refs" ] && [ "$refs" != "$pr_ref" ] && [ "$refs" != "$pr" ]; }; then
+    printf 'agent-land: #%s changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged; %s is left as it is: once #%s is merged, agent-land %s%s --item %s%s records it\n' \
+      "$pr" "$item" "$pr" "$pr" "${repo:+ --repo $repo}" "$item" "$flag" >&2
+    exit "$HUMAN_MERGE"
+  fi
+  out=$(aq_retry set "$item" "pr=$pr_ref" pr_owner=human "note=PR $pr_ref changes .github/workflows: the human merges it once its checks are green" 2>&1) ||
+    fail workflow "#$pr changes .github/workflows, which the human merges, and recording it on $item failed: $(lastline "$out")"
+  [ "$(jq -r .state <<<"$it")" = review ] || out=$(aq_retry move "$item" review 2>&1) ||
+    fail workflow "#$pr changes .github/workflows, which the human merges, and parking $item in review failed: $(lastline "$out")"
+  printf 'agent-land: #%s changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$item" >&2
+  exit "$HUMAN_MERGE"
 }
 
 # hold_gate: a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
@@ -240,14 +253,15 @@ covers() {
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
-# this script reads the boards: each such row must be open on a lab sheet and name every name on its
+# this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
+# item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
 # line, so a made-up or closed id, or a row about something else, is no escape.
 # gate: al-shape-gate
 shape_gate() {
   local out rc=0 mb list kind id names row miss
   while read -r kind id names; do
-    row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[ \]' || true)
-    [ -n "$row" ] || fail shape "$kind: $id is not an open row on any sheet under ~/.notes/lab"
+    row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[[ /]\]' || true)
+    [ -n "$row" ] || fail shape "$kind: $id is not an open or started row on any sheet under ~/.notes/lab"
     [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"

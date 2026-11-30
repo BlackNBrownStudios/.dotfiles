@@ -609,7 +609,7 @@ impl Default for Opts {
 
 /// Whether a back-fill reads `run`: main's nightly or `Tests (all)`, or a same-SHA proof run.
 pub fn in_backfill(run: &PickRun) -> bool {
-    let title = run.title.to_lowercase();
+    let title = run.title.full().to_lowercase();
     let nightly =
         run.branch == "main" && (run.event == "schedule" || title.starts_with("tests (all)"));
     nightly || PROOF_MARKS.iter().any(|m| title.contains(m))
@@ -788,7 +788,7 @@ mod tests {
             attempt: 1,
             branch: "main".into(),
             sha: "abcdef0".into(),
-            title: "Tests (all)".into(),
+            title: crate::display::Shown::name("Tests (all)"),
             state: "green".into(),
             level: crate::releases::Level::Ok,
             started: 1_000_000,
@@ -1322,11 +1322,11 @@ mod tests {
         let mut proof = pick(2);
         proof.event = "workflow_dispatch".into();
         proof.branch = "fix/x".into();
-        proof.title = "Tests (affected, all red, frame 250 ms)".into();
+        proof.title = crate::display::Shown::name("Tests (affected, all red, frame 250 ms)");
         let mut gate = pick(3);
         gate.event = "workflow_dispatch".into();
         gate.branch = "fix/x".into();
-        gate.title = "Tests (affected)".into();
+        gate.title = crate::display::Shown::name("Tests (affected)");
         assert!(in_backfill(&night) && in_backfill(&proof) && !in_backfill(&gate));
         let root = scratch("bf-root");
         let src = scratch("bf-src");

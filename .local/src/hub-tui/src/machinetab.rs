@@ -648,7 +648,7 @@ fn alerts(page: &MachinePage, p: Palette, now: i64, w: usize) -> Vec<Line<'stati
                 .iter()
                 .map(|a| {
                     vec![
-                        a.what.clone().into(),
+                        a.what.text().into(),
                         dash(&a.sev).into(),
                         dash(&a.state).into(),
                         a.since.map_or("-".into(), |t| clock(t, now).into()),
