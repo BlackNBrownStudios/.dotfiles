@@ -396,7 +396,7 @@ load_focus() {
 
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
-# hand `fleet-dispatch start` reads none of this. Every open agent row is planned work, so no tier
+# hand `fleet-dispatch start` reads none of this, but promote refuses a parent for every caller (start --now aside). Every open agent row is planned work, so no tier
 # bars one: work never stops while a row is open (the human, 2026-11-23). It leaves KIND set (row_kind_set).
 row_off_set() {
   row_kind_set "$3"; kind_off_set "$KIND"
