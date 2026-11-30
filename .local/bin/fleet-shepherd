@@ -417,7 +417,8 @@ cmd_due() {
   # hold is a hold decision; both are the shepherd's step 1. So is a parked session on a CLEAR
   # machine with no hold: nothing else ever resumes it. A park that has an owner (its ledger
   # why) is left out: a budget park (why=budget) paged the human, who decides when it resumes, and
-  # fleet-dispatch resumes its preempts (why=preempt) once their run units free.
+  # fleet-dispatch resumes its preempts (why=preempt) once their run units free and its PR waits
+  # (why=pr) on the PR's merge, close or red head (unpark_pr_waits).
   # Only load holds count: a resource hold (bad RAM until a memtest) or a desktop claim is not
   # about load, so a CLEAR machine is no reason to lift it (ar-2605).
   local verdict holds parked owned
