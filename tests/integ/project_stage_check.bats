@@ -255,7 +255,7 @@ EOF2
   git -C "$REPO" remote set-head origin -d
   git -C "$REPO" update-ref -d refs/remotes/origin/main
   run "$CHECK" shooter
-  assert_output --partial 'has an origin but no default branch fetched'
+  assert_output --partial 'its origin remote has no default branch fetched'
   assert_line --regexp '^FAIL +dev +A doc on origin$'
   git -C "$REPO" remote remove origin
   docs_tree
@@ -269,6 +269,25 @@ EOF2
   # NEGATIVE CONTROL: the working tree reads lose neither rule; `find .` saw the ignored file.
   assert_line --regexp '^FAIL +dev +A word only outside the docs$'
   assert_line --regexp '^FAIL +dev +An ignored file$'
+}
+
+@test "doc helpers read the Forgejo remote a Forgejo-canonical checkout lands on, not only origin (home-config's is forgejo)" {
+  origin_repo
+  git -C "$REPO" remote rename origin forgejo
+  git -C "$REPO" remote set-url forgejo https://forge.test/o/games.git
+  export SO_FORGEJO_HOSTS=forge.test
+  mkdir -p "$REPO/.forgejo/workflows" && : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  run "$CHECK" shooter
+  refute_output --partial 'no default branch fetched'
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its text on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, which it lacks, so the
+  # docs only on the forgejo remote are not read.
+  rm "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  run "$CHECK" shooter
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
 }
 
 @test "systems.md: the docs index passes only when it names each doc and each subdirectory of the docs tree" {
