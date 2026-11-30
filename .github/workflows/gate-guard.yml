@@ -73,7 +73,7 @@ jobs:
         run: |
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER_URL/.extraheader" "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL%/}/.extraheader" "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
           python3 ../guard/.local/bin/gate-guard check "origin/$BASE_REF" HEAD
       # overlay: the public CI cannot see the private bin, so a copy there of a fact the Owners
       # table homes is found here (or-mutable-biscuit item 1). HOME is empty, so the board-row
