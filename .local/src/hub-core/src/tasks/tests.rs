@@ -24,6 +24,41 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
 }
 
 #[test]
+fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
+    use crate::table::{Row as _, View};
+    let held = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        held_until: Some("2026-12-01T02:00".into()),
+        ..Row::default()
+    };
+    let open = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        ..Row::default()
+    };
+    assert!(held.held() && !open.held());
+    assert!(
+        !held.actions().contains(&"start"),
+        "dispatch holds it, so no start"
+    );
+    assert!(open.actions().contains(&"start"), "negative control");
+    assert_eq!(held.held_words().as_deref(), Some("held to 12-01 02:00"));
+    assert!(held.when().starts_with("held to 12-01 02:00"));
+    assert_eq!(held.val("state"), crate::table::Val::Text("held".into()));
+    let rows = vec![held.clone(), open];
+    let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
+    assert_eq!(shown(""), 1, "the default chip lists work that can start");
+    assert_eq!(shown("held"), 1);
+    // A started or closed row is not held, whatever its tag says.
+    let doing = Row {
+        state: "doing".into(),
+        ..held
+    };
+    assert!(!doing.held() && doing.held_words().is_none());
+}
+
+#[test]
 fn the_inbox_count_is_the_scope_s_or_every_projects() {
     let p = |project: &str, inbox| Project {
         profile: "bnb".into(),
