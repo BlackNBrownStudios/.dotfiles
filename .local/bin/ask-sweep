@@ -163,7 +163,7 @@ sweep_board() {
     proof_why "$board: notes row types failed"; return 1; }
   ASKED=$((ASKED + 1))
   text="$(cut -f3 <<<"$msgs" | awk '!seen[$0]++')"
-  open_rows="$({ notes ptask "$board" --agent list 2>/dev/null; notes ptask "$board" list 2>/dev/null; } | cut -f4 | cut -c1-90)"
+  open_rows="$({ notes ptask "$board" --agent list 2>/dev/null; notes ptask "$board" list 2>/dev/null; notes ptask "$board" epics 2>/dev/null; } | cut -f4 | cut -c1-90)"
   floor="$(cut -f2 <<<"$msgs" | sort | awk 'NR==1')"
   prs="$(merged_titles "$repos" "${floor:0:10}T00:00:00Z")"
   # The instructions are the ask-sweep agent's PROMPT file; agentctl-run puts them ahead of this.
