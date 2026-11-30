@@ -520,13 +520,118 @@ mod tests {
         }
     }
 
+    /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
+    /// the link shapes are written once, in hub_core, and these are what it writes.
+    fn generated() -> Vec<(&'static str, &'static str, String)> {
+        let tab_names = hub_core::layout::TABS
+            .iter()
+            .map(|t| format!("\"{}\"", t.id))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // overview and forecast were only ever TUI tabs; the web never had them.
+        let retired = hub_core::layout::RETIRED
+            .iter()
+            .filter(|(old, _)| !["overview", "forecast"].contains(old))
+            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let moved = hub_core::layout::MOVED
+            .iter()
+            .map(|(tab, old, to, sec)| {
+                // A chip opens its table under that state (`ms=cloud`), a query under that search
+                // (`bq=release:*`): the table's view prefix, then `s` or `q`. Runs is ci.js's `b`.
+                let chip = hub_core::layout::MOVED_CHIPS
+                    .iter()
+                    .find(|m| m.0 == *tab && m.1 == *old)
+                    .map(|m| {
+                        let pre = crate::infra::TABLES
+                            .iter()
+                            .find(|t| t.0 == m.2)
+                            .unwrap_or_else(|| panic!("no table {}", m.2))
+                            .1;
+                        format!("{pre}s={}", m.3)
+                    });
+                let query = hub_core::layout::MOVED_QUERIES
+                    .iter()
+                    .find(|m| m.0 == *tab && m.1 == *old)
+                    .map(|m| {
+                        assert_eq!(m.2, "runs", "{}: only ci.js's runs table is searched", m.1);
+                        format!("bq={}", m.3)
+                    });
+                let view = chip
+                    .or(query)
+                    .map(|v| format!(", \"{v}\""))
+                    .unwrap_or_default();
+                format!("  \"{tab}/{old}\": [\"{to}\", \"{sec}\"{view}],\n")
+            })
+            .collect::<String>();
+        let kinds = hub_core::links::web_templates()
+            .iter()
+            .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        vec![
+            (
+                "app.js",
+                "TAB_NAMES",
+                format!("const TAB_NAMES = [{tab_names}];"),
+            ),
+            (
+                "app.js",
+                "RETIRED_TABS",
+                format!("const RETIRED_TABS = {{ {retired} }};"),
+            ),
+            ("app.js", "MOVED", format!("const MOVED = {{\n{moved}}};")),
+            (
+                "ui.js",
+                "LINK_KINDS",
+                format!("const LINK_KINDS = {{ {kinds} }};"),
+            ),
+        ]
+    }
+
+    /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first
+    /// line that ends in `;`.
+    fn with_declaration(text: &str, name: &str, new: &str) -> String {
+        let at = text
+            .find(&format!("const {name} = "))
+            .unwrap_or_else(|| panic!("no const {name}"));
+        let rest = &text[at..];
+        let len = rest
+            .match_indices(";\n")
+            .next()
+            .unwrap_or_else(|| panic!("const {name} has no end"))
+            .0
+            + 1;
+        format!("{}{new}{}", &text[..at], &rest[len..])
+    }
+
     #[test]
-    fn tab_names_are_the_layout() {
-        // docs/dashboards.md rule 8: both surfaces list hub_core::layout's tabs, in its order.
+    fn the_mirrored_declarations_are_what_hub_core_writes() {
+        // docs/dashboards.md rule 8: hub_core::layout's tabs, retired names and moved sections,
+        // and hub_core::links' address shapes, are written into app.js and ui.js by this test.
+        // `AGENT_WEB_REGEN=1 cargo test the_mirrored_declarations` rewrites them; without it a
+        // declaration that differs fails, so a change in hub-core is one command in the PR.
+        let regen = std::env::var_os("AGENT_WEB_REGEN").is_some();
+        for (file, name, want) in generated() {
+            let path = format!("{}/static/{file}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            let fresh = with_declaration(&text, name, &want);
+            if regen {
+                std::fs::write(&path, &fresh).unwrap();
+            } else {
+                assert!(
+                    text == fresh,
+                    "{file} const {name} is stale: run AGENT_WEB_REGEN=1 cargo test the_mirrored_declarations"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_retired_name_is_never_a_live_tab_and_lands_where_hub_core_says() {
         let names = js_list(APP_JS, "TAB_NAMES");
-        let layout: Vec<&str> = hub_core::layout::TABS.iter().map(|t| t.id).collect();
-        assert_eq!(names, layout);
-        // A retired name the TUI also knows is never a live web tab, and lands where hub-core says.
         let retired = js_list(APP_JS, "RETIRED_TABS");
         for pair in retired.chunks(2) {
             let (old, new) = (&pair[0], &pair[1]);
@@ -540,15 +645,6 @@ mod tests {
         let ui = include_str!("../static/ui.js");
         let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
         assert!(ui.contains(&rows), "ui.js lacks {rows}");
-        for (old, new) in hub_core::layout::RETIRED {
-            // overview and forecast were only ever TUI tabs; the web never had them.
-            if !["overview", "forecast"].contains(old) {
-                assert!(
-                    retired.chunks(2).any(|p| p[0] == *old && p[1] == *new),
-                    "{old} missing"
-                );
-            }
-        }
     }
 
     #[test]
@@ -598,28 +694,6 @@ mod tests {
             assert_eq!(got[*tab][0], new, "{tab}");
             assert_eq!(got[*tab][1], word, "{tab}");
             assert!(FLEET_JS.contains(&pre), "fleet.js lacks {pre}");
-        }
-    }
-
-    #[test]
-    fn moved_chips_are_the_layout() {
-        // app.js's MOVED carries each layout::MOVED_CHIPS entry as the view it opens with, under
-        // the table's prefix (infra::TABLES), so a renamed chip or prefix fails here.
-        for (tab, old, table, chip) in hub_core::layout::MOVED_CHIPS {
-            let to = hub_core::layout::MOVED
-                .iter()
-                .find(|m| m.0 == *tab && m.1 == *old)
-                .expect("a moved chip is a moved section");
-            let pre = crate::infra::TABLES
-                .iter()
-                .find(|t| t.0 == *table)
-                .expect("the chip's table is on the page")
-                .1;
-            let want = format!(
-                r#""{tab}/{old}": ["{}", "{}", "{pre}s={chip}"]"#,
-                to.2, to.3
-            );
-            assert!(APP_JS.contains(&want), "app.js MOVED lacks {want}");
         }
     }
 

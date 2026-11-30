@@ -262,10 +262,7 @@ fn a_channel_not_read_tints_the_channels_cell_amber_and_drift_the_status_red() {
     let mut down = app(&s, "binks").clone();
     down.checks.says = "no check".into();
     assert_eq!(row(&down, p)[4].style, p.dim());
-    down.checks = hub_core::releases::Badge {
-        says: "Down".into(),
-        level: Level::Bad,
-    };
+    down.checks = hub_core::releases::Badge::new("Down", Level::Bad);
     assert_eq!(row(&down, p)[4].style, p.bad());
 }
 
