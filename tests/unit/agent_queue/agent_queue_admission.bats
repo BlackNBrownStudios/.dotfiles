@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Only the board fills the queue: agent-queue's pull_ok and lib/caller.sh's caller_pull, caller_land and caller_hand decide
+# Only the board fills the queue: agent-queue's pull_ok and lib/caller.sh's caller_pull, caller_start, caller_land and caller_hand decide
 # which adds may go in (the caller's kind is derived by agent-panel caller, never claimed in an env var), and every other
 # add files a board row and exits 5. Three things depend on that rule and drift from it silently, so this file pins each:
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, a tool that runs under
@@ -139,8 +139,9 @@ COND=(
   'pull_ok;caller_hand;and the human;-'
   'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
   'caller_pull;caller_land;-;-'
-  'caller_pull;[ "$CALLER_KIND" = human ];kind `human`;-'
-  'caller_pull;[ "$CALLER_TOOL" = fleet-dispatch ];tool `fleet-dispatch`;-'
+  'caller_pull;caller_start;-;-'
+  'caller_start;[ "$CALLER_KIND" = human ];kind `human`;-'
+  'caller_start;[ "$CALLER_TOOL" = fleet-dispatch ];tool `fleet-dispatch`;-'
   'caller_land;[ "$CALLER_KIND" = land ];kind `land`;-'
   'caller_land;[ "$CALLER_KIND" = human ];-;-'
   'caller_land;[ "$CALLER_TOOL" = agent-land ];tool `agent-land`;-'
@@ -155,12 +156,12 @@ fn_body() {
 }
 
 # conds <agent-queue's admission.sh> -> "<function>;<condition>" for each test (a `[ ... ]` or a call of another caller
-# predicate) in pull_ok (admission.sh) and caller_pull, caller_land and caller_hand (lib/caller.sh, $CLIB)
+# predicate) in pull_ok (admission.sh) and caller_pull, caller_start, caller_land and caller_hand (lib/caller.sh, $CLIB)
 conds() {
   local fn
-  for fn in pull_ok caller_pull caller_land caller_hand; do
+  for fn in pull_ok caller_pull caller_start caller_land caller_hand; do
     fn_body "$([ "$fn" = pull_ok ] && echo "$1" || echo "$CLIB")" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_(pull|land|hand)' | sed -E "s/^/$fn;/"
+      grep -oE '\[ [^]]+ \]|caller_(pull|start|land|hand)' | sed -E "s/^/$fn;/"
   done | sort -u
 }
 

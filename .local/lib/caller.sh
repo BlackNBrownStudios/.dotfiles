@@ -54,7 +54,10 @@ caller_land() { caller_load; [ "$CALLER_KIND" = land ] || { [ "$CALLER_KIND" = h
 # caller_pull -> the board's own pull: fleet-dispatch's adds (kind dispatch), agent-land's merge-owed steps (caller_land), or
 # the human running fleet-dispatch by hand (`fleet-dispatch start`), whose --from board:... is theirs. A session or a
 # script that sets a variable is none of these: the kind is derived, never claimed.
-caller_pull() { caller_load; [ "$CALLER_KIND" = dispatch ] || caller_land || { [ "$CALLER_KIND" = human ] && [ "$CALLER_TOOL" = fleet-dispatch ]; }; }
+caller_pull() { caller_load; [ "$CALLER_KIND" = dispatch ] || caller_land || caller_start; }
+
+# caller_start -> the human running the dispatcher by hand (`fleet-dispatch start`, `promote`): kind human, tool fleet-dispatch.
+caller_start() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_TOOL" = fleet-dispatch ]; }
 
 # caller_hand <from> <from_given> -> true for the human's hand: the kind is human (a terminal, or a session they
 # opened: the derivation says which) and no --from but `human` is named.

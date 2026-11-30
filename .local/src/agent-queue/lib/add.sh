@@ -654,7 +654,7 @@ add_admit() {
   case "$from" in trainee | auto:epics | auto:validate | canary) capped='' ;; esac
   # agent-land's merge-owed steps and the human's `fleet-dispatch start` are never held by the cap.
   ! caller_land || capped=''
-  { caller_is human && [ "$(caller_tool)" = fleet-dispatch ]; } && capped=''
+  ! caller_start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || capped=''
   { [ -z "$running" ] && [ -z "$GATES" ] && [ -z "${AQ_ADMITTED:-}" ] && [ "$mode" != job ]; } || capped=''   # a job item runs no session: it holds none of the room the cap protects
   [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"

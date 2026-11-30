@@ -165,6 +165,20 @@ enum Cmd {
     },
 }
 
+/// `agent-panel caller`: the derived caller as its kind or as one JSON object; exit 3 for `unknown`.
+fn print_caller(json: bool) -> anyhow::Result<()> {
+    let c = agent_core::caller::current();
+    if json {
+        println!("{}", serde_json::to_string(&c)?);
+    } else {
+        println!("{}", c.kind.as_str());
+    }
+    if c.kind == agent_core::caller::Kind::Unknown {
+        std::process::exit(3);
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
@@ -185,18 +199,7 @@ fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
-        Some(Cmd::Caller { json }) => {
-            let c = agent_core::caller::current();
-            if json {
-                println!("{}", serde_json::to_string(&c)?);
-            } else {
-                println!("{}", c.kind.as_str());
-            }
-            if c.kind == agent_core::caller::Kind::Unknown {
-                std::process::exit(3);
-            }
-            Ok(())
-        }
+        Some(Cmd::Caller { json }) => print_caller(json),
         Some(Cmd::Jump { target }) => chooser::run_jump(&target),
         Some(Cmd::Send {
             pane,

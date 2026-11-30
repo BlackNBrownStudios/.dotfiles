@@ -29,7 +29,7 @@ admission_now() {
 # push each other out.
 make_room() {
   local now r l victim="" cands c f pr=0
-  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pull_after; } || return 0
+  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || dispatch_after; } || return 0
   [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
@@ -102,9 +102,9 @@ running_from() {
   else echo human; fi
 }
 
-# pull_after -> this add is dispatch's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after, fleet-dispatch
+# dispatch_after -> this add is dispatch's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after, fleet-dispatch
 # pull-after): a mode of the board's own pull, so it is honoured for kind dispatch only and a flag set by anyone else is ignored.
-pull_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && caller_is dispatch; }
+dispatch_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && caller_is dispatch; }
 
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
 # gate: aq-pull-ok

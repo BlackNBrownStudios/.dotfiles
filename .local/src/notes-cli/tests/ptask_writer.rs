@@ -6,6 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/caller.rs"]
+mod caller;
+use caller::{as_writer, fake_caller};
+
 struct Home(PathBuf);
 
 #[test]
@@ -1136,34 +1140,6 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
         &["edit", "dm-1", "--brief", "x", "--text", "feat(board): y"],
     );
     assert!(!out.status.success(), "--brief with --text is refused");
-}
-
-/// The caller `agent-panel caller` would derive for a writer a test describes by the old facts: a queue
-/// item (a dispatched session), a session id alone (one the human opened), an `AGENTCTL_NAME` alone (a
-/// machine), or none (a person). The notes binary under `cargo test` reads it from `AGENT_CALLER_FAKE`
-/// (agent-core's `fixtures` feature); a release binary never does.
-fn fake_caller(env: &[(&str, &str)]) -> String {
-    let get = |k: &str| env.iter().find(|(n, _)| *n == k).map_or("", |(_, v)| *v);
-    let (item, session, runner) = (get("AGENT_QUEUE_ITEM"), get("CLAUDE_CODE_SESSION_ID"), get("AGENTCTL_NAME"));
-    let kind = if !item.is_empty() {
-        "session"
-    } else if session.is_empty() && !runner.is_empty() {
-        "machine"
-    } else {
-        "human"
-    };
-    format!(
-        r#"{{"kind":"{kind}","item":"{item}","session":"{session}","claude":{},"unit":"agentctl@{runner}.service"}}"#,
-        !item.is_empty() || !session.is_empty()
-    )
-}
-
-/// `c` run as the writer `env` describes: those variables, and the caller derived from them.
-fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
-    for (k, v) in env {
-        c.env(k, v);
-    }
-    c.env("AGENT_CALLER_FAKE", fake_caller(env));
 }
 
 /// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
