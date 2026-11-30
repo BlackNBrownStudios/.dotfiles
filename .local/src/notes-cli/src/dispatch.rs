@@ -36,10 +36,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Show { target, json } => show::run(prof, &target, json)?,
         Cmd::Put { target, base } => show::put(prof, log, &target, &base, &read_stdin()?)?,
         Cmd::Path { target } => cmd_path(prof, &target),
-        Cmd::LinkRefs => {
-            daily::link_refs(prof, log)?;
-            0
-        }
+        Cmd::LinkRefs => daily::link_refs(prof, log).map(|()| 0)?,
         Cmd::Report { sub } => report::run(prof, log, sub)?,
         Cmd::Summarize { date, force } => {
             summarize_nightly(prof, log, date.as_deref(), force)?;
@@ -102,9 +99,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             let filter = ingest::Filter::new(project, id, action, by, item);
             ingest::log(prof, day.as_deref(), days, &filter, json)?
         }
-        Cmd::Phone { sub } => {
-            phone::run(prof, log, sub.unwrap_or(phone::Cmd::List { json: false }))?
-        }
+        Cmd::Phone { sub } => phone::run(prof, log, sub)?,
         Cmd::Improve(a) => improve::run(prof, log, a)?,
         Cmd::Ingest { sub } => crate::ingest_sub(prof, log, sub)?,
         Cmd::Inbox { sub } => cmd_inbox(prof, log, sub)?,

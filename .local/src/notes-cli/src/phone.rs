@@ -244,8 +244,8 @@ fn apply(content: &str, heading: &str, op: &Op) -> (String, Outcome) {
 }
 
 /// `notes phone <verb>`.
-pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
-    match cmd {
+pub fn run(p: &Profile, log: &Logger, cmd: Option<Cmd>) -> Result<i32> {
+    match cmd.unwrap_or(Cmd::List { json: false }) {
         Cmd::List { json } => list(p, json),
         Cmd::Add { text } => write(p, log, &Op::Add(&checked_text(&text.join(" "))?)),
         Cmd::Done { exact } => write(p, log, &Op::Done(&one_line(&exact))),
@@ -325,6 +325,27 @@ fn write(p: &Profile, log: &Logger, op: &Op) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// The open lines of the previous note's section, as they are: what `notes today` carries. A
+/// ticked line stays in the note it was ticked in, and prose and a repeat are not items.
+pub(crate) fn carried(prev: &str, heading: &str) -> Vec<String> {
+    let mut keep: Vec<String> = Vec::new();
+    for l in md::section_lines(prev, heading).unwrap_or_default() {
+        if md::is_open_task(&l) && !keep.contains(&l) {
+            keep.push(l);
+        }
+    }
+    keep
+}
+
+/// The section a new note opens with, or nothing when no line carried (`add` creates the
+/// heading on first use).
+pub(crate) fn block(heading: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("## {heading}\n{}\n\n", lines.join("\n"))
 }
 
 #[cfg(test)]

@@ -124,9 +124,8 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     // 2. Summarize gaps — daily notes older than yesterday with no continuous entry
     check_gaps(&mut r, p);
 
-    // 3. Heading validity on current daily notes
-    check_headings(&mut r, p);
-    check_phone(&mut r, p);
+    // 3. Heading validity on current daily notes, and the phone section
+    check_daily(&mut r, p);
 
     // 4. Sync freshness (sync layer is owned elsewhere; we only observe)
     check_sync(&mut r);
@@ -448,6 +447,12 @@ fn check_headings(r: &mut Report, p: &Profile) {
             &format!("{} note(s) missing Focus: {}", bad.len(), bad.join(", ")),
         );
     }
+}
+
+/// The daily notes' shape: every note has Focus, and today's phone section is a checkbox list.
+fn check_daily(r: &mut Report, p: &Profile) {
+    check_headings(r, p);
+    check_phone(r, p);
 }
 
 /// Today's phone section must stay a checkbox list: `notes phone` is its writer, so prose or a
