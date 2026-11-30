@@ -221,10 +221,9 @@ chain_links() {
     def share($a; $b): ratio($a; $b) // "-";
     ($b[0].open_of? // null) as $parents
     # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
-    | ([($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
-        | (.tags // [])[] | strings | select(startswith("of/"))
-        | {k: (ltrimstr("of/") | ascii_downcase), v: $c}] | group_by(.k) | map({key: .[0].k, value: (map(.v) | max)})
-        | from_entries) as $kidclosed
+    | (reduce (($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
+        | (.tags // [])[] | strings | select(startswith("of/")) | [ltrimstr("of/") | ascii_downcase, $c]) as [$k, $c]
+        ({}; .[$k] |= ([., $c] | max))) as $kidclosed
     | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
     | (if $a == null or $d == null or $c == null then null
        else (($a + $d) | map(prkeys[]) | INDEX(.)) as $refs
