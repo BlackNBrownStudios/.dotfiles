@@ -99,8 +99,8 @@ main.open #back { display: inline-block; }
 .older { display: block; margin: 0 auto 12px; min-height: 30px; }
 .compose { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 16px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 .keys { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.keys button, .btn { border: 1px solid var(--line); background: var(--fill); color: var(--ink); border-radius: 6px; padding: 5px 10px; font: 12px var(--mono); cursor: pointer; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-family: inherit; font-size: 14px; }
+/* Key buttons are mono, as a key cap; every other button is web-kit's .btn (ui.css). */
+.keys button { border: 1px solid var(--line); background: var(--fill); color: var(--ink); border-radius: 6px; padding: 5px 10px; font: 12px var(--mono); cursor: pointer; }
 .send { display: flex; gap: 8px; }
 textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .empty { color: var(--muted); padding: 24px 16px; }
@@ -123,7 +123,6 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 /* Board tabs */
 #b-root summary { cursor: pointer; }
 #b-root summary h2.sec { display: inline-flex; margin: 12px 0 8px; }
-.badd #b-text { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 /* Daily (focus.js): one note read like a page, phone width first; a link into another note or a
    project is in-app (#daily/..., #projects/...), so it is styled apart from an external one. */
 #daily .opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
@@ -455,7 +454,7 @@ span.warn { color: var(--b-stalled); }
 .fg { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fw { overflow-wrap: anywhere; }
 /* Jobs tab */
-.btn.sm, .btn.sm.primary { padding: 2px 8px; font: 12px var(--mono); margin: 0 2px 4px 0; }
+.btn.sm, .btn.sm.primary { padding: 2px 8px; font-size: var(--fs-sm); margin: 0 2px 4px 0; }
 .tbl tr.jr, .tbl tr.wr, .tbl tr.prop, .tbl tr.qr { cursor: pointer; }
 /* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
 .tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }

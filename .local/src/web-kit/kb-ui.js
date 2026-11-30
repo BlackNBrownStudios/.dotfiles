@@ -48,5 +48,70 @@ const kbUi = (() => {
       return `<tr${r.cls ? ` class="${r.cls}"` : ""}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
     }).join("")}</table>`;
 
-  return { esc, secHead, fold, errPanel, clamp2, clamp1, rec2, tblRec };
+  // A page head (ui.md rule 7): the view's title and count on the left, its one primary action
+  // (html, a button) on the right. The title is a secHead, so the sidebar outline still finds it.
+  const pageHead = (id, title, n, action, level) =>
+    `<div class="kb-phead">${secHead(id, title, n, level)}${action ? `<div class="kb-pact">${action}</div>` : ""}</div>`;
+
+  // The button that opens a dialog (kind "primary" or ""), for a page head's action.
+  const dialogButton = (id, label, kind = "primary") =>
+    `<button type="button" class="btn${kind ? ` ${kind}` : ""}" data-dlgopen="${esc(id)}">${esc(label)}</button>`;
+
+  // A dialog (ui.md rule 7): the one place a create or edit form opens, never inline above a page's
+  // tiles. A native <dialog> shown with showModal, so focus stays in it and Esc closes it. A form,
+  // so Enter (the phone's Go) submits: the page listens for `submit` on #<id>-form, and draws its
+  // fields (html) into #<id>-body. ui.css lays it out as a centred panel, and a bottom sheet at
+  // phone width, from the same markup. o.submit is the primary button's label.
+  const dialog = (id, title, body, o = {}) =>
+    `<dialog class="kb-dlg" id="${esc(id)}" aria-labelledby="${esc(id)}-t">` +
+    `<form id="${esc(id)}-form" class="kb-dlg-form" novalidate>` +
+    `<div class="kb-dlg-h"><h2 id="${esc(id)}-t">${esc(title)}</h2>` +
+    `<button type="button" class="kb-dlg-x" data-dlgclose aria-label="Close">&times;</button></div>` +
+    `<div class="kb-dlg-b" id="${esc(id)}-body">${body}</div>` +
+    `<div class="kb-dlg-foot">${errPanel("", { id: `${id}-msg` })}` +
+    `<button type="button" class="btn" data-dlgclose>Cancel</button>` +
+    `<button type="submit" class="btn primary" id="${esc(id)}-go">${esc(o.submit || "Save")}</button></div>` +
+    `</form></dialog>`;
+
+  // Mount a dialog once, at the end of <body>, outside every tab's repainted element, so a re-read
+  // under it never wipes what is being typed. Returns the element.
+  const dialogMount = (id, title, body, o) => {
+    if (!document.getElementById(id)) document.body.insertAdjacentHTML("beforeend", dialog(id, title, body, o));
+    return document.getElementById(id);
+  };
+
+  // Open it with its first field focused, a fresh message line, and the submit button idle.
+  const dialogOpen = (id) => {
+    const d = document.getElementById(id);
+    if (!d) return;
+    dialogSay(id, "", false);
+    if (!d.open) d.showModal();
+    const f = d.querySelector("[autofocus], .kb-dlg-b input, .kb-dlg-b textarea, .kb-dlg-b select");
+    if (f) f.focus();
+  };
+  const dialogClose = (id) => { const d = document.getElementById(id); if (d && d.open) d.close(); };
+
+  // Say msg (text) on the dialog's message line, and set its submit button busy (busyLabel shown).
+  const dialogSay = (id, msg, busy, busyLabel) => {
+    const m = document.getElementById(`${id}-msg`), go = document.getElementById(`${id}-go`);
+    if (m) m.textContent = msg || "";
+    if (!go) return;
+    if (!go.dataset.label) go.dataset.label = go.textContent;
+    go.disabled = !!busy;
+    go.textContent = busy ? busyLabel || go.dataset.label : go.dataset.label;
+  };
+
+  // One listener for every page: a data-dlgopen button opens its dialog, a data-dlgclose one or a
+  // click on the backdrop (the <dialog> itself, outside its form) closes the one it is in.
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      const open = t.closest && t.closest("[data-dlgopen]");
+      if (open) { dialogOpen(open.dataset.dlgopen); return; }
+      const d = t.closest && t.closest("dialog.kb-dlg");
+      if (d && (t === d || t.closest("[data-dlgclose]"))) d.close();
+    });
+  }
+
+  return { esc, secHead, pageHead, fold, errPanel, clamp2, clamp1, rec2, tblRec, dialog, dialogButton, dialogMount, dialogOpen, dialogClose, dialogSay };
 })();
