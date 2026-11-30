@@ -159,6 +159,18 @@ setup() {
   assert_success
 }
 
+# ar-6824: agentctl-inbox-triage sources each part from .local/src/inbox-triage/lib/ by a literal basename.
+@test "picker: a part of the inbox-triage lib picks the tests that name its entry" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local lib
+  for lib in ask route backlog sizelink held priority; do
+    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage.bats <"$REPO_ROOT/tests/integ/inbox_triage.bats"
+    assert_success
+  done
+  run test_picked .local/src/inbox-triage/lib/ask.sh tests/unit/human_ask.bats <"$REPO_ROOT/tests/unit/human_ask.bats"
+  assert_failure
+}
+
 @test "picker: a stub's body naming its own fake does not pick the test; another name in it does (ar-3036)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync 'echo \"store-sync \$*\" >> \"\$NOTES_FIXTURE/calls.log\"'"
