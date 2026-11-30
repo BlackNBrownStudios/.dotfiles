@@ -998,7 +998,13 @@ fn drain(infra: &Infra) -> Option<Drain> {
     // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
     let (secs, per_hour, pool) = queued
         .iter()
-        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?, p.pool.as_str())))
+        .filter_map(|p| {
+            Some((
+                p.waiting? / p.done_1h? * HOUR_SECS,
+                p.done_1h?,
+                p.pool.as_str(),
+            ))
+        })
         .fold((0.0, 0.0, ""), |a, b| if b.0 > a.0 { b } else { a });
     Some(Drain {
         secs: Some(secs as i64),
@@ -3270,7 +3276,9 @@ mod tests {
         // 2 waiting at 4 an hour: half an hour.
         assert_eq!((d.secs, d.per_hour, d.why), (Some(1800), 4, None));
         assert!(
-            i.ci.glance.head.contains("drains in ~30m at 4 jobs/h (unity last)"),
+            i.ci.glance
+                .head
+                .contains("drains in ~30m at 4 jobs/h (unity last)"),
             "{}",
             i.ci.glance.head
         );
@@ -3330,7 +3338,10 @@ mod tests {
         i.derive();
         let d = i.ci.glance.drain.clone().unwrap();
         // unity: 2 waiting at 1 an hour is 2h; macos: 10 at 100 an hour is 6m.
-        assert_eq!((d.secs, d.per_hour, d.pool.as_str()), (Some(7200), 1, "unity"));
+        assert_eq!(
+            (d.secs, d.per_hour, d.pool.as_str()),
+            (Some(7200), 1, "unity")
+        );
     }
 
     /// Runs come from the exporter's own count over every repo, and the head words runs and jobs.
