@@ -126,6 +126,7 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
 
     // 3. Heading validity on current daily notes
     check_headings(&mut r, p);
+    check_phone(&mut r, p);
 
     // 4. Sync freshness (sync layer is owned elsewhere; we only observe)
     check_sync(&mut r);
@@ -446,6 +447,18 @@ fn check_headings(r: &mut Report, p: &Profile) {
             "daily headings",
             &format!("{} note(s) missing Focus: {}", bad.len(), bad.join(", ")),
         );
+    }
+}
+
+/// Today's phone section must stay a checkbox list: `notes phone` is its writer, so prose or a
+/// repeated item there came from a hand edit and `--exact` cannot tell the repeats apart.
+fn check_phone(r: &mut Report, p: &Profile) {
+    let content = fs::read_to_string(crate::daily::today_path(p)).unwrap_or_default();
+    let found = crate::phone::doctor_findings(&content, &p.phone_heading);
+    if found.is_empty() {
+        r.add(Status::Pass, "phone section", "checkbox lines only");
+    } else {
+        r.add(Status::Warn, "phone section", &found.join("; "));
     }
 }
 

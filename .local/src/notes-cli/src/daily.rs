@@ -144,6 +144,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
 
     let mut focus_keep: Vec<String> = Vec::new();
     let mut focus_defer: Vec<String> = Vec::new();
+    let mut phone_keep: Vec<String> = Vec::new();
 
     if let Some(prev) = latest_prev(&p.daily, &today_s)? {
         let prev_date = file_date(&prev).unwrap_or(today);
@@ -165,6 +166,14 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
             let lines: Vec<String> = lines.into_iter().map(String::from).collect();
             let carried = carry_focus(&lines, today, prev_date);
             (focus_keep, focus_defer) = route_by_due(&carried, today);
+        }
+
+        // The phone list carries its OPEN checkboxes as they are, no day stamp and nothing to
+        // Focus: ticked lines stay in the note they were ticked in, and prose is not a list item.
+        for l in md::section_lines(&content, &p.phone_heading).unwrap_or_default() {
+            if md::is_open_task(&l) && !phone_keep.contains(&l) {
+                phone_keep.push(l);
+            }
         }
 
         // `## Due` is GONE — one task list, not two. It existed as "on deck" beside Focus's
@@ -216,6 +225,15 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     // Notes section below it was scrolled past and stayed empty on most days. Every reader
     // finds both sections by heading name (md::section_span), so the order is free to choose.
     s.push_str("## Notes\n\n");
+    // Only when something carried: `notes phone add` creates the heading on first use.
+    if !phone_keep.is_empty() {
+        s.push_str(&format!("## {}\n", p.phone_heading));
+        for l in &phone_keep {
+            s.push_str(l);
+            s.push('\n');
+        }
+        s.push('\n');
+    }
     s.push_str("## Focus\n");
     for l in &focus_keep {
         s.push_str(l);

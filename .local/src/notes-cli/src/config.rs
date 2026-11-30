@@ -416,6 +416,10 @@ struct RawProfile {
     backlog: Option<String>,
     #[serde(default = "default_carryover")]
     carryover: String,
+    /// The daily note's phone section: the heading `notes phone` writes and `notes today`
+    /// carries forward. Config rather than a constant so a profile can rename it.
+    #[serde(default = "default_phone_heading")]
+    phone_heading: String,
     /// Scheduled/deferred-task backlog (the holding pen for future-dated tasks).
     /// Optional so configs predating this field keep working — resolve() falls back
     /// to a `scheduled.md` sibling of `carryover`.
@@ -551,6 +555,10 @@ fn default_carryover() -> String {
     "backlogs/carryover.md".to_string()
 }
 
+fn default_phone_heading() -> String {
+    "Phone".to_string()
+}
+
 fn default_summaries() -> String {
     "summaries".to_string()
 }
@@ -586,6 +594,8 @@ pub struct Profile {
     pub refs_rel: String,
     pub backlog: PathBuf,
     pub carryover: PathBuf,
+    /// The daily note's phone section heading (`## Phone` by default).
+    pub phone_heading: String,
     pub scheduled: PathBuf,
     /// Standing recurring-task backlog — `(every:…)` cadence lines emitted into the
     /// daily note's Due on matching days. Sibling `recurring.md` by default.
@@ -746,6 +756,7 @@ fn builtin_default() -> RawConfig {
             refs: "journal/refs".into(),
             backlog: None,
             carryover: "journal/backlogs/carryover.md".into(),
+            phone_heading: default_phone_heading(),
             scheduled: None,
             recurring: None,
             schedule: None,
@@ -1017,6 +1028,12 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         refs_rel: rp.refs.trim_end_matches('/').to_string(),
         backlog,
         carryover: join(&rp.carryover),
+        phone_heading: rp
+            .phone_heading
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_string(),
         scheduled,
         recurring,
         schedule,
@@ -1278,6 +1295,7 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         refs_rel: "journal/refs".into(),
         backlog: r.join("journal/backlog.md"),
         carryover: r.join("journal/backlogs/carryover.md"),
+        phone_heading: "Phone".into(),
         scheduled: r.join("journal/backlogs/scheduled.md"),
         recurring: r.join("journal/backlogs/recurring.md"),
         schedule: r.join("journal/schedule.md"),
@@ -1333,6 +1351,7 @@ pub fn print(p: &Profile) {
     println!("refs        {}", p.refs.display());
     println!("backlog     {}", p.backlog.display());
     println!("carryover   {}", p.carryover.display());
+    println!("phone       ## {}", p.phone_heading);
     println!("schedule    {}", p.schedule.display());
     println!(
         "footer      {}",
