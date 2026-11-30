@@ -6603,6 +6603,8 @@ cmd_adopt_prs() {
     project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
     [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
+    # An off project gets no session from a probe either: its PR waits for the human or the project's return.
+    [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
     # Owner and repo in the slug, so two repos' PR #N never share one.
     slug=$(tr 'A-Z' 'a-z' <<<"pr-${repo%%/*}-${repo#*/}-${ref##*#}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
     [ -z "$(item_state "$slug")" ] || continue
@@ -10275,12 +10277,12 @@ cmd_run() {
   # Unread findings would hold whatever fill promotes, so they stop the pass before the judge.
   load_findings || { settle_board NOOP "fleet-bench findings unreadable, starting nothing"; [ "$DRY" = 1 ] || return 0; }
   fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }
-  if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass"; return 0; fi
+  if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   items=$(next_items --points)
-  [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}"; return 0; }
+  [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
 }
 
@@ -10393,7 +10395,7 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILL_HELD='' ROWS_HELD=''
+  FILLED=0 FILL_HELD='' ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
   # A real fill reads a board brought up to origin first; a dry run names what the board says. The human's fresh
   # asks (the `ask` floor) run now and never wait on a sync; promote still reads the gates on their row's own line.
   [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || { FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"; say "fill: $FILL_HELD"; return 0; }
@@ -10440,7 +10442,7 @@ fill_day() {
   fi
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    FILLED=$(( FILLED + 1 ))
+    FILLED=$(( FILLED + 1 )); FILLED_PROJECTS+="$(jq -r '.project // ""' <<<"$c") "
     if [ "$DRY" = 1 ]; then echo "would queue: $(jq -r '"\(.project) (\(.stage)) \(.lane), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$c")"
     else
       tags=$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")
@@ -10450,6 +10452,7 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
+  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
 
@@ -10472,6 +10475,39 @@ project_gaps() {
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
         | select(.state == "running" or .state == "waiting" or (.state == "queued" and .hold == null))] | length) as $n
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
+}
+
+# floor_shortfall -- at the end of fill_day: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
+# over all its projects) still under its min_live after this fill, say and log one line per project naming the shortfall
+# and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
+# said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
+# a read of it costs nothing, a live suggest costs seconds a pass), each open row once under its first reason.
+# FLOOR_SHORT carries the lines to the pass's settle line. Reporting only: no gate, hold or judge rule reads it.
+floor_shortfall() {
+  local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
+  local gap ps p have short why line log_tail
+  while read -r gap ps; do
+    have=$(for p in $ps; do tr ' ' '\n' <<<"${FILLED_PROJECTS:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
+    short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
+    [ "$short" -gt 0 ] || continue
+    for p in $ps; do
+      if [ -s "$CANDIDATES" ]; then
+        why=$(jq -rs --arg p "$p" 'map(select(.project == $p)) as $r
+          | def cat: if . == null then "eligible but ranked out (area, rank or share)"
+              elif startswith("waits on") then "waits on a gate or an ask"
+              elif startswith("a parent") then "a parent with open children"
+              elif startswith("judge") then "judge skip" elif startswith("tier") then "tier gate"
+              else (sub(":.*$"; "") | .[0:40]) end;
+            "\($r | length) open rows (last pass): " + ($r | map(.blocked[0] | cat) | group_by(.) | map("\(length) \(.[0])")
+              | join(", ") | if . == "" then "none" else . end)' "$CANDIDATES" 2>/dev/null) || why="the last pass's candidates could not be read"
+      else why="no candidates snapshot yet"; fi
+      line="$p still $short under its min_live, this fill promoted $have for its class: $why"
+      FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
+      say "$line"
+      # one log line a project while it stays short, not one a pass
+      [ "$DRY" = 1 ] || tail -n 100 "$LOG" 2>/dev/null | grep -qF -- "$line" || logline "$line"
+    done
+  done <<<"$pgaps"
 }
 
 # class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json
@@ -10823,7 +10859,7 @@ cmd_promote() {
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err kept='' rc queue_only='' a
+  local id='' board c pri err kept='' rc queue_only='' a off
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -10843,6 +10879,10 @@ cmd_pull_after() {
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
+    # An off project's rows stay with the human here as in a pass (off_project): an ok close of a Unity
+    # item queued and started its next row past DISPATCH_OFF_PROJECTS (2026-11-29, the Unity pause).
+    off=$(off_project "$(jq -r .project <<<"$c")")
+    [ -z "$off" ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $off"; continue; }
     PROMOTED=''
     # Its reason goes to the log too: the closing session's stderr is gone once it ends. AQ_ROOM_KEEP
     # stops this pull's adds returning the rows it already queued to make room (agent-queue make_room).
