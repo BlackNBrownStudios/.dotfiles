@@ -435,7 +435,9 @@ headroom_last() {
 kick_lag() {
   local days=${1:-7} log
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
-  log="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch-kick/activity.log"
+  # shellcheck source=/dev/null
+  . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
+  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
   jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
     def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
