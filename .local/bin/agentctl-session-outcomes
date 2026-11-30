@@ -104,6 +104,8 @@ SO_ASKS="$(ask_root)"  # the ask judge's verdicts
 # shellcheck source=/dev/null
 . "$LIB_DIR/judge.sh"
 # shellcheck source=/dev/null
+. "$LIB_DIR/run-types.sh"   # run_type_get, run_type_by_judge: which items a trainee ran
+# shellcheck source=/dev/null
 . "$LIB_DIR/session-outcomes.sh"
 # shellcheck source=/dev/null
 . "$LIB_DIR/agent-merge-proof.sh"   # merge_proof_branch: the branch rework reads
@@ -127,13 +129,15 @@ queue_since() {
 # `landed_by:` pairs, or every PR of an item it is the only session on when the item has no landed_by
 # (one landed before ar-2779), or, for an item a trainee ran, its last trainee session (the one before the batch review's, which is last): the trainee run left the
 # diff and the reviewer session landed it, so with no landed_by neither was credited (ar-4750: 1 landed of 36
-# approved diffs). A transcript that ran agent-land in the background, or cut the PR URL
+# approved diffs). A trainee item is one the run type judged by trainee-review claims (its item_match, run-types.json). A transcript that ran agent-land in the background, or cut the PR URL
 # with `| tail`, names no PR (SO_PR_JQ), so before this its merge went uncredited.
 # SINCE (a day) is the oldest done day read: `list --state all` alone reads today's done items only,
 # so a session observed a day after its item closed had no items and no class (2026-11-25: 15 of
 # agy:hydrogen's 18 landed trainee items read unclassed, so no trainee class could reach its bars).
 # An unreadable queue writes {} and returns 1.
 queue_index() {
+  local tm
+  tm=$(run_type_get "$(run_type_by_judge trainee-review)" item_match) || { printf '{}' > "$1"; return 1; }
   "$QUEUE" list --json --state all ${2:+--since "$2"} 2>/dev/null | jq -cn 'reduce (inputs | select(.sessions) | . as $i
       | (.sessions | split(" "))[] | {s: ., i: $i}) as $x ({};
         .[$x.s] = {agent: $x.i.agent, pr: $x.i.pr, items: ((.[$x.s].items // []) + [$x.i.slug]),
@@ -142,7 +146,7 @@ queue_index() {
                    landed: ((.[$x.s].landed // []) + (($x.s + "=") as $k
                      | if ($x.i.landed_by // "") != "" then [$x.i.landed_by | split(" ")[] | select(startswith($k)) | ltrimstr($k)]
                        elif ($x.i.sessions | split(" ") | unique | length) == 1 then ($x.i.pr // "" | tostring | split(" "))
-                       elif ($x.i.trainee // "") != "" and $x.s == ($x.i.sessions | split(" ") | .[-2]) then ($x.i.pr // "" | tostring | split(" "))
+                       elif ($x.i | ('"$tm"')) and $x.s == ($x.i.sessions | split(" ") | .[-2]) then ($x.i.pr // "" | tostring | split(" "))
                        else [] end))})' > "$1" && return 0
   printf '{}' > "$1"
   return 1

@@ -39,7 +39,6 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         unlinked: p.unlinked.clone(),
         errors: p.errors.clone(),
         board_open: p.board_open,
-        board_backlog: p.board_backlog,
         board_7d: p.board_7d,
     });
     out["table"] = json!(table);
@@ -123,7 +122,6 @@ mod tests {
             unlinked: vec!["dotfiles: tidy".into()],
             errors: vec!["notes projects failed".into()],
             board_open: Some(7),
-            board_backlog: Some(4),
             board_7d: None,
         }
     }
@@ -144,10 +142,7 @@ mod tests {
         assert_eq!(got["errors"][0], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            (got["board_open"].as_u64(), got["board_backlog"].as_u64()),
-            (Some(7), Some(4))
-        );
+        assert_eq!(got["board_open"].as_u64(), Some(7));
     }
 
     #[test]

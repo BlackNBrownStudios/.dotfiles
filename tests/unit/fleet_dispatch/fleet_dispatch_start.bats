@@ -1440,6 +1440,26 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   assert_failure 1
 }
 
+@test "canary-close: the ends that queue a run again are the canary profile's outside_ends, so an edit to the profile file alone changes them" {
+  trainee_start_ready
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
+echo pass'
+  jq '.run_types.canary.outside_ends = ["limit"]' "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
+  FD="$REPO_ROOT/.local/bin/fleet-dispatch"
+  for spec in "c-lim|limit" "c-prov|provider"; do
+    IFS='|' read -r slug end <<<"$spec"
+    agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
+    agent-queue set "$slug" "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
+    agent-queue set "$slug" "end_reason=$end" >/dev/null
+    run "$FD" canary-close "$slug"; assert_success
+  done
+  # limit is the one outside end left, so it is queued again; provider no longer is, so the verdict closes it.
+  assert_equal "$(agent-queue show c-lim --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued limit'
+  assert_equal "$(agent-queue show c-prov --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+}
+
 @test "trainee_waiting fetches the patch a trainee run left on its fleet worker; a run here, or a worker with no patch, fetches nothing" {
   trainee_start_ready
   worker '2.0 16 1 50'

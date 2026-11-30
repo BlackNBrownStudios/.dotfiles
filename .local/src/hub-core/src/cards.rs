@@ -1017,8 +1017,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards (an agent row with the retired `tier:backlog` token is
-/// Backlog's part, never listed), the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
+/// Board: every open row on the boards, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
 /// count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
@@ -1031,7 +1030,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let look_at = |r: &Row| {
         if r.due.as_deref().is_some_and(|d| d < today) {
             Some(Level::Red)
-        } else if doing(r) || r.backlog {
+        } else if doing(r) {
             None
         } else if r.requested {
             Some(Level::Warn)
@@ -1051,21 +1050,19 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
             "notes board --json has no totals: rebuild notes",
         );
     };
-    let (n_open, n_doing, n_backlog) = (t.open, t.doing, t.backlog);
+    let (n_open, n_doing) = (t.open, t.doing);
     let (n_late, n_asked) = (at(Level::Red), at(Level::Warn));
     let mut c = Card::new(
         "board",
         "Board",
         "open rows on every sheet, human, agent and playtest (notes board); requested is asked \
-         for and not started, late is past its due day; backlog is the agent rows still \
-         carrying the retired tier:backlog token, counted in none of the others; sprint is the \
+         for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
     .bar(n_open.saturating_sub(n_late + n_asked), n_asked, n_late)
     .part("Doing", n_doing, Level::Ok)
     .part("Requested", n_asked, lvl(n_asked, Level::Warn))
-    .part("Late", n_late, lvl(n_late, Level::Red))
-    .part("Backlog", n_backlog, Level::Ok);
+    .part("Late", n_late, lvl(n_late, Level::Red));
     // The tiers line's Sprint (tasks::Tiers::words), on the same rule; last, so a narrow TUI
     // card clips it before the counts it always had.
     if t.sprint.committed > 0 {
