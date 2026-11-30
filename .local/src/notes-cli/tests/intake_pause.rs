@@ -201,7 +201,19 @@ fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
         sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
         "{sheet}"
     );
+    // A hand-written tag outside 1 to 100 goes with the cap, so no stray share stays on the page.
+    let page = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &page,
+        h.sheet().replacen(
+            "#dispatch/share/45",
+            "#dispatch/share/45 #dispatch/share/150",
+            1,
+        ),
+    )
+    .unwrap();
     ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
+    assert!(!h.sheet().contains("dispatch/share"), "{}", h.sheet());
     for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
         ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
     }

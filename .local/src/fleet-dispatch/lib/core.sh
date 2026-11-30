@@ -42,7 +42,7 @@ dispatch_conf_load() {
 }
 
 # dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>
-# <value>`, tab separated, sorted; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
+# <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
 # list: the off projects would then all dispatch.
 dispatch_switches() {
   local out
@@ -52,7 +52,7 @@ dispatch_switches() {
       "${DISPATCH_SWITCHES_CMD:-notes projects --switches}" >&2
     return 1
   }
-  sort <<<"$out"
+  sort -u <<<"$out"
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say

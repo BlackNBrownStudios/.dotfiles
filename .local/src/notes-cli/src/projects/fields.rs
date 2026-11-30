@@ -701,7 +701,15 @@ pub fn share(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
             _ => bail!("unknown share '{v}' (want a whole percent from 1 to 100, or none)"),
         },
     };
-    let all: Vec<String> = (1..=100).map(|n| format!("{SHARE_PREFIX}{n}")).collect();
+    // Every `dispatch/share/*` tag in the head goes, a hand-written `/0` or `/150` included.
+    let mut all: Vec<String> = (1..=100).map(|n| format!("{SHARE_PREFIX}{n}")).collect();
+    all.extend(
+        head_lines(&content)
+            .flat_map(str::split_whitespace)
+            .filter_map(|t| t.strip_prefix('#'))
+            .map(str::to_lowercase)
+            .filter(|t| t.starts_with(SHARE_PREFIX)),
+    );
     let vocab: Vec<&str> = all.iter().map(String::as_str).collect();
     let updated = replace_head_tag(&content, &vocab, tag.as_deref())?;
     if updated != content {

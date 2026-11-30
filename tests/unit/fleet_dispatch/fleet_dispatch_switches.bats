@@ -5,10 +5,10 @@
 
 load 'common'
 
-@test "the off list and the project shares are the project pages' tags: switches read once, sorted, the environment wins, a failed read exits 78" {
+@test "the off list and the project shares are the project pages' tags: switches read once, sorted, a project two profiles share once, the environment wins, a failed read exits 78" {
   cat > "$SANDBOX/switches" <<'SW'
 #!/bin/sh
-printf 'unity-core\tdispatch\toff\nhome-config\tshare\t30\nfinance\tdispatch\toff\nfinance\tinbox\toff\ngame\tintake\tpaused\n'
+printf 'unity-core\tdispatch\toff\nhome-config\tshare\t30\nhome-config\tshare\t30\nfinance\tdispatch\toff\nfinance\tinbox\toff\ngame\tintake\tpaused\n'
 SW
   chmod +x "$SANDBOX/switches"
   export DISPATCH_SWITCHES_CMD="$SANDBOX/switches"

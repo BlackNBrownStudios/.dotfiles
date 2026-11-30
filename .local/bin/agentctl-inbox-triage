@@ -4,7 +4,7 @@
 #   agentctl-inbox-triage [--dry-run] [--project <name>] [--backlog [--priority [--retag <word>] [--reasons] | --link | --size | --report]] [--watch]
 #   agentctl-inbox-triage --answer <ask id>
 #
-# A project whose page carries #inbox/off (Settings > Projects, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it.
+# A project whose page carries #inbox/off (Settings > Projects, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it (an outbox line tagged #p:<it> still moves there, and waits).
 # A pass starts by splitting lists (`notes outbox split`, `notes ptask <p> split`): two or more checkboxes under a line become one line per ask.
 # A `#ask` or `#investigate` outbox line is a question (a quick answer, a longer look): one read-only call answers it into today's notes inbox and the
 # line leaves the outbox (`notes outbox answer`), so it is never a row.
@@ -173,7 +173,7 @@ LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   | [(.n | floor | tostring), (.system | s), (.of | s), (.epic | s)] | join("\u001f")'
 
 # inbox_off: the projects whose page carries #inbox/off (Settings -> Projects), one per line. A
-# project switched off keeps its lines waiting: no sweep reads, files or answers them. A failed
+# project switched off keeps its lines waiting: no sweep reads or files them (an outbox line tagged #p:<it> still moves there, and waits). A failed
 # read stops the pass, never an empty list, so a broken `notes` cannot switch every inbox back on.
 inbox_off() {
   local out
