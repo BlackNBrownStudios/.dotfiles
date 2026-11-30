@@ -49,6 +49,10 @@
 #                                --new lists the gate rows whose `added` date is in the window (default the last 7 days),
 #                                agent-added first: added, id, asked_by, repo #PR, rule; --line is the one sentence the
 #                                briefing and day-log print ("N gates added since D, K by an agent without your ask"), none when no gate
+#   fleet-bench gates [--days N] [--json|--line|--file]
+#                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
+#                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
+#                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
@@ -2432,6 +2436,8 @@ playtest_blame() {
     done
 }
 
+# shellcheck source=../src/fleet-bench/gates.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
 # shellcheck source=../src/fleet-bench/board-links.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
@@ -3495,63 +3501,6 @@ rules_gates() {
       /^\+/ { t = substr($0, 2); if (t !~ /^[[:space:]]*#/ && t ~ re) printf "%s\t%d\t%s\n", file, n, t; n++ }')
   fi
   [ -z "$out" ] || { printf '%s' "$out"; return 1; }
-}
-
-# rules_new [--days N | --since T] [--until D] [--json | --line] -> the gate rows (those with an id) whose
-# `added` date, the local day the gate first merged, is in the window: N local days ending today (default
-# 7), or from the day of T (epoch or a date) on, up to D when given. Agent-added first, newest first in each.
-# A date has no time, so a gate that merged on T's own day is listed even when it merged before T: shown
-# twice beats missed. Text is one tab-separated line a gate (added, id, asked_by, repo #PR or -, rule);
-# --json the rows plus by_agent and pr; --line the one sentence for the briefing and day-log, nothing
-# when no gate is new. Reads the register alone, no measure, so a 5-minute day-log pass can call it.
-rules_new() {
-  local days="" since="" until="" mode=text from to window list
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days|--since|--until) [ -n "${2:-}" ] || { say "rules --new: $1 needs a value"; return 2; } ;;&
-      --days) days="$2"; shift 2 ;;
-      --since) since="$2"; shift 2 ;;
-      --until) until="$2"; shift 2 ;;
-      --json|--line) mode="${1#--}"; shift ;;
-      *) say "rules --new: unknown option $1"; return 2 ;;
-    esac
-  done
-  [ -z "$since" ] || [ -z "$days" ] || { say "rules --new: give --days or --since, not both"; return 2; }
-  [ -n "$since" ] || [ -z "$until" ] || { say "rules --new: --until bounds a --since window; --days always ends today"; return 2; }
-  [ -s "$RULES_REGISTER" ] || { say "rules --new: no register at $RULES_REGISTER"; return 1; }
-  if [ -n "$since" ]; then
-    [[ "$since" =~ ^[0-9]+$ ]] && since="@$since"
-    from=$(date -d "$since" +%F 2>/dev/null) || { say "rules --new: not a time: $since"; return 2; }
-    list="--since $from"
-  else
-    days="${days:-7}"
-    [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "rules --new: --days takes a whole number of days, 1 or more: $days"; return 2; }
-    from=$(date -d "$((days - 1)) days ago" +%F)
-    list="--days $days"
-  fi
-  to=$(date -d "${until:-today}" +%F 2>/dev/null) || { say "rules --new: not a date: $until"; return 2; }
-  [ -z "$until" ] || list+=" --until $to"
-  if [ "$from" = "$to" ]; then window="on $from"; elif [ -n "$until" ]; then window="from $from to $to"
-  elif [ -n "$since" ]; then window="since $from"; else window="in $days days"; fi
-  jq -rs --arg from "$from" --arg to "$to" --arg mode "$mode" --arg window "$window" --arg list "$list" '
-    def by_agent: (.asked_by // "") | startswith("agent:");
-    def repo: .source // "" | sub("^~/"; "") | ltrimstr(env.HOME + "/") | split("/")[0] | ltrimstr(".");
-    def pr: (((.asked_by // "") | capture("^agent:#(?<n>[0-9]+)")? | .n) // null) as $n | if $n then "\(repo) #\($n)" else null end;
-    def gates($n): if $n == 1 then "1 gate" else "\($n) gates" end;
-    [.[] | select(.id != null and (.added // "") >= $from and (.added // "") <= $to)]
-    | sort_by(.added, .id) | reverse | sort_by(by_agent | not)
-    | if $mode == "json" then map(. + {by_agent: by_agent, pr: pr})
-      elif $mode == "text" then .[] | [.added, .id, .asked_by, (pr // "-"), (.rule // "" | gsub("[\t\n]"; " "))] | @tsv
-      elif length == 0 then empty
-      else map(select(by_agent)) as $a | ($a | length) as $k
-        | ($a[:5] | map("\(.id) (\(pr // (.asked_by | ltrimstr("agent:") | sub(" [(].*$"; ""))))") | join(", ")) as $names
-        | "\(gates(length)) added \($window), "
-          + (if $k == 0 then (if length == 1 then "on your ask" else "all on your ask" end)
-             elif $k == length and $k == 1 then "by an agent without your ask: \($names)"
-             else "\($k) by an agent without your ask: \($names)" end)
-          + (if $k > 5 then ", and \($k - 5) more" else "" end)
-          + ". List: fleet-bench rules --new \($list)."
-      end' "$RULES_REGISTER"
 }
 
 cmd_rules() {
@@ -8687,6 +8636,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; cmd_ledger "$@" ;;
     rules) shift; cmd_rules "$@" ;;
+    gates) shift; cmd_gates "$@" ;;
     kpi) shift; cmd_kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;

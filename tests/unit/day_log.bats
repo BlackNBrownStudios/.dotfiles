@@ -37,6 +37,7 @@ case "$1" in
   headline) echo "bench 24h: 2 sessions, 3 phases ticked" ;;
   sessions) echo '{"session_id":"a","target":"lab/game-agent-3:1","plan":"glad-otter","phase":"2/4","working_h":1.5,"waiting_h":0.2,"prs_merged":2,"ci_reds":0,"cost_usd":4.5}' ;;
   flow) echo '{"ticked":5,"added":2,"removed":1,"started":3,"hours":24}' ;;
+  gates) echo "$*" >> "${GATES_ARGS:-/dev/null}"; exit "${GATES_RC:-0}" ;;
 esac
 EOF
   # usage-stub: `fleet-cost` logs its args to $SANDBOX/fleet-cost-args and serves $SANDBOX/fleet-cost,
@@ -794,6 +795,23 @@ ci pass --since $since --until $until --branch trunk"
   assert_output '10'
   run "$SUBJECT" show --date 2026-10-27
   assert_output --partial '- CI game: 2 red of 10 runs, 1 on main, gate wall p50 40 min, 3.5 runner-hours, 1 branches re-gated'
+}
+
+@test "nightly: a Sunday also files the week's gate changes, any other day does not" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  export GATES_ARGS="$SANDBOX/gates-args"
+  run "$SUBJECT" nightly
+  [ ! -e "$GATES_ARGS" ]
+  run "$SUBJECT" nightly --date 2026-10-25   # a Sunday
+  assert_equal "$(cat "$GATES_ARGS")" "gates --file"
+}
+
+@test "negative control: a failed gates report on a Sunday is named, and the nightly fails" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  GATES_RC=1 run "$SUBJECT" nightly --date 2026-10-25
+  assert_failure 1
+  assert_output --partial 'failed:'
+  assert_output --partial 'gates'
 }
 
 @test "negative control: a failed hub ci hosts is named unreadable and records no hosts" {
