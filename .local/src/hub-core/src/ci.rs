@@ -354,6 +354,23 @@ fn matrix(job: &str) -> (String, String, Option<u32>) {
     }
 }
 
+/// GitHub's own runners' jobs by repo, the most first, as the work of machine `HOSTED`, which no
+/// runner row of ours holds; nothing for any other machine.
+fn hosted_work(infra: &Infra, host: &str) -> Vec<Work> {
+    if host != HOSTED {
+        return Vec::new();
+    }
+    hosted(infra)
+        .into_iter()
+        .map(|h| Work {
+            set: HOSTED.into(),
+            repo: h.repo,
+            n: h.n,
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// What runs on each machine, one `Work` per scale set, repo, ref and job, the most jobs first.
 pub fn work_by_host<'a>(rows: impl IntoIterator<Item = &'a Slot>) -> BTreeMap<String, Vec<Work>> {
     let mut by: BTreeMap<String, Vec<Work>> = BTreeMap::new();
@@ -832,7 +849,9 @@ pub fn glance(infra: &Infra) -> Glance {
             busy: m.busy,
             booked: m.booked,
             cpu: m.cpu,
-            work: work.remove(&m.host).unwrap_or_default(),
+            work: work
+                .remove(&m.host)
+                .unwrap_or_else(|| hosted_work(infra, &m.host)),
             next: m.next.clone(),
             load: m
                 .load
