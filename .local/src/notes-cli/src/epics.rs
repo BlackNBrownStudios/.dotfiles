@@ -438,9 +438,10 @@ impl Index {
             .min()
     }
 
-    /// Does `line` sit, at any depth, under an epic aimed at release `v` or an earlier one: the
-    /// cut of `v` owes that epic, so the row blocks the release. An untagged epic spans releases
-    /// and a later-tagged one is not due yet, so neither makes its rows blockers. What a sprint
+    /// Does `line` sit, at any depth, under an open epic aimed at release `v` or an earlier one:
+    /// the cut of `v` owes that epic, so the row blocks the release. An untagged epic spans
+    /// releases, a later-tagged one is not due yet, and a closed or dropped one is owed nothing,
+    /// so none of them makes its rows blockers. What a sprint
     /// lock ranks right after its pinned rows (`window::lock`); the epic's tag is the one source,
     /// so no blocker tag exists to drift from it.
     pub(crate) fn blocks_release(&self, line: &str, v: V) -> bool {
@@ -450,7 +451,7 @@ impl Index {
             let Some(n) = self.node(&p) else {
                 return false;
             };
-            if n.title.is_some() && n.target.is_some_and(|t| t <= v) {
+            if n.title.is_some() && n.open && n.target.is_some_and(|t| t <= v) {
                 return true;
             }
             at = n.parent.clone();

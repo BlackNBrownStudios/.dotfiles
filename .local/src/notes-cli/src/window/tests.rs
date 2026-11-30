@@ -278,7 +278,8 @@ fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
     let today = chrono::Local::now().date_naive();
     let human = "- [ ] epic(a): the release's promise #v0.2.0 <!-- id:db-80 -->\n\
                  - [ ] epic(a): spans releases <!-- id:db-81 -->\n\
-                 - [ ] epic(a): a later promise #v0.3.0 <!-- id:db-82 -->\n";
+                 - [ ] epic(a): a later promise #v0.3.0 <!-- id:db-82 -->\n\
+                 - [x] epic(a): a dropped promise #v0.2.0 <!-- id:db-90 dropped: out of scope -->\n";
     let board = format!(
         "- [ ] fix(a): asked for #requested #size/s <!-- id:db-83 -->\n\
              - [ ] fix(a): under the untagged epic #size/s #of/db-81 <!-- id:db-87 -->\n\
@@ -286,6 +287,7 @@ fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
              - [ ] fix(a): owed to the cut #size/s #of/db-80 <!-- id:db-84 -->\n\
              - [ ] fix(a): story owed to the cut #of/db-80 <!-- id:db-85 -->\n\
              - [ ] fix(a): subtask owed to the cut #size/s #of/db-85 <!-- id:db-86 -->\n\
+             - [ ] fix(a): left under the dropped epic #size/s #of/db-90 <!-- id:db-91 -->\n\
              ### Done\n\
              - [x] fix(z): shipped #size/xl <!-- id:db-89 pr:9 done:{today} -->\n"
     );
@@ -296,7 +298,9 @@ fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
         ix.blocks_release(&row("db-86"), (0, 2, 0)),
         "a subtask under a story under the epic"
     );
-    // NEGATIVE CONTROL: an untagged epic is due by no cut; a later one only by its own.
+    // NEGATIVE CONTROL: an untagged epic is due by no cut, a later one only by its own, and a
+    // dropped one by none.
+    assert!(!ix.blocks_release(&row("db-91"), (0, 2, 0)));
     assert!(!ix.blocks_release(&row("db-87"), (0, 2, 0)));
     assert!(!ix.blocks_release(&row("db-88"), (0, 2, 0)));
     assert!(ix.blocks_release(&row("db-88"), (0, 3, 0)));
