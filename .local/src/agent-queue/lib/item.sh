@@ -42,18 +42,18 @@ item_write_ok() {
 
 take_lock() {
   [[ "$LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || die "AGENT_QUEUE_LOCK_WAIT is whole seconds, not '$LOCK_WAIT'"
-  local gate
+  local gate stage=gate
   exec {gate}> "$AQ_DIR/.gate" 8> "$AQ_DIR/.lock" || die "cannot open the queue lock in $AQ_DIR"
-  flock -w "$LOCK_WAIT" "$gate" && flock "$@" -w "$LOCK_WAIT" 8 || {
+  flock -w "$LOCK_WAIT" "$gate" && stage=lock && flock "$@" -w "$LOCK_WAIT" 8 || {
     exec {gate}>&- 8>&-
-    lock_miss "${1:-}"
+    lock_miss "$stage" "${1:-}"
     echo "agent-queue: the queue is locked by another writer (who held it: $AQ_LOCK_MISS_LOG)" >&2
     exit "$LOCK_BUSY"
   }
   exec {gate}>&-
 }
 
-# lock_miss [-s]: one JSON line naming this taker, its caller, the kernel's locks on .gate and
+# lock_miss <gate|lock> [-s]: one JSON line naming this taker, the wait that timed out (stage), its caller, the kernel's locks on .gate and
 # .lock (holds or waits, READ or WRITE, and the pid the kernel files each lock under) and every process with either open: the holder, the
 # waiters, and any child a holder started, since fd 8 is inherited. Called with both fds closed,
 # so the line never lists the taker itself. Best effort: it never changes the exit. Why: 108
@@ -84,10 +84,10 @@ lock_miss() {
         printf 'proc\t%s\t%s\t%s\n' "$f" "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" | cut -c1-300)"
       done
     done
-  } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "$1" = -s ] && echo shared || echo exclusive)" \
-    --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
+  } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "${2-}" = -s ] && echo shared || echo exclusive)" \
+    --arg stage "$1" --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
     --arg caller "$(tr '\0' ' ' < /proc/$PPID/cmdline | cut -c1-300)" \
-    '[inputs | split("\t")] | {ts: $ts, mode: $mode, wait: $wait, cmd: $cmd, caller: $caller,
+    '[inputs | split("\t")] | {ts: $ts, mode: $mode, stage: $stage, wait: $wait, cmd: $cmd, caller: $caller,
       locks: map(select(.[0] == "lock") | .[1]),
       procs: map(select(.[0] == "proc") | {file: .[1], pid: (.[2] | tonumber), cmd: .[3]})}' \
     >> "$AQ_LOCK_MISS_LOG" 2>/dev/null || true

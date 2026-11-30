@@ -109,10 +109,9 @@ item_event() {
   for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
-  # 8>&-: the record runs under the writer's lock, and notes or its children must not inherit it (take_lock).
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@" 8>&-
+    --sha "$(fm_get "$f" merged)" "$@"
 }
 
 slugify() {
@@ -194,6 +193,12 @@ aq_project_board() {
 
 # bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
 bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
+
+# notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
+# the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
+# through an inherited fd 8 after its holder let go (take_lock, ar-5532). Defined only with notes on PATH, so
+# `command -v notes` still answers for the binary.
+if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 
 # mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
 # one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).

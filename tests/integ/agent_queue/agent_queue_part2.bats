@@ -2877,11 +2877,11 @@ already"
   wait "$holder"
   log="$AGENT_QUEUE_DIR/lock-miss.jsonl"
   [ "$(wc -l < "$log")" = 2 ]
-  run jq -r --argjson me "$holder" -s '.[] | [.mode, (.cmd | test("agent-queue (add|show)")),
+  run jq -r --argjson me "$holder" -s '.[] | [.mode, .stage, (.cmd | test("agent-queue (add|show)")),
     (.locks | index(".lock holds WRITE \($me)") != null), (.procs | any(.pid == $me and .file == ".lock")),
     (.procs | all(.cmd | test("agent-queue") | not))] | map(tostring) | join(" ")' "$log"
-  assert_line --index 0 "exclusive true true true true"
-  assert_line --index 1 "shared true true true true"
+  assert_line --index 0 "exclusive lock true true true true"
+  assert_line --index 1 "shared lock true true true true"
   # Past 1 MB the log moves to .1 and starts again.
   head -c 1048576 /dev/zero > "$log"
   exec 9> "$AGENT_QUEUE_DIR/.lock"
@@ -3596,17 +3596,18 @@ EOS
 
 @test "a child a lock holder starts does not keep .lock open: fuser on .lock lists only the holder (ar-5532)" {
   command -v fuser >/dev/null || skip "no fuser"
-  # The add records its event (item_event's notes ingest record) under the exclusive lock. The stub asks fuser who
-  # has .lock open while the holder waits on it: the holder ($PPID) must be there, the stub itself never, since an
-  # inherited fd 8 would keep .lock held after its holder let go.
-  sed -i "2i [ \"\$1 \$2\" != 'ingest record' ] || printf '%s %s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"
-  run "$AQ" add --project game --slug held "one item"
+  # Every notes call asks fuser who has .lock open. The add records its event (item_event's notes ingest record)
+  # under the exclusive lock, so there the holder ($PPID) must be listed; no notes call may ever be, since an
+  # inherited fd 8 (and a detached child of it, such as lab-refresh) would keep .lock held after its holder let go.
+  story_notes
+  sed -i "2i printf '%s %s %s-%s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$1\" \"\${2-}\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"
+  run "$AQ" add --running --project game --row lv-2 --slug held "feat(menu): the row's work"
   assert_success
-  [ -s "$SANDBOX/holders" ] || fail "the add recorded no event under the lock"
-  local self parent pids
-  while read -r self parent pids; do
-    [[ " ${pids#:} " == *" $parent "* ]] || fail "the holder $parent did not have .lock open: ${pids#:}"
-    [[ " ${pids#:} " != *" $self "* ]] || fail "the child $self kept .lock open beside its holder: ${pids#:}"
+  grep -q ' ingest-record :' "$SANDBOX/holders" || fail "the add recorded no event: $(cat "$SANDBOX/holders")"
+  local self parent call pids
+  while read -r self parent call pids; do
+    [ "$call" != ingest-record ] || [[ " ${pids#:} " == *" $parent "* ]] || fail "the holder $parent did not have .lock open: ${pids#:}"
+    [[ " ${pids#:} " != *" $self "* ]] || fail "notes $call ($self) kept .lock open: ${pids#:}"
   done < "$SANDBOX/holders"
 }
 

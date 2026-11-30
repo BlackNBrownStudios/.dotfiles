@@ -247,7 +247,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
-# 8>&- (memo, the store-sync trap), since an inherited fd 8 keeps .lock held after its holder lets go.
+# 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
 LOCK_BUSY=75
