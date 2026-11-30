@@ -103,7 +103,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     let rows: Vec<(&str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.source.as_str()))
+        .map(|r| (r.what.text(), r.source.as_str()))
         .collect();
     // One row a hold: neither the watch's row nor its Prometheus twin stands beside it.
     assert_eq!(rows, [("hold critical", HOLD)]);
@@ -223,7 +223,7 @@ fn one_trip_sorts_first_and_turns_the_tab_red() {
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.source.as_str(), r.state.as_str()))
+        .map(|r| (r.what.text(), r.source.as_str(), r.state.as_str()))
         .collect();
     assert_eq!(
         got,
@@ -274,7 +274,7 @@ fn a_fix_that_did_not_hold_is_unfixed_and_an_underscore_watch_is_one_row() {
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.owner.as_str(), r.state.as_str()))
+        .map(|r| (r.what.text(), r.owner.as_str(), r.state.as_str()))
         .collect();
     assert_eq!(got, [("dot_drift", "ar-5 came back", "unfixed")]);
     assert_eq!(a.counts.no_owner, 0);
@@ -310,7 +310,7 @@ fn the_owner_is_the_open_fix_filed_under_the_red() {
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.owner.as_str(), r.state.as_str()))
+        .map(|r| (r.what.text(), r.owner.as_str(), r.state.as_str()))
         .collect();
     assert_eq!(
         got,
@@ -444,7 +444,7 @@ fn the_machinery_reds_fire_last_with_the_likeliest_cause_first() {
     let got: Vec<(&str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.source.as_str()))
+        .map(|r| (r.what.text(), r.source.as_str()))
         .collect();
     assert_eq!(
         got,
@@ -593,7 +593,7 @@ fn am(name: &str, sev: &str, summary: &str) -> Firing {
         name: name.into(),
         severity: sev.into(),
         since: Some(NOW - 120),
-        summary: summary.into(),
+        summary: crate::display::Shown::sub(summary),
         labels: [("namespace".to_string(), "freqtrade".to_string())].into(),
         receivers: vec!["ntfy".into()],
         ..Default::default()
@@ -619,7 +619,7 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
     );
     assert_eq!(
         (
-            a.firing[0].what.as_str(),
+            a.firing[0].what.text(),
             a.firing[0].sev.as_str(),
             a.firing[0].state.as_str()
         ),
@@ -663,7 +663,7 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.source.as_str(), r.sev.as_str()))
+        .map(|r| (r.what.text(), r.source.as_str(), r.sev.as_str()))
         .collect();
     assert_eq!(
         got,
@@ -719,7 +719,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     let got: Vec<(&str, &str, usize)> = a
         .firing
         .iter()
-        .map(|r| (r.what.as_str(), r.sev.as_str(), r.pages.len()))
+        .map(|r| (r.what.text(), r.sev.as_str(), r.pages.len()))
         .collect();
     assert_eq!(
         got,
@@ -937,7 +937,7 @@ fn a_project_card_counts_its_watches_and_the_ones_firing_and_a_fleet_wide_watch_
     assert_eq!(b.level, crate::releases::Level::Bad);
     let one = project_badge(&ws, "home-config").unwrap();
     assert_eq!(
-        (one.says.as_str(), one.level),
+        (one.says.text(), one.level),
         ("1 watch, 0 firing", crate::releases::Level::Ok)
     );
     assert!(project_badge(&ws, "trader").is_none(), "no watch, no line");

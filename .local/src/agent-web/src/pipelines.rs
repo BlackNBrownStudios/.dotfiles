@@ -111,7 +111,9 @@ mod tests {
     fn sample() -> Pipelines {
         Pipelines {
             at: 300,
-            summary: "2 pipelines in 1 repos, 1 red, 0 held from the night".into(),
+            summary: hub_core::display::Shown::sub(
+                "2 pipelines in 1 repos, 1 red, 0 held from the night",
+            ),
             red: 1,
             rows: vec![
                 row("red", "tests", "dispatch, cron"),

@@ -1,7 +1,8 @@
 //! The priority-lane sweep: a `### Urgent` / `### High` / `### Normal` / `### Low` lane each, then `---` and
 //! `### Done`. Every lane header is emitted even when empty so the columns stay put as drop
 //! targets, and an untagged task dropped under one inherits that lane's tag. The tag is the
-//! source of truth; position decides only for a task that has none.
+//! source of truth; position decides only for a task that has none. Inside a lane the human
+//! groups rows with a blank, a `---`, or a named `#### ` subsection ([`is_subsection`]).
 //!
 //! The daily note's `## Focus` is laid out here. A project sheet's `## Tasks` is taken apart
 //! by the same bucketing ([`task_body`]) and laid out in its sections by `project_sweep`, so
@@ -47,6 +48,15 @@ fn is_scaffold(line: &str, layout: Layout) -> bool {
             .iter()
             .any(|(_, _, h)| t.eq_ignore_ascii_case(h))
         || (layout == Layout::Tasks && TASK_SECTIONS.iter().any(|h| t.eq_ignore_ascii_case(h)))
+}
+
+/// A Focus subsection: a column-0 `#### <name>` line inside a lane. It stays in the lane it sits
+/// in, at its place, and opens a group the rows after it belong to (human, 2026-11-30: "use ####
+/// in between urgent etc to make subsections"). It stays when no row follows it, so a heading
+/// typed before its rows survives the save. Indented, it is a row's note.
+pub(crate) fn is_subsection(line: &str) -> bool {
+    line.strip_prefix("####")
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_whitespace()) && !r.trim().is_empty())
 }
 
 /// A Focus group break: the blank the human leaves between rows, or their own `---` rule.
@@ -174,6 +184,10 @@ fn in_progress_last(lane: Vec<String>) -> Vec<String> {
         if l.is_empty() || l == RULE {
             flush(&mut group, &mut out);
             out.push(l);
+        } else if is_subsection(&l) {
+            // A subsection opens a group: its rows sort below it, never across it.
+            flush(&mut group, &mut out);
+            group.push(l);
         } else {
             group.push(l);
         }
@@ -188,6 +202,16 @@ fn in_progress_last(lane: Vec<String>) -> Vec<String> {
 enum Layout {
     Focus,
     Tasks,
+}
+
+/// The bucket a line that is no task lands in: a Focus subsection ([`is_subsection`]) in the
+/// lane it sits in, at its place, after the break pending there; anything else, or a subsection
+/// above every lane and below no row, in the trailing bucket above the lists.
+fn prose_lane(line: &str, layout: Layout, lane: Option<usize>) -> usize {
+    match lane {
+        Some(i) if layout == Layout::Focus && is_subsection(line) => i,
+        _ => LANES,
+    }
 }
 
 /// Put a top-level `row` in bucket `i`, after the group break pending there (see [`bucket`]).
@@ -287,8 +311,8 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
             placeholder = Some(l.to_string());
             last = None;
         } else if md::is_task(l) {
-            let i = match md::task_priority(l) {
-                Some(_) => lane_of(l), // the tag is the source of truth
+            let (i, row) = match md::task_priority(l) {
+                Some(_) => (lane_of(l), l.to_string()), // the tag is the source of truth
                 None => {
                     // Untagged: inherit the lane it was dropped under, else take the
                     // default. A Focus task leaves here TAGGED - an open task with no stated
@@ -305,17 +329,15 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
                     } else {
                         l.to_string()
                     };
-                    last_open = Some(land(&mut open, &mut pending, i, row));
-                    last = Some(Bucket::Open(i));
-                    continue;
+                    (i, row)
                 }
             };
-            last_open = Some(land(&mut open, &mut pending, i, l.to_string()));
+            last_open = Some(land(&mut open, &mut pending, i, row));
             last = Some(Bucket::Open(i));
         } else if !t.is_empty() {
-            // a stray prose line stays above the lists
-            last_open = Some(land(&mut open, &mut pending, LANES, l.to_string()));
-            last = Some(Bucket::Open(LANES));
+            let i = prose_lane(l, layout, cur_lane.or(last_open));
+            last_open = Some(land(&mut open, &mut pending, i, l.to_string()));
+            last = Some(Bucket::Open(i));
         }
     }
     Buckets {
@@ -477,6 +499,21 @@ mod tests {
     fn golden_rules_group_rows_inside_a_lane() {
         let note = "## Focus\n### Low\n- [ ] a #low\n---\n\n---\n- [ ] b #low\n\n---\n\n- [ ] c #low\n---\n- [x] d #low\n---\n- [ ] e #low\n---\n### High\n- [ ] h #high\n\n---\n### Done\n\n## Notes\n";
         let expected = "## Focus\n### Urgent\n\n### High\n- [ ] h #high\n\n### Normal\n\n### Low\n- [ ] a #low\n---\n- [ ] b #low\n---\n- [ ] c #low\n---\n- [ ] e #low\n\n---\n### Done\n- [x] d #low\n\n## Notes\n";
+        let out = focus(note);
+        assert_eq!(out, expected);
+        assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());
+    }
+
+    // A `####` subsection stays in its lane at its place, with the rows under it: an untagged
+    // row inherits the lane, a `[/]` row sorts to the bottom of its subsection and never across
+    // the next heading, a row tagged for another lane leaves, a heading with no rows stays, and
+    // one above every lane stays above them; a re-sweep changes nothing.
+    // tests/integ/notes_save_sweep.bats ("a save keeps a #### subsection in its lane") runs the
+    // same input through markdown.lua.
+    #[test]
+    fn golden_subsections_stay_in_their_lane() {
+        let note = "## Focus\n#### loose\n### High\n- [ ] h0 #high\n#### A\n- [/] a1 #high\n- [ ] a2\n- [ ] a3 #low\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n### Low\n- [ ] l #low\n---\n### Done\n\n## Notes\n";
+        let expected = "## Focus\n#### loose\n\n### Urgent\n\n### High\n- [ ] h0 #high\n#### A\n- [ ] a2 #high\n- [/] a1 #high\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n\n### Normal\n\n### Low\n- [ ] a3 #low\n- [ ] l #low\n\n---\n### Done\n\n## Notes\n";
         let out = focus(note);
         assert_eq!(out, expected);
         assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());

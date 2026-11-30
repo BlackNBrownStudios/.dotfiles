@@ -607,6 +607,7 @@ fleet-dispatch	stage_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatchable	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	off_project	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	repo_dir	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	in_repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	pr_repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
@@ -1275,6 +1276,9 @@ fleet-bench	sample_rows	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_estimates	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_scores	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	cmd_sample	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	has_progress	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_cat	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_append	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	state_file_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	fleet_cost_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	budget_step	.local/src/fleet-bench/lib/sample.sh

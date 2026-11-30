@@ -138,6 +138,15 @@ buf() { mapfile -t BUF <<<"$output"; }
   assert_output "$(printf '%s' $'## Focus\n### Urgent\n- [ ] a #urgent\n- [ ] b #urgent\n- [/] p1 #urgent\n    - [ ] p1 child\n- [/] p2 #urgent\n---\n- [ ] c #urgent\n- [/] p3 #urgent\n\n- [/] p4 #urgent\n\n### High\n\n### Normal\n\n### Low\n- [ ] l #low\n    - [/] started child\n- [ ] m #low\n\n---\n### Done\n\n## Notes\n')"
 }
 
+# Same input and expected text as sweep.rs golden_subsections_stay_in_their_lane.
+@test "a save keeps a #### subsection in its lane" {
+  printf '%s' $'## Focus\n#### loose\n### High\n- [ ] h0 #high\n#### A\n- [/] a1 #high\n- [ ] a2\n- [ ] a3 #low\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n### Low\n- [ ] l #low\n---\n### Done\n\n## Notes\n' > "$NOTE"
+  run save_run 1 0 'vim.cmd "silent write"'
+  assert_success
+  run sed 's/ #c1104//' "$NOTE"
+  assert_output "$(printf '%s' $'## Focus\n#### loose\n\n### Urgent\n\n### High\n- [ ] h0 #high\n#### A\n- [ ] a2 #high\n- [/] a1 #high\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n\n### Normal\n\n### Low\n- [ ] a3 #low\n- [ ] l #low\n\n---\n### Done\n\n## Notes\n')"
+}
+
 @test "an indented --- is a row's note, no rule" {
   printf '%s' $'## Focus\n### Low\n- [ ] a #low\n    ---\n    more\n- [ ] b #low\n### Done\n\n## Notes\n' > "$NOTE"
   run save_run 1 0 'vim.cmd "silent write"'

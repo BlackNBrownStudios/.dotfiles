@@ -117,7 +117,7 @@ const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort:
 const tab = (n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], ...o });
 // The one search bar's summary: the search and the facets, no chips and no columns.
 const table = { q: "", state: "", sort: "", dir: "", total: 4, shown: 3, states: [], columns: [], facets: [] };
-const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: `title ${slug}`, priority: "high", ...o });
+const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: { role: "title", text: `title ${slug}` }, priority: "high", ...o });
 // The section that holds an item (hub_core::queue::Section), worst first.
 const SECS = [["needs", "Needs you", "nd"], ["stuck", "Stuck", "sk"], ["running", "Running", "rn"], ["pr", "On a PR", "pr"], ["next", "Up next", "nx"]];
 const secOf = (i) => (i.state === "waiting" ? "needs" : i.stuck ? "stuck" : i.state === "running" ? "running" : i.state === "review" ? "pr" : i.state === "queued" ? "next" : null);
@@ -642,18 +642,18 @@ test("the badge counts everything waiting on the human, whatever the view keeps"
 
 test("the title cell is a record cell where a second fact helps: the title over what it needs or why it is stuck, each one line, the whole on hover", () => {
   const long = "x".repeat(400);
-  load({ items: [item("n1", { state: "waiting", title: long, waits_for: "ask OBAJTo" }), item("n2", { state: "waiting" }), item("n3", { state: "waiting", title: "" })] });
+  load({ items: [item("n1", { state: "waiting", title: { role: "title", text: long }, waits_for: "ask OBAJTo" }), item("n2", { state: "waiting" }), item("n3", { state: "waiting", title: undefined })] });
   let h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c1" title="${long}"><span class="bt">${long}</span></div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo</div></td>`));
   assert.match(h, /data-slug="n2">.*?<div class="c1 muted" title="">&nbsp;<\/div>/, "no fact: the row keeps its two lines");
   assert.match(h, /data-slug="n3">.*?<div class="c1" title="n3"><span class="bt">n3<\/span><\/div>/, "the slug stands for a title that is not there");
   assert.doesNotMatch(h, /class="(bsum|c2)/, "no clamped block in the queue's cells");
   // Up next says nothing under the title: one line.
-  load({ items: [item("u1", { title: long, note: "held for the release" })] });
+  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] });
   h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
   // The opened row says the note in full.
-  load({ items: [item("u1", { title: long, note: "held for the release" })] }, { sel: "u1" });
+  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] }, { sel: "u1" });
   assert.match(draw(), /<tr class="wdet">.*held for the release/s);
 });
 

@@ -361,7 +361,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// A bare word also finds the slug, the tags and the task the title was cut from.
     fn text(&self) -> String {
         let i = self.item;
-        [i.title.as_str(), &i.slug, &i.project, &i.tags, &i.task]
+        [i.title.full(), &i.slug, &i.project, &i.tags, &i.task]
             .join("\n")
             .to_lowercase()
     }
