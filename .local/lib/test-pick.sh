@@ -158,7 +158,7 @@ _test_pick_unstub() {
 # or the `chmod +x` of one, which shadows <name> as `stub <name>` does (_test_pick_unstub): the uses
 # of <name> before the target go, and every `$VAR/bin/<name>` path after it (the `chmod +x` after the
 # write); a use after the target (`> $SANDBOX/bin/x && x kick`) and another path stay. agent_land/common.bash writes a fleet-dispatch
-# fake for every test, so a fleet-dispatch change picked all 114 tests of agent_land_part2.bats, and
+# fake for every test, so a fleet-dispatch change picked all 114 tests of the old agent_land_part2.bats, and
 # fleet_sessions.bats asserts one sentence that names it (item ci-pr-shard-demand).
 _test_pick_unfake() {
   awk '{

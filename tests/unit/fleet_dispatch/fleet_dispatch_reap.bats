@@ -121,7 +121,7 @@ load 'common'
   grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
   rm "$FLEET_DISPATCH_DIR/plans-filed"
-  # with a board, agent-queue files each phase as its row (agent_queue.bats) and exits 5: filed once, then never again
+  # with a board, agent-queue files each phase as its row (agent_queue_*.bats) and exits 5: filed once, then never again
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
@@ -541,7 +541,7 @@ echo "agent-queue: something else broke" >&2; exit 1'
 }
 
 # real_epic_board -- the built notes, and a game project whose epic gm-1 has one landed leaf (gm-2):
-# sets $board. Skips with no NOTES_BIN, as agent_land.bats's end-to-end cases do.
+# sets $board. Skips with no NOTES_BIN, as agent_land_plan_rows.bats's end-to-end cases do.
 real_epic_board() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"

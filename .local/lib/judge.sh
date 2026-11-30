@@ -27,7 +27,7 @@ JQ_EPOCH='def epoch: if . == null or . == "" then null else
 JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule
-# the policy defines (tests/integ/agent_ask/agent_ask.bats holds this list to it), `other`, which no type
+# the policy defines (tests/integ/agent_ask/agent_ask_judge.bats holds this list to it), `other`, which no type
 # covers, and the types that are the human's by nature. A constant, because a failed read of the
 # policy must not open the door.
 # shellcheck disable=SC2034 # read by agent-ask

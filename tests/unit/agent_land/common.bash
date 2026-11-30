@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/unit/agent_land/agent_land_*.bats loads (the file was two halves, agent_land.bats and agent_land_part2.bats, before ar-6688 split them by concern).
 
 bats_require_minimum_version 1.5.0
 
