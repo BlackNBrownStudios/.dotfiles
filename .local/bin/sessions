@@ -97,7 +97,7 @@ live_lines() {
             (if (.nameSource // "") == "derived" then "-" else (.name // "-") end),
             (.cwd // "-"),
             (((.startedAt // 0) / 1000) | floor | tostring),
-            ((.pid // 0) | tostring),
+            ((.pid // (input_filename | split("/") | last | rtrimstr(".json"))) | tostring),   # the file name is the pid, as live-sessions.sh reads it
             (.entrypoint // "-") ]
         | map(if . == "" then "-" else . end) | @tsv' 2>/dev/null || true
   # Never fail. These files are created and removed as sessions start and stop,
