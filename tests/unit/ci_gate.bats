@@ -191,7 +191,7 @@ off_pool() {
   local pool want
   pool=$(sed -nE 's/^    runs-on: &pool \$\{\{ fromJSON\((.*)\) \}\}$/\1/p' "$WF")
   [ -n "$pool" ] || fail "no expression read from the &pool anchor"
-  want="    runs-on: &job-pod \${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ($pool)) }}"
+  want="    runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ($pool))) }}"
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
@@ -201,6 +201,37 @@ off_pool() {
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "$want" "$BATS_TEST_TMPDIR/drift.yml"
   assert_output 0
+}
+
+# hosted_faults <wf>: what a fast shard the matrix names hosted still gets wrong: a runner other than
+# GitHub-hosted, a job container (the registry is the home LAN's), or no image load of its own
+hosted_faults() {
+  grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
+  grep -qF -- "image: \${{ matrix.runner != 'hosted' && needs.image.outputs.job-image || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
+  grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
+  # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
+  # sends every shard hosted whatever CI_POOL_SHARDS says.
+  grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
+  grep -qxF '      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}' "$1" || echo "weights: SHARD_POOL_MAX is not the CI_POOL_SHARDS variable"
+}
+
+@test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
+  run hosted_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: each part dropped is named.
+  sed "s/matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || //" "$WF" >"$BATS_TEST_TMPDIR/pool-only.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/pool-only.yml"
+  assert_output --partial "runs-on: a hosted shard"
+  sed "s/image: \${{ matrix.runner != 'hosted' \&\& needs.image.outputs.job-image || '' }}/image: \${{ needs.image.outputs.job-image }}/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/container.yml"
+  assert_output --partial "container: a hosted shard keeps"
+  sed "s/ || matrix.runner == 'hosted')/)/" "$WF" >"$BATS_TEST_TMPDIR/noload.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noload.yml"
+  assert_output --partial "test-image: a hosted shard loads no image"
+  sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
+  assert_output --partial "weights: no fork test"
 }
 
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
