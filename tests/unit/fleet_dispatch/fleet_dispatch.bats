@@ -2422,6 +2422,27 @@ EOF
   assert_equal "$(jq -r .could_start <<<"$output")" 0
 }
 
+# 2026-11-30 (ar-7003): agent work is pinned to a cpuset (20 of the workstation's 32 CPUs). The whole-machine
+# busy share scaled by nproc read that cpuset at its limit as about half busy, so starts went on while
+# it queued and NodeLoadHigh fired. The pace sums the CPUs this process may run on.
+@test "the load pace reads the busy share of the CPUs it may run on, not the whole machine's" {
+  two_items
+  local c; c=$(nproc)
+  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
+  echo "$(( $(date +%s) - 60 )) 0 0" > "$DISPATCH_CPU_SAMPLES"
+  # cpu2 and cpu3 fully busy, cpu0 and cpu1 idle: the aggregate line reads half busy.
+  printf '%s\n' 'cpu  2000 0 0 2000 0 0 0 0 0 0' 'cpu0 0 0 0 1000 0 0 0 0 0 0' 'cpu1 0 0 0 1000 0 0 0 0 0 0' \
+    'cpu2 1000 0 0 0 0 0 0 0 0 0' 'cpu3 1000 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  DISPATCH_CPUS_ALLOWED=2-3 run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  jq -e --argjson b "$c" '.could_start == 0 and .cpu_busy == $b' <<<"$output" >/dev/null ||
+    fail "the pace did not read every one of the $c cores it may run on as busy: $output"
+  # An unpinned process (every CPU allowed) reads the whole machine's share, as before.
+  DISPATCH_CPUS_ALLOWED=0,1-3 run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  jq -e --argjson b "$(awk -v c="$c" 'BEGIN { printf "%.1f", c * 0.5 }')" '.cpu_busy == $b' <<<"$output" >/dev/null ||
+    fail "the pace did not read half of $c cores busy over every CPU: $output"
+}
+
 @test "the load pace reads load average alone when no CPU sample is from the last minutes, or one is too young to read" {
   two_items
   echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"

@@ -786,9 +786,20 @@ pending_load() {
 # (its probe's 1-min load, host_why) read it the same way.
 over_pace() { awk -v l="$1" -v c="$2" -v p="${3:-0}" -v m="$MAX_LOAD" 'BEGIN { exit !((l + p) / c > m) }'; }
 
-# cpu_jiffies -> "<busy> <total>" since boot from the aggregate cpu line of /proc/stat. Iowait counts
-# busy: a CPU waiting on a disk has no room a new session's git and installs would not fight for.
-cpu_jiffies() { awk '$1 == "cpu" { b = $2 + $3 + $4 + $6 + $7 + $8 + $9; printf "%.0f %.0f\n", b, b + $5; exit }' "$DISPATCH_PROC_STAT" 2>/dev/null; }
+# cpu_jiffies -> "<busy> <total>" since boot over the CPUs this process may run on (DISPATCH_CPUS_ALLOWED,
+# its Cpus_allowed_list, the set nproc counts), summed from their cpuN lines of /proc/stat; a stat with
+# no cpuN line in the set reads its aggregate cpu line. The whole-machine line scaled by nproc read 20
+# busy CPUs of 32 as 12.5 of the 20 the agent cpuset holds (home-config agent-host-budget), so starts went
+# on while that cpuset queued and NodeLoadHigh fired (2026-11-30, ar-7003). Iowait counts busy: a CPU
+# waiting on a disk has no room a new session's git and installs would not fight for.
+cpu_jiffies() {
+  awk -v allow="${DISPATCH_CPUS_ALLOWED:-$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status 2>/dev/null)}" '
+    BEGIN { n = split(allow, r, ","); for (i = 1; i <= n; i++) if (split(r[i], e, "-") == 2) { for (k = e[1] + 0; k <= e[2] + 0; k++) ok[k] = 1 } else if (r[i] != "") ok[r[i] + 0] = 1 }
+    function add(pfx) { b[pfx] += $2 + $3 + $4 + $6 + $7 + $8 + $9; t[pfx] += $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }
+    $1 == "cpu" { add("all"); next }
+    $1 ~ /^cpu[0-9]+$/ && ((substr($1, 4) + 0) in ok) { add("set"); m++ }
+    END { k = m ? "set" : "all"; if (k in t) printf "%.0f %.0f\n", b[k], t[k] }' "$DISPATCH_PROC_STAT" 2>/dev/null
+}
 
 # cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>"
 # a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record (cmd_record)
