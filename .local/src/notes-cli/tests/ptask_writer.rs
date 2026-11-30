@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 #[path = "support/caller.rs"]
 mod caller;
-use caller::{as_writer, fake_caller};
+use caller::{as_person, as_writer, fake_caller};
 
 struct Home(PathBuf);
 
@@ -126,13 +126,6 @@ impl Home {
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
             .env(
-                "AGENT_ADMISSION_FILE",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../tests/fixtures/admission/admission.json"
-                ),
-            )
-            .env(
                 "NOTES_PRIORITY_REASONS",
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -146,11 +139,8 @@ impl Home {
                     self.0.join("bin").display(),
                     std::env::var("PATH").unwrap_or_default()
                 ),
-            )
-            .env_remove("AGENT_QUEUE_ITEM")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENTCTL_NAME")
-            .env("AGENT_CALLER_FAKE", fake_caller(&[]));
+            );
+        as_person(&mut c);
         c
     }
 
@@ -2166,10 +2156,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
         ])
         .env("AGENTCTL_NAME", "inbox-triage")
-        .env(
-            "AGENT_CALLER_FAKE",
-            fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]),
-        )
+        .env("AGENT_CALLER_FAKE", fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]))
         .output()
         .unwrap()
     };

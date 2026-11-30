@@ -1,5 +1,11 @@
 use std::process::Command;
 
+/// The admission table every intake exemption is read from: the fixture, never the live overlay's copy.
+pub const ADMISSION_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/admission/admission.json"
+);
+
 /// The caller `agent-panel caller` would derive for a writer a test describes by the old facts: a queue
 /// item (a dispatched session), a session id alone (one the human opened), an `AGENTCTL_NAME` alone (a
 /// machine), or none (a person). The notes binary under `cargo test` reads it from `AGENT_CALLER_FAKE`
@@ -26,4 +32,13 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
         c.env(k, v);
     }
     c.env("AGENT_CALLER_FAKE", fake_caller(env));
+}
+
+/// `c` run as a person at a terminal: no queue item, session or runner in its environment, and the fixture
+/// admission table in place of the overlay's.
+pub fn as_person(c: &mut Command) {
+    for k in ["AGENT_QUEUE_ITEM", "CLAUDE_CODE_SESSION_ID", "AGENTCTL_NAME"] {
+        c.env_remove(k);
+    }
+    c.env("AGENT_CALLER_FAKE", fake_caller(&[])).env("AGENT_ADMISSION_FILE", ADMISSION_FILE);
 }

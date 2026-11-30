@@ -207,8 +207,8 @@ AQ_ASKS="$(ask_root)"
 . "$AQ_BIN/../lib/human-ask.sh"   # human_work, requested_tag: whose work this is
 # shellcheck source=../lib/caller.sh
 . "$AQ_BIN/../lib/caller.sh"      # caller_pull, caller_hand, caller_at_hand: who is adding (agent-panel caller)
-# shellcheck source=../lib/admission-table.sh
-. "$AQ_BIN/../lib/admission-table.sh"   # admission_exempt <id>: every exemption below is a row of admission.json
+# shellcheck source=../src/agent-queue/lib/admission-table.sh
+. "$AQ_BIN/../src/agent-queue/lib/admission-table.sh"   # admission_exempt <id>: every exemption below is a row of admission.json
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
 # AQ_HELD from the environment would let it write with no lock at all.
