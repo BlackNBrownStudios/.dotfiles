@@ -214,6 +214,9 @@ apply_merge_drivers() {
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
+  # The settings overrides merge=derived by row (settings-page P1): two hosts each setting a key between
+  # syncs must both land, and a row one side ended must stay ended (merge_overrides).
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=derived')
   # The notes store's board files merge=board and `.ids` merge=ids (ar-6829): two hosts each took ar-6819
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
@@ -376,7 +379,7 @@ keep_ours() {
 # hand edits still conflict (exit 1). The next regen rewrites whatever the local side held.
 cmd_merge_derived() {
   [ $# -eq 4 ] || die "merge-derived needs <base> <ours> <theirs> <path>"
-  case "$4" in *.json) return 0 ;; esac
+  case "$4" in *.json) return 0 ;; settings/overrides) merge_overrides "$@"; return ;; esac
   local tmp f
   for f in "$2" "$3"; do
     awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
@@ -405,6 +408,36 @@ cmd_merge_derived() {
   local rc=$?
   rm -rf "$tmp"
   return "$rc"
+}
+
+# merge_overrides <base> <ours> <theirs>: the settings overrides (key|value|from|until|by, lib/settings.sh)
+# merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
+# key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
+# is (the other side ended it); a row both sides hold differently is the side that changed it from the
+# base, else the newer start, else this side's. A line that is no row is kept as it is unless one side
+# removed it (settings end drops a malformed row). Sorted by key, then start, so two hosts' merges match.
+# Why: two hosts each setting a key between syncs added one line each at the end, a text conflict.
+merge_overrides() {
+  local out
+  out=$(awk -F'|' 'function id() { return $4 == "" ? $1 "|" : $1 "|" $3 }
+    { row = NF == 5 && $1 ~ /^[a-z][a-z0-9_-]*\.[A-Za-z0-9_.-]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]*$/ }
+    !NF { next }
+    !row { raw[f, $0] = 1; if (f > 1 && !(($0) in rawseen)) { rawseen[$0]; rawl[++nr] = $0 }; next }
+    f == 1 { b[id()] = $0; next }
+    f == 2 { o[id()] = $0; ids[id()]; next }
+    { t[id()] = $0; ids[id()] }
+    END {
+      for (k in ids) {
+        if (!(k in t)) { if ((k in b) && b[k] == o[k]) continue; print o[k] }
+        else if (!(k in o)) { if ((k in b) && b[k] == t[k]) continue; print t[k] }
+        else if (o[k] == t[k] || ((k in b) && b[k] == t[k])) print o[k]
+        else if ((k in b) && b[k] == o[k]) print t[k]
+        else { split(o[k], x, "|"); split(t[k], y, "|"); print (y[3] + 0 > x[3] + 0 ? t[k] : o[k]) }
+      }
+      for (i = 1; i <= nr; i++)
+        if (((2, rawl[i]) in raw && (3, rawl[i]) in raw) || !((1, rawl[i]) in raw)) print rawl[i]
+    }' f=1 "$1" f=2 "$2" f=3 "$3") || return 1
+  printf '%s\n' "$out" | LC_ALL=C sort -t'|' -k1,1 -k3,3n | awk NF > "$2"
 }
 
 # cmd_merge_note <base> <ours> <theirs> <path>: the driver for a day's wind-down note, leaving the
@@ -984,7 +1017,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending)
+# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh).
+LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
+  'settings/overrides.*')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0

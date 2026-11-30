@@ -19,8 +19,8 @@ use hub_core::display::fmt::usd_est;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
-use hub_core::pace_conf;
 use hub_core::sections::{self, Block};
+use hub_core::settings;
 use hub_core::spend_history::{self, Bar, DayView, History};
 use hub_core::table::Val;
 use ratatui::crossterm::event::KeyCode;
@@ -619,8 +619,8 @@ fn consumers_open(set: Option<bool>) -> bool {
 const BAR_CELLS: usize = 10;
 
 /// The Allowance section: the burn allowance in force, what it lets through, and its schedule.
-/// Read-only here: a window is set and ended in agent-web or with `pace-conf`.
-fn allowance(v: &pace_conf::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// Read-only here: a window is set and ended in agent-web or with `settings`.
+fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
         let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
@@ -703,7 +703,7 @@ fn allowance(v: &pace_conf::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'s
     );
     out.push(clip_line(
         Line::styled(
-            "Set or end a window in agent-web (Costs, Limits) or with `pace-conf`.",
+            "Set or end a window in agent-web (Costs, Limits) or with `settings`.",
             p.dim(),
         ),
         w,
@@ -712,8 +712,9 @@ fn allowance(v: &pace_conf::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'s
     out
 }
 
-/// The Pace config section: every pace.conf key, its value and where it came from.
-fn pace_config(v: &pace_conf::View, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The Pace config section: every `pace.*` setting, its value, where it came from and the range a
+/// set takes.
+fn pace_config(v: &settings::View, p: Palette, w: usize) -> Vec<Line<'static>> {
     if v.keys.is_empty() {
         let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
         return vec![
@@ -741,7 +742,7 @@ fn pace_config(v: &pace_conf::View, p: Palette, w: usize) -> Vec<Line<'static>> 
                 k.value.clone().into(),
                 cell(k.source.clone(), source),
                 k.default.clone().into(),
-                if k.editable { "yes" } else { "" }.to_string().into(),
+                cell(k.range.clone(), p.dim()),
             ]
         })
         .collect();
@@ -751,7 +752,7 @@ fn pace_config(v: &pace_conf::View, p: Palette, w: usize) -> Vec<Line<'static>> 
     )];
     out.extend(
         Table {
-            header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "SETTABLE"],
+            header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "RANGE"],
             rows,
             keep: vec![0, 1, 2, 3, 4],
             right: vec![1, 3],

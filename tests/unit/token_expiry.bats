@@ -27,7 +27,7 @@ esac
 STUB
   chmod +x "$SANDBOX/bin/rbw"
   printf 'TOKEN_WARN_DAYS=30\n' > "$SANDBOX/pace.conf"
-  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" PACE_OVERRIDES="$SANDBOX/none"
+  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" SETTINGS_OVERRIDES="$SANDBOX/none"
   printf 'tok- renew-tok\n' > "$SANDBOX/renew"
   export TOKEN_EXPIRY_RENEW="$SANDBOX/renew"
   export TOKEN_EXPIRY_NOW=$(date -d 2026-11-30 +%s)

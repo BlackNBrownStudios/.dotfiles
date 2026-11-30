@@ -182,24 +182,24 @@ MERGE=(sessions)
 # The weekly percent is what stops work, so pace is read against it: under the line the account
 # can keep this use up until it resets. Dollars are the OTel list-price estimate, for scale only.
 WEEK=604800
-# The numbers live in .config/claude-acct/pace.conf and nowhere else (pace_get, pace-conf.sh), so every
-# reader of the verdict sees the same line (the machine-mode level scales them, by column name). A dispatch floor lifts the pace reason from the
+# The numbers are the pace.* settings, read only through settings_get (lib/settings.sh: the pace.conf
+# line, or an override laid over it), so every reader of the verdict sees the same value (the machine-mode level scales them, by column name). A dispatch floor lifts the pace reason from the
 # published verdict (room.reasons), never by moving the slack.
-# shellcheck source=../lib/pace-conf.sh
-. "$ACCT_BIN/../lib/pace-conf.sh"
-PACE_SLACK_PCT="$(pace_get PACE_SLACK_PCT)"
-RESERVE_PCT="$(pace_get RESERVE_PCT)"
+# shellcheck source=../lib/settings.sh
+. "$ACCT_BIN/../lib/settings.sh"
+PACE_SLACK_PCT="$(settings_get pace.PACE_SLACK_PCT)"
+RESERVE_PCT="$(settings_get pace.RESERVE_PCT)"
 # shellcheck source=../lib/machine-mode.sh
 . "$ACCT_BIN/../lib/machine-mode.sh"   # level_scale, for room
-SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(pace_get SESSION_RATE)}"
-MODEL_WEIGHT_SONNET="$(pace_get MODEL_WEIGHT_SONNET)"
-MODEL_WEIGHT_HAIKU="$(pace_get MODEL_WEIGHT_HAIKU)"
-CLAUDE_SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(pace_get CLAUDE_SESSION_RATE)}"
-ACTIVE_MIN="$(pace_get ACTIVE_MIN)"
-# The allowance in force: a window or standing override set by pace-conf, else the line in pace.conf
-# (pace_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.
-export CLAUDE_ACCT_BURN_OVER_PCT="$(pace_get BURN_OVER_PCT)"
-BURN_OVER_SRC="$(pace_source BURN_OVER_PCT)"
+SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(settings_get pace.SESSION_RATE)}"
+MODEL_WEIGHT_SONNET="$(settings_get pace.MODEL_WEIGHT_SONNET)"
+MODEL_WEIGHT_HAIKU="$(settings_get pace.MODEL_WEIGHT_HAIKU)"
+CLAUDE_SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(settings_get pace.CLAUDE_SESSION_RATE)}"
+ACTIVE_MIN="$(settings_get pace.ACTIVE_MIN)"
+# The allowance in force: a window or standing override set by `settings`, else the line in pace.conf
+# (settings_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.
+export CLAUDE_ACCT_BURN_OVER_PCT="$(settings_get pace.BURN_OVER_PCT)"
+BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
 # BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
 # before room calls an account committed, and the allowance dispatch's spare reads. The one jq
 # prefix room and FLEET_JQ share.

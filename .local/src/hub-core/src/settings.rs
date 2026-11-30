@@ -1,39 +1,54 @@
-//! The pace config on Costs > Limits: every `pace.conf` key with its value and where it came from,
-//! the burn allowance in force with the schedule of its windows, and the one way to set or end
-//! one from the page. `pace-conf --json` is the reader (it is `pace_get`'s own answer, so the
-//! value shown is the value claude-acct and dispatch use); `pace-conf set` and `pace-conf end`
-//! are the only writers. This module checks what a request may carry before it reaches their
-//! argv, and words the view once for the hub TUI and agent-web. Spare and allowed points come
-//! from claude-acct's textfile through `burn::Fleet`, so no formula is repeated here.
+//! The settings layer for the hub: every registry setting with its value in force and where it came
+//! from (`settings --json`, which is `settings_get`'s own answer, so the value shown is the value
+//! claude-acct and dispatch use), and the one way to set or end an override from a page (`settings
+//! set` and `settings end` are the only writers). This module checks what a request may carry against
+//! the setting's registry type and bounds before it reaches their argv, and words the pace view (the
+//! burn allowance in force with the schedule of its windows, and the `pace.*` keys) once for the hub
+//! TUI and agent-web. Spare and allowed points come from claude-acct's textfile through
+//! `burn::Fleet`, so no formula is repeated here.
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::burn::{Allowance as Named, Burn};
 use crate::session_actions::{argv as argv_of, Runner};
 
-/// The first editable key: how far over the sustainable rate the fleet may burn, in percent.
-pub const ALLOWANCE_KEY: &str = "BURN_OVER_PCT";
+/// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits sets.
+pub const ALLOWANCE_KEY: &str = "pace.BURN_OVER_PCT";
+
+/// The group Costs > Limits lists.
+pub const PACE_GROUP: &str = "pace";
 
 /// What the allowance loosens, said once under the section.
 pub const NOTE: &str =
     "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.";
 
 /// The CLI the page runs.
-const CLI: &str = "pace-conf";
+const CLI: &str = "settings";
 
-/// One key as `pace-conf --json` lists it.
+/// One setting as `settings --json` lists it: its registry row plus the value in force.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct Key {
+pub struct Setting {
     pub key: String,
-    pub value: Option<f64>,
-    pub default: Option<f64>,
-    /// `default`, `override` or `window`.
+    pub group: String,
+    pub label: Option<String>,
+    /// `int`, `float`, `bool`, `enum` or `list`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The value in force, typed; null when it could not be read.
+    pub value: Value,
+    pub default: Value,
+    /// `default`, `override`, `window` or `malformed`.
     pub source: String,
     pub until: Option<i64>,
-    pub editable: bool,
+    pub min: Option<f64>,
     pub max: Option<f64>,
+    pub values: Option<Vec<String>>,
+    pub scope: Option<String>,
+    pub reader: Option<String>,
+    pub description: Option<String>,
 }
 
 /// One override or window not yet ended.
@@ -41,7 +56,7 @@ pub struct Key {
 #[serde(default)]
 pub struct Row {
     pub key: String,
-    pub value: Option<f64>,
+    pub value: Value,
     pub from: Option<i64>,
     pub until: Option<i64>,
     pub by: String,
@@ -49,19 +64,19 @@ pub struct Row {
     pub state: String,
 }
 
-/// `pace-conf --json`.
+/// `settings --json`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct Conf {
+pub struct Settings {
     pub now: i64,
     pub window_max_days: Option<u32>,
-    pub keys: Vec<Key>,
+    pub settings: Vec<Setting>,
     pub schedule: Vec<Row>,
 }
 
-/// Read the config. `pace-conf` exits 1 when a value cannot be read yet still prints the list, so
+/// Read every setting. `settings` exits 1 when a value cannot be read yet still prints the list, so
 /// that list is parsed; a start failure or any other exit is the error.
-pub fn read(runner: &dyn Runner) -> Result<Conf, String> {
+pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
     let argv = argv_of(&[CLI, "--json"]);
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
@@ -77,9 +92,14 @@ pub fn read(runner: &dyn Runner) -> Result<Conf, String> {
     })
 }
 
-/// A number as the page words it: `400`, `0.07`.
-fn num(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{v}"))
+/// A value as the page words it: `400`, `0.07`, `true`, `a, b`, or `-` when it could not be read.
+pub fn text(v: &Value) -> String {
+    match v {
+        Value::Null => "-".into(),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join(", "),
+        v => v.to_string(),
+    }
 }
 
 /// An epoch as `Tue 24 Nov 22:00`, local: a window runs up to a week, so the day is named.
@@ -91,15 +111,15 @@ pub fn at(epoch: i64) -> String {
 }
 
 /// A percent as the page words it: `400%`, or `-` when the value could not be read.
-fn pct_text(v: Option<f64>) -> String {
-    v.map_or("-".into(), |v| format!("{v}%"))
+fn pct_text(v: &Value) -> String {
+    v.as_f64().map_or("-".into(), |v| format!("{v}%"))
 }
 
 /// `window to Tue 22:00`, `override` or `default`: where a value came from.
-fn source_text(k: &Key) -> String {
+fn source_text(k: &Setting) -> String {
     match (k.source.as_str(), k.until) {
         ("window", Some(u)) => format!("window to {}", at(u)),
-        ("", _) => "unreadable".into(),
+        ("" | "malformed", _) => "unreadable".into(),
         (s, _) => s.into(),
     }
 }
@@ -138,66 +158,99 @@ fn is_time(s: &str) -> bool {
     }
 }
 
-fn editable<'a>(conf: &'a Conf, key: &str) -> Result<&'a Key, String> {
-    let k = conf
-        .keys
+fn known<'a>(s: &'a Settings, key: &str) -> Result<&'a Setting, String> {
+    s.settings
         .iter()
         .find(|k| k.key == key)
-        .ok_or_else(|| format!("{key} is not a pace.conf key"))?;
-    if !k.editable {
-        return Err(format!(
-            "{key} is not editable: pace.conf has no {key}_MAX line"
-        ));
-    }
-    Ok(k)
+        .ok_or_else(|| format!("{key} is not a setting in the registry"))
 }
 
-/// The argv of `pace-conf set`, after the key is one the list marks editable, the value a plain
-/// number within its max and the times epochs or minutes. The CLI checks the rest (the end in the future,
-/// the span, an overlap) and its words come back as the answer.
-pub fn set_argv(conf: &Conf, s: &Set) -> Result<Vec<String>, String> {
-    let k = editable(conf, &s.key)?;
-    let plain = !s.value.is_empty()
-        && s.value.matches('.').count() <= 1
-        && !s.value.starts_with('.')
-        && !s.value.ends_with('.')
-        && s.value.chars().all(|c| c.is_ascii_digit() || c == '.');
-    let v: f64 = s
-        .value
-        .parse()
-        .ok()
-        .filter(|_| plain)
-        .ok_or("the value is not a plain number")?;
-    if let Some(max) = k.max.filter(|m| v > *m) {
-        return Err(format!("{v} is over {}'s max of {max}", s.key));
+/// A decimal as `settings` takes it: digits, at most one inner point, an optional leading minus.
+fn plain(v: &str, whole: bool) -> bool {
+    let d = v.strip_prefix('-').unwrap_or(v);
+    let (int, frac) = d.split_once('.').map_or((d, None), |(a, b)| (a, Some(b)));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(int) && frac.is_none_or(|f| !whole && digits(f))
+}
+
+/// What `k`'s type takes, in the words `settings` uses (`settings_type_words`).
+fn words(k: &Setting) -> String {
+    let vs = || k.values.clone().unwrap_or_default().join(", ");
+    match k.kind.as_str() {
+        "int" => "a whole number".into(),
+        "float" => "a number".into(),
+        "bool" => "true or false".into(),
+        "enum" => format!("one of {}", vs()),
+        "list" if k.values.is_some() => format!("a comma-separated list of {}", vs()),
+        "list" => "a comma-separated list".into(),
+        _ => "a value its registry row cannot type".into(),
     }
-    for (what, t) in [("from", &s.from), ("until", &s.until)] {
+}
+
+/// Why `value` is not a value of `k`'s type inside its bounds, or Ok. The CLI checks the same, and
+/// its words come back when it refuses; this check keeps a bad body from reaching its argv at all.
+fn check(k: &Setting, value: &str) -> Result<(), String> {
+    let in_values = |v: &str| {
+        k.values
+            .as_ref()
+            .is_some_and(|vs| vs.iter().any(|x| x == v))
+    };
+    let ok = match k.kind.as_str() {
+        "int" => plain(value, true),
+        "float" => plain(value, false),
+        "bool" => matches!(value, "true" | "false"),
+        "enum" => in_values(value),
+        "list" => {
+            !value.contains(['|', '\n']) && (k.values.is_none() || value.split(',').all(in_values))
+        }
+        _ => false,
+    };
+    if !ok {
+        return Err(format!("{} takes {}, not '{value}'", k.key, words(k)));
+    }
+    if let Ok(v) = value.parse::<f64>() {
+        if let Some(min) = k.min.filter(|m| v < *m) {
+            return Err(format!("{value} is under {}'s min of {min}", k.key));
+        }
+        if let Some(max) = k.max.filter(|m| v > *m) {
+            return Err(format!("{value} is over {}'s max of {max}", k.key));
+        }
+    }
+    Ok(())
+}
+
+/// The argv of `settings set`, after the key is one the registry has, the value of its type and
+/// inside its bounds, and the times epochs or minutes. The CLI checks the rest (the end in the
+/// future, the span, an overlap) and its words come back as the answer.
+pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
+    check(known(s, &req.key)?, &req.value)?;
+    for (what, t) in [("from", &req.from), ("until", &req.until)] {
         if !t.is_empty() && !is_time(t) {
             return Err(format!(
                 "{what} is not a time like @1795586400 or 2026-11-24T22:00"
             ));
         }
     }
-    if s.until.is_empty() && !s.from.is_empty() {
+    if req.until.is_empty() && !req.from.is_empty() {
         return Err("a start needs an end: a standing override starts now".into());
     }
-    let mut a = argv_of(&[CLI, "set", &s.key, &s.value]);
-    if !s.from.is_empty() {
-        a.extend(["--from".into(), s.from.clone()]);
+    let mut a = argv_of(&[CLI, "set", &req.key, &req.value]);
+    if !req.from.is_empty() {
+        a.extend(["--from".into(), req.from.clone()]);
     }
-    if !s.until.is_empty() {
-        a.extend(["--until".into(), s.until.clone()]);
+    if !req.until.is_empty() {
+        a.extend(["--until".into(), req.until.clone()]);
     }
     Ok(a)
 }
 
-/// The argv of `pace-conf end`: the key must be editable, and a window to end must be one the
+/// The argv of `settings end`: the key must be in the registry, and a window to end must be one the
 /// schedule lists by that start.
-pub fn end_argv(conf: &Conf, e: &End) -> Result<Vec<String>, String> {
-    editable(conf, &e.key)?;
+pub fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
+    known(s, &e.key)?;
     let mut a = argv_of(&[CLI, "end", &e.key]);
     if let Some(from) = e.from {
-        if !conf
+        if !s
             .schedule
             .iter()
             .any(|r| r.key == e.key && r.from == Some(from) && r.until.is_some())
@@ -213,13 +266,13 @@ pub fn end_argv(conf: &Conf, e: &End) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// `pace-conf set`: its line, or why it refused.
-pub fn set(runner: &dyn Runner, s: &Set) -> Result<String, String> {
-    let argv = set_argv(&read(runner)?, s)?;
+/// `settings set`: its line, or why it refused.
+pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
+    let argv = set_argv(&read(runner)?, req)?;
     runner.run(&argv)
 }
 
-/// `pace-conf end`: its line, or why it refused.
+/// `settings end`: its line, or why it refused.
 pub fn end(runner: &dyn Runner, e: &End) -> Result<String, String> {
     let argv = end_argv(&read(runner)?, e)?;
     runner.run(&argv)
@@ -233,7 +286,7 @@ pub struct Schedule {
     pub from: String,
     /// `Tue 22:00`, or `-` for a standing value and the default.
     pub until: String,
-    /// `agent-web`, `hand` or `pace.conf`.
+    /// `agent-web`, `hand` or `config file`.
     pub by: String,
     /// `In force`, `Upcoming`, `Shadowed` (a standing value under a window) or `Default`.
     pub state: &'static str,
@@ -269,17 +322,18 @@ pub struct Allowance {
     pub rows: Vec<Schedule>,
 }
 
-/// One pace.conf key: its value, where it came from and its repo default.
+/// One pace setting: its value, where it came from, its default and the range a set takes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct KeyRow {
     pub key: String,
     pub value: String,
     pub source: String,
     pub default: String,
-    pub editable: bool,
+    /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
+    pub range: String,
 }
 
-/// What a surface draws; `error` says so when `pace-conf` could not be read.
+/// What a surface draws; `error` says so when `settings` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct View {
     pub error: Option<String>,
@@ -295,15 +349,28 @@ fn level(allowed: Option<f64>, sustain: f64, burn: Option<f64>) -> &'static str 
     }
 }
 
-impl Conf {
-    fn key(&self, k: &str) -> Option<&Key> {
-        self.keys.iter().find(|x| x.key == k)
+/// The range a set of `k` takes, as the pace table words it.
+fn range(k: &Setting) -> String {
+    let n = |v: Option<f64>| v.map_or("any".into(), |v| format!("{v}"));
+    match k.kind.as_str() {
+        "int" | "float" if k.min.is_some() || k.max.is_some() => {
+            format!("{} to {}", n(k.min), n(k.max))
+        }
+        "bool" => "true, false".into(),
+        "enum" | "list" => k.values.clone().unwrap_or_default().join(", "),
+        _ => String::new(),
+    }
+}
+
+impl Settings {
+    fn key(&self, k: &str) -> Option<&Setting> {
+        self.settings.iter().find(|x| x.key == k)
     }
 
     /// The headline's words for the allowance, None when the key is unreadable.
     pub fn named(&self) -> Option<Named> {
         let k = self.key(ALLOWANCE_KEY)?;
-        let pct = k.value?;
+        let pct = k.value.as_f64()?;
         let source = match (k.source.as_str(), k.until) {
             ("window", Some(u)) => format!("to {}", at(u)),
             (s, _) => s.to_string(),
@@ -316,13 +383,13 @@ impl Conf {
     }
 }
 
-fn schedule(conf: &Conf, k: &Key) -> Vec<Schedule> {
-    let mut rows: Vec<Schedule> = conf
+fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
+    let mut rows: Vec<Schedule> = s
         .schedule
         .iter()
         .filter(|r| r.key == k.key)
         .map(|r| Schedule {
-            value: num(r.value),
+            value: text(&r.value),
             from: r.from.map_or("-".into(), at),
             until: r.until.map_or("-".into(), at),
             by: r.by.clone(),
@@ -336,7 +403,7 @@ fn schedule(conf: &Conf, k: &Key) -> Vec<Schedule> {
         })
         .collect();
     rows.push(Schedule {
-        value: num(k.default),
+        value: text(&k.default),
         from: "-".into(),
         until: "-".into(),
         by: "config file".into(),
@@ -351,10 +418,10 @@ fn schedule(conf: &Conf, k: &Key) -> Vec<Schedule> {
     rows
 }
 
-/// The view from one read and the Burn section it sits beside.
-pub fn view(conf: Result<Conf, String>, burn: &Burn) -> View {
-    let conf = match conf {
-        Ok(c) => c,
+/// The pace view from one read and the Burn section it sits beside.
+pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
+    let s = match s {
+        Ok(s) => s,
         Err(error) => {
             return View {
                 error: Some(error),
@@ -363,11 +430,11 @@ pub fn view(conf: Result<Conf, String>, burn: &Burn) -> View {
         }
     };
     let f = &burn.fleet;
-    let allowance = conf.key(ALLOWANCE_KEY).map(|k| Allowance {
+    let allowance = s.key(ALLOWANCE_KEY).map(|k| Allowance {
         key: ALLOWANCE_KEY,
-        in_force: pct_text(k.value),
+        in_force: pct_text(&k.value),
         source: source_text(k),
-        default: pct_text(k.default),
+        default: pct_text(&k.default),
         level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
         max: k.max,
@@ -376,22 +443,23 @@ pub fn view(conf: Result<Conf, String>, burn: &Burn) -> View {
         burn: burn.stale.is_none().then_some(f.burn),
         spare: f.spare,
         as_of: f.as_of,
-        window_max_days: conf.window_max_days,
+        window_max_days: s.window_max_days,
         note: NOTE,
-        rows: schedule(&conf, k),
+        rows: schedule(&s, k),
     });
     View {
         error: None,
         allowance,
-        keys: conf
-            .keys
+        keys: s
+            .settings
             .iter()
+            .filter(|k| k.group == PACE_GROUP)
             .map(|k| KeyRow {
                 key: k.key.clone(),
-                value: num(k.value),
+                value: text(&k.value),
                 source: source_text(k),
-                default: num(k.default),
-                editable: k.editable,
+                default: text(&k.default),
+                range: range(k),
             })
             .collect(),
     }
@@ -402,7 +470,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// A runner that answers `pace-conf --json` with a fixed document and records the rest.
+    /// A runner that answers `settings --json` with a fixed document and records the rest.
     struct Fake {
         json: String,
         ran: RefCell<Vec<String>>,
@@ -420,14 +488,17 @@ mod tests {
     }
 
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
-        "keys":[
-          {"key":"PACE_SLACK_PCT","value":5,"default":5,"source":"default","until":null,"editable":false,"max":null},
-          {"key":"BURN_OVER_PCT","value":300,"default":400,"source":"window","until":1795586400,"editable":true,"max":1000}],
+        "settings":[
+          {"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":5,"default":5,"source":"default","until":null,"min":0,"max":50},
+          {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
+          {"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
+          {"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"},
+          {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]}],
         "schedule":[
-          {"key":"BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
-          {"key":"BURN_OVER_PCT","value":200,"from":1795700000,"until":1795800000,"by":"hand","state":"upcoming"}]}"#;
+          {"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
+          {"key":"pace.BURN_OVER_PCT","value":200,"from":1795700000,"until":1795800000,"by":"hand","state":"upcoming"}]}"#;
 
-    fn conf() -> Conf {
+    fn conf() -> Settings {
         serde_json::from_str(JSON).unwrap()
     }
 
@@ -440,25 +511,20 @@ mod tests {
         }
     }
 
+    const B: &str = "pace.BURN_OVER_PCT";
+
     #[test]
     fn a_window_and_a_standing_override_become_the_cli_argv() {
         let c = conf();
-        let w = set_argv(&c, &set_of("BURN_OVER_PCT", "300", "", "2026-11-24T22:00")).unwrap();
+        let w = set_argv(&c, &set_of(B, "300", "", "2026-11-24T22:00")).unwrap();
         assert_eq!(
             w,
-            [
-                "pace-conf",
-                "set",
-                "BURN_OVER_PCT",
-                "300",
-                "--until",
-                "2026-11-24T22:00"
-            ]
+            ["settings", "set", B, "300", "--until", "2026-11-24T22:00"]
         );
         let w = set_argv(
             &c,
             &set_of(
-                "BURN_OVER_PCT",
+                "pace.SESSION_RATE",
                 "0.5",
                 "2026-11-24T09:00",
                 "2026-11-24T18:00",
@@ -466,33 +532,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.len(), 8);
-        let s = set_argv(&c, &set_of("BURN_OVER_PCT", "200", "", "")).unwrap();
-        assert_eq!(s, ["pace-conf", "set", "BURN_OVER_PCT", "200"]);
+        let s = set_argv(&c, &set_of(B, "200", "", "")).unwrap();
+        assert_eq!(s, ["settings", "set", B, "200"]);
     }
 
     #[test]
     fn a_time_may_be_the_epoch_the_browser_worked_out_from_its_own_clock() {
         let c = conf();
-        let w = set_argv(
-            &c,
-            &set_of("BURN_OVER_PCT", "300", "@1795516000", "@1795586400"),
-        )
-        .unwrap();
+        let w = set_argv(&c, &set_of(B, "300", "@1795516000", "@1795586400")).unwrap();
         assert_eq!(w[4..], ["--from", "@1795516000", "--until", "@1795586400"]);
         for bad in ["@", "@-5", "@12x", "@123456789012", "@ 5"] {
-            assert!(
-                set_argv(&c, &set_of("BURN_OVER_PCT", "300", "", bad)).is_err(),
-                "{bad}"
-            );
+            assert!(set_argv(&c, &set_of(B, "300", "", bad)).is_err(), "{bad}");
         }
     }
 
-    /// `pace-conf --json` that dies with no list: exit 1, its words on stderr only.
+    /// `settings --json` that dies with no list: exit 1, its words on stderr only.
     struct Dies;
 
     impl Runner for Dies {
         fn run(&self, _: &[String]) -> Result<String, String> {
-            Err("pace-conf: no BURN_OVER_PCT in the config".into())
+            Err("settings: cannot read the settings registry /x".into())
         }
         fn output(&self, _: &[String]) -> Result<(i32, String), String> {
             Ok((1, String::new()))
@@ -503,9 +562,9 @@ mod tests {
     fn a_read_that_dies_with_no_list_says_what_the_cli_said() {
         assert_eq!(
             read(&Dies).unwrap_err(),
-            "pace-conf: no BURN_OVER_PCT in the config"
+            "settings: cannot read the settings registry /x"
         );
-        assert!(set(&Dies, &set_of("BURN_OVER_PCT", "300", "", "")).is_err());
+        assert!(set(&Dies, &set_of(B, "300", "", "")).is_err());
     }
 
     #[test]
@@ -526,34 +585,55 @@ mod tests {
     }
 
     #[test]
+    fn a_value_of_each_type_inside_its_bounds_reaches_argv() {
+        let c = conf();
+        for (k, v) in [
+            ("pace.PACE_SLACK_PCT", "0"),
+            ("pace.PACE_SLACK_PCT", "50"),
+            ("pace.SESSION_RATE", "0.25"),
+            ("runner.shepherd.ENABLED", "false"),
+            ("dispatch.MODE", "hold"),
+        ] {
+            assert!(set_argv(&c, &set_of(k, v, "", "")).is_ok(), "{k} {v}");
+        }
+    }
+
+    #[test]
     fn a_bad_key_value_or_time_never_reaches_argv() {
         let c = conf();
         for (s, why) in [
-            (set_of("PACE_SLACK_PCT", "5", "", ""), "not editable"),
-            (set_of("NOPE", "5", "", ""), "not a pace.conf key"),
-            (set_of("--until", "5", "", ""), "not a pace.conf key"),
+            (set_of("NOPE", "5", "", ""), "not a setting"),
+            (set_of("BURN_OVER_PCT", "5", "", ""), "not a setting"),
+            (set_of("--until", "5", "", ""), "not a setting"),
+            (set_of(B, "1001", "", ""), "over pace.BURN_OVER_PCT's max"),
+            (set_of(B, "-1", "", ""), "under pace.BURN_OVER_PCT's min"),
+            (set_of(B, "1.5", "", ""), "takes a whole number"),
+            (set_of(B, "1e3", "", ""), "takes a whole number"),
+            (set_of(B, "", "", ""), "takes a whole number"),
             (
-                set_of("BURN_OVER_PCT", "1001", "", ""),
-                "over BURN_OVER_PCT's max",
+                set_of("pace.SESSION_RATE", "1.2.3", "", ""),
+                "takes a number",
             ),
-            (set_of("BURN_OVER_PCT", "-1", "", ""), "plain number"),
-            (set_of("BURN_OVER_PCT", "1e3", "", ""), "plain number"),
-            (set_of("BURN_OVER_PCT", "", "", ""), "plain number"),
-            (set_of("BURN_OVER_PCT", "1.2.3", "", ""), "plain number"),
+            (set_of("pace.SESSION_RATE", ".5", "", ""), "takes a number"),
             (
-                set_of("BURN_OVER_PCT", "300", "", "tomorrow 22:00"),
+                set_of("runner.shepherd.ENABLED", "yes", "", ""),
+                "takes true or false",
+            ),
+            (
+                set_of("dispatch.MODE", "off", "", ""),
+                "takes one of run, hold",
+            ),
+            (
+                set_of(B, "300", "", "tomorrow 22:00"),
                 "until is not a time",
             ),
             (
-                set_of("BURN_OVER_PCT", "300", "-x", "2026-11-24T22:00"),
+                set_of(B, "300", "-x", "2026-11-24T22:00"),
                 "from is not a time",
             ),
+            (set_of(B, "300", "2026-11-24T09:00", ""), "needs an end"),
             (
-                set_of("BURN_OVER_PCT", "300", "2026-11-24T09:00", ""),
-                "needs an end",
-            ),
-            (
-                set_of("BURN_OVER_PCT", "300", "", "2026-13-24T22:00"),
+                set_of(B, "300", "", "2026-13-24T22:00"),
                 "until is not a time",
             ),
         ] {
@@ -570,19 +650,16 @@ mod tests {
             from,
         };
         assert_eq!(
-            end_argv(&c, &e("BURN_OVER_PCT", Some(1795516000))).unwrap(),
-            ["pace-conf", "end", "BURN_OVER_PCT", "@1795516000"]
+            end_argv(&c, &e(B, Some(1795516000))).unwrap(),
+            ["settings", "end", B, "@1795516000"]
         );
-        assert_eq!(
-            end_argv(&c, &e("BURN_OVER_PCT", None)).unwrap(),
-            ["pace-conf", "end", "BURN_OVER_PCT"]
-        );
-        assert!(end_argv(&c, &e("BURN_OVER_PCT", Some(5)))
+        assert_eq!(end_argv(&c, &e(B, None)).unwrap(), ["settings", "end", B]);
+        assert!(end_argv(&c, &e(B, Some(5)))
             .unwrap_err()
             .contains("no window that starts"));
-        assert!(end_argv(&c, &e("PACE_SLACK_PCT", None))
+        assert!(end_argv(&c, &e("NOPE", None))
             .unwrap_err()
-            .contains("not editable"));
+            .contains("not a setting"));
     }
 
     #[test]
@@ -591,16 +668,12 @@ mod tests {
             json: JSON.into(),
             ran: RefCell::new(vec![]),
         };
-        set(
-            &fake,
-            &set_of("BURN_OVER_PCT", "250", "", "2026-11-24T22:00"),
-        )
-        .unwrap();
-        assert!(set(&fake, &set_of("RESERVE_PCT", "1", "", "")).is_err());
+        set(&fake, &set_of(B, "250", "", "2026-11-24T22:00")).unwrap();
+        assert!(set(&fake, &set_of("pace.RESERVE_PCT", "1", "", "")).is_err());
         end(
             &fake,
             &End {
-                key: "BURN_OVER_PCT".into(),
+                key: B.into(),
                 from: Some(1795516000),
             },
         )
@@ -608,11 +681,11 @@ mod tests {
         assert_eq!(
             fake.ran.borrow().as_slice(),
             [
-                "pace-conf --json",
-                "pace-conf set BURN_OVER_PCT 250 --until 2026-11-24T22:00",
-                "pace-conf --json",
-                "pace-conf --json",
-                "pace-conf end BURN_OVER_PCT @1795516000",
+                "settings --json",
+                "settings set pace.BURN_OVER_PCT 250 --until 2026-11-24T22:00",
+                "settings --json",
+                "settings --json",
+                "settings end pace.BURN_OVER_PCT @1795516000",
             ]
         );
     }
@@ -625,19 +698,22 @@ mod tests {
     }
 
     #[test]
-    fn the_view_names_each_key_its_source_and_the_schedule_ends_on_the_default() {
+    fn the_view_lists_the_pace_group_each_source_and_the_schedule_ends_on_the_default() {
         let mut burn = Burn::default();
         burn.fleet.burn = 5.1;
         burn.fleet.sustain = 2.1;
         burn.fleet.allowed = Some(6.3);
         burn.fleet.spare = Some(3);
         let v = view(Ok(conf()), &burn);
-        assert_eq!(v.keys.len(), 2);
-        assert_eq!(v.keys[1].source, format!("window to {}", at(1795586400)));
-        assert!(v.keys[1].editable && !v.keys[0].editable);
+        assert_eq!(v.keys.len(), 3, "only the pace group");
+        assert_eq!(v.keys[2].source, format!("window to {}", at(1795586400)));
+        assert_eq!(
+            (v.keys[1].value.as_str(), v.keys[2].range.as_str()),
+            ("0.07", "0 to 1000")
+        );
         let a = v.allowance.unwrap();
         assert_eq!((a.in_force.as_str(), a.default.as_str()), ("300%", "400%"));
-        assert_eq!((a.level, a.lagging), ("warn", false));
+        assert_eq!((a.level, a.lagging, a.max), ("warn", false, Some(1000.0)));
         assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
         let states: Vec<_> = a.rows.iter().map(|r| r.state).collect();
         assert_eq!(states, ["In force", "Upcoming", "Default"]);
@@ -647,8 +723,8 @@ mod tests {
 
     #[test]
     fn a_default_in_force_is_the_last_row_and_in_force() {
-        let c: Conf = serde_json::from_str(
-            r#"{"keys":[{"key":"BURN_OVER_PCT","value":400,"default":400,"source":"default","editable":true,"max":1000}]}"#,
+        let c: Settings = serde_json::from_str(
+            r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":400,"default":400,"source":"default","max":1000}]}"#,
         )
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
@@ -662,9 +738,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_value_reads_as_a_dash_and_unreadable() {
+        let c: Settings = serde_json::from_str(
+            r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":null,"default":400,"source":"malformed"}]}"#,
+        )
+        .unwrap();
+        let v = view(Ok(c.clone()), &Burn::default());
+        assert_eq!(
+            (v.keys[0].value.as_str(), v.keys[0].source.as_str()),
+            ("-", "unreadable")
+        );
+        assert!(c.named().is_none());
+    }
+
+    #[test]
     fn a_failed_read_is_the_views_error_and_never_an_empty_all_clear() {
-        let v = view(Err("pace-conf: boom".into()), &Burn::default());
-        assert_eq!(v.error.as_deref(), Some("pace-conf: boom"));
+        let v = view(Err("settings: boom".into()), &Burn::default());
+        assert_eq!(v.error.as_deref(), Some("settings: boom"));
         assert!(v.allowance.is_none() && v.keys.is_empty());
     }
 

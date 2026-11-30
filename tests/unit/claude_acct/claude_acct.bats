@@ -19,9 +19,9 @@ setup() {
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   # the verdicts below are at a week held to its reset, a standing 0 over pace.conf's allowance,
-  # which has its own tests (pace_conf.bats pins the row format)
-  export PACE_OVERRIDES="$SANDBOX/pace-overrides" PACE_CONF_BIN="$REPO_ROOT/.local/bin/pace-conf"
-  echo 'BURN_OVER_PCT|0|0||test' > "$PACE_OVERRIDES"
+  # which has its own tests (settings.bats pins the row format)
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
+  echo 'pace.BURN_OVER_PCT|0|0||test' > "$SETTINGS_OVERRIDES"
   printf 'main -\nalt %s\n' "$ALT" > "$CLAUDE_ACCT_CONFIG"
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
   printf '#!/usr/bin/env bash\necho "2.1.0 (Claude Code)"\n' > "$SANDBOX/bin/claude"
@@ -635,14 +635,14 @@ field() { jq -r --arg a "$1" "if type == \"object\" then .accounts else . end | 
   done
   run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.reason <<<"$output")" = committed ]
-  # the env pre-set is gone: only pace_get's value moves it (#3308 review)
+  # the env pre-set is gone: only settings_get's value moves it (#3308 review)
   CLAUDE_ACCT_BURN_OVER_PCT=50 run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.reason <<<"$output")" = committed ]
-  "$PACE_CONF_BIN" set BURN_OVER_PCT 50
+  "$SETTINGS_BIN" set pace.BURN_OVER_PCT 50
   run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.ok <<<"$output")" = true ]
   # a window over the standing value wins while it is in force
-  "$PACE_CONF_BIN" set BURN_OVER_PCT 0 --until '+2 hours'
+  "$SETTINGS_BIN" set pace.BURN_OVER_PCT 0 --until '+2 hours'
   run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.reason <<<"$output")" = committed ]
 }
@@ -1406,7 +1406,7 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_equal "$(jq -c '.fleet.spare' <<<"$output")" 7   # the standing 0 keeps the old figure
   run --separate-stderr "$ACCT" status
   assert_line --regexp '^fleet: .*, allowance 0% \(override\), room for ~7 more\)'
-  "$PACE_CONF_BIN" set BURN_OVER_PCT 200
+  "$SETTINGS_BIN" set pace.BURN_OVER_PCT 200
   run --separate-stderr "$ACCT" room --json
   # keeps x 3 less the burn, over the rate: the pool carries more sessions at 200%
   assert_equal "$(jq '.fleet | (((.keeps * 3 - .burn) / .rate | floor) == .spare) and .spare > 7' <<<"$output")" true
@@ -1418,23 +1418,23 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_line "claude_fleet_spare_sessions $spare"
   assert_line --regexp '^claude_fleet_allowed_points_per_hour 0\.7[12]'
   # a window names its end; with no override at all the line says the default is in force
-  "$PACE_CONF_BIN" set BURN_OVER_PCT 300 --until '+2 hours'
+  "$SETTINGS_BIN" set pace.BURN_OVER_PCT 300 --until '+2 hours'
   run --separate-stderr "$ACCT" status
   assert_line --regexp '^fleet: .*, allowance 300% to [A-Z][a-z]{2} [0-9]{2}:[0-9]{2}, room for ~[0-9]+ more\)'
-  rm -f "$PACE_OVERRIDES"
+  rm -f "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" status
   assert_line --regexp "^fleet: .*, allowance $(sed -n 's/^BURN_OVER_PCT=//p' "$REPO_ROOT/.config/claude-acct/pace.conf")% \\(default\\), "
 }
 
-@test "a corrupt pace-overrides row stops claude-acct and names the file, as a bad pace.conf line does" {
-  echo 'BURN_OVER_PCT|lots|0||hand' > "$PACE_OVERRIDES"
+@test "a corrupt settings override row stops claude-acct and names the file, as a bad pace.conf line does" {
+  echo 'pace.BURN_OVER_PCT|lots|0||hand' > "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" room
   assert_failure 1
-  [[ "$stderr" == *"a BURN_OVER_PCT row in $PACE_OVERRIDES is not key|value|from|until|by"* ]] || fail "$stderr"
-  # pace-conf end is the way out, and the default is back
-  "$PACE_CONF_BIN" end BURN_OVER_PCT
+  [[ "$stderr" == *"a pace.BURN_OVER_PCT row in $SETTINGS_OVERRIDES is not key|value|from|until|by"* ]] || fail "$stderr"
+  # settings end is the way out, and the default is back
+  "$SETTINGS_BIN" end pace.BURN_OVER_PCT
   run --separate-stderr "$ACCT" room
-  [[ "$stderr" != *"$PACE_OVERRIDES"* ]] || fail "$stderr"
+  [[ "$stderr" != *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
 }
 
 @test "room object: the reserve, the capped week and the live sessions each get their own reason" {
@@ -1567,14 +1567,14 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   grep -v '^RESERVE_PCT=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" room
   assert_failure 1
-  [[ "$stderr" == *"RESERVE_PCT is not set to a number in $SANDBOX/pace.conf"* ]] || fail "$stderr"
+  [[ "$stderr" == *"pace.RESERVE_PCT is not set to a whole number in $SANDBOX/pace.conf"* ]] || fail "$stderr"
 }
 
 @test "pace.conf: a value with a trailing comment is refused, and room takes no unknown argument" {
   sed 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5 # note/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" room
   assert_failure 1
-  [[ "$stderr" == *'PACE_SLACK_PCT is not set to a number'* ]] || fail "$stderr"
+  [[ "$stderr" == *'pace.PACE_SLACK_PCT is not set to a whole number'* ]] || fail "$stderr"
   run --separate-stderr "$ACCT" room --jsn
   assert_failure 3
 }
@@ -2343,7 +2343,7 @@ agy_usage() {
   grep -v '^UNDERUSE_HOURS=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" check underuse codex
   assert_failure 2
-  [[ "$stderr" == *'UNDERUSE_HOURS is not set to a number'* ]] || fail "$stderr"
+  [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
 @test "check pace: a source marked alert=off (a test pool) never trips it, and dispatch still keeps to its room" {

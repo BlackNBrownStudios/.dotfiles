@@ -1,0 +1,69 @@
+# Settings
+
+A setting is one tunable number, switch or list the fleet reads at run time, such as claude-acct's room verdict, dispatch's pace target (`spare`) or the bulk-wake budget. Each one is a row in the registry, `~/.config/agentctl/settings.json`, which lives in the private repo. `settings` (`.local/bin/settings`) lays a standing override or a time-bounded window over any key without a PR. `settings_get` (`.local/lib/settings.sh`) reads the value in force for every caller, in this order:
+
+1. a window for the key that is in force now;
+2. else the key's standing override;
+3. else the default: the key's line in the conf the registry names, or the row's own `default`.
+
+A window beats a standing override because it is the narrower, timed value: a 300% window inside a standing 100% applies while it runs. When a window ends, the next source is back the next time anything reads the key. No timer resets it: the window expires when it is read.
+
+## Use
+
+```bash
+settings                                                  # every key: value in force, source, default, range
+settings --group pace                                     # only the pace.* keys
+settings --json                                           # the same for the hub, plus the schedule and each row's state
+settings get pace.WAKE_BUDGET                             # the value in force; exit 1 when it cannot be read
+settings set pace.BURN_OVER_PCT 300 --for 4h              # a window from now (<n>m, <n>h or <n>d)
+settings set pace.BURN_OVER_PCT 300 --until 'tue 22:00'   # a window from now to a time
+settings set pace.BURN_OVER_PCT 50 --from 'tomorrow 09:00' --until 'tomorrow 18:00'
+settings set pace.BURN_OVER_PCT 200                       # a standing override, in place of the last one
+settings end pace.BURN_OVER_PCT @1795586400               # end the window that starts then (settings lists each one's)
+settings end pace.BURN_OVER_PCT                           # end the standing override
+settings history pace.BURN_OVER_PCT                       # every set and end, oldest first, with who made it
+```
+
+Times are anything `date -d` reads. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
+
+## The registry
+
+Each row of `settings.json` names a key and how to check a value for it:
+
+| Field | Meaning |
+| --- | --- |
+| `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
+| `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
+| `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
+| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line; `default` is the value itself |
+| `label`, `description` | the hub's name and help text for the key |
+| `scope` | `fleet` or `host` |
+| `reader` | the tool that reads it, so a change says where it lands |
+
+Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs, and the `queue-doc` workflow fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+
+## Where the overrides live
+
+`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes) and `hand` otherwise. Only `settings_write` writes the file, under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
+
+The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
+
+`claude-acct status` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula. The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own.
+
+## Where to see and set it
+
+Costs > Limits in agent-web and the hub shows the allowance in force and where it came from, what it lets through (the fleet burn against the sustainable and allowed rates, and the spare sessions), the schedule of windows, and every pace setting with its value, source, default and range (`hub_core::settings`, one read of `settings --json` shared by both). The Burn headline names the allowance beside "sustainable", and the fleet is red when its burn passes the allowed rate (dispatch holds there), amber over sustainable within the allowance; one `level` field from `hub_core::settings` gives both surfaces that verdict. While claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force), both surfaces say so (`lagging`).
+
+agent-web alone sets and ends: the form on the Allowance section and each row's End button post to `/api/pace/set` and `/api/pace/end`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only. The page repaints when the overrides file changes; a window that ends with no write shows as ended within the 120 seconds the Costs read is kept.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| claude-acct exits 1 with "a pace.BURN_OVER_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `settings end pace.BURN_OVER_PCT` drops it |
+| `settings set` says "it overlaps the ... window" | windows of one key never overlap | `settings end <KEY> @<from>` for the old one, then set the new one |
+| `settings set` says "'KEY' is not a setting in ..." | a typo, or a key with no row (the names carry their group: `pace.WAKE_BUDGET`) | `settings` lists every key; a new one is a registry row by PR |
+| A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
+| The hub's spare or allowed figure lags a set or an end | those two come from the claude-acct textfile, written every 15 minutes; dispatch and room read the value in force on each call | wait for the timer (claude-acct-usage); `settings` and `claude-acct status` show the new value at once |
+| The Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |

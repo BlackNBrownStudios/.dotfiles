@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# settings - every operator-tunable setting with the value in force, and the one way to set or end an
+# override of one without a PR. The registry (~/.config/agentctl/settings.json) types and bounds each
+# setting; its default stays in git (a conf line, or the registry row); an override or window only
+# lays over it, and settings_get (lib/settings.sh) reads all three for every caller.
+#
+#   settings [--json] [--group G]                 every setting (of group G): value in force, source,
+#                                                 default, bounds; --json adds the schedule (each
+#                                                 override and window not ended)
+#   settings get KEY                              the value in force, exit 1 when it cannot be read
+#   settings set KEY VALUE                        a standing override, in place of the key's last one
+#   settings set KEY VALUE [--from T] --until T   a window: VALUE from T (default now) until T, at most
+#   settings set KEY VALUE [--from T] --for D     the registry's window_max_days long; D is <n>m, <n>h or
+#                                                 <n>d; windows of a key never overlap
+#   settings end KEY [FROM]                       end the key's window that starts at FROM (in force: it
+#                                                 ends now; ahead: it is removed); no FROM ends the
+#                                                 standing one
+#   settings history KEY [--json]                 every set and end of KEY, oldest first
+#
+# KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
+# ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
+# type inside its registry bounds. A window beats the standing override; when it ends, the standing
+# one or the default is back with no timer.
+# Usage and troubleshooting: .local/src/docs/settings.md.
+set -euo pipefail
+
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
+
+die() { echo "settings: $*" >&2; exit 1; }
+usage() { sed -n '/^#   settings/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
+
+NOW=$(settings_now)
+
+# at <epoch> -> a short local time, the one the fleet line prints
+at() { date -d "@$1" '+%a %d %H:%M'; }
+
+# epoch_of <time> -> epoch seconds, or die naming what could not be read
+epoch_of() { date -d "$1" +%s 2>/dev/null || die "cannot read the time '$1'"; }
+
+# source_text <settings_source output> -> default, override, or window to <time>
+source_text() {
+    case "$1" in
+        window\ *) echo "window to $(at "${1#window }")" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# rows -> the overrides file's rows that are not ended, one key|value|from|until|by a line
+rows() {
+    [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
+    awk -F'|' -v now="$NOW" 'NF && !($4 ~ /^[0-9]+$/ && $4 + 0 <= now)' "$SETTINGS_OVERRIDES"
+}
+
+# known KEY -> die unless the registry has KEY
+known() {
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
+}
+
+cmd_list() {
+    local json=0 group="" k v src d rc=0 lines="" US=$'\x1f'
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --json) json=1; shift ;;
+            --group) [[ $# -ge 2 ]] || usage; group=$2; shift 2 ;;
+            *) usage ;;
+        esac
+    done
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    while IFS= read -r k; do
+        v=$(settings_get "$k") src=$(settings_source "$k") d=$(settings_default "$k")
+        [[ -n "$v" ]] || rc=1
+        lines+="$k$US$v$US${src:-malformed}$US$d"$'\n'
+    done < <(settings_keys "$group")
+    [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
+    if ((json)); then
+        jq -Rn --argjson now "$NOW" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
+            --arg group "$group" --rawfile rows <(rows) '
+            def num: if . == "" then null else tonumber? // null end;
+            def typed($t): if . == "" or . == null then null
+                elif $t == "int" or $t == "float" then (tonumber? // null)
+                elif $t == "bool" then (if . == "true" then true elif . == "false" then false else null end)
+                elif $t == "list" then split(",")
+                else . end;
+            ($reg[0].settings | map({key: .key, value: .}) | from_entries) as $meta
+            | [inputs | split("\u001f") | . as $f | $meta[$f[0]] as $m
+                | {key: $f[0], group: ($f[0] | split(".")[0]), label: $m.label, type: $m.type,
+                   value: ($f[1] | typed($m.type)), default: ($f[3] | typed($m.type)),
+                   source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
+                   min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
+                   description: $m.description}] as $settings
+            | {now: $now, window_max_days: $reg[0].window_max_days, overrides: $file, settings: $settings,
+               schedule: [$rows | split("\n")[] | select(. != "") | split("|")
+                 | select($group == "" or (.[0] | startswith($group + ".")))
+                 | . as $r | {key: .[0], value: (.[1] | typed($meta[$r[0]].type // "")), from: (.[2] | num),
+                    until: (.[3] | num), by: .[4]}
+                 | . as $r
+                 | .state = (if .until == null then
+                                (if any($settings[]; .key == $r.key and .source == "window") then "shadowed" else "in_force" end)
+                             elif .from > $now then "upcoming" else "in_force" end)]
+                 | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
+    else
+        printf '%-28s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
+        while IFS=$US read -r k v src d; do
+            printf '%-28s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
+        done <<< "${lines%$'\n'}"
+        local r f u by
+        r=$(rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
+        if [[ -n "$r" ]]; then
+            echo
+            echo "schedule ($SETTINGS_OVERRIDES):"
+            while IFS='|' read -r k v f u by; do
+                # a window shows its start as end takes it, @epoch: the minute alone does not match one
+                # set from now
+                if [[ -z "$u" ]]; then printf '  %s %s standing, since %s, by %s\n' "$k" "$v" "$(at "$f")" "$by"
+                else printf '  %s %s from %s until %s, by %s%s; settings end %s @%s\n' "$k" "$v" "$(at "$f")" "$(at "$u")" "$by" \
+                    "$( ((f <= NOW)) && echo ', in force')" "$k" "$f"
+                fi
+            done <<< "$r"
+        fi
+    fi
+    return "$rc"
+}
+
+# range_text KEY -> its bounds or values, for the list
+range_text() {
+    local min=${_ST_MIN[$1]} max=${_ST_MAX[$1]}
+    case "${_ST_TYPE[$1]}" in
+        int|float) [[ -z "$min$max" ]] || echo "${min:-any} to ${max:-any}" ;;
+        bool) echo "true, false" ;;
+        enum|list) echo "${_ST_VALUES[$1]//,/, }" ;;
+    esac
+}
+
+cmd_get() {
+    [[ $# -eq 1 ]] || usage
+    known "$1"
+    local v
+    v=$(settings_get "$1")
+    [[ -n "$v" ]] || exit 1
+    printf '%s\n' "$v"
+}
+
+# keep_rows KEY -> stdin rows to stdout, less a malformed row of KEY, which it names: a set or an
+# end of KEY is how a bad row is cleared. A malformed row of another key stays, and still stops
+# its readers.
+keep_rows() {
+    local k v f u by
+    while IFS='|' read -r k v f u by || [[ -n "$k" ]]; do
+        [[ -n "$k$v$f$u$by" ]] || continue
+        if [[ "$k" == "$1" ]] && ! settings_row_ok "$k" "$v" "$f" "$u"; then
+            echo "settings: dropped a malformed $1 row: $k|$v|$f|$u|$by" >&2
+            continue
+        fi
+        printf '%s|%s|%s|%s|%s\n' "$k" "$v" "$f" "$u" "$by"
+    done
+}
+
+# put_standing KEY VALUE BY: the filter for a standing override, in place of the key's last one
+put_standing() {
+    keep_rows "$1" | awk -F'|' -v k="$1" '!($1 == k && $4 == "")'
+    printf '%s|%s|%s||%s\n' "$1" "$2" "$NOW" "$3"
+}
+
+# put_window KEY VALUE FROM UNTIL BY: the filter for a window; fails on one of KEY it overlaps
+put_window() {
+    local kept k v f u by
+    kept=$(keep_rows "$1")
+    while IFS='|' read -r k v f u by; do
+        [[ "$k" == "$1" && -n "$u" ]] && settings_row_ok "$k" "$v" "$f" "$u" || continue
+        ((u > NOW && f < $4 && $3 < u)) || continue
+        die "it overlaps the $1 window $v from $(at "$f") until $(at "$u"); end that one first (settings end $1 @$f)"
+    done <<< "$kept"
+    [[ -z "$kept" ]] || printf '%s\n' "$kept"
+    printf '%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5"
+}
+
+# drop_row KEY FROM: the filter for an end; FROM is a window's start, or empty for the standing
+# override. Fails when there is no such row.
+drop_row() {
+    local all kept
+    all=$(cat)
+    kept=$(keep_rows "$1" <<< "$all")
+    if [[ -z "$2" ]]; then
+        # a malformed row dropped is the end asked for: it is what stopped the key's readers, and
+        # the standing override, if there is one, stays
+        if [[ "$(grep -c . <<< "$kept")" -lt "$(grep -c . <<< "$all")" ]]; then
+            [[ -z "$kept" ]] || printf '%s\n' "$kept"
+            return
+        fi
+        awk -F'|' -v k="$1" '$1 == k && $4 == "" {f = 1} END {exit !f}' <<< "$kept" ||
+            die "$1 has no standing override (a window ends by its start: settings end $1 <from>; settings lists them)"
+        awk -F'|' -v k="$1" '!($1 == k && $4 == "")' <<< "$kept"
+    else
+        awk -F'|' -v k="$1" -v f="$2" -v now="$NOW" '$1 == k && $3 == f && $4 ~ /^[0-9]+$/ && $4 + 0 > now {h = 1} END {exit !h}' <<< "$kept" ||
+            die "$1 has no window that starts at $(at "$2") and has not ended"
+        awk -F'|' -v k="$1" -v f="$2" '!($1 == k && $3 == f && $4 != "")' <<< "$kept"
+    fi
+}
+
+# seconds_of <n>m|<n>h|<n>d -> seconds, or die
+seconds_of() {
+    [[ "$1" =~ ^([0-9]+)([mhd])$ ]] || die "--for takes <n>m, <n>h or <n>d, not '$1'"
+    local n=${BASH_REMATCH[1]}
+    case "${BASH_REMATCH[2]}" in m) echo $((n * 60)) ;; h) echo $((n * 3600)) ;; d) echo $((n * 86400)) ;; esac
+}
+
+cmd_set() {
+    [[ $# -ge 2 ]] || usage
+    local key=$1 value=$2 from="" until="" for="" by=hand days span why
+    shift 2
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --from) [[ $# -ge 2 ]] || usage; from=$2; shift 2 ;;
+            --until) [[ $# -ge 2 ]] || usage; until=$2; shift 2 ;;
+            --for) [[ $# -ge 2 ]] || usage; for=$2; shift 2 ;;
+            *) usage ;;
+        esac
+    done
+    known "$key"
+    why=$(settings_check "$key" "$value") || die "$why"
+    [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
+    # a run by the hub's audited routes: AGENT_AUDITED is the runner's pid, this tool's parent
+    # (the same test as audit_append, lib/audit.sh); an inherited one is a hand run
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || by=agent-web
+    if [[ -z "$until$for" ]]; then
+        [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
+        settings_write put_standing "$key" "$value" "$by" || exit 1
+        settings_log set "$key" "$value" "$NOW" "" "$by" || echo "settings: the set is in force but $SETTINGS_HISTORY was not written" >&2
+        echo "$key: $value, standing, until settings end $key"
+        return
+    fi
+    from=$(epoch_of "${from:-@$NOW}")
+    if [[ -n "$for" ]]; then until=$((from + $(seconds_of "$for")))
+    else until=$(epoch_of "$until"); fi
+    ((until > NOW)) || die "the end $(at "$until") is not in the future (for a time tomorrow, say 'tomorrow 22:00')"
+    ((until > from)) || die "the end $(at "$until") is not after the start $(at "$from")"
+    days=$(settings_window_max_days)
+    [[ "$days" =~ ^[0-9]+$ ]] || die "window_max_days is not set to a whole number in $SETTINGS_REGISTRY"
+    span=$((until - from))
+    ((span <= days * 86400)) || die "the window is longer than window_max_days ($days days, $SETTINGS_REGISTRY): a forgotten one must end by itself"
+    settings_write put_window "$key" "$value" "$from" "$until" "$by" || exit 1
+    settings_log set "$key" "$value" "$from" "$until" "$by" || echo "settings: the set is in force but $SETTINGS_HISTORY was not written" >&2
+    echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(settings_get "$key") ($(source_text "$(settings_source "$key")"))"
+}
+
+cmd_end() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local key=$1 from="" by=hand
+    known "$key"
+    [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || by=agent-web
+    settings_write drop_row "$key" "$from" || exit 1
+    settings_log end "$key" "" "$from" "" "$by" || echo "settings: the end is in force but $SETTINGS_HISTORY was not written" >&2
+    echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
+}
+
+cmd_history() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local key=$1 json=0
+    [[ $# -eq 1 ]] || { [[ "$2" == --json ]] || usage; json=1; }
+    known "$key"
+    if [[ ! -r "$SETTINGS_HISTORY" ]]; then
+        ((json)) && echo '[]' || echo "$key: no set or end recorded in $SETTINGS_HISTORY"
+        return 0
+    fi
+    if ((json)); then
+        jq -sc --arg k "$key" '[.[] | select(.key == $k)] | sort_by(.at)' "$SETTINGS_HISTORY"
+    else
+        # US separates the fields, as in cmd_list: read collapses runs of a tab IFS, so an empty
+        # field would shift the columns
+        jq -r --arg k "$key" 'select(.key == $k) | [.at, .op, .value, .from, .until, .by] | map(. // "" | tostring) | join("\u001f")' "$SETTINGS_HISTORY" \
+            | sort -n | while IFS=$'\x1f' read -r t op v f u by; do
+                case "$op" in
+                    set) if [[ -n "$u" ]]; then printf '%s  set %s from %s until %s, by %s\n' "$(at "$t")" "$v" "$(at "$f")" "$(at "$u")" "$by"
+                         else printf '%s  set %s standing, by %s\n' "$(at "$t")" "$v" "$by"; fi ;;
+                    end) printf '%s  end%s, by %s\n' "$(at "$t")" "${f:+ of the window from $(at "$f")}" "$by" ;;
+                esac
+            done
+    fi
+}
+
+case "${1:-}" in
+    ''|--json|--group) cmd_list "$@" ;;
+    get) shift; cmd_get "$@" ;;
+    set) shift; cmd_set "$@" ;;
+    end) shift; cmd_end "$@" ;;
+    history) shift; cmd_history "$@" ;;
+    -h|--help) usage ;;
+    *) usage ;;
+esac
