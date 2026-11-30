@@ -283,6 +283,8 @@ shopt -s extdebug
 skipped=$1; shift
 files=("$@")
 set --
+# A function the caller exported (BASH_FUNC_*) is no part of the file, and the count of the split must not include it.
+while read -r _ _ n; do unset -f "$n"; done < <(declare -F)
 declare -A seen
 # Every command in a sourced file is skipped (extdebug: a DEBUG trap that fails skips its command), so only
 # function definitions run. A skipped loop test would never end, so a test of the form [ ... ] or (( ... ))

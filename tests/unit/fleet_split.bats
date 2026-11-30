@@ -38,7 +38,7 @@ DEMO
 @test "a split writes the entry, the libs and the link, and says declare -f is identical" {
   run --separate-stderr "$SUBJECT" demo --root "$R"
   assert_success
-  assert_output --partial "demo: 3 functions in 2 libs"
+  assert_output --partial "demo: 2 functions in 2 libs"
   [ -L "$R/.local/bin/demo" ]
   [ "$(readlink "$R/.local/bin/demo")" = ../src/demo/demo ]
   grep -q '^greet() {' "$R/.local/src/demo/lib/core.sh"
