@@ -2,8 +2,7 @@
 # held.sh - what a sweep holds and what a later sweep skips: the daily quotas (the board's
 # intake_daily_cap and the door's allowance), which hold a line in its inbox and never demote it
 # (ar-6777), and the ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say,
-# RECORD and door-allowance.sh it uses; split out because agentctl-inbox-triage is at its file cap
-# (shape-grow).
+# RECORD and door-allowance.sh it uses.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:` or `door <door>:`, which pass reads to skip the line
@@ -52,8 +51,8 @@ door_held() {
   [ "$(door_room)" = 0 ]
 }
 
-# record_seen <script>: the ingest record read for pass, {seen, near}. seen: the lines left or
-# refused, by where they waited and their words. A line the model left before <script> last changed
+# record_seen <script>...: the ingest record read for pass, {seen, near}. seen: the lines left or
+# refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line a daily quota held (`held: cap <board>:` or
 # `held: door <door>:`) waits while that quota has no room (read by cap_load and door_load before
@@ -61,8 +60,8 @@ door_held() {
 # again, the projects the lines written beside it were filed to (they left the outbox with their
 # rows), from its newest left record that names them.
 record_seen() {
-  local since none='{"seen": {}, "near": {}}'
-  since="$(stat -c %Y "$(readlink -f "$1")" 2>/dev/null || echo 0)"
+  local since f none='{"seen": {}, "near": {}}'
+  since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" --arg door "$(door_room)" '
