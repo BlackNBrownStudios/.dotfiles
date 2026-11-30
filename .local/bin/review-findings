@@ -517,7 +517,7 @@ def label_finding(f, p, repo, commits, now):
                 return finding_row(f, "tp", f"{fix_word(subject)} after merge ({sha[:7]})", time.strftime(ISO, time.gmtime(ct))), sha
             # A feature or refactor rewrote the neighbourhood: it may or may not have fixed the
             # finding, and no later fix can be of it.
-            break
+            return finding_row(f, "unscorable", unscorable=f"rewritten by {sha[:7]}, no fix or revert"), None
         path = new
     if now - (at_epoch(p.get("merged_at")) or now) < win:
         return finding_row(f, "pending"), None
