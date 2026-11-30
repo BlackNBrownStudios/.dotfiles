@@ -31,6 +31,11 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # systems_of: the board's system ids, the area vocabulary its rows are filed in.
 # shellcheck source=/dev/null
 . "$HERE/../lib/inbox-epics.sh"
+# pr_store: merged PR titles come from the PR store, never gh pr list (ar-1703).
+# shellcheck source=/dev/null
+. "$HERE/../lib/origin-repo.sh"
+# shellcheck source=/dev/null
+. "$HERE/../lib/main-state.sh"
 # The registry's resolver: this tree's project-name.sh (PROJECT_NAME_LIB when the script runs
 # outside it, as fleet-dispatch and agent-queue take it).
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -121,11 +126,24 @@ human_messages() {
   done
 }
 
+# merged_titles <repo dirs, one a line> <since ISO>: the titles of the PRs merged since, from the PR store.
+# A repo the store cannot answer for (stale, or not synced) adds no titles and is said, so the model's
+# "already merged" list is short, never silently so.
+merged_titles() {
+  local r key
+  while IFS= read -r r; do
+    [ -d "$r" ] || continue
+    key="$(origin_store_name "$r")" || { say "$r: no origin, its merged PRs are not read"; continue; }
+    pr_store "$key" --state merged --since "$2" 2>/dev/null | jq -r '.[].title' \
+      || say "$key: the PR store cannot answer, its merged PRs are not read"
+  done <<<"$1"
+}
+
 # sweep_board <board> <checkouts> <file>...: one model call over the board's new messages; files
 # its rows and moves the watermarks only when the call answered.
 sweep_board() {
   local board="$1" repos="$2" since msgs text open_rows prs prompt wd out rc line quote row tier size
-  local done_is human tags asked floor r; shift 2
+  local done_is human tags asked floor; shift 2
   since="$ASK_SWEEP_DIR/since/$board"
   # Oldest first up to ASK_SWEEP_MSG_BYTES: the prompt is one argument, and Linux limits one to
   # 128 KB. What does not fit is past the watermarks this call moves, so the next run reads it.
@@ -144,9 +162,7 @@ sweep_board() {
   text="$(cut -f3 <<<"$msgs" | awk '!seen[$0]++')"
   open_rows="$({ notes ptask "$board" --agent list 2>/dev/null; notes ptask "$board" list 2>/dev/null; } | cut -f4 | cut -c1-90)"
   floor="$(cut -f2 <<<"$msgs" | sort | awk 'NR==1')"
-  prs="$(while IFS= read -r r; do
-      [ -d "$r" ] && (cd "$r" && gh pr list --state merged --limit 200 --search "merged:>=${floor:0:10}" --json title -q '.[].title' 2>/dev/null)
-    done <<<"$repos")"
+  prs="$(merged_titles "$repos" "${floor:0:10}T00:00:00Z")"
   # The instructions are the ask-sweep agent's PROMPT file; agentctl-run puts them ahead of this.
   prompt="## Messages ($board)
 $text

@@ -4,12 +4,14 @@
 #
 # `claude --cloud` creates a session on Anthropic's VM (no compute charge, it draws on the plan) and
 # has no stop or list API. The session's PR is the only signal it gives, so after the create this
-# polls GitHub for the PR whose body carries the line "Item: <slug>", records it on the item, and
+# polls the PR store (schedules-sync prs, its `items` field names each PR's `Item:` lines) for that PR, records it on the item, and
 # parks the item in `review` for the merge (fleet-dispatch reap closes it on merge proof, as a night
 # item). CLOUD_TIMEOUT_MIN flags a session that opened no PR: this exits 1, reap reads that as
 # failed, and the cloud session itself keeps running. A create that fails also exits 1, at once.
 set -uo pipefail
 
+# shellcheck source=../lib/main-state.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/main-state.sh"   # pr_store (ar-1703)
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # now_utc
 
@@ -45,12 +47,13 @@ echo "claude-cloud-run: ${url:-no session URL}; waiting for the PR with the line
 
 deadline=$(( $(date +%s) + CLOUD_TIMEOUT_MIN * 60 ))
 while :; do
-  # The exact line, not a search hit: "Item: a-b" also matches the body of "Item: a-b-c". Only a PR
-  # created since this run started, so an older PR of a re-queued slug is not taken for this session's.
-  if out=$(gh pr list --repo "$repo" --state all --search "\"Item: $slug\" in:body" --json number,body,createdAt 2>&1); then
-    pr=$(jq -r --arg l "Item: $slug" --arg t "$started" '[.[] | select(.createdAt >= $t and (.body | split("\n") | map(sub("\\r$"; "")) | index($l) != null))] | first | .number // empty' <<<"$out")
+  # The store's `items` are the exact `Item:` lines of a PR's body, so "a-b" never takes the PR of "a-b-c".
+  # Only a PR created since this run started, so an older PR of a re-queued slug is not taken for this session's.
+  # The store lags a new PR by up to its sync pass; a stale or failing store reads as no PR yet, said once a poll.
+  if out=$(pr_store "$repo" --state all --since "$started" 2>&1); then
+    pr=$(jq -r --arg s "$slug" --arg t "$started" '[.[] | select(.created_at >= $t and (.items | index($s) != null))] | first | .number // empty' <<<"$out")
   else
-    pr=''; echo "claude-cloud-run: gh pr list failed: ${out:0:200}" >&2
+    pr=''; echo "claude-cloud-run: the PR store cannot answer for $repo: ${out:0:200}" >&2
   fi
   [ -z "$pr" ] || break
   if [ "$(date +%s)" -ge "$deadline" ]; then

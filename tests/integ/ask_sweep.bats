@@ -17,7 +17,10 @@ setup() {
   export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
   jq -n --arg r "$R" '{paths: {"\($r)/board": "board", "\($r)/two": "two", "\($r)/work": "work", "\($r)/loose": "loose"},
     trackers: {_comment: "x", board: {lab: "personal"}, two: {lab: "bnb"}, work: {lab: "client", client: "acme"}}}' > "$PROJECT_MAP_FILE"
-  gh_script 'echo "$PWD" >> "$NOTES_FIXTURE/gh.log"; exit 0'
+  # Each repo's origin names its PR store key (o/<dir>); the store logs the keys it is asked for and answers none.
+  for d in board two work loose; do git -C "$R/$d" init -q; git -C "$R/$d" remote add origin "https://github.com/o/$d.git"; done
+  ss_script 'echo "$*" >> "$NOTES_FIXTURE/store.log"; case "$2" in o/two) echo "[{\"title\": \"fix(two): the merged one\"}]" ;; *) echo "[]" ;; esac'
+  gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/gh.log"; exit 1'
   # The model saves each prompt and answers from model.out.<board>, else model.out
   stub model-stub 'for a; do case "$a" in *"## Messages"*) echo "the prompt came as an argument" >&2; exit 64 ;; esac; done; p="$(cat)"; b="$(sed -n "1s/^## Messages (\(.*\))$/\1/p" <<<"$p")"; echo "$b" >> "$NOTES_FIXTURE/model.log"; printf "%s" "$p" > "$NOTES_FIXTURE/prompt.$b"
     cat "$NOTES_FIXTURE/model.out.$b" 2>/dev/null || cat "$NOTES_FIXTURE/model.out" 2>/dev/null; exit "$(cat "$NOTES_FIXTURE/model.rc.$b" 2>/dev/null || cat "$NOTES_FIXTURE/model.rc" 2>/dev/null || echo 0)"'
@@ -227,7 +230,23 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   run cat "$NOTES_FIXTURE/prompt.board" "$NOTES_FIXTURE/prompt.two"
   refute_output --partial 'client words'
   refute_output --partial 'loose words'
-  assert_equal "$(sort -u "$NOTES_FIXTURE/gh.log" | paste -sd,)" "$R/board,$R/two"
+  # Merged PRs come from the PR store, one read per repo of the board, and never from gh.
+  assert_equal "$(awk '{print $2}' "$NOTES_FIXTURE/store.log" | sort -u | paste -sd,)" "o/board,o/two"
+  grep -q ' --state merged --since ' "$NOTES_FIXTURE/store.log"
+  [ ! -e "$NOTES_FIXTURE/gh.log" ]
+  run cat "$NOTES_FIXTURE/prompt.two"
+  assert_output --partial $'## Merged PRs\nfix(two): the merged one'
+}
+
+@test "a repo the PR store cannot answer for is said, and the board is still asked" {
+  message 'board words'
+  ss_script 'echo "stale" >&2; exit 1'
+  answer
+  run "$SWEEP" run
+  assert_success
+  assert_output --partial 'o/board: the PR store cannot answer, its merged PRs are not read'
+  assert_equal "$(cat "$NOTES_FIXTURE/model.log")" board
+  [ ! -e "$NOTES_FIXTURE/gh.log" ]
 }
 
 # 2026-11-23 (ar-4669): told "one short lowercase word", the model filed areas like cluster and

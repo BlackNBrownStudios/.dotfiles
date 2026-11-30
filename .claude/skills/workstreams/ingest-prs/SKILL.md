@@ -33,6 +33,8 @@ Triage and land the open pull-request queue on the forge. Its FIRST and mandator
 
 One list call for the shape of the queue:
 
+Live from GitHub, not the PR store: this needs `mergeable`, `mergeStateStatus` and `reviewDecision`, which the store does not keep.
+
 ```bash
 gh pr list --state open --author @me --limit 100 \
   --json number,title,author,createdAt,updatedAt,headRefName,baseRefName,isDraft,\

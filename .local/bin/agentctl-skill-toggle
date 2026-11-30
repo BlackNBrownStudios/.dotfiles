@@ -31,6 +31,8 @@ HIDE_CAP="${SKILL_TOGGLE_HIDE_CAP:-5}"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/origin-repo.sh"
 github_over_https
+# shellcheck source=../lib/main-state.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/main-state.sh"   # pr_store: open PRs are read from the PR store, not gh pr list (ar-1703)
 report() { [ "$DRY" = 1 ] || proof_outcome "$NAME" "$@"; }
 # A run that fails before its PR exists undoes what it made, since nothing else reaps a branch
 # with no PR or closes its item; once the PR exists, reap closes the item when it merges.
@@ -76,9 +78,11 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 
-open=$(cd "$REPO" && gh pr list --state open --limit 200 --json number,headRefName \
-    -q "[.[] | select(.headRefName | startswith(\"$BRANCH_PREFIX\")) | .number] | first // empty") ||
-    fail "gh pr list failed"
+# The store lags GitHub by up to its 30 min sync, and an earlier night's PR is hours old, so it cannot miss one.
+key=$(origin_store_name "$REPO") || fail "origin of $REPO names no PR store repo"
+open=$(pr_store "$key" --state open | jq -r --arg p "$BRANCH_PREFIX" \
+    '[.[] | select(.branch | startswith($p)) | .number] | first // empty') ||
+    fail "the PR store cannot answer for $key (schedules-sync prs exit $?)"
 if [ -n "$open" ]; then
     report BLOCKED "toggle PR #$open from an earlier night is still open ($summary)"
     echo "skill-toggle: toggle PR #$open is still open; land or close it first"
