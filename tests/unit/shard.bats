@@ -102,7 +102,7 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
 # pools <matrix json>: each shard's pool_shards, space separated
 pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
 
-@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, N seats to the tiers with the most hosted shards when set, all hosted for a fork" {
+@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, N seats to the tiers with the most hosted shards when set, all hosted for a fork or a ci-front PR (the workflow sets SHARD_FORK for both)" {
   export SHARD_SECONDS=100
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   fixture integ/x.bats tx
@@ -134,7 +134,7 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   SHARD_POOL_MAX=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   assert_equal "$(pools "$output")" "0 0 0 0"
-  # A fork: every shard hosted, whatever N says, and with N unset.
+  # A fork, or a PR labeled ci-front (tests.yml sets SHARD_FORK for both): every shard hosted, whatever N says, and with N unset.
   SHARD_FORK=1 SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   SHARD_FORK=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
