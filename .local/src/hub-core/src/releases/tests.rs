@@ -815,11 +815,7 @@ fn an_app_without_a_badge_says_no_check_and_a_failed_read_says_not_read() {
         apps: vec![app("pmp"), app("shop")],
         ..Releases::default()
     };
-    let up = Badge {
-        says: "Operational".into(),
-        level: Level::Ok,
-        link: None,
-    };
+    let up = Badge::new("Operational", Level::Ok);
     r.with_checks(&Ok(HashMap::from([("pmp".to_string(), up.clone())])));
     assert_eq!(r.apps[0].checks, up.linked(crate::links::Kind::App, "pmp"));
     assert_eq!(r.apps[1].checks.says, "no check");

@@ -437,16 +437,11 @@ fn released_text(
 /// Gatus group of it reported in a week, `not read` when the read failed.
 pub fn check_badge(read: &Result<HashMap<String, Badge>, String>, app: &str) -> Badge {
     match read {
-        Ok(m) => m.get(app).cloned().unwrap_or(Badge {
-            says: "no check".into(),
-            level: Level::Ok,
-            link: None,
-        }),
-        Err(_) => Badge {
-            says: NOT_READ.into(),
-            level: Level::Warn,
-            link: None,
-        },
+        Ok(m) => m
+            .get(app)
+            .cloned()
+            .unwrap_or(Badge::new("no check", Level::Ok)),
+        Err(_) => Badge::new(NOT_READ, Level::Warn),
     }
     .linked(crate::links::Kind::App, app)
 }
@@ -1061,11 +1056,7 @@ fn app(
         stage_text,
         stage_level,
         stage_rank: None,
-        checks: Badge {
-            says: NOT_READ.into(),
-            level: Level::Warn,
-            link: None,
-        },
+        checks: Badge::new(NOT_READ, Level::Warn),
     }
 }
 
@@ -1256,6 +1247,15 @@ pub struct Badge {
 }
 
 impl Badge {
+    /// A badge that leads nowhere (yet: `linked` adds the page).
+    pub fn new(says: impl Into<String>, level: Level) -> Badge {
+        Badge {
+            says: says.into(),
+            level,
+            link: None,
+        }
+    }
+
     /// This badge, leading to `kind`'s page for `id`.
     pub fn linked(mut self, kind: crate::links::Kind, id: &str) -> Badge {
         self.link = Some(crate::links::Link::to(kind, id));
@@ -1296,11 +1296,10 @@ pub fn badge(rows: &[Release]) -> Option<Badge> {
             } else {
                 format!("{}, ", a.live_text)
             };
-            Badge {
-                says: format!("{live}{}; channels {}", a.status_text, a.channels_text),
-                level: a.level,
-                link: None,
-            }
+            Badge::new(
+                format!("{live}{}; channels {}", a.status_text, a.channels_text),
+                a.level,
+            )
         })
 }
 

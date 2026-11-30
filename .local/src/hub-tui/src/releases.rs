@@ -1210,11 +1210,7 @@ mod tests {
         let mut down = app(&s, "binks").clone();
         down.checks.says = "no check".into();
         assert_eq!(row(&down, p)[4].style, p.dim());
-        down.checks = hub_core::releases::Badge {
-            says: "Down".into(),
-            level: Level::Bad,
-            link: None,
-        };
+        down.checks = hub_core::releases::Badge::new("Down", Level::Bad);
         assert_eq!(row(&down, p)[4].style, p.bad());
     }
 

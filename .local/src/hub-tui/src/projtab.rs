@@ -2239,22 +2239,20 @@ pub(crate) mod tests {
         );
 
         let mut watched = a_page();
-        watched.alerts = Some(hub_core::releases::Badge {
-            says: "2 watches, 1 firing".into(),
-            level: hub_core::releases::Level::Bad,
-            link: None,
-        });
+        watched.alerts = Some(hub_core::releases::Badge::new(
+            "2 watches, 1 firing",
+            hub_core::releases::Level::Bad,
+        ));
         assert!(
             draw(&pr.cards[0], Some(&watched), &pv)
                 .iter()
                 .any(|l| l == "  alerts   2 watches, 1 firing (A opens)"),
             "the count line leads to Alerts"
         );
-        watched.checks = Some(hub_core::releases::Badge {
-            says: "Partial outage: api".into(),
-            level: hub_core::releases::Level::Bad,
-            link: None,
-        });
+        watched.checks = Some(hub_core::releases::Badge::new(
+            "Partial outage: api",
+            hub_core::releases::Level::Bad,
+        ));
         let lines = draw(&pr.cards[0], Some(&watched), &pv);
         let at = |want: &str| lines.iter().position(|l| l.starts_with(want));
         assert!(
