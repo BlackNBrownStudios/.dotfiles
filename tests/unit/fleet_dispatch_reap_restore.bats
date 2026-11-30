@@ -450,7 +450,7 @@ LOG
   HARNESSES="$SANDBOX/harnesses.json"
   started_item tr lab:game-agent-1 run '' human queued
   agent-queue set tr trainee=go:glm end_reason=provider "sessions=ses_evalt" >/dev/null
-  run provider_hold_scan
+  provider_hold_scan
   run provider_hold_why go
   assert_success
   assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
@@ -465,6 +465,18 @@ LOG
   provider_hold_scan
   run provider_hold_why go
   assert_failure
+  # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr "sessions=6943f7d6-0cd9-409e-83ca-054eab88f04a" >/dev/null
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+  # A direct run sent back on a provider end (direct_back, ladder_back) holds its source like a trainee's.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr trainee= direct=go:glm "sessions=ses_evald" end_reason=provider >/dev/null
+  provider_hold_scan
+  run provider_hold_why go
+  assert_success
   # A trainee item sent back on a non-provider end holds nothing.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr "sessions=ses_evalt" end_reason=timeout >/dev/null
