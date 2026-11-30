@@ -147,11 +147,11 @@ setup() {
   # fleet_sessions.bats asserts one sentence that names it, so neither is picked; agent_land.bats
   # runs `fleet-dispatch promote` once for real, so it stays.
   local f
-  for f in unit/agent_land_part2 unit/fleet_sessions; do
+  for f in unit/agent_land/agent_land_part2 unit/fleet_sessions; do
     run test_picked .local/bin/fleet-dispatch "tests/$f.bats" <"$REPO_ROOT/tests/$f.bats"
     assert_failure
   done
-  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land.bats <"$REPO_ROOT/tests/unit/agent_land.bats"
+  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land/agent_land.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land.bats"
   assert_success
   # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
   # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.

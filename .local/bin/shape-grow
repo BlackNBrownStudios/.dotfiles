@@ -61,7 +61,7 @@ under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools
 the new logic as a pure function (inputs in, result out) and call it: a helper that mutates
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
-touches) is measured against its length there, so a move that does not lengthen it is clean; a
+touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
 function or block moved is no copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
@@ -513,7 +513,7 @@ def cached(fn):
     return get
 
 
-def func_copies(files, tree, base, cwd, conf):
+def func_copies(files, tree, moved, base, cwd, conf):
     hits = []
     defs_of = cached(top_defs)
     for was_path, path in files:
@@ -522,7 +522,7 @@ def func_copies(files, tree, base, cwd, conf):
         lang, text = tree[path]
         old = set(top_defs(was_path, blob(base, was_path, cwd)))
         for name, line in sorted(top_defs(path, text).items(), key=lambda kv: kv[1]):
-            if name in old or ignored(name, conf):
+            if name in old or name in moved or ignored(name, conf):
                 continue
             other = next(((p, defs[name]) for p, (lg, t) in sorted(tree.items())
                           if p != path and lg == lang and name in t and name in (defs := defs_of(p, t))), None)
@@ -614,10 +614,11 @@ def copy_hits(files, base, head, cwd, conf_text=None):
         return []
     conf = parse_copy_conf(text)
     tree = code_tree(head, cwd, conf['skip'])
+    moved = set(moved_lengths(files, base, head, cwd))  # a function the change took out of a file it touches is moved, not copied
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, base, cwd, conf) + const_copies(files, tree, base, cwd, conf)
+    return (func_copies(files, tree, moved, base, cwd, conf) + const_copies(files, tree, base, cwd, conf)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
@@ -626,7 +627,7 @@ def copy_hits(files, base, head, cwd, conf_text=None):
 COUPLING_CONF = '.config/shape-grow/coupling.conf'
 MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
 HEREDOC = re.compile(r'<<-?[ \t]*\\?([\'"]?)([A-Za-z_]\w*)\1')
-DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\([^()"]*\))(?:/[\w.-]+)*/([\w.-]+)"')
+DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))(?:/[\w.-]+)*/([\w.-]+)"')
 COMMENT_AFTER = ' \t\n;&|()'  # a # starts a comment only at the start of a word: ${#x} and x#y are no comment
 DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
 UPPER = r'[A-Z][A-Z0-9_]*'
@@ -1200,7 +1201,7 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     base, head = argv
-    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMR', base, head], cwd)
+    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', base, head], cwd)
     if r.returncode != 0:
         print(f'shape-grow: git diff {base} {head}: {r.stderr.strip()}', file=sys.stderr)
         return 2

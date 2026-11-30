@@ -113,10 +113,10 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust and notes jobs restore the same cargo cache key" {
+@test "the rust and notes jobs restore, and the gated job looks up, the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust restore and the notes restore: $output"
+  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the gated lookup, the rust restore and the notes restore: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -404,9 +404,10 @@ kinds() {
   assert_line 'lint -'
 }
 
-@test "every test-image step passes the registry address and secret, and the action hardcodes no address" {
-  uses=$(grep -c "uses: .\/.github\/actions\/test-image\$" "$WF")
-  [ "$uses" -ge 8 ] || fail "want every job loading the image counted, got $uses"
+@test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
+  uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache)\$" "$WF")
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the gated lookup, the rust restore and save and the notes restore"
+  [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
   run grep -c '^          registry-password: \${{ secrets\.CI_REGISTRY_PASSWORD }}$' "$WF"
@@ -418,6 +419,12 @@ kinds() {
   # Hosted runners cannot reach the LAN: the registry step is for self-hosted ones only.
   run grep -c "runner.environment == 'self-hosted'" "$ACT"
   assert_output "1"
+  CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache"
+  run grep -lE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$CC/action.yml" "$CC/cargo-cache.sh"
+  assert_failure
+  assert_output ''
+  run grep -c "runner.environment == 'self-hosted'" "$CC/action.yml"
+  assert_output "1"
 }
 
 # notes_bin_unlisted <wf> <tests dir>: a bats file with a case that skips without NOTES_BIN (the real
@@ -426,7 +433,7 @@ kinds() {
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
 # drops still runs nowhere, so name it to match that filter.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && grep -lE '\|\| skip "NOTES_BIN' -- */*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '\|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 

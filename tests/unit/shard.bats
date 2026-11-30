@@ -42,11 +42,11 @@ fast_shards() {
         assert_success
         mapfile -t -O "${#all[@]}" all <<< "$output"
       done
-      # unit and integ are their directory's files but editors.txt's; editors is exactly those.
+      # unit and integ are their directory's files (a tool folder's too) but editors.txt's; editors is exactly those.
       if [ "$tier" = editors ]; then
         want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
       else
-        want=$(cd "$tests" && printf '%s\n' "$tier"/*.bats | grep -vxFf <(grep -vE '^#|^$' editors.txt))
+        want=$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | sort | grep -vxFf <(grep -vE '^#|^$' editors.txt))
       fi
       [ "$(printf '%s\n' "${all[@]}" | sort)" = "$want" ]
     done
@@ -101,6 +101,25 @@ whole() {
   ! whole '[{"tier":"unit","shard":"1/2"},{"tier":"integ","shard":"1/1"}]' || fail "a dropped shard passed"
   ! whole '[{"tier":"unit","shard":"1/1"},{"tier":"unit","shard":"2/2"},{"tier":"integ","shard":"1/1"}]' || fail "a short count passed"
   ! whole '[{"tier":"unit","shard":"1/1"}]' || fail "a missing tier passed"
+}
+
+# A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, weighed by the table's
+# <tier>/x.bats row, since bats names a suite by its basename.
+@test "a test file in a tool folder is sharded and weighed by its basename" {
+  fixture unit/a.bats ta
+  mkdir -p "$SHARD_DIR/unit/tool"
+  fixture unit/tool/x.bats tx
+  printf '10\tunit/a.bats\n250\tunit/x.bats\n' > "$SHARD_WEIGHTS"
+  run --separate-stderr "$SUBJECT" unit 1/2
+  assert_success
+  assert_output unit/tool/x.bats
+  run --separate-stderr "$SUBJECT" unit 2/2
+  assert_output unit/a.bats
+  # Negative control: with no row for x.bats it weighs the median, not the 250 s of another file.
+  printf '10\tunit/a.bats\n250\tunit/other.bats\n' > "$SHARD_WEIGHTS"
+  run --separate-stderr "$SUBJECT" unit 1/1
+  assert_success
+  [[ $stderr == *"unit/tool/x.bats is not in the table"* ]] || fail "stderr: $stderr"
 }
 
 # runners <matrix json>: the runner of each shard in order, space separated
