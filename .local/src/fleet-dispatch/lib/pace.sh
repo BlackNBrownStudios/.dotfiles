@@ -254,7 +254,7 @@ live_where() {
 
 live_reds() { live_tagged red; }
 
-# watch_reds -> how many red items of a tripped watch (tags `red watch`, fleet-bench triage) are
+# watch_reds -> how many red items of a tripped watch (tags `red watch`, fleet-triage triage) are
 # running, or queued and not held: each one widens the red floor by one.
 watch_reds() {
   # One count, 0 when the queue cannot be read: under pipefail a locked queue failed the pipe after jq

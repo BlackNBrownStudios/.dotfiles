@@ -1,4 +1,4 @@
-# Lanes `fleet-bench retro` canaries beside the claude lane each week: `harness model [effort]`, one a line.
+# Lanes `fleet-triage retro` canaries beside the claude lane each week: `harness model [effort]`, one a line.
 # A lane runs only when the source its harness spends from (harnesses.json `source`) has room; a claude
 # lane, when a Claude account has. An effort overrides the harness's own default for that lane's runs;
 # with none, the harness's default. A claude lane names one, which keeps it out of the claude baseline.

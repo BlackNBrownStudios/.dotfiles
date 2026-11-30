@@ -383,7 +383,7 @@ runnable() {
 # start_pull -> the AGENT_QUEUE_PULL of a `start` or `promote` from the command line: `hand` (never held by
 # the cap, agent-queue pull_ok) when no queue item's session runs it, the human at a terminal or the
 # hub; a session dispatch started that starts another is a pull like dispatch's own, capped. A machine
-# caller with no item says so with `promote --dispatch` (fleet-bench triage's reds).
+# caller with no item says so with `promote --dispatch` (fleet-triage triage's reds).
 start_pull() { [ -n "${AGENT_QUEUE_ITEM:-}" ] && echo dispatch || echo hand; }
 
 queue_headroom() {
