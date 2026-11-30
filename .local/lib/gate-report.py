@@ -2,15 +2,16 @@
 
 Run as `gate-guard report` (it hands over its own functions, so there is one reader of a gate change).
 
-  gate-guard report [--days N] [--repos FILE] [--json | --line | --file]
+  gate-guard report [--days N] [--until DATE] [--repos FILE] [--json | --line | --file]
 
 For each repo in the list (~/.config/gate-report/repos, one `<owner/name> <checkout or ->` a line; the
 private overlay holds it, since it names private repos; $GATE_REPORT_REPOS or --repos replaces it) it
-reads the GitHub PRs merged in the last N days (default 7), re-runs gate-guard's check over each merge
+reads the GitHub PRs merged in the last N days (default 7; --until DATE ends the window at the end of that UTC day, and
+names the report's week by it, so a nightly for a Sunday files that week and a re-run of it revises the same one), re-runs gate-guard's check over each merge
 commit (its first parent against the merge), and keeps the PRs that changed a gate. For each it prints
 what passed it (the human's `gate-change` label, a success `review` commit status on the PR's head, or
 neither), whether a `review` status ever failed, the revert command, and the merged PR that reverted it,
-if any. A merged gate change that got reverted is flagged: its files belong in the root class that needs the
+if any. `Passed by` reads the PR's labels when the report runs, so a label put on after the merge counts. A merged gate change that got reverted is flagged: its files belong in the root class that needs the
 human's label (plan everything-should-wondrous-snail P10), because the review that let it through was wrong.
 
 --json prints the whole record, --line the one-sentence count (fleet-bench gates), and --file files the
@@ -65,13 +66,13 @@ def checkout(repo, path):
     return dest
 
 
-def merged_since(repo, since):
-    """The repo's PRs merged at or after since (a datetime), oldest first."""
+def merged_since(repo, since, until):
+    """The repo's PRs merged from since up to until (datetimes), oldest first."""
     day = since.strftime("%Y-%m-%d")
     out = sh(["gh", "pr", "list", "--repo", repo, "--state", "merged", "--search", "merged:>=" + day,
               "--limit", "1000", "--json", PR_FIELDS])
     prs = [p for p in json.loads(out or "[]") if p.get("mergedAt") and p.get("mergeCommit")
-           and datetime.datetime.fromisoformat(p["mergedAt"].replace("Z", "+00:00")) >= since]
+           and since <= datetime.datetime.fromisoformat(p["mergedAt"].replace("Z", "+00:00")) < until]
     return sorted(prs, key=lambda p: p["mergedAt"])
 
 
@@ -85,31 +86,31 @@ def review_states(repo, sha):
     return [r.get("state") for r in rows if isinstance(r, dict) and r.get("context") == REVIEW_CONTEXT]
 
 
-def reverts_of(num, sha, messages):
-    """The sha of the first later commit whose message says it reverts PR num or commit sha."""
-    pat = re.compile(r"(?is)\brevert(?:s|ed)?\b[^\n]*?(?:#%d(?!\d)|\b%s)" % (num, sha[:10]))
-    for csha, msg in messages:
-        if pat.search(msg):
-            return csha
-    return None
+def reverts_of(repo, num, sha, messages):
+    """The sha of the oldest later commit that reverts PR num of repo or commit sha: a subject `Revert ...
+    (#num)`, a `Reverts <repo>#num` line, or `This reverts commit <sha>`. messages are newest first."""
+    pat = re.compile(r"(?im)^revert\b[^\n]*\(#%d\)\s*$|^reverts\s+%s#%d\b|^this reverts commit\s+%s" % (
+        num, re.escape(repo), num, sha[:10]))
+    return next((c for c, msg in reversed(messages) if pat.search(msg)), None)
 
 
 def later_messages(cwd, sha, ref):
     out = sh(["git", "log", "--first-parent", "--format=%H%x1f%B%x1e", "%s..%s" % (sha, ref)], cwd=cwd, check=False)
-    return [tuple(x.split("\x1f", 1)) for x in out.split("\x1e") if "\x1f" in x.strip("\n")]
+    rows = (x.strip("\n").split("\x1f", 1) for x in out.split("\x1e"))
+    return [(c, m) for c, m in (r for r in rows if len(r) == 2)]
 
 
-def read_repo(gg, repo, path, since):
-    """(changes, why) for one repo: its merged gate changes, or why it could not be read."""
+def read_repo(gg, repo, path, since, until):
+    """(changes, unread) for one repo: its merged gate changes, and each PR git could not compare."""
     cwd = checkout(repo, path)
-    prs = merged_since(repo, since)
+    prs = merged_since(repo, since, until)
     bases = sorted({p["baseRefName"] for p in prs})
     for b in bases:
         sh(["git", "fetch", "--quiet", "origin", "+refs/heads/%s:refs/gate-report/%s" % (b, b)], cwd=cwd)
     cwd0 = os.getcwd()
     os.chdir(cwd)  # gate-guard's git helpers run in the current directory
     try:
-        out = []
+        out, unread = [], {}
         for p in prs:
             sha = p["mergeCommit"]["oid"]
             mb = sha + "^"
@@ -117,22 +118,26 @@ def read_repo(gg, repo, path, since):
                 rules = gg.parse_list(gg.show(mb, gg.LIST))
                 reasons = gg.holds(mb, sha, rules)
                 names = gg.run_git("diff", "--no-renames", "--name-only", mb, sha).splitlines() if reasons else []
-            except RuntimeError:
-                continue  # a root commit or a base the clone lacks: nothing to compare
+            except RuntimeError as e:
+                if all(subprocess.run(["git", "rev-parse", "-q", "--verify", r], capture_output=True).returncode == x
+                       for r, x in ((sha, 0), (mb, 1))):
+                    continue  # a root commit has no base to compare with
+                unread["%s#%d" % (repo, p["number"])] = str(e)[:200]
+                continue
             if not reasons:
                 continue
             files = sorted(f for f in names if any(f in r for r in reasons))
             states = review_states(repo, p["headRefOid"])
             labelled = any(l.get("name") == gg.LABEL for l in p.get("labels") or [])
             via = "human label" if labelled else ("agent review" if states[:1] == ["success"] else "neither")
-            rev = reverts_of(p["number"], sha, later_messages(cwd, sha, "refs/gate-report/" + p["baseRefName"]))
+            rev = reverts_of(repo, p["number"], sha, later_messages(cwd, sha, "refs/gate-report/" + p["baseRefName"]))
             out.append({"repo": repo, "pr": p["number"], "title": p["title"], "url": p["url"], "merged_at": p["mergedAt"],
                         "sha": sha, "via": via, "review_failed": any(s in BAD for s in states),
                         "reasons": reasons, "files": files,
                         "revert": "gh pr revert %d --repo %s" % (p["number"], repo),
                         "reverted_by": rev,
                         "flag": ("moves %s into the root class: the human's label, not a review, passes it" % ", ".join(files or [repo])) if rev else None})
-        return out
+        return out, unread
     finally:
         os.chdir(cwd0)
 
@@ -184,8 +189,8 @@ def report_md(rec):
 
 
 def file_report(rec, text):
-    now = datetime.datetime.fromisoformat(rec["until"])
-    year, week, _ = now.isocalendar()
+    last = datetime.datetime.fromisoformat(rec["until"]) - datetime.timedelta(seconds=1)  # the window's last second
+    year, week, _ = last.isocalendar()
     summary = line(rec) + (" Not read: %s." % ", ".join(rec["unread"]) if rec["unread"] else "")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
         f.write(text)
@@ -197,7 +202,7 @@ def file_report(rec, text):
 
 
 def report_main(gg, argv):
-    days, mode, it = 7, "text", iter(argv)
+    days, mode, it, end = 7, "text", iter(argv), None
     repos_file = os.environ.get("GATE_REPORT_REPOS") or os.path.expanduser("~/.config/gate-report/repos")
     for a in it:
         if a == "--days":
@@ -206,6 +211,12 @@ def report_main(gg, argv):
                 print("gate-guard report: --days takes a whole number of days, 1 or more", file=sys.stderr)
                 return 2
             days = int(v)
+        elif a == "--until":
+            try:
+                end = datetime.date.fromisoformat(next(it, ""))
+            except ValueError:
+                print("gate-guard report: --until takes a date, YYYY-MM-DD", file=sys.stderr)
+                return 2
         elif a == "--repos":
             repos_file = next(it, "")
         elif a in ("--json", "--line", "--file"):
@@ -216,12 +227,15 @@ def report_main(gg, argv):
     if not os.path.isfile(repos_file):
         print("gate-guard report: no repo list at %s" % repos_file, file=sys.stderr)
         return 2
-    until = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    until = now if end is None else min(now, datetime.datetime.combine(end + datetime.timedelta(days=1), datetime.time(), datetime.timezone.utc))
     since = until - datetime.timedelta(days=days)
     changes, unread = [], {}
     for repo, path in gate_repos(repos_file):
         try:
-            changes += read_repo(gg, repo, path, since)
+            got, bad = read_repo(gg, repo, path, since, until)
+            changes += got
+            unread.update(bad)
         except (RuntimeError, OSError, ValueError) as e:
             unread[repo] = str(e)[:200]
     rec = {"since": since.isoformat(), "until": until.isoformat(), "days": days, "changes": changes,
@@ -233,7 +247,7 @@ def report_main(gg, argv):
     elif mode == "file":
         try:
             file_report(rec, report_md(rec))
-        except RuntimeError as e:
+        except (RuntimeError, OSError) as e:
             print("gate-guard report: %s" % e, file=sys.stderr)
             return 1
         print(line(rec))

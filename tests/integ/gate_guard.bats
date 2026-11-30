@@ -303,6 +303,7 @@ report_fixture() {
   printf '%s\n' 'hello' > README.md && commit "docs (#12)"; P12=$(git rev-parse HEAD)
   printf '%s\n' 'threshold: 9' > tests/baseline.txt && commit "baseline (#13)"; P13=$(git rev-parse HEAD)
   printf '%s\n' 'echo check' > tools/check.sh && commit "Revert gate (#11)" "Reverts o/r#11"
+  printf '%s\n' 'hello again' > README.md && commit "docs: no need to revert #13 (#14)"
   git push -q origin main
   local at; at=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
   cat > "$FIX/prs.json" <<JSON
@@ -333,6 +334,9 @@ report() { run "$GG" report "$@"; }
   assert_success
   run jq -c '[.changes[] | [.pr, .via, .review_failed, (.reverted_by != null), .revert]]' <<<"$output"
   assert_output '[[11,"agent review",true,true,"gh pr revert 11 --repo o/r"],[13,"human label",false,false,"gh pr revert 13 --repo o/r"]]'
+  report --json
+  run jq -r '.changes[0].reverted_by' <<<"$output"
+  assert_output --regexp '^[0-9a-f]{40}$'   # one clean sha, though a later commit follows the revert
 }
 
 @test "report: a PR that changes no gate is not listed, and the counts are the sentence" {
@@ -377,6 +381,31 @@ report() { run "$GG" report "$@"; }
   assert_success
   run cat "$BATS_TEST_TMPDIR/notes-args"
   assert_output --regexp '^report add --title Gate changes merged, week [0-9]+ of 20[0-9]{2} --summary 2 gate changes merged .* --body .*\.md --slug gate-changes-20[0-9]{2}-w[0-9]{2}$'
+}
+
+@test "report --until ends the window at that day and names the week by it" {
+  report_fixture
+  report --until 2020-01-02 --line
+  assert_success
+  assert_output 'No gate change merged in 7 days.'
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/notes-args"\n' "$BATS_TEST_TMPDIR" > "$B/notes"
+  chmod +x "$B/notes"
+  GATE_REPORT_NOTES="$B/notes" report --until 2020-01-05 --file
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/notes-args"
+  assert_output --partial '--title Gate changes merged, week 1 of 2020'
+  assert_output --partial '--slug gate-changes-2020-w01'
+  report --until nope
+  assert_failure 2
+}
+
+@test "report: a PR git cannot compare is named, not dropped" {
+  report_fixture
+  jq -c '.[0].mergeCommit.oid = "0000000000000000000000000000000000000001"' "$FIX/prs.json" > "$FIX/x" && mv "$FIX/x" "$FIX/prs.json"
+  report --json
+  assert_failure 1
+  run jq -r '.unread | keys[]' <<<"$output"
+  assert_output 'o/r#11'
 }
 
 @test "report: --days takes a whole number, anything else is usage" {

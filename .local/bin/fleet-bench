@@ -49,7 +49,7 @@
 #                                --new lists the gate rows whose `added` date is in the window (default the last 7 days),
 #                                agent-added first: added, id, asked_by, repo #PR, rule; --line is the one sentence the
 #                                briefing and day-log print ("N gates added since D, K by an agent without your ask"), none when no gate
-#   fleet-bench gates [--days N] [--json|--line|--file]
+#   fleet-bench gates [--days N] [--until DATE] [--json|--line|--file]
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report

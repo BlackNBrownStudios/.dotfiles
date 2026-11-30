@@ -3,7 +3,7 @@
 
   gate-guard check [--hold] [--list FILE] [--labels A,B] BASE HEAD    run in the repo's checkout
   gate-guard label                                          the label's name
-  gate-guard report [--days N] [--repos FILE] [--json|--line|--file]   the gate changes merged lately (.local/lib/gate-report.py)
+  gate-guard report [--days N] [--until DATE] [--repos FILE] [--json|--line|--file]   the gate changes merged lately (.local/lib/gate-report.py)
 
 `check` diffs HEAD against its merge base with BASE and holds the PR when it:
 - edits a file its `.github/gate-files` list names (mode `edit`: any change, a deletion too);

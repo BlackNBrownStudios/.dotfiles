@@ -800,10 +800,10 @@ ci pass --since $since --until $until --branch trunk"
 @test "nightly: a Sunday also files the week's gate changes, any other day does not" {
   mkdir -p "$PROM_TEXTFILE_DIR"
   export GATES_ARGS="$SANDBOX/gates-args"
-  run "$SUBJECT" nightly
+  run "$SUBJECT" nightly --date 2026-10-26   # a Monday
   [ ! -e "$GATES_ARGS" ]
   run "$SUBJECT" nightly --date 2026-10-25   # a Sunday
-  assert_equal "$(cat "$GATES_ARGS")" "gates --file"
+  assert_equal "$(cat "$GATES_ARGS")" "gates --file --until 2026-10-25"
 }
 
 @test "negative control: a failed gates report on a Sunday is named, and the nightly fails" {
