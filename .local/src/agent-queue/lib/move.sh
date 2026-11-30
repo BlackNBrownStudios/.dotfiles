@@ -215,15 +215,13 @@ cmd_move() {
   pull_after "$slug" "$dest"
 }
 
-# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof:
-# its session's close is the claim, as the merge is for an item with a PR (agent-land, or
-# fleet-dispatch close_row when its session died first). Its sessions read the move as closing the
-# row, and a row left started reads as an orphan. A row already closed (a doc kind closes its own
-# with doc: proof) is left as it is; a close that fails warns unless the board shows the row closed.
-# A row another active item names closes with the last of them, as agent-land's row_worker and
-# fleet-dispatch's close_row leave it (ar-1793). Why: two after-merge applies shared hc-1258, the first
-# closed it under the second, and its #after/hc-1258 rows started before the apply ran (ar-6417).
-# Before pull_after, which pulls the rows waiting on this one. cmd_move let the lock go before either.
+# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
+# session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
+# when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
+# closes its own with doc: proof) is left as it is; a parent with open children is un-started (row_parent_unstart);
+# any other failed close warns unless the board shows the row closed. A row another active item names closes with the
+# last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
+# applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
 close_row_on_item() {
   local slug=$1 row prof lane pr flag=() out key board other
   IFS=$'\x1f' read -r row prof lane pr < <(item_json "$2" |
@@ -244,6 +242,7 @@ close_row_on_item() {
     echo "$slug: board row $key closed"
     return 0
   fi
+  row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
   if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then

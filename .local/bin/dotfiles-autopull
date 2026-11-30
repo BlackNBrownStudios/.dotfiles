@@ -27,10 +27,11 @@
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
-# never touched; a refused or diverged checkout stays put and says why (logged too). A file that
-# differs from HEAD only in JSON key order or spacing holds no local work, so when every file in the
-# way is one, they are restored and the merge retried (restore_reordered). One pass at a time owns
-# the pull, the builds and the restarts (run_locked), so agent-web is restarted once per landing.
+# never touched; a refused or diverged checkout stays put and says why (logged too). A file whose
+# bytes already equal the upstream's, or that differs from HEAD only in JSON key order or spacing,
+# holds no local work, so when every file in the way is one, they are restored and the merge retried
+# (restore_no_work). One pass at a time owns the pull, the builds and the restarts (run_locked), so
+# agent-web is restarted once per landing.
 # Fail-soft: every path exits 0, so no network or repo state can break a shell start or a landing.
 
 set -uo pipefail
@@ -310,43 +311,57 @@ run_locked() {
   exit 0
 }
 
-# restore_reordered <checkout> <name> <refused merge output> -> succeeds when it restored every file
-# in the way, one line each. Claude Code rewrites ~/.claude/settings.json (a stow link into the
-# checkout) with its keys in its own order, so the checkout reads dirty with no change in it, and
-# every pull that touches the file is refused (ar-2453). Since #2876 settings.json is committed in
-# that order, so a restore logged for it means an edit added a key out of the harness's order.
-# A tracked .json file with nothing staged, whose working copy parses equal to HEAD's (jq -S),
-# holds no value. Only when every file in the way is one does it restore them from HEAD, so a pull
-# that stays refused reverts nothing; each copy is kept under $CACHE_DIR/restored first, and one
-# whose bytes changed since the check stays put.
-restore_reordered() {
-  local repo=$1 name=$2 f keep mine
-  local -a files=()
-  command -v jq >/dev/null 2>&1 || return 1
+# restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
+# in the way, one line each. A tracked file with nothing staged holds no local work when:
+# - its working copy is byte-equal to the upstream's: the hand edit already landed, so the merge
+#   writes the same bytes. `agentctl enable/disable` writes ENABLED= into a conf here and the
+#   change lands as a PR, after which the checkout read dirty and refused every pull (ar-4528).
+# - it is .json and parses equal to HEAD's (jq -S). Claude Code rewrites ~/.claude/settings.json
+#   (a stow link into the checkout) in its own key order, so the checkout read dirty with no change
+#   in it (ar-2453). Since #2876 settings.json is committed in that order, so a restore logged for
+#   it means an edit added a key out of the harness's order.
+# Only when every file in the way is one does it restore them from HEAD, so a pull that stays
+# refused reverts nothing; each copy is kept under $CACHE_DIR/restored first (at its own path), and
+# when any file's bytes changed since the check, none is restored.
+restore_no_work() {
+  local repo=$1 name=$2 f keep mine up
+  local -a files=() why=()
   while IFS= read -r f; do files+=("$f"); done < <(printf '%s\n' "$3" | awk 'sub(/^\t/, "")')
   [ "${#files[@]}" -gt 0 ] || return 1
   for f in "${files[@]}"; do
-    case $f in *.json) ;; *) return 1 ;; esac
     git -C "$repo" cat-file -e "HEAD:$f" 2>/dev/null && git -C "$repo" diff --cached --quiet -- "$f" || return 1
   done
   keep="$CACHE_DIR/restored/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$keep" || return 1
   for f in "${files[@]}"; do
-    cp "$repo/$f" "$keep/${f//\//_}" 2>/dev/null &&
-      mine=$(jq -S . "$keep/${f//\//_}" 2>/dev/null) && [ -n "$mine" ] &&
-      [ "$mine" = "$(git -C "$repo" show "HEAD:$f" | jq -S . 2>/dev/null)" ] || {
+    mkdir -p "$keep/$(dirname "$f")" && cp "$repo/$f" "$keep/$f" 2>/dev/null || { rm -rf "$keep"; return 1; }
+    # hash-object --path applies the file's own filters and eol rules, as git's own comparison does
+    if up=$(git -C "$repo" rev-parse -q --verify "@{u}:$f" 2>/dev/null) &&
+      [ "$(git -C "$repo" hash-object --path="$f" -- "$keep/$f" 2>/dev/null)" = "$up" ]; then
+      why+=("already matched upstream")
+    elif [[ $f == *.json ]] && command -v jq >/dev/null 2>&1 &&
+      mine=$(jq -S . "$keep/$f" 2>/dev/null) && [ -n "$mine" ] &&
+      [ "$mine" = "$(git -C "$repo" show "HEAD:$f" | jq -S . 2>/dev/null)" ]; then
+      why+=("differed from HEAD only in key order or spacing")
+    else
       rm -rf "$keep"
       return 1
-    }
+    fi
   done
+  # every file is checked again before any is restored, so a late change reverts none of them
   for f in "${files[@]}"; do
-    cmp -s "$repo/$f" "$keep/${f//\//_}" && git -C "$repo" checkout -q -- "$f" 2>/dev/null || return 1
-    announce "$name: $f differed from HEAD only in key order or spacing, restored from HEAD (copy in ${keep/#"$HOME"/\~})"
+    cmp -s "$repo/$f" "$keep/$f" || { rm -rf "$keep"; return 1; }
+  done
+  local i
+  for i in "${!files[@]}"; do
+    f=${files[$i]}
+    git -C "$repo" checkout -q -- "$f" 2>/dev/null || return 1
+    announce "$name: $f ${why[$i]}, restored from HEAD (copy in ${keep/#"$HOME"/\~})"
   done
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after one line per file
-# restore_reordered restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
+# restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
 pull() {
   local repo=$1 name branch head up out files
   name=${repo/#"$HOME"/\~}
@@ -375,7 +390,7 @@ pull() {
   if ! git -C "$repo" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
     announce "$name: not fast-forwarded, $branch has local commits its upstream lacks"
   elif out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1) ||
-    { restore_reordered "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1); }; then
+    { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1); }; then
     announce "$name: fast-forwarded $branch ${head:0:8}..${up:0:8}"
     # A move may have advanced submodule pointers (android-suite): check them out so their links do
     # not dangle. HTTPS avoids SSH:22 hangs on networks that block it; capped and fail-soft.

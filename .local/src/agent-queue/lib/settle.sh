@@ -125,11 +125,10 @@ chain_of() {
   for i in "${!chain[@]}"; do printf '%s\t%s\n' "${chain[i]}" "${files[i]}"; done
 }
 
-# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan
-# pass runs it on a started row no active item names, before the timer un-starts it. An item that closed ok
-# with no PR closes its row from the host that ran the move, so a fleet worker whose ~/.notes does not sync
-# lost it (ar-6517: razer-laptop's notes sat in a merge conflict from 2026-11-25, about 30 rows stayed
-# started, and each was un-started at 72h, started by the fill, refused as finished, and orphaned again).
+# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan pass
+# runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
+# so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
+# 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
 cmd_reclose() {
   local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
@@ -140,7 +139,7 @@ cmd_reclose() {
   [ "$rc" = 1 ] || return 2
   out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
-  [[ "$out" == *": board row ${row#*:} closed" ]]
+  [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
 }
 
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:

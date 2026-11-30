@@ -241,6 +241,8 @@ ASKS_ROOT="$(ask_root)"
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/typed-prefixes.sh"
 # shellcheck source=../lib/mem0.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/mem0.sh"
+# shellcheck source=../lib/live-sessions.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh"   # live_session_ids, live_session_alive
 # KNOWLEDGE ASKS (post, after the judge names the type). A credential for a service we run is
 # minted through home-config's credentials table, and one in the rbw vault is reused, so an ask
 # for either is refused (policy.md, `credential_or_account`). A physical action is no decision:
@@ -2230,20 +2232,11 @@ decision_line() {
   printf '%s Answer: %s%s\n' "${ASK[question]:-}" "$1" "${meaning:+ ($meaning)}"
 }
 
-# session_alive <claude session id>: a Claude process holding that session is running. Reads
-# the per-process files Claude keeps in each account's sessions/ dir (one grep), so a card
-# does not wait half a second on `agent-panel list` just to say whether the session ended.
-session_alive() {
-  local f pid
-  while IFS= read -r f; do
-    pid="${f##*/}"; pid="${pid%.json}"
-    [ -d "/proc/$pid" ] && return 0
-  done < <(grep -lF "\"sessionId\":\"$1\"" "$HOME"/.claude*/sessions/*.json 2>/dev/null)
-  return 1
-}
+# session_alive <claude session id>: a Claude process holding that session is running
+# (.local/lib/live-sessions.sh reads the per-process files in each account's sessions/ dir, in bash,
+# so a card does not wait half a second on `agent-panel list` just to say whether the session ended).
+session_alive() { live_session_alive "$1"; }
 
-# live_sessions: every Claude session id with a running process, one per line; the questions
-# panel marks the rest dead. Same source as session_alive.
 # session_titles: Claude session ids on stdin -> "<id><TAB><title>", the newest titled registry
 # row per id. The card's request line and the questions panel's rows both read it here.
 session_titles() {
@@ -2253,16 +2246,6 @@ session_titles() {
   grep -hF -f <(printf '%s\n' "$ids") "$HOME"/.agent/sessions/*/sessions.jsonl 2>/dev/null |
     jq -r 'select((.title // "") != "") | [.session_id, .title] | @tsv' 2>/dev/null |
     awk -F'\t' '{ t[$1] = $2 } END { for (s in t) print s "\t" t[s] }'
-}
-
-live_sessions() {
-  local f pid live=()
-  for f in "$HOME"/.claude*/sessions/*.json; do
-    pid="${f##*/}"; pid="${pid%.json}"
-    [ -d "/proc/$pid" ] && live+=("$f")
-  done
-  [ "${#live[@]}" -gt 0 ] || return 0
-  grep -ho '"sessionId":"[^"]*"' "${live[@]}" | cut -d'"' -f4 | sort -u
 }
 
 # answer_route <ask file>: where the answer to a pending ask goes, first match wins: the queue items
@@ -3643,7 +3626,7 @@ case "$sub" in
   target) cmd_target "$@" ;;
   reopen-on-answer) cmd_reopen_on_answer "$@" ;;
   reopen) cmd_reopen "$@" ;;
-  live-sessions) live_sessions ;;
+  live-sessions) live_session_ids ;;   # the questions panel marks the rest dead
   titles) session_titles ;;
   answer) cmd_answer_cli "$@" ;;
   return) cmd_return "$@" ;;
