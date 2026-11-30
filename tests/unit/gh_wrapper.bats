@@ -17,7 +17,13 @@ setup() {
 #!/usr/bin/env bash
 printf '%s|%s\n' "${GH_TOKEN:-none}" "$*" >> "$BATS_TEST_TMPDIR/real.log"
 case "$*" in *--body-file\ -*) cat >> "$BATS_TEST_TMPDIR/stdin.log" ;; esac
-case "$*" in 'api rate_limit'*) [ -f "$BATS_TEST_TMPDIR/rate" ] && cat "$BATS_TEST_TMPDIR/rate"; exit 0 ;; esac
+case "$*" in 'api rate_limit --jq .resources.core'*) [ -f "$BATS_TEST_TMPDIR/rate" ] && cat "$BATS_TEST_TMPDIR/rate"; exit 0 ;; esac
+# The rate-limit wait's probe: the reset of the spent bucket, from the file `spent`.
+case "$*" in 'api rate_limit'*) [ -f "$BATS_TEST_TMPDIR/spent" ] && cat "$BATS_TEST_TMPDIR/spent"; exit 0 ;; esac
+# RATE=<n>: the first n reads fail on a rate limit (RATE_ERR replaces the message), on any token.
+if [ -n "${RATE:-}" ] && [ "$(grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log")" -le "$RATE" ]; then
+  echo "${RATE_ERR:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
+fi
 # FAIL5=<n>: the first n calls fail like a GitHub 5xx, body on stdout and status on stderr
 # (FAIL5_ERR replaces that stderr line).
 if [ -n "${FAIL5:-}" ] && [ "$(grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log")" -le "$FAIL5" ]; then
@@ -531,6 +537,103 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
   mkdir -p "$TMPDIR"
   FAIL5=99 run "$WRAP" api repos/acme/x/pulls
   assert_equal "$(ls "$TMPDIR" | wc -l)" 0
+}
+
+# ar-6683: split_gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
+# sleep is a stub that logs its seconds, so each wait is checked without being slept.
+rate_setup() {
+  printf '#!/usr/bin/env bash\necho "$1" >> "$BATS_TEST_TMPDIR/slept"\n' > "$STUB/sleep"
+  chmod +x "$STUB/sleep"
+  export GH_RATE_JITTER_S=0
+}
+slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
+
+@test "rate: a GraphQL limit under a reserve caller waits for the graphql reset, then answers once" {
+  rate_setup
+  echo $(( $(date +%s) + 120 )) > "$BATS_TEST_TMPDIR/spent"
+  RATE=1 REAL_OUT=ok run --separate-stderr as_caller agent-land search prs --owner other --state open --json number -- 'Item: ar-1'
+  assert_success
+  assert_output ok
+  assert_equal "$stderr" ""
+  assert_equal "$(calls)" 2
+  [ "$(slept)" -ge 118 ]
+  [ "$(slept)" -le 121 ]
+  grep -q '|api rate_limit --jq .resources.graphql.reset' "$BATS_TEST_TMPDIR/real.log"
+  # A REST limit reads the reset of whichever bucket is spent.
+  : > "$BATS_TEST_TMPDIR/real.log"
+  RATE=1 RATE_ERR='HTTP 403: API rate limit exceeded for user ID 1.' REAL_OUT=ok run as_caller agent-land api repos/other/x/pulls
+  assert_success
+  grep -q '|api rate_limit --jq \[.resources\[\] | select(.remaining == 0) | .reset\] | min' "$BATS_TEST_TMPDIR/real.log"
+  # GH_RETRY_TRIES=1 turns off the 5xx retry only, never this wait.
+  : > "$BATS_TEST_TMPDIR/real.log"
+  GH_RETRY_TRIES=1 RATE=1 REAL_OUT=ok run as_caller agent-land search prs --owner other -- x
+  assert_success
+  assert_equal "$(calls)" 2
+}
+
+@test "rate: a spent budget fails at once for a caller no reserve list names, and past GH_RATE_WAIT_CAP_S" {
+  rate_setup
+  echo $(( $(date +%s) + 120 )) > "$BATS_TEST_TMPDIR/spent"
+  RATE=99 run --separate-stderr as_caller fleet-bench search prs --owner other -- x
+  assert_failure 1
+  assert_equal "$(calls)" 1
+  [[ "$stderr" == *"only GH_RESERVE_CALLERS wait for the reset"* ]]
+  : > "$BATS_TEST_TMPDIR/real.log"
+  GH_RATE_WAIT_CAP_S=60 RATE=99 run --separate-stderr as_caller agent-land search prs --owner other -- x
+  assert_failure 1
+  assert_equal "$(calls)" 1
+  [[ "$stderr" == *"past the 60s GH_RATE_WAIT_CAP_S"* ]]
+  assert_equal "$(slept)" ""
+  # NEGATIVE CONTROL: the same read inside the cap waits and goes through
+  RATE=1 REAL_OUT=ok run as_caller agent-land search prs --owner other -- x
+  assert_success
+}
+
+@test "rate: a secondary limit or a 429 pauses GH_RATE_PAUSE_S, doubling, for any caller, at most GH_RATE_TRIES runs" {
+  rate_setup
+  GH_RATE_PAUSE_S=5 RATE=99 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' run --separate-stderr as_caller fleet-bench api repos/other/x/pulls
+  assert_failure 1
+  assert_equal "$(calls)" 3
+  assert_equal "$(slept)" "5 10"
+  [[ "$stderr" == *"still rate limited after 3 runs"* ]]
+  # the pause doubles no further than GH_RATE_WAIT_CAP_S
+  : > "$BATS_TEST_TMPDIR/real.log"
+  rm -f "$BATS_TEST_TMPDIR/slept"
+  GH_RATE_TRIES=4 GH_RATE_WAIT_CAP_S=8 GH_RATE_PAUSE_S=5 RATE=99 RATE_ERR='HTTP 429' run as_caller fleet-bench api repos/other/x/pulls
+  assert_equal "$(slept)" "5 8 8"
+  : > "$BATS_TEST_TMPDIR/real.log"
+  GH_RATE_PAUSE_S=5 RATE=1 RATE_ERR='gh: Too Many Requests (HTTP 429)' REAL_OUT=ok run --separate-stderr as_caller fleet-bench run list -R other/x --json status
+  assert_success
+  assert_output ok
+  assert_equal "$(calls)" 2
+}
+
+@test "rate: a read with a human at the terminal (stdin) never waits; a search is never deferred on the core budget" {
+  rate_setup
+  GH_RATE_PAUSE_S=5 RATE=99 RATE_ERR='HTTP 429' run --separate-stderr script -qec "$WRAP api repos/other/x/pulls >/dev/null" /dev/null
+  assert_equal "$(calls)" 1
+  assert_equal "$(slept)" ""
+  : > "$BATS_TEST_TMPDIR/real.log"
+  rm -f "$GH_CALLS_DIR/budget" # the run above cached an unreadable reading
+  echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  REAL_OUT=ok run as_caller fleet-bench search prs --owner other -- x
+  assert_success
+  assert_equal "$(calls)" 1
+  # NEGATIVE CONTROL: a REST read from the same caller under the same budget waits
+  run -75 as_caller fleet-bench api repos/other/x/pulls
+}
+
+@test "rate: a write is never run again, and a routed read the App's budget refuses reruns on the user at once" {
+  rate_setup
+  RATE=99 run as_caller agent-land pr merge 5 -R other/x --squash
+  assert_equal "$(calls)" 1
+  : > "$BATS_TEST_TMPDIR/real.log"
+  RATE=1 REAL_OUT=ok run as_caller agent-land run view 5 -R acme/x --json status
+  assert_success
+  assert_equal "$(calls)" 2
+  assert_equal "$(token)" none
+  assert_equal "$(bucket)" user:app-denied
+  assert_equal "$(slept)" ""
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted
