@@ -105,12 +105,13 @@ start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
 # under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
 # one wait on the queue lock, as long as a start waits for the start lock, so a start never holds that lock past
-# what the next one waits.
+# what the next one waits. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then .lock,
+# agent-queue take_lock), so each gets half of what is left.
 start_record() {
   local item=$1 server=$2 session=$3 host=$4 end=$((SECONDS + DISPATCH_START_WAIT))
   shift 4
-  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 1 ? DISPATCH_START_WAIT : 1)) agent-queue set "$item" "$@" >/dev/null &&
-    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 1 ? end - SECONDS : 1)) agent-queue move "$item" running >/dev/null && return 0
+  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 3 ? DISPATCH_START_WAIT / 2 : 1)) agent-queue set "$item" "$@" >/dev/null &&
+    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 3 ? (end - SECONDS) / 2 : 1)) agent-queue move "$item" running >/dev/null && return 0
   if on_host "$host" tmux-close -L "$server" session "$session" >/dev/null 2>&1; then
     say "started $session, but could not mark queue item $item running; closed $session, so $item stays queued with no session on it (wt gc reaps its empty worktree)"
   else
@@ -276,7 +277,7 @@ cmd_start() {
       [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
       gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
     else
-      launch_mode "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
+      launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
       eff=$(claude_effort "$it") || return 2
       [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
       lane_sandbox "$cwd" || return 1
@@ -316,7 +317,7 @@ cmd_start() {
       lane_sandbox "$cwd" "$host" || return 1
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
       [ "$mode" = plan ] || mode=bypassPermissions
-      launch_mode "$mode"
+      launch_mode claude "$mode"
       cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
       acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
     else

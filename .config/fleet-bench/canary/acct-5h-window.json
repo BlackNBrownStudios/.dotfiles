@@ -11,13 +11,13 @@
   ],
   "oracle": {
     "paths": [
-      "tests/unit/claude_acct/claude_acct.bats"
+      "tests/unit/claude_acct.bats"
     ],
     "cmd": [
       "tests/vendor/bats-core/bin/bats",
       "-f",
       "^(textfile: a reported five hour window publishes its percent and its reset)$",
-      "tests/unit/claude_acct/claude_acct.bats"
+      "tests/unit/claude_acct.bats"
     ]
   }
 }

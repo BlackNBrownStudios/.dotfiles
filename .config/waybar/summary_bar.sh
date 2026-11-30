@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034  # the documents summary_read sets, the caps and BAR_JQ are for the scripts that source this
 # summary_bar.sh - what the queue and agents chip hovers (queue.sh, ai_agents.sh) share: one read of the
 # summary documents the fleet lease holder's agent-mqtt-publish sends retained as agents/<host>/summary/<topic>
-# (`hub bar --json` as summary/bar, hub-core bar.rs; `hub cards --json --figures` as summary/cards,
+# (`hub bar --json` as summary/bar, hub-core bar.rs; agent-web's `/widget.json?figures=true` as summary/cards,
 # widget_doc.rs), the caps of the bar channel in channels.toml, and the jq that lays the rows out. Source it
 # after pango.sh and prom.sh.
 

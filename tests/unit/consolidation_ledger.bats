@@ -262,3 +262,21 @@ NS
   run bash -c '"$0" ledger --json | jq -e ".runners == 2 and .timers == 2"' "$SUBJECT"
   assert_success
 }
+
+@test "a launch in a tool folder's lib is held by its file's row or its tool's row, and another tool's row does not hold it" {
+  mkdir -p "$LEDGER_SRC/.local/src/runner/lib" "$LEDGER_SRC/.local/src/other/lib"
+  printf '#!/bin/sh\nclaude -p "do it"\n' > "$LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  run "$SUBJECT" ledger --unlisted
+  assert_failure
+  assert_output --partial "launch with no PIPELINES.md row: $LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  sed -i 's/^| --- | --- |$/&\n| `other` (its probe) | a hand run |/' "$LEDGER_PIPELINES"
+  run "$SUBJECT" ledger --unlisted
+  assert_failure
+  assert_output --partial "launch with no PIPELINES.md row: $LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  sed -i 's/^| --- | --- |$/&\n| `runner` (its probe) | a hand run |/' "$LEDGER_PIPELINES"
+  run "$SUBJECT" ledger --unlisted
+  refute_output --partial "runner/lib/launch.sh"
+  sed -i '/^| `runner` (its probe)/d; s/^| --- | --- |$/&\n| `launch.sh` (its probe) | a hand run |/' "$LEDGER_PIPELINES"
+  run "$SUBJECT" ledger --unlisted
+  refute_output --partial "runner/lib/launch.sh"
+}
