@@ -101,6 +101,7 @@ impl<T> PaneRead<T> {
     }
 }
 
+#[derive(Default)]
 pub struct ReleasesView {
     /// The query, state chip and sort, applied by `hub_core::table::View` as agent-web does.
     pub table: DataTable,
@@ -128,26 +129,6 @@ pub struct ReleasesView {
     pub flow_window: String,
     /// How far Flow is scrolled.
     pub flow_down: usize,
-}
-
-impl Default for ReleasesView {
-    fn default() -> Self {
-        ReleasesView {
-            table: DataTable::default(),
-            open: false,
-            down: 0,
-            others: false,
-            cl: PaneRead::default(),
-            st: PaneRead::default(),
-            rel: PaneRead::default(),
-            ver: PaneRead::default(),
-            inner: "",
-            want: None,
-            flow_project: String::new(),
-            flow_window: String::new(),
-            flow_down: 0,
-        }
-    }
 }
 
 /// Releases' layout entry: its inner tabs.
