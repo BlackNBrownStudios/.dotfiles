@@ -404,6 +404,7 @@ def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
+# (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
 # (a tier above the row, size L, a hold) stays on the board under its skip: fleet-bench triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);

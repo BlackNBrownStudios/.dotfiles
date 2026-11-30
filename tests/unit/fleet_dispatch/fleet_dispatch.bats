@@ -611,10 +611,11 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   project game beta "$SANDBOX/repos/game"
   row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
   row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
+  row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'
+  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
   # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
-  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch
   export KPI_BOARD=game
   run picks "$(all_open)" 5
   assert_success
@@ -629,7 +630,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 5
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-1'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'

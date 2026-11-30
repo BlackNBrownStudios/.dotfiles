@@ -12,10 +12,11 @@ candidates_drop() {
     && mv -f "$CANDIDATES.$$" "$CANDIDATES" || rm -f "$CANDIDATES.$$"
 }
 
-# picks <candidates> <room> -> the rows to launch, never a triage_queued red (triage_promote's): the row's latest verdict is a dispatch made
+# picks <candidates> <room> -> the rows to launch: the row's latest verdict is a dispatch made
 # under a policy that still defines its rule, for its current text, S or M, clear, agent-only, naming one area, and
 # judged no higher a tier than the row counts as (all checked here too, so a lax verdict cannot
 # launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
+# A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
 # A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
 # is asked of it, only the tier ceiling, and a `failed` verdict (its session died) still holds it. It
 # keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
@@ -718,7 +719,7 @@ t3_rows() {
   done
 }
 
-# t3_ready <rows> -> the t3_rows, but a triage_queued red (picks), whose verdict, under a policy that still defines its rule and for the row's current
+# t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that
 # area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks).
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
