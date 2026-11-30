@@ -166,6 +166,31 @@ J
   assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
 }
 
+@test "skip TTL: a skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one holds (ar-1282)" {
+  # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
+  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
+  project game alpha "$SANDBOX/repos/game"
+  row game agent 'fresh' "- [ ] fresh $T"
+  row game agent 'old' "- [ ] old $T"
+  row game agent 'exited' "- [ ] exited $T"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  for k in fresh old exited; do
+    if [ "$k" = fresh ]; then at=$(date -d '-1 hour' '+%Y-%m-%dT%H:%M:%S%:z'); else at=$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z'); fi
+    jq -cn --arg sig "$(policy_sig)" --arg k "$k" --arg l "$(line_of game agent "$k")" --arg at "$at" \
+      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
+       + (if $k == "exited" then {exit: "sheet"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  done
+  # a skip skip_exits stamped with `exit` holds past the TTL: it is what stops a second copy
+  DISPATCH_SKIP_TTL_HOURS=12 run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'old'
+  DISPATCH_SKIP_TTL_HOURS=12 run cmd_suggest --json
+  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'fresh=skip old=unjudged exited=skip'
+  # 0 is off: both skips hold
+  DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
+  assert_equal "$output" ''
+}
+
 @test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
   stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"game\",\"lane\":\"agent\",\"key\":\"olddisp\",\"verdict\":\"skip\",\"rule\":\"nope\"}]}"'
   project game beta "$SANDBOX/repos/game"
