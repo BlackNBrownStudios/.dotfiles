@@ -383,8 +383,8 @@ EOF
   [ ! -e "$old" ]
   [ -e "$last" ]
   [ -e "$now" ]
-  # The next run still sees a log that covers the window. Pruning every month before it left only
-  # this month's file, and archive then moved nothing for 90 days (a red on the 1st to 10th of a month's cutoff).
+  # The next run still sees a log that covers the window. Pruning every month before the cutoff's
+  # month left only this month's file, whose first line is after the cutoff, so archive moved nothing.
   run "$BIN" archive "$DIR"
   assert_success
   refute_output --partial "nothing moves until"

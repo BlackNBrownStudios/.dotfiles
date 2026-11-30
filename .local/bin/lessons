@@ -576,7 +576,8 @@ cmd_archive() {
   cutoff=$(date -d "-$days days" +%F)
 
   # Coverage: a lesson "nobody picked in N days" means something only once the log is N days
-  # old. Before that a real run moves nothing and says when it will start.
+  # old. Before that a real run moves nothing and says when it will start. The prune below keeps the
+  # newest month before the window for this reason.
   local first
   for first in "$deliv"/20[0-9][0-9]-[01][0-9].tsv; do
     [ -f "$first" ] && since=$(head -1 "$first" | cut -f1)
