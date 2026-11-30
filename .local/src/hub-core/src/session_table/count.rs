@@ -31,6 +31,23 @@ impl Count {
     }
 }
 
+/// The SESSIONS tile's value and detail for a count, or its no-data text when the document could
+/// not be read (`None`): `working/total`, and the hosts the pass could not read named.
+pub fn tile_text(count: Option<&Count>) -> (String, String) {
+    let Some(c) = count else {
+        return ("?/?".to_string(), "state.json not read".to_string());
+    };
+    let unread = if c.unread.is_empty() {
+        String::new()
+    } else {
+        format!(", {} not read", c.unread.join(", "))
+    };
+    (
+        format!("{}/{}", c.bucket("WORKING"), c.total),
+        format!("working, {} need you{unread}", c.bucket("NEEDS")),
+    )
+}
+
 /// Count the sessions of a state document (`state.json`'s parsed text). A document with no
 /// `sessions` array counts none: the caller decides whether that is unreadable.
 pub fn count(doc: &Value) -> Count {

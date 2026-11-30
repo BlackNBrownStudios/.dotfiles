@@ -266,6 +266,28 @@ feed_lines() {
     printf '%s\t{"lease_holder":%s}\n' "agents/$HOST_ID/summary/feed" "$held"
 }
 
+# read_cards <fd> -> the cards document on <fd>, read to the end and closed; says so on stderr when empty.
+read_cards() {
+    local fd="$1" cards
+    cards="$(cat <&"$fd")"; exec {fd}<&-
+    [ -n "$cards" ] || echo "agent-mqtt-publish: hub cards gave nothing; the sessions figures are null this run" >&2
+    printf '%s' "$cards"
+}
+
+# sessions_summary <buckets json> <cards json> (the pane rows on stdin) -> the summary sessions payload.
+# state, working and attention are hub-core's Sessions figures from the cards document (every host, less
+# the fleet's own), null on a host that reads no cards (not the lease holder), never a pane count; `buckets`
+# are the state document's own `counts`. The pane rows are per-pane detail only.
+sessions_summary() {
+    local figs
+    figs="$(jq -c '.figures // {}' <<< "${2:-null}" 2>/dev/null)" || figs='{}'
+    jq -c --argjson f "$1" --argjson n "$figs" '
+        {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
+         attention: ($n.sessions_need_you // null),
+         buckets: ({unknown: 0} + $f.zero + ($f.counts // {})),
+         fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}'
+}
+
 snapshot() {
     local f name st dfd='' ofd='' cfd='' bfd=''
 
@@ -383,23 +405,17 @@ snapshot() {
     [ -n "$bfd" ] && bar_lines "$bfd"
     # The cards document is read once: it is a summary of its own and the Sessions figures below.
     local cards=''
-    if [ -n "$cfd" ]; then
-        cards="$(cat <&"$cfd")"; exec {cfd}<&-
-        [ -n "$cards" ] || echo "agent-mqtt-publish: hub cards gave nothing; the sessions figures are null this run" >&2
-    fi
+    [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
     [ -n "$cards" ] && cards_lines "$cards"
 
     # Interactive sessions: live Claude panes from `agent-panel list`. Glyphs are agent-panel's
     # own: `~` working, `!` needs you, anything else idle. One summary sensor, plus one sensor
-    # per project. The summary's figures (state, working, attention) are hub-core's Sessions
-    # figures from the cards document, every host and less the fleet's own, and null where this
-    # host reads no cards (not the lease holder): never a pane count. Its `buckets` are the state
-    # document's own `counts`. The pane rows below are per-pane detail (glyph, title) only.
+    # per project.
     # The delivery bucket (NEEDS, LANDED, STALLED, ...) is read from the fleet state document,
     # never worked out here: agent-panel is the live tier, the document the slower one, and
     # a session the document has not seen yet has bucket null.
     if command -v agent-panel >/dev/null 2>&1; then
-        local sessions proj fleet buckets figs
+        local sessions proj fleet buckets
         fleet="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
         # main_red: repos whose default branch is red, the document's main[] (a widget line).
         # zero: every bucket at 0, so `buckets` names each one and an emptied bucket reads 0,
@@ -415,12 +431,7 @@ snapshot() {
              | {target: .[0], glyph: .[1], project: .[2], title: .[3],
                 status: (if .[1] == "~" then "working" elif .[1] == "!" then "attention" else "idle" end),
                 bucket: ($f.by[.[0]] // null)}]')"
-        figs="$(jq -c '.figures // {}' <<< "${cards:-null}" 2>/dev/null)" || figs='{}'
-        emit summary sessions mdi:console "$(jq -c --argjson f "$buckets" --argjson n "$figs" '
-            {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
-             attention: ($n.sessions_need_you // null),
-             buckets: ({unknown: 0} + $f.zero + ($f.counts // {})),
-             fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}' <<< "$sessions")" \
+        emit summary sessions mdi:console "$(sessions_summary "$buckets" "$cards" <<< "$sessions")" \
             '{"state_class":"measurement"}'
         # State is the group's most urgent status, so a widget or automation can key on it.
         while IFS= read -r proj; do

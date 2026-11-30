@@ -334,20 +334,8 @@ impl Infra {
             Level::Red => "RED".to_string(),
             Level::Nodata => NO_DATA.to_uppercase(),
         };
-        let (sessions_value, sessions_detail) = match &self.sessions {
-            Some(c) => {
-                let unread = if c.unread.is_empty() {
-                    String::new()
-                } else {
-                    format!(", {} not read", c.unread.join(", "))
-                };
-                (
-                    format!("{}/{}", c.bucket("WORKING"), c.total),
-                    format!("working, {} need you{unread}", c.bucket("NEEDS")),
-                )
-            }
-            None => ("?/?".to_string(), "state.json not read".to_string()),
-        };
+        let (sessions_value, sessions_detail) =
+            crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
         let tile = |name: &'static str, value: String, detail: String, rollup: String, level| Kpi {
             name,

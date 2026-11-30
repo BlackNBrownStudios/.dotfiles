@@ -7,7 +7,7 @@
 
 mod count;
 mod live;
-pub use count::{count, Count};
+pub use count::{count, tile_text, Count};
 pub use live::{join_agents, split_worker, worker_pane, Live, RowAgent, Sidebar, WorkerPane};
 
 use std::collections::{HashMap, HashSet};
