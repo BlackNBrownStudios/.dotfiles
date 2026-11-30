@@ -46,8 +46,8 @@ source_text() {
     esac
 }
 
-# rows -> the overrides file's rows that are not ended, one key|value|from|until|by a line
-rows() {
+# live_rows -> the overrides file's rows that are not ended, one key|value|from|until|by a line
+live_rows() {
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
     awk -F'|' -v now="$NOW" 'NF && !($4 ~ /^[0-9]+$/ && $4 + 0 <= now)' "$SETTINGS_OVERRIDES"
 }
@@ -76,7 +76,7 @@ cmd_list() {
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
         jq -Rn --argjson now "$NOW" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
-            --arg group "$group" --rawfile rows <(rows) '
+            --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
             def typed($t): if . == "" or . == null then null
                 elif $t == "int" or $t == "float" then (tonumber? // null)
@@ -106,7 +106,7 @@ cmd_list() {
             printf '%-28s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
         done <<< "${lines%$'\n'}"
         local r f u by
-        r=$(rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
+        r=$(live_rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
         if [[ -n "$r" ]]; then
             echo
             echo "schedule ($SETTINGS_OVERRIDES):"
