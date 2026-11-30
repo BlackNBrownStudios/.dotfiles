@@ -193,7 +193,7 @@ chain_counts() {
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
-# it cannot be read, so merged_open_rows then counts every open row (it can only over-count, never hide a lost close)
+# it cannot be read, so merged_open_rows then counts every reopened row too (an over-count, never a hidden lost close)
 row_reopens() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
   { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
@@ -220,8 +220,9 @@ chain_links() {
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
     ($b[0].open_of? // null) as $parents
-    # a parent id -> the newest day one of its children closed in the window (the feed'"'"'s done rows)
-    | ([$b[0].done? // [] | .[] | .closed as $c | (.tags // [])[] | strings | select(startswith("of/"))
+    # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
+    | ([($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
+        | (.tags // [])[] | strings | select(startswith("of/"))
         | {k: (ltrimstr("of/") | ascii_downcase), v: $c}] | group_by(.k) | map({key: .[0].k, value: (map(.v) | max)})
         | from_entries) as $kidclosed
     | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
@@ -230,7 +231,7 @@ chain_links() {
          | {total: ($c | length),
             hit: ($c | map(select($refs[itemkey])) | length)} end) as $cov
     | ($b // [] | map(select(.lane == "agent"))) as $agent
-    | ($b // [] | map("\(.project):\(.id)") | INDEX(.)) as $open
+    | ($b // [] | INDEX("\(.project):\(.id)")) as $open
     | ($agent | map(select(.automation != false and .type != "epic"))) as $linkable
     | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
@@ -242,7 +243,8 @@ chain_links() {
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (($reopens[.] // 0) <= $f
-                  and ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F"))))))) | length end))",
+                  and ($open[.].requested != true
+                    or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
       "ownerless_running=\(n(if $a == null then null
         else $a | map(ownerless) | length end))",
       "epic_linked_share=\(n(if $b == null or $p == null then null

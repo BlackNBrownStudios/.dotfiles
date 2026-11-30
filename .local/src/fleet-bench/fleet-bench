@@ -836,8 +836,9 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row an
 # open row names as its #of/ parent is waiting on that child, not a lost close: `ptask done` refuses a
 # row with open children, so the landing's close was refused by design (ar-6771); the children are the feed's open_of, in any release, as .rows holds only the open one, and a feed without it is unreadable (ar-6521).
-# So is one whose child closed on or after the item's finish day (the feed's done rows, of/<id>): the landing's close
-# went to its children, and a parent that stays open past them carries its own work (notes has_own_work: #requested).
+# So is a #requested row with a child done on or after the item's finish day (the feed's done rows, of/<id>, no dup):
+# the landing's close went to its children, and notes keeps a #requested parent open past them on its own work
+# (has_own_work). Any other parent closes with its last child, so one still open still counts.
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
