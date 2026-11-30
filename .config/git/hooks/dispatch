@@ -10,7 +10,7 @@
 #   3. git-lfs, for a repo whose .gitattributes use it and a hook name lfs owns (a fresh clone has no
 #      .git/hooks, because `git lfs install --local` refuses to write into this dir);
 #   4. nothing.
-# A repo that sets its own core.hooksPath (dotfiles, dotfiles-private, platform) overrides the
+# A repo that sets its own core.hooksPath (dotfiles, dotfiles-private) overrides the
 # global value and never gets here. Why: a committed hook does nothing until something points
 # core.hooksPath at it, and a per-repo setup step reached 7 of 26 playground worktrees (plan
 # prepush-every-repo; ~/.local/src/docs/ci.md speed lever 3). Stdin and exit status reach the
