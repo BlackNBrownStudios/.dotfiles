@@ -255,10 +255,15 @@ impl Writer {
     }
 
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every
-    /// writer but a person at a terminal (the human's own words) and agent-queue's story row, which
-    /// records an item already started (`ingest::ORIGIN_STORY`), not new work.
+    /// writer of new work. Work already on the board passes: the person's own words, agent-queue's
+    /// story row of an item already started (`ingest::ORIGIN_STORY`), and a plan's phase
+    /// ([`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
     pub(super) fn capped(&self) -> bool {
-        !self.person && self.name.as_deref() != Some(crate::ingest::ORIGIN_STORY)
+        !self.person
+            && !matches!(
+                self.name.as_deref(),
+                Some(ORIGIN_PLAN | crate::ingest::ORIGIN_STORY)
+            )
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -354,8 +359,8 @@ pub(super) fn session_line(text: &str) -> bool {
 /// The intake gate's verdict on the one agent row `add_via` is about to write: Some(exit code) when
 /// it refuses (printing why), None when the row goes on to the shortlist check. The evidence gate
 /// comes first, for the writers that self-check (a row it refuses needs no shortlist review). The
-/// daily cap holds every writer that files a new row on any agent board, a plan's phases and the
-/// machine filers too; a twin was refused earlier, so only a row that would be new counts.
+/// daily cap holds every writer that files new work on any agent board, the machine filers too
+/// ([`Writer::capped`]); a twin was refused earlier, so only a row that would be new counts.
 pub(super) fn intake_refusal(
     p: &Profile,
     canon: &str,
@@ -538,10 +543,11 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// types a sizing tag sets the sizing, and one that types a gate of a kind sets that kind's gates;
 /// a gate comes off with `ptask tag --remove`. Why: fleet-bench's reopen of a red retexts its row,
 /// which dropped `#ask/<id>` and restarted a row still waiting on the human (ar-3624, 2026-11-25).
-/// The row's `#why/<reason>` rides over too when `new` types no reason and no priority: the edit
-/// keeps the priority ([`md::retext_task`]) and the reason is that priority's, so dropping it made
-/// the row a prio_default again on every refresh of a red (ar-6525). A typed priority may need
-/// another reason, so it takes none from `old`.
+/// The row's `#why/<reason>` rides over too when `new` types no reason and no priority other than
+/// `old`'s own: the edit keeps that priority ([`md::retext_task`]) and the reason is that
+/// priority's, so dropping it made the row a prio_default again on every refresh of a red, or a
+/// retext that typed the row's own `#high` (ar-6525). Another typed priority may need another
+/// reason, so it takes none from `old`.
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
     let typed = md::find_hashtags(new);
@@ -560,10 +566,8 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
         .into_iter()
         .filter(|t| gate_kind(&t.to_lowercase()).is_some_and(|k| !set.contains(&k)))
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")));
-    if typed
-        .iter()
-        .any(|t| t.starts_with(crate::reasons::TAG) || md::is_priority(t))
-    {
+    let repriced = md::task_priority(new).is_some_and(|p| Some(p) != md::task_priority(old));
+    if repriced || typed.iter().any(|t| t.starts_with(crate::reasons::TAG)) {
         return out;
     }
     crate::reasons::tags_of(old)

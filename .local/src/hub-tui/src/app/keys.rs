@@ -27,9 +27,7 @@ impl App {
         if t == Tab::Schedules {
             self.read_schedules();
         }
-        if t == Tab::Stack {
-            self.read_stack();
-        }
+        self.read_polled(t, false);
         if t == Tab::Releases {
             self.read_releases();
         }

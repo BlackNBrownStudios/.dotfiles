@@ -1,0 +1,477 @@
+#!/usr/bin/env bats
+# settings and lib/settings.sh: a setting's value in force is a window in force now, else the standing
+# override, else its default (the conf line, or the registry row's own), and `settings` is the one
+# writer of the overrides. The registry types and bounds each key: a set checks both, a read the type.
+# A window that ends falls back with no timer, so each case runs at a fixed clock (SETTINGS_NOW).
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  sandbox_init basic
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_NOW=1800000000 TZ=UTC
+  ST="$REPO_ROOT/.local/bin/settings"
+  CONF="$REPO_ROOT/.config/claude-acct/pace.conf"
+  DEFAULT=$(sed -n 's/^BURN_OVER_PCT=//p' "$CONF")
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/settings.sh"
+  seed_runner_confs
+}
+
+# A runner row's default is its own runner's conf line, and those confs are private, so a fleet-wide read
+# (settings --json) needs one stub per conf-backed row: the key set to a value of its type.
+seed_runner_confs() {
+  local k id key
+  while IFS= read -r k; do
+    id=${k#runner.}; key=${id#*.}; id=${id%%.*}
+    [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
+  done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
+}
+
+H=3600
+K=pace.BURN_OVER_PCT
+
+@test "settings_get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself" {
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  assert_equal "$(settings_source $K)" default
+  run "$ST" set $K 100
+  assert_success
+  assert_equal "$(settings_get $K)" 100
+  assert_equal "$(settings_source $K)" override
+  run "$ST" set $K 300 --until "@$((SETTINGS_NOW + 2 * H))"
+  assert_success
+  assert_equal "$(settings_get $K)" 300
+  assert_equal "$(settings_source $K)" "window $((SETTINGS_NOW + 2 * H))"
+  # a window ahead is not in force yet
+  run "$ST" set $K 50 --from "@$((SETTINGS_NOW + 3 * H))" --until "@$((SETTINGS_NOW + 4 * H))"
+  assert_success
+  assert_equal "$(settings_get $K)" 300
+  SETTINGS_NOW=$((SETTINGS_NOW + 3 * H + 1)) && assert_equal "$(settings_get $K)" 50
+  # past both windows, with no write and no timer, the standing value is back
+  SETTINGS_NOW=$((SETTINGS_NOW + 2 * H)) && assert_equal "$(settings_get $K)" 100
+  run "$ST" end $K
+  assert_success
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  # another key is untouched by any of it
+  assert_equal "$(settings_get pace.RESERVE_PCT)" "$(sed -n 's/^RESERVE_PCT=//p' "$CONF")"
+  run "$ST" get pace.RESERVE_PCT
+  assert_success
+  assert_output "$(sed -n 's/^RESERVE_PCT=//p' "$CONF")"
+}
+
+@test "settings set refuses a key the registry lacks, a value not of its type or out of its bounds, and writes nothing" {
+  run "$ST" set $K 100
+  assert_success
+  cp "$SETTINGS_OVERRIDES" "$SANDBOX/before"
+  run "$ST" set NO_SUCH_KEY 5
+  assert_failure 1
+  assert_output --partial "'NO_SUCH_KEY' is not a setting in $SETTINGS_REGISTRY"
+  run "$ST" set "$K=1" 5
+  assert_failure 1
+  run "$ST" set $K 3e2
+  assert_failure 1
+  assert_output --partial "$K takes a whole number, not '3e2'"
+  # a leading zero is refused: a reader's bash arithmetic would take 08 as a bad octal, 010 as 8
+  run "$ST" set $K 010
+  assert_failure 1
+  assert_output --partial "$K takes a whole number, not '010'"
+  run "$ST" set $K -5
+  assert_failure 1
+  assert_output --partial "-5 is under $K's min of 0"
+  run "$ST" set $K 1001
+  assert_failure 1
+  assert_output --partial "1001 is over $K's max of 1000 (its row in $SETTINGS_REGISTRY)"
+  run "$ST" set pace.SESSION_RATE 1.5
+  assert_failure 1
+  assert_output --partial "over pace.SESSION_RATE's max of 1"
+  # negative control: the refusals left the row as it was
+  [ "$(cat "$SETTINGS_OVERRIDES")" = "$(cat "$SANDBOX/before")" ]
+  [ "$(cat "$SANDBOX/before")" = "$K|100|$SETTINGS_NOW||hand" ]
+  # every registry key is settable, a float one to a decimal; an accepted value replaces the row
+  run "$ST" set $K 1000
+  assert_success
+  run "$ST" set pace.SESSION_RATE 0.09
+  assert_success
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|1000|$SETTINGS_NOW||hand
+pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
+}
+
+@test "a window must end in the future, after its start, within window_max_days, and overlap no other of its key" {
+  days=$(jq '.window_max_days' "$SETTINGS_REGISTRY")
+  run "$ST" set $K 300 --until "@$((SETTINGS_NOW - 1))"
+  assert_failure 1
+  assert_output --partial 'is not in the future'
+  run "$ST" set $K 300 --from "@$((SETTINGS_NOW + 2 * H))" --until "@$((SETTINGS_NOW + H))"
+  assert_failure 1
+  assert_output --partial 'is not after the start'
+  run "$ST" set $K 300 --until "@$((SETTINGS_NOW + days * 86400 + 1))"
+  assert_failure 1
+  assert_output --partial "longer than window_max_days ($days days, $SETTINGS_REGISTRY)"
+  run "$ST" set $K 300 --until 'not a time'
+  assert_failure 1
+  assert_output --partial "cannot read the time 'not a time'"
+  run "$ST" set $K 300 --from "@$SETTINGS_NOW"
+  assert_failure 1
+  assert_output --partial '--from needs --until or --for'
+  run "$ST" set $K 300 --for 2h --until "@$((SETTINGS_NOW + H))"
+  assert_failure 1
+  assert_output --partial '--for and --until both end a window'
+  run "$ST" set $K 300 --for 2x
+  assert_failure 1
+  assert_output --partial "--for takes <n>m, <n>h or <n>d, not '2x'"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  # the cap itself is taken
+  run "$ST" set $K 300 --until "@$((SETTINGS_NOW + days * 86400))"
+  assert_success
+  # one that overlaps is refused, one that starts where it ends is not
+  run "$ST" set $K 50 --from "@$((SETTINGS_NOW + H))" --until "@$((SETTINGS_NOW + 2 * H))"
+  assert_failure 1
+  assert_output --partial "it overlaps the $K window 300"
+  assert_output --partial "settings end $K @$SETTINGS_NOW"
+  run "$ST" set $K 50 --from "@$((SETTINGS_NOW + days * 86400))" --for 90m
+  assert_success
+  run tail -n 1 "$SETTINGS_OVERRIDES"
+  assert_output "$K|50|$((SETTINGS_NOW + days * 86400))|$((SETTINGS_NOW + days * 86400 + 90 * 60))|hand"
+  [ "$(grep -c . "$SETTINGS_OVERRIDES")" = 2 ]
+}
+
+@test "settings end: a window in force ends now, one ahead is removed, and no FROM ends only the standing one" {
+  "$ST" set $K 100
+  "$ST" set $K 300 --until "@$((SETTINGS_NOW + H))"
+  "$ST" set $K 50 --from "@$((SETTINGS_NOW + 2 * H))" --until "@$((SETTINGS_NOW + 3 * H))"
+  run "$ST" end $K "@$SETTINGS_NOW"
+  assert_success
+  assert_output "$K: 100 now (override)"
+  run "$ST" end $K "@$((SETTINGS_NOW + 2 * H))"
+  assert_success
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|100|$SETTINGS_NOW||hand"
+  # a window that is not there, or has ended, is refused and the file is kept
+  run "$ST" end $K "@$((SETTINGS_NOW + 9 * H))"
+  assert_failure 1
+  assert_output --partial 'has no window that starts at'
+  run "$ST" end $K
+  assert_success
+  assert_output "$K: $DEFAULT now (default)"
+  run "$ST" end $K
+  assert_failure 1
+  assert_output --partial "$K has no standing override"
+  run "$ST" end pace.NO_SUCH_KEY
+  assert_failure 1
+  assert_output --partial "'pace.NO_SUCH_KEY' is not a setting"
+}
+
+@test "settings --json lists every registry key with its typed value, source, default and bounds, and the schedule with each row's state" {
+  "$ST" set $K 100
+  "$ST" set $K 300 --until "@$((SETTINGS_NOW + H))"
+  "$ST" set $K 50 --from "@$((SETTINGS_NOW + 2 * H))" --until "@$((SETTINGS_NOW + 3 * H))"
+  run --separate-stderr "$ST" --json
+  assert_success
+  assert_equal "$(jq '.settings | length' <<<"$output")" "$(jq '.settings | length' "$SETTINGS_REGISTRY")"
+  assert_equal "$(jq -c ".settings[] | select(.key == \"$K\") | [.group, .type, .value, .source, .until, .default, .min, .max]" <<<"$output")" \
+    "[\"pace\",\"int\",300,\"window\",$((SETTINGS_NOW + H)),$DEFAULT,0,1000]"
+  assert_equal "$(jq -c '.settings[] | select(.key == "pace.SESSION_RATE") | [.type, .value, .source, .until]' <<<"$output")" \
+    "[\"float\",$(sed -n 's/^SESSION_RATE=//p' "$CONF"),\"default\",null]"
+  assert_equal "$(jq -c '[.now, .window_max_days]' <<<"$output")" "[$SETTINGS_NOW,$(jq '.window_max_days' "$SETTINGS_REGISTRY")]"
+  assert_equal "$(jq -c '[.schedule[] | [.key, .value, .from, .until, .by, .state]]' <<<"$output")" \
+    "[[\"$K\",100,$SETTINGS_NOW,null,\"hand\",\"shadowed\"],[\"$K\",300,$SETTINGS_NOW,$((SETTINGS_NOW + H)),\"hand\",\"in_force\"],[\"$K\",50,$((SETTINGS_NOW + 2 * H)),$((SETTINGS_NOW + 3 * H)),\"hand\",\"upcoming\"]]"
+  # the text list says the same: the window and its end, the default and the range beside it
+  run "$ST"
+  assert_success
+  assert_line --index 0 --regexp '^KEY +VALUE +SOURCE +DEFAULT +RANGE$'
+  assert_line --regexp '^pace\.BURN_OVER_PCT +300 +window to [A-Z][a-z]{2} 15 09:00 +'"$DEFAULT"' +0 to 1000$'
+  assert_line --regexp '^pace\.RESERVE_PCT +[0-9]+ +default +[0-9]+ +0 to 50$'
+  # each window names the start that end takes, since the minute alone does not match one set from now
+  assert_line "  $K 50 from $(date -d "@$((SETTINGS_NOW + 2 * H))" '+%a %d %H:%M') until $(date -d "@$((SETTINGS_NOW + 3 * H))" '+%a %d %H:%M'), by hand; settings end $K @$((SETTINGS_NOW + 2 * H))"
+  # past the window the standing row is in force again, and the ended one is out of the schedule
+  SETTINGS_NOW=$((SETTINGS_NOW + H)) run --separate-stderr "$ST" --json
+  assert_equal "$(jq -c '[.schedule[] | .state]' <<<"$output")" '["in_force","upcoming"]'
+}
+
+@test "a malformed row stops settings_get and names the file; settings end drops it, and a set from the hub records agent-web" {
+  echo "$K|lots|0||hand" > "$SETTINGS_OVERRIDES"
+  run --separate-stderr settings_get $K
+  assert_output ''
+  [[ "$stderr" == *"a $K row in $SETTINGS_OVERRIDES is not key|value|from|until|by"* ]] || fail "$stderr"
+  run --separate-stderr "$ST" --json
+  assert_failure 1
+  assert_equal "$(jq -c ".settings[] | select(.key == \"$K\") | [.value, .source]" <<<"$output")" '[null,"malformed"]'
+  # the text list keeps its columns with the value empty
+  run "$ST"
+  assert_failure 1
+  assert_line --regexp '^pace\.BURN_OVER_PCT +- +malformed +'"$DEFAULT"' +0 to 1000$'
+  run "$ST" get $K
+  assert_failure 1
+  run "$ST" end $K
+  assert_success
+  assert_output --partial "dropped a malformed $K row"
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  # the hub's runner sets AGENT_AUDITED to its own pid, the tool's parent; one inherited from
+  # further up is a hand run
+  AGENT_AUDITED=1 "$ST" set $K 100
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|100|$SETTINGS_NOW||hand"
+  AGENT_AUDITED=$BASHPID "$ST" set $K 200
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|200|$SETTINGS_NOW||agent-web"
+}
+
+@test "a write prunes ended windows and replaces the file whole, leaving no temp file" {
+  printf '%s|300|%s|%s|hand\n' "$K" "$((SETTINGS_NOW - 2 * H))" "$((SETTINGS_NOW - H))" > "$SETTINGS_OVERRIDES"
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  "$ST" set $K 100
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|100|$SETTINGS_NOW||hand"
+  run find "$SANDBOX" -maxdepth 1 -name 'overrides.?*' ! -name 'overrides.lock'
+  assert_output ''
+}
+
+@test "settings set pace.WAKE_BUDGET takes a whole number up to its max, never a decimal its readers would refuse" {
+  run "$ST" set pace.WAKE_BUDGET 2.5
+  assert_failure 1
+  assert_output --partial "pace.WAKE_BUDGET takes a whole number, not '2.5'"
+  run "$ST" set pace.WAKE_BUDGET 7
+  assert_failure 1
+  assert_output --partial "over pace.WAKE_BUDGET's max of 6"
+  # negative control: the refusals wrote nothing; a whole value in range is taken
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  run "$ST" set pace.WAKE_BUDGET 6
+  assert_success
+  assert_equal "$(settings_get pace.WAKE_BUDGET)" 6
+}
+
+@test "settings history lists each set and end of a key, oldest first, with who made it" {
+  "$ST" set $K 100
+  SETTINGS_NOW=$((SETTINGS_NOW + 60)) "$ST" set $K 300 --for 1h
+  SETTINGS_NOW=$((SETTINGS_NOW + 120)) "$ST" end $K
+  "$ST" set pace.RESERVE_PCT 5
+  run --separate-stderr "$ST" history $K --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.op, .value, .from, .until, .by]]' <<<"$output")" \
+    "[[\"set\",\"100\",$SETTINGS_NOW,null,\"hand\"],[\"set\",\"300\",$((SETTINGS_NOW + 60)),$((SETTINGS_NOW + 60 + H)),\"hand\"],[\"end\",null,null,null,\"hand\"]]"
+  run "$ST" history $K
+  assert_success
+  assert_line --index 0 --regexp ' set 100 standing, by hand$'
+  assert_line --index 1 --regexp ' set 300 from .* until .*, by hand$'
+  assert_line --index 2 --regexp ' end, by hand$'
+  [ "${#lines[@]}" = 3 ]
+  # a key never set has nothing recorded
+  rm -f "$SANDBOX/history.jsonl"
+  run "$ST" history $K --json
+  assert_success
+  assert_output '[]'
+}
+
+@test "the registry types bool, enum and list keys, gives a row's own default, and a read checks the type but not the bounds" {
+  jq '.settings += [{key: "t.FLAG", type: "bool", default: false}, {key: "t.MODE", type: "enum", values: ["fast", "slow"], default: "fast"},
+      {key: "t.TAGS", type: "list", values: ["x", "y"], default: ["x"]}, {key: "t.COUNT", type: "int", min: 0, max: 5, default: 2}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+  assert_equal "$(settings_get t.FLAG)" false
+  assert_equal "$(settings_get t.TAGS)" x
+  run "$ST" set t.FLAG yes
+  assert_failure 1
+  assert_output --partial "t.FLAG takes true or false, not 'yes'"
+  run "$ST" set t.MODE medium
+  assert_failure 1
+  assert_output --partial "t.MODE takes one of fast, slow, not 'medium'"
+  run "$ST" set t.TAGS x,z
+  assert_failure 1
+  assert_output --partial "t.TAGS takes a comma-separated list of x, y, not 'x,z'"
+  # an empty list is refused, as an empty value of any type is: empty is what an unreadable read prints
+  run "$ST" set t.TAGS ''
+  assert_failure 1
+  assert_output --partial "t.TAGS takes a comma-separated list of x, y, not ''"
+  "$ST" set t.FLAG true
+  "$ST" set t.MODE slow
+  "$ST" set t.TAGS x,y
+  run --separate-stderr "$ST" --json --group t
+  assert_success
+  assert_equal "$(jq -c '[.settings[] | [.key, .value, .default]]' <<<"$output")" \
+    '[["t.FLAG",true,false],["t.MODE","slow","fast"],["t.TAGS",["x","y"],["x"]],["t.COUNT",2,2]]'
+  assert_equal "$(jq -c '[.schedule[].key] | unique' <<<"$output")" '["t.FLAG","t.MODE","t.TAGS"]'
+  # a bound tightened after a set never stops a reader: the read checks the type only
+  echo "t.COUNT|9|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  assert_equal "$(settings_get t.COUNT)" 9
+  # negative control: a value of the wrong type stops it
+  echo "t.MODE|medium|$SETTINGS_NOW|$((SETTINGS_NOW + H))|hand" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr settings_get t.MODE
+  assert_output ''
+  [[ "$stderr" == *"a t.MODE row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type"* ]] || fail "$stderr"
+}
+
+@test "an unreadable registry stops the list and every set with its path" {
+  export SETTINGS_REGISTRY="$SANDBOX/no-registry.json"
+  run "$ST"
+  assert_failure 1
+  assert_output --partial "cannot read the settings registry $SANDBOX/no-registry.json"
+  run "$ST" set $K 100
+  assert_failure 1
+  assert_output --partial "cannot read the settings registry"
+  [ ! -e "$SETTINGS_OVERRIDES" ]
+  run --separate-stderr settings_get $K
+  assert_output ''
+  [[ "$stderr" == *"cannot read the settings registry $SANDBOX/no-registry.json"* ]] || fail "$stderr"
+}
+
+@test "settings stale lists a standing override older than stale_days, never a window or a young one, and --json carries the number" {
+  D=86400
+  run "$ST" stale
+  assert_success
+  assert_output ''
+  printf '%s\n' "pace.RESERVE_PCT|20|$((SETTINGS_NOW - 14 * D))||hand" "$K|300|$((SETTINGS_NOW - 15 * D - 60))||agent-web" \
+    "pace.ACTIVE_MIN|30|$((SETTINGS_NOW - 30 * D))|$((SETTINGS_NOW + H))|hand" > "$SETTINGS_OVERRIDES"
+  run "$ST" stale
+  assert_failure 1
+  # 14 days to the second is not over it; 15 is; a window of any age is not an override left standing
+  assert_output --partial "$K 300: standing since"
+  assert_output --partial "(15 days, over 14); settings promote $K folds it into its default, settings end $K drops it"
+  refute_output --partial RESERVE_PCT
+  refute_output --partial ACTIVE_MIN
+  run "$ST" --json
+  assert_success
+  assert_equal "$(jq .stale_days <<<"$output")" 14
+  run "$ST" stale extra
+  assert_failure 2
+  # negative control: ending it clears the trip
+  run "$ST" end $K
+  run "$ST" stale
+  assert_success
+}
+
+# promote_repo -> a git checkout of the pace conf with a local origin, and a gh stub that records its argv
+promote_repo() {
+  PR="$SANDBOX/repo"
+  mkdir -p "$PR/.config/claude-acct" "$SANDBOX/stubbin"
+  git init -q --bare -b main "$SANDBOX/origin.git"
+  git init -q -b main "$PR"
+  cp "$CONF" "$PR/.config/claude-acct/pace.conf"
+  git -C "$PR" add -A
+  git -C "$PR" -c user.name=t -c user.email=t@t commit -qm seed
+  git -C "$PR" remote add origin "$SANDBOX/origin.git"
+  git -C "$PR" push -q origin main
+  printf '#!/bin/sh\necho "gh $*" >> "%s/gh.log"\necho https://example.test/pr/1\n' "$SANDBOX" > "$SANDBOX/stubbin/gh"
+  chmod +x "$SANDBOX/stubbin/gh"
+  export PATH="$SANDBOX/stubbin:$PATH" SETTINGS_REPO="$PR" SETTINGS_WORKTREES="$SANDBOX/wts"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+}
+
+@test "settings promote cuts a PR that writes the standing override into the conf line, and its body ends the override on merge" {
+  promote_repo
+  run "$ST" set $K 777
+  assert_success
+  run "$ST" promote $K --dry-run
+  assert_success
+  assert_output --partial "BURN_OVER_PCT=$DEFAULT -> BURN_OVER_PCT=777"
+  [ ! -e "$SANDBOX/wts" ]
+  run "$ST" promote $K
+  assert_success
+  assert_output --partial "https://example.test/pr/1"
+  wt="$SANDBOX/wts/repo-promote-pace-burn-over-pct"
+  assert_equal "$(sed -n 's/^BURN_OVER_PCT=//p' "$wt/.config/claude-acct/pace.conf")" 777
+  # only that line changed, on a branch pushed to origin; the checkout the registry names is untouched
+  assert_equal "$(git -C "$wt" diff --numstat origin/main HEAD | cut -f1,2)" "$(printf '1\t1')"
+  git -C "$SANDBOX/origin.git" rev-parse --verify -q settings-promote-pace-burn-over-pct
+  assert_equal "$(sed -n 's/^BURN_OVER_PCT=//p' "$PR/.config/claude-acct/pace.conf")" "$DEFAULT"
+  grep -q "After deploy: settings end $K" "$SANDBOX/gh.log"
+  # the override is still in force until the PR merges
+  assert_equal "$(settings_get $K)" 777
+  # a second promote of the same key names the open one
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "an earlier promote of $K is open"
+}
+
+@test "settings promote refuses a key with no standing override, one already at its default, a window, and a registry-default key" {
+  promote_repo
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "no standing override to promote"
+  run "$ST" set $K "$DEFAULT"
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "already its default"
+  run "$ST" set $K 5 --for 1h
+  run "$ST" end $K
+  run "$ST" set $K 5 --for 1h
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "no standing override to promote"
+  run "$ST" promote NO_SUCH_KEY
+  assert_failure 1
+  assert_output --partial "is not a setting"
+  jq '.settings += [{key: "t.COUNT", type: "int", min: 0, max: 5, default: 2}]' "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+  run "$ST" set t.COUNT 4
+  run "$ST" promote t.COUNT
+  assert_failure 1
+  assert_output --partial "private repo"
+  [ ! -e "$SANDBOX/wts" ]
+}
+
+# A runner group: one conf per runner id (`confs.runner.dir` + `file`), a row's default being that
+# runner's conf line or, for a runner whose conf lacks it, the row's own.
+runner_registry() {
+  jq '.settings += [
+      {key: "runner.alpha.BUDGET_DAY_USD", type: "float", min: 0, max: 5000, scope: "fleet", conf: "runner", label: "a", reader: "t", description: "t"},
+      {key: "runner.alpha.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", default: "yes", label: "a", reader: "t", description: "t"},
+      {key: "runner.beta.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", conf: "runner", label: "b", reader: "t", description: "t"}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+  mkdir -p "$AGENTCTL_CONF_DIR"
+  printf 'NAME=alpha\nBUDGET_DAY_USD=12\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
+  printf 'NAME=beta\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/beta.conf"
+}
+
+@test "a runner row reads the default from that runner's own conf, and an override lays over it" {
+  runner_registry
+  assert_equal "$(settings_get runner.alpha.BUDGET_DAY_USD)" 12
+  assert_equal "$(settings_get runner.beta.ENABLED)" no
+  assert_equal "$(settings_get runner.alpha.ENABLED)" yes
+  run "$ST" set runner.alpha.BUDGET_DAY_USD 30
+  assert_success
+  assert_equal "$(settings_get runner.alpha.BUDGET_DAY_USD)" 30
+  assert_equal "$(sed -n 's/^BUDGET_DAY_USD=//p' "$AGENTCTL_CONF_DIR/alpha.conf")" 12
+  # negative control: a bound of the row still refuses
+  run "$ST" set runner.alpha.BUDGET_DAY_USD 99999
+  assert_failure 1
+}
+
+@test "settings_override prints only a live override, and settings_runner_enabled lays it over the conf's ENABLED" {
+  runner_registry
+  assert_equal "$(settings_override runner.alpha.BUDGET_DAY_USD)" ''
+  assert_equal "$(settings_runner_enabled beta "$AGENTCTL_CONF_DIR/beta.conf")" no
+  assert_equal "$(settings_runner_enabled alpha "$AGENTCTL_CONF_DIR/alpha.conf")" yes
+  assert_equal "$(settings_runner_enabled nope /nonexistent)" yes
+  "$ST" set runner.beta.ENABLED yes
+  assert_equal "$(settings_runner_enabled beta "$AGENTCTL_CONF_DIR/beta.conf")" yes
+  echo "runner.alpha.ENABLED|maybe|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  assert_equal "$(settings_runner_enabled alpha "$AGENTCTL_CONF_DIR/alpha.conf")" invalid
+}
+
+@test "settings env GROUP.ID exports each key of the runner that has a live override, and nothing else" {
+  runner_registry
+  run "$ST" env runner.alpha
+  assert_success
+  assert_output ''
+  "$ST" set runner.alpha.BUDGET_DAY_USD 30
+  run "$ST" env runner.alpha
+  assert_success
+  assert_output 'export BUDGET_DAY_USD=30'
+  # a window counts while it is in force
+  "$ST" set runner.alpha.ENABLED no --for 1h
+  run "$ST" env runner.alpha
+  assert_line 'export BUDGET_DAY_USD=30'
+  assert_line 'export ENABLED=no'
+  # another runner's override is not this one's
+  run "$ST" env runner.beta
+  assert_output ''
+  # negative control: a malformed row stops it, naming the file
+  echo "runner.alpha.BUDGET_DAY_USD|lots|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" env runner.alpha
+  assert_failure 1
+  [[ "$stderr" == *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+}

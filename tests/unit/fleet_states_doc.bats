@@ -474,17 +474,17 @@ check_owner_copies() { # <doc> <file>...
   local t="$BATS_TEST_TMPDIR" n
   n=$(DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" count --debt)
   # a debt entry dropped without lowering the pin
-  sed '/^| `kinds`/ s/`.local\/src\/hub-core\/src\/home.rs` (ar-5455); //' "$DOC" > "$t/dropped.md"
+  sed '/^| `kinds`/ s/`.local\/src\/hub-core\/src\/home.rs` (ar-6967); //' "$DOC" > "$t/dropped.md"
   run FACT_OWNERS check --doc "$t/dropped.md" --debt
   assert_failure
   assert_output --partial "are below Debt pinned"
   # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count
-  sed -e '/^| `room-verdict`/ s/| - |$/| `.local\/bin\/fact-owners` (ar-5455) |/' \
-    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-5455) |/' \
+  sed -e '/^| `room-verdict`/ s/| - |$/| `.local\/bin\/fact-owners` (ar-6967) |/' \
+    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' \
     -e "s/^Debt pinned: .*/Debt pinned: $((n - 1))/" "$DOC" > "$t/bad.md"
   run FACT_OWNERS check --doc "$t/bad.md" --debt
   assert_failure
-  assert_output --partial "debt .local/bin/fact-owners (ar-5455) is no longer a copy"
+  assert_output --partial "debt .local/bin/fact-owners (ar-6967) is no longer a copy"
   assert_output --partial "debt .local/bin/no-such-file does not exist"
   assert_output --partial "are above Debt pinned $((n - 1))"
   # a copy of the account list in a file no Debt cell lists

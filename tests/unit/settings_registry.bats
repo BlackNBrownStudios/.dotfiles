@@ -1,0 +1,107 @@
+#!/usr/bin/env bats
+# The settings registry against what it describes: each row is well formed, each conf line has a row
+# and each row a default that its own type and bounds take, and the public fixture copy is the private
+# file (~/.config/agentctl/settings.json, in ~/.dotfiles-private). That last case needs the private
+# checkout, which this repo's CI cannot see, so it skips without SETTINGS_PRIVATE_REPO.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  sandbox_init basic
+  REG="$TESTS_DIR/fixtures/settings/settings.json"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/settings.sh"
+}
+
+@test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
+  run jq -r '
+    .settings[] | . as $r
+    | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list")) then empty else "type \(.type) is not int, float, bool, enum or list" end),
+        (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
+        (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
+        (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
+        (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
+        (if has("conf") == has("default") then "needs exactly one of conf and default" else empty end),
+        (if has("conf") and (.conf as $c | $reg.confs | has($c) | not) then "conf \(.conf) is not in confs" else empty end)
+      ][] | "\($r.key): \(.)"' --argjson reg "$(cat "$REG")" "$REG"
+  assert_success
+  assert_output ''
+  run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
+  assert_output ''
+  [[ "$(jq '.window_max_days' "$REG")" =~ ^[1-9][0-9]*$ ]] || fail "window_max_days is not a whole number of days"
+}
+
+@test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
+  local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
+  run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \
+    <(jq -r '.settings[] | select(.conf == "pace") | .key' "$REG" | sort)
+  assert_success
+  # negative control: a conf line with no row is caught
+  run diff <({ sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf"; echo pace.NEW_KNOB; } | sort) \
+    <(jq -r '.settings[] | select(.conf == "pace") | .key' "$REG" | sort)
+  assert_failure
+}
+
+# The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
+# cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
+@test "every runner row names a runner and a conf key of its type," {
+  run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$")) then empty else "not a known runner key" end),
+        (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
+        (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
+      ][] | "\($r.key): \(.)"' "$REG"
+  assert_success
+  assert_output ''
+}
+
+@test "every non-call runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
+  for c in "$dir"/*.conf; do
+    id=$(basename "$c" .conf)
+    grep -q '^KIND=call' "$c" && continue
+    jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
+    if grep -q '^ENABLED=' "$c"; then
+      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
+    else
+      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == "" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
+    fi
+  done
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
+@test "every budget line of a runner conf has its row, and the row's default is that conf line" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id k bad=""
+  for c in "$dir"/*.conf; do
+    id=$(basename "$c" .conf)
+    for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
+      grep -q "^$k=" "$c" || continue
+      jq -e --arg k "runner.$id.$k" '.settings[] | select(.key == $k and .conf == "runner")' "$REG" >/dev/null || bad+="$id.$k has no conf-backed row"$'\n'
+    done
+  done
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
+@test "each row's default is of its type and inside its bounds" {
+  local k why bad="" runner_confs=1
+  # a runner row's default is its runner's conf line, and those confs are private: without the checkout
+  # the rows are checked for shape only (above)
+  if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents"; else runner_confs=0; fi
+  while IFS= read -r k; do
+    [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
+    why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
+  done < <(settings_keys)
+  [[ -z "$bad" ]] || fail "$bad"
+  [ "$(settings_keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
+}
+
+@test "the fixture is the private registry, byte for byte" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
+  assert_success
+}

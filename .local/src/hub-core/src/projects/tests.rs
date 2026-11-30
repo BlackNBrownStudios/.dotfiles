@@ -811,6 +811,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             agent_open: 75,
             epic_open: 3,
             epic_backlog: 9,
+            tiers: Some("Today 75 | Release epics 3 | Epic backlog 9".into()),
             ..Project::default()
         }],
         rows: vec![Row {
@@ -842,9 +843,10 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         (1, 1, 0)
     );
     assert_eq!((trader.inbox, trader.requested), (2, 1));
-    // The agent board and feature epic counts in the words every surface uses; the
+    // The agent board and feature epic counts in the CLI's words, which every surface uses; the
     // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
-    assert!(counts(trader).ends_with("; Today 75 | Epics 3 | Epic backlog 9"));
+    assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
+    assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
     assert_eq!(p.board_open, Some(75));
     assert!(
         !counts(&p.cards[2]).contains("Today"),

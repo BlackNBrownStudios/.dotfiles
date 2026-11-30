@@ -513,11 +513,18 @@ locate_row() {
 
 read_open() { [ -n "$queue_read" ] || { queue_items=$(aq_retry list --json 2>/dev/null) && queue_read=1; }; }
 
-# row_worker <board>:<id> -> the slug of another open item (read_open) that names that row, else nothing.
+# row_worker <board>:<id> -> the slug of another open item (read_open) that works or takes that row, else nothing.
 # A row two items name closes with the last of them to land, never under the other: agent-queue's
 # link_row and repoint_row keep the same rule (ar-1793).
 row_worker() {
-  jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select((.row // "" | ascii_downcase) == $r and .slug != $s) | .slug) // empty' <<<"$queue_items"
+  jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select(.slug != $s and ((.row // "" | ascii_downcase) == $r or ((.takes // "" | ascii_downcase | split(" ")) | index($r)) != null)) | .slug) // empty' <<<"$queue_items"
+}
+
+# item_taken_rows -> the id of each row the item takes (its `takes:`, one `<board>:<id>` each), one a line, its
+# own row left out: the rows its landing closes beside it (close_rows). The one source of them for a oneshot's
+# --takes and a plan phase's `takes <row-id>`, which add --plan copies there.
+item_taken_rows() {
+  jq -r '(.row // "" | sub("^[^:]*:"; "")) as $own | (.takes // "") | split(" ")[] | select(. != "") | sub("^[^:]*:"; "") | select(. != $own)' <<<"$it"
 }
 
 # row_closed <project> <id>: rc 0 when the boards' done feed lists that row on that project as done,

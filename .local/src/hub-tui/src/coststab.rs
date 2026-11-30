@@ -19,8 +19,8 @@ use hub_core::display::fmt::usd_est;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
-use hub_core::pace_conf;
 use hub_core::sections::{self, Block};
+use hub_core::settings;
 use hub_core::spend_history::{self, Bar, DayView, History};
 use hub_core::table::Val;
 use ratatui::crossterm::event::KeyCode;
@@ -486,7 +486,6 @@ impl CostsView {
             match *sec {
                 "burn" => out.extend(burn(&b.burn, p, w)),
                 "allowance" => out.extend(allowance(&b.pace, &b.burn, p, w)),
-                "pace" => out.extend(pace_config(&b.pace, p, w)),
                 "consumers" => {
                     let open = consumers_open(self.consumers);
                     out.extend(consumers(&b.consumers, open, p, w))
@@ -618,9 +617,9 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
-/// The Allowance section: the burn allowance in force, what it lets through, and its schedule.
-/// Read-only here: a window is set and ended in agent-web or with `pace-conf`.
-fn allowance(v: &pace_conf::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The Allowance section: the burn allowance in force, and what it lets through.
+/// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
+fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
         let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
@@ -674,91 +673,13 @@ fn allowance(v: &pace_conf::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'s
     for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
-    let rows = a
-        .rows
-        .iter()
-        .map(|r| {
-            let state = match r.state {
-                "In force" => p.good(),
-                _ => p.dim(),
-            };
-            vec![
-                format!("{}%", r.value).into(),
-                r.from.clone().into(),
-                r.until.clone().into(),
-                r.by.clone().into(),
-                cell(r.state, state),
-            ]
-        })
-        .collect();
-    out.extend(
-        Table {
-            header: vec!["ALLOWANCE", "FROM", "UNTIL", "BY", "STATE"],
-            rows,
-            keep: vec![0, 4, 1, 2, 3],
-            right: vec![0],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
     out.push(clip_line(
         Line::styled(
-            "Set or end a window in agent-web (Costs, Limits) or with `pace-conf`.",
+            "Set or end a window in Settings (agent-web or `settings`); its history is there too.",
             p.dim(),
         ),
         w,
     ));
-    out.push(Line::raw(""));
-    out
-}
-
-/// The Pace config section: every pace.conf key, its value and where it came from.
-fn pace_config(v: &pace_conf::View, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if v.keys.is_empty() {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
-        return vec![
-            clip_line(
-                Line::from(vec![
-                    Span::styled("PACE CONFIG  ".to_string(), p.dim()),
-                    Span::styled(why, p.bad()),
-                ]),
-                w,
-            ),
-            Line::raw(""),
-        ];
-    }
-    let rows = v
-        .keys
-        .iter()
-        .map(|k| {
-            let source = if k.source == "default" {
-                p.dim()
-            } else {
-                Style::new()
-            };
-            vec![
-                cell(k.key.clone(), p.head()),
-                k.value.clone().into(),
-                cell(k.source.clone(), source),
-                k.default.clone().into(),
-                if k.editable { "yes" } else { "" }.to_string().into(),
-            ]
-        })
-        .collect();
-    let mut out = vec![clip_line(
-        Line::styled(format!("PACE CONFIG  {} keys", v.keys.len()), p.dim()),
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "SETTABLE"],
-            rows,
-            keep: vec![0, 1, 2, 3, 4],
-            right: vec![1, 3],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
     out.push(Line::raw(""));
     out
 }

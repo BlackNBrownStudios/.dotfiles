@@ -433,8 +433,8 @@ if [ "$dry" -eq 1 ]; then
   mapfile -t b < <(board_cmd)
   [ "$partial" -eq 1 ] || [ "${#b[@]}" -eq 0 ] || echo "board: notes ${b[*]}"
   [ -z "$plan" ] || echo "plan: tick \"- [ ] $phase\" -> \"- [x] ... (#$pr)\" in $plan"
-  [ -z "$plan" ] || [ -z "$(phase_takes "$(phase_line "$plan" "$phase")")" ] ||
-    echo "rows: close $(phase_takes "$(phase_line "$plan" "$phase")" | tr '\n' ' ')with pr:$pr, the rows the phase takes"
+  [ "$partial" -eq 1 ] || [ -z "$(item_taken_rows)" ] ||
+    echo "rows: close $(item_taken_rows | tr '\n' ' ')with pr:$pr, the rows the item takes (takes:)"
   if [ -n "$plan" ] && [ "$partial" -eq 0 ] && [ -n "$(plan_rows "$plan")" ] &&
     [ "$(plan_left "$plan")" = 1 ]; then
     echo "rows: close $(plan_rows "$plan" | tr '\n' ' ')with pr:$pr, the plan's last phase"
@@ -641,7 +641,6 @@ elif [ "${#b[@]}" -gt 0 ]; then
 fi
 
 if [ -n "$plan" ]; then
-  taken=$(phase_takes "$(phase_line "$plan" "$phase")")
   tmp=$(mktemp)
   tick() {
     P="- [ ] $phase" PR="$pr" awk '
@@ -654,6 +653,10 @@ if [ -n "$plan" ]; then
   rm -f "$tmp"
   echo "plan: ticked \"$phase\""
   close_plan_rows
+fi
+# The rows the item takes close with its own row: one path for a oneshot's --takes and a plan phase's `takes <row-id>`.
+if [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ]; then
+  taken=$(item_taken_rows)
   # shellcheck disable=SC2086  # one id a word
   [ -z "$taken" ] || close_rows $taken
 fi
