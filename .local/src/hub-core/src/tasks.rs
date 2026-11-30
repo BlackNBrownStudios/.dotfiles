@@ -431,11 +431,6 @@ impl crate::table::Row for Row {
     }
 
     fn rank(&self, col: &str) -> Val {
-        let at = |list: &[&str], v: &str| {
-            list.iter()
-                .position(|x| *x == v)
-                .map_or(Val::None, |i| Val::Num(i as f64))
-        };
         match col {
             // The sheet's order: the section, then the feed's rank within it.
             "section" => {
@@ -453,10 +448,12 @@ impl crate::table::Row for Row {
                 .position(|p| *p == self.priority)
                 .or((self.priority == "empty").then_some(PRIORITIES.len() - 1))
                 .map_or(Val::None, |i| Val::Num((PRIORITIES.len() - 1 - i) as f64)),
+            // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
+            // so this keeps no size scale of its own; a row with no size ranks as none.
             "size" => self
                 .size
-                .as_deref()
-                .map_or(Val::None, |s| at(&["xs", "s", "m", "l", "xl"], s)),
+                .as_ref()
+                .map_or(Val::None, |_| Val::Num(f64::from(self.weight))),
             "version" => self
                 .release()
                 .map_or(Val::None, |v| Val::Text(release_order(v))),

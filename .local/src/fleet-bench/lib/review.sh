@@ -66,7 +66,7 @@ pr_ci() {
     pr=$(so_forgejo_pr "$1" "$2") || { [ $? -eq 3 ] && return 5; return 1; }
     ledger=$(so_ledger_repo "$1") || return 1
   else
-    pr=$(gh pr view "$2" -R "$1" --json headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit) || return 1
+    pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
   runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$(jq -r .headRefName <<<"$pr")" --until "$(jq -r .mergedAt <<<"$pr")") \
@@ -136,6 +136,9 @@ cmd_review() {
   [ -z "$days" ] || since=$(( t - days * 86400 ))
   cfg=$(section_cfg) || { report_outcome FAILED "project map unreadable"; return 1; }
   new=$(merged_new "$since" "$cfg") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
+  # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
+  # shellcheck source=/dev/null
+  [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
   # a recount leaves two lines for a PR until this runs, so it runs however the loop ends
   [ -z "$new" ] || { trap ci_keep_newest EXIT; trap 'exit 143' TERM INT HUP; }
   while IFS=$'\t' read -r repo num merged sid; do
@@ -332,7 +335,7 @@ prs_json() {
        | from_entries) as $own
     | {as_of: $t, bounds: $b,
        prs: [$prs[] | . + {idle_h: (($t - ((.commit // .updated) | epoch)) / 3600 | floor), owner: $own[.ref]}
-         | ((.owner.state // "review") | IN("running", "waiting", "queued") | not) as $orphan
+         | (.owner == null or .owner.state == "review") as $orphan
          | ((.owner.state // "") | IN("running", "queued")) as $worked
          | ((.checks | IN("PENDING", "EXPECTED")) or ($worked | not) and ((.checks | IN("FAILURE", "ERROR")) or .mergeable == "CONFLICTING")) as $stuck
          | (.draft or ($t - (.created | epoch)) > $b.window_d * 86400) as $old

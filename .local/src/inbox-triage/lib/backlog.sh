@@ -17,7 +17,7 @@ pt() {
 # row is still byte for byte the same, so the apply writes what the dry run printed (and a person
 # checked). A dry run asks the model about the rest; an apply leaves them as they are, since no one
 # reviewed an answer for them. The apply removes the file after.
-backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$STATE" "$1"; }
+backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$INBOX_STATE" "$1"; }
 
 # backlog <project> <lane> <board json> <project names> <shared repos> [kept]: one lane's open rows, the
 # cached answers in <kept> replayed first, the rest in batches (or left, see answers_left).

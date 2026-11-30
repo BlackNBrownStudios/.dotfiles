@@ -278,7 +278,7 @@ def trigger(d):
         return "background-task"
     if t.startswith("Another Claude session sent a message"):
         return "peer-message"
-    if "continued from a previous conversation" in t:
+    if d.get("isCompactSummary"):
         return "compaction"
     if t.startswith("Stop hook"):
         return "stop-hook"
@@ -694,17 +694,16 @@ def queue_items(root):
     items = []
     for f in glob.glob(os.path.join(root, "**", "*.md"), recursive=True):
         try:
-            head, _, body = open(f, errors="ignore").read().partition("\n---\n")
+            head = open(f, errors="ignore").read().partition("\n---\n")[0]
         except OSError:
             continue
         fm = dict(m.groups() for m in re.finditer(r"^([a-z_]+): ?(.*)$", head, re.M))
         if not fm.get("slug"):
             continue
-        size = re.search(r"#size/([sml])\b", body + " " + fm.get("title", ""))
         items.append({"slug": fm["slug"], "mode": fm.get("mode"), "origin": fm.get("origin"), "project": fm.get("project"),
                       "sessions": fm.get("sessions", "").split(), "tmux": fm.get("session", "").split(":")[-1],
                       "started": ts(fm.get("started", "")), "finished": ts(fm.get("finished", "")),
-                      "size": size.group(1) if size else None})
+                      "size": fm.get("size") or None})  # start's size= stamp (item_size)
     return items
 
 
