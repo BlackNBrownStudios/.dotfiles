@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 595" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <!-- The four layers of an agentic system (reference: Avi Chawla, "Layers of Agentic AI Systems"),
+       nested as the reference nests its circles, each card naming our piece for one concern.
+       The index with each owning doc is ~/.config/agentctl/ARCHITECTURE.md, Layers; change both together.
+       Hand-authored, layered/C4 house style: transparent canvas, one coral focal layer (the model). -->
+
+  <!-- Agentic Infrastructure -->
+  <rect x="20" y="20" width="940" height="540" rx="12" fill="#ffffff" stroke="#25406b" stroke-width="1.5"/>
+  <rect x="20" y="20" width="940" height="30" rx="12" fill="#25406b"/>
+  <text x="34" y="40" font-size="13" font-weight="700" fill="#ffffff">Agentic Infrastructure</text>
+  <text x="946" y="40" font-size="10" fill="#e6ebf3" text-anchor="end">guards, pays for and runs the fleet</text>
+  <rect x="31" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="105" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Observability</text>
+  <text x="105" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">fleet-bench, Sentinel</text>
+  <text x="105" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">Langfuse, hub, agent-web</text>
+  <rect x="185" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="259" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Errors and retries</text>
+  <text x="259" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">runner verdicts</text>
+  <text x="259" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">red triage, CI reds</text>
+  <rect x="339" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="413" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Security and access</text>
+  <text x="413" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">lane sandboxes</text>
+  <text x="413" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">secret scans</text>
+  <rect x="493" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="567" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Rate limiting and cost</text>
+  <text x="567" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">lane and cash budgets</text>
+  <text x="567" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">account room, pace</text>
+  <rect x="647" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="721" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Human in the loop</text>
+  <text x="721" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">asks, answer judge</text>
+  <text x="721" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">plan approval</text>
+  <rect x="801" y="62" width="148" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="875" y="81" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Workflow automation</text>
+  <text x="875" y="99" font-size="9.5" fill="#5a6478" text-anchor="middle">timers, path units</text>
+  <text x="875" y="114" font-size="9.5" fill="#5a6478" text-anchor="middle">scheduled runners</text>
+
+  <!-- Agentic Systems -->
+  <rect x="40" y="145" width="900" height="400" rx="12" fill="#ffffff" stroke="#25406b" stroke-width="1.5"/>
+  <rect x="40" y="145" width="900" height="30" rx="12" fill="#25406b"/>
+  <text x="54" y="165" font-size="13" font-weight="700" fill="#ffffff">Agentic Systems</text>
+  <text x="926" y="165" font-size="10" fill="#e6ebf3" text-anchor="end">many agents, one queue</text>
+  <rect x="51" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="122" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Inter-agent</text>
+  <text x="122" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">fleet-comms, asks</text>
+  <text x="122" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">the outbox</text>
+  <rect x="198" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="269" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Routing, scheduling</text>
+  <text x="269" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">admission, dispatch</text>
+  <text x="269" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">the fleet lease</text>
+  <rect x="346" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="416" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Roles</text>
+  <text x="416" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">lanes.tsv, roles/</text>
+  <text x="416" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">agents/*.conf</text>
+  <rect x="493" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="564" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Shared knowledge</text>
+  <text x="564" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">claude-recall</text>
+  <text x="564" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">notes knowledge hubs</text>
+  <rect x="641" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="711" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">State coordination</text>
+  <text x="711" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">ledger, store-sync</text>
+  <text x="711" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">session doc, holds</text>
+  <rect x="788" y="187" width="141" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="858" y="206" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Orchestration</text>
+  <text x="858" y="224" font-size="9.5" fill="#5a6478" text-anchor="middle">agentctl, agentctl-run</text>
+  <text x="858" y="239" font-size="9.5" fill="#5a6478" text-anchor="middle">PIPELINES.md</text>
+
+  <!-- AI Agents -->
+  <rect x="60" y="270" width="860" height="260" rx="12" fill="#ffffff" stroke="#25406b" stroke-width="1.5"/>
+  <rect x="60" y="270" width="860" height="30" rx="12" fill="#25406b"/>
+  <text x="74" y="290" font-size="13" font-weight="700" fill="#ffffff">AI Agents</text>
+  <text x="906" y="290" font-size="10" fill="#e6ebf3" text-anchor="end">one session or runner</text>
+  <rect x="71" y="312" width="200" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="171" y="331" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Tool use</text>
+  <text x="171" y="349" font-size="9.5" fill="#5a6478" text-anchor="middle">harnesses.json, .mcp.json</text>
+  <text x="171" y="364" font-size="9.5" fill="#5a6478" text-anchor="middle">skills, hooks</text>
+  <rect x="284" y="312" width="200" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="384" y="331" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Memory and state</text>
+  <text x="384" y="349" font-size="9.5" fill="#5a6478" text-anchor="middle">lessons, anchors, mem0</text>
+  <text x="384" y="364" font-size="9.5" fill="#5a6478" text-anchor="middle">dream (nightly)</text>
+  <rect x="496" y="312" width="200" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="596" y="331" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Reasoning</text>
+  <text x="596" y="349" font-size="9.5" fill="#5a6478" text-anchor="middle">effort per task</text>
+  <text x="596" y="364" font-size="9.5" fill="#5a6478" text-anchor="middle">model-lane</text>
+  <rect x="709" y="312" width="200" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="809" y="331" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Task planning</text>
+  <text x="809" y="349" font-size="9.5" fill="#5a6478" text-anchor="middle">plans, phases, chains</text>
+  <text x="809" y="364" font-size="9.5" fill="#5a6478" text-anchor="middle">epics, stories</text>
+
+  <!-- LLMs -->
+  <rect x="80" y="395" width="820" height="120" rx="12" fill="#ffffff" stroke="#ca5f4c" stroke-width="1.5"/>
+  <rect x="80" y="395" width="820" height="30" rx="12" fill="#ca5f4c"/>
+  <text x="94" y="415" font-size="13" font-weight="700" fill="#ffffff">LLMs</text>
+  <text x="886" y="415" font-size="10" fill="#e6ebf3" text-anchor="end">the model</text>
+  <rect x="91" y="437" width="260" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="221" y="456" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">LLM APIs</text>
+  <text x="221" y="474" font-size="9.5" fill="#5a6478" text-anchor="middle">LiteLLM gateway, routes/</text>
+  <text x="221" y="489" font-size="9.5" fill="#5a6478" text-anchor="middle">one paced client per API</text>
+  <rect x="360" y="437" width="260" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="490" y="456" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Inference parameters</text>
+  <text x="490" y="474" font-size="9.5" fill="#5a6478" text-anchor="middle">model per task (model-lane)</text>
+  <text x="490" y="489" font-size="9.5" fill="#5a6478" text-anchor="middle">tokenization: the provider's</text>
+  <rect x="629" y="437" width="260" height="66" rx="9" fill="#f4f6fa" stroke="#c9cdd6" stroke-width="1.2"/>
+  <text x="759" y="456" font-size="11" font-weight="700" fill="#16243f" text-anchor="middle">Prompt engineering</text>
+  <text x="759" y="474" font-size="9.5" fill="#5a6478" text-anchor="middle">roles/, prompts/, skills</text>
+  <text x="759" y="489" font-size="9.5" fill="#5a6478" text-anchor="middle">instruction-homes.json</text>
+
+  <text x="490" y="582" font-size="10" fill="#8a8f99" text-anchor="middle">Each piece's owning doc: ~/.config/agentctl/ARCHITECTURE.md, Layers. Reference: Avi Chawla, Layers of Agentic AI Systems.</text>
+</svg>
