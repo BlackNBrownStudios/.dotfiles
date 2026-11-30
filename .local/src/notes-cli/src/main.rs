@@ -1121,14 +1121,9 @@ fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i
         if json {
             println!("{}", serde_json::to_string(&d)?);
         } else {
-            let cap = if d.cap == 0 {
-                "no cap".to_string()
-            } else {
-                format!("cap {}", d.cap)
-            };
             println!(
-                "{} {}: {} admitted, {} refused ({cap})",
-                d.date, d.project, d.admitted, d.refused
+                "{} {}: {} admitted, {} refused (cap {})",
+                d.date, d.project, d.admitted, d.refused, d.cap
             );
         }
     }
