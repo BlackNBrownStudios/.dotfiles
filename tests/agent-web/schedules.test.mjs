@@ -63,7 +63,7 @@ const show = () => { run("st.tab = 'schedules'"); Object.assign(schst, { data, e
 test("the table draws its head, the mock's columns and a missing purpose", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<h2 class="sec">Schedules <span class="n">\d+(?: of \d+)?<\/span><\/h2>/, "the head is its title and the view's count");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-schedules">Schedules <span class="n">\d+(?: of \d+)?<\/span><\/h2>/, "the head is its title and the view's count");
   assert.doesNotMatch(h, /CI read 7m ago/, "no summary sentence after the title");
   // When the schedules were read is a tile after the state tiles (the Schedules tblTab's tiles).
   assert.match(run("schedulesTiles")(data), /<span class="tl">READ<\/span><span class="tv">\d\d:\d\d<\/span>/);

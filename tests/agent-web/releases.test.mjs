@@ -124,7 +124,7 @@ const clickChannel = (id) => fire("click", { type: "click", target: target({}, n
 test("the head counts the apps, names what it could not read under it, and folds the coverage shut at the bottom", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<h2 class="sec warn">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
   // When the snapshot was taken is a tile after the state tiles (the Releases tblTab's tiles).
@@ -135,11 +135,11 @@ test("the head counts the apps, names what it could not read under it, and folds
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
   const old = { at: NOW() - 7200, reading: { state: "stale", detail: NOW() - 7200 } };
   show(data({ ...old, gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec warn">Releases /, "a stale snapshot hues the head");
+  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Releases /, "a stale snapshot hues the head");
   assert.doesNotMatch(box.innerHTML, /not read:/);
   assert.match(run("releasesTiles")(data(old)), /--c:var\(--b-stalled\)/);
   show(data({ gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec">Releases /, "fresh and fully read: a plain head");
+  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Releases /, "fresh and fully read: a plain head");
 });
 
 test("no snapshot names the error instead of drawing a stale table", () => {
@@ -664,22 +664,29 @@ test("a legacy release's neutral level reads muted, apart from ok and from atten
   assert.deepEqual(["neutral", "ok", "warn", "bad"].map(cls), ["muted", "", "warn", "bad"]);
 });
 
-// Queue build: a form on the head that posts one `mode: job` item running the game-build runner.
+// Queue build: the head's action opens the kit dialog, whose form posts one `mode: job` item
+// running the game-build runner. The stub DOM has no dialog, so the tests call the dialog's own
+// input and submit handlers.
 const buildForm = (o = {}) => {
-  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', busy: false })");
+  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '', busy: false })");
   Object.assign(run("relBuild"), o);
   show();
 };
-const typed = (bf, value) => fire("input", { target: { dataset: { bf }, tagName: "INPUT", value, closest: (sel) => (sel === "#rel-build" ? {} : null) } });
-const queueBuild = async () => { fire("click", { type: "click", target: { dataset: { bqueue: "" }, closest: () => null } }); await settled(); };
+const typed = (bf, value) => ctx.relBuildInput({ target: { dataset: { bf }, tagName: "INPUT", value } });
+const queueBuild = async () => { run("relBuildQueue()"); await settled(); };
 
-test("Queue build is a fold on the head, shut at first, holding the form and the way to the queued jobs", () => {
+test("Queue build is the head's action, its form the dialog's: the fields, and the way to the queued jobs", () => {
   buildForm();
   const h = box.innerHTML;
-  assert.match(h, /<details class="cfold" data-k="rel-build-fold"><summary>Queue build<\/summary>/);
-  assert.match(h, /data-bf="version"[^>]*placeholder="version 0\.5\.6"/);
-  assert.match(h, /Queued builds are the Queue tab's job items \(search mode:job\)/);
-  assert.ok(h.indexOf("rel-build-fold") < h.indexOf(`data-key="binks"`), "on the head, above the apps");
+  assert.match(h, /data-dlgopen="rel-new">Queue build<\/button>/);
+  assert.doesNotMatch(h, /rel-build-fold|data-bf=|qadd/, "no form drawn on the page");
+  const f = run("relBuildFields()");
+  assert.match(f, /<label>Version<input data-bf="version" placeholder="0\.5\.6"/);
+  assert.match(f, /Queued builds are the Queue tab's job items \(search mode:job\)/);
+  // NEGATIVE CONTROL: a resend asks for a tag and players, not a version.
+  run("relBuild.action = 'resend'");
+  assert.match(run("relBuildFields()"), /<fieldset class="kb-dlg-checks"><legend>Players<\/legend>/);
+  assert.doesNotMatch(run("relBuildFields()"), /data-bf="version"/);
 });
 
 test("a cut queues a job item that runs game-build with the holds the queue knows", async () => {
@@ -691,8 +698,9 @@ test("a cut queues a job item that runs game-build with the holds the queue know
   // Queued: the fields start over, so a second click cannot queue the same build twice.
   assert.match(run("relBuild.done"), /^Queued: /);
   assert.deepEqual(JSON.parse(run("JSON.stringify([relBuild.version, relBuild.sha, relBuild.msg])")), ["", "", ""]);
+  assert.match(box.innerHTML, /<div class="cline muted">Queued: [^<]*<\/div>/, "said under the head");
   await queueBuild();
-  assert.equal(posted.length, 1);
+  assert.equal(posted.length, 1, "the fields started over, so the same build is not queued twice");
 });
 
 test("a resend names the tag and the players ticked, and the night window is a tag", async () => {

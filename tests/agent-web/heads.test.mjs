@@ -35,15 +35,20 @@ test("every tab draws its section heads through secHead", () => {
 });
 
 // ui.md rule 7: a create or edit form opens from the page head's action in web-kit's dialog,
-// never drawn inline above a view's tiles. `qadd` is the inline composer's class. The files left
-// move in P2 of epic ar-6924, which empties this list.
-const INLINE_FORMS_LEFT = ["costs.js", "queue.js", "releases.js"];
+// never drawn inline above a view's tiles. A primary button is that one action, so it is drawn
+// only by pageHead's action (or the dialog's submit, which the kit draws). The few drawn in place
+// are named here with why; `qadd` was the inline composer's class, gone with epic ar-6924.
+const PRIMARY_IN_PLACE = {
+  "app.js": "a session action's Yes, the confirm step of the action picked on that session",
+  "costs.js": "the allowance's Set, a setting edited on its own card (ui.md rule 7 covers create forms)",
+};
 
 test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {
   const bad = [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
     readFileSync(new URL(f, dir), "utf8").split("\n").forEach((l, i) => {
-      if (/class="[^"]*\bqadd\b/.test(l) && !INLINE_FORMS_LEFT.includes(f)) bad.push(`${f}:${i + 1} inline form`);
+      if (/\bqadd\b/.test(l)) bad.push(`${f}:${i + 1} inline form`);
+      if (/class="btn primary/.test(l) && !/pageHead\(/.test(l) && !PRIMARY_IN_PLACE[f]) bad.push(`${f}:${i + 1} primary action outside the page head`);
       if (/class="kb-phead|<dialog\b/.test(l)) bad.push(`${f}:${i + 1} hand-built head or dialog`);
     });
   }

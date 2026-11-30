@@ -25,8 +25,8 @@
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
 // --control it forces one card per row and the unpacked grid, and fails unless both are reported.
-// The dialog check: Board's New row dialog at phone and desk width (dialogCheck); under --control its phone
-// layout is undone, and it fails unless that is reported.
+// The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
+// phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -334,48 +334,58 @@ async function rowsCheck(browser, page0, css) {
 // it is a panel at most DLG_MAX_PX wide, centred. At both, Escape closes it and a reopen keeps the
 // draft. `css` is the --control breakage: the phone block undone, which must be reported.
 const DLG_MAX_PX = 560;
-const DLG = { hash: "projects/all", open: '[data-dlgopen="b-new"]', dlg: "dialog#b-new", field: "#b-text" };
+// Each dialog a page head opens: the page, its id, and the field that takes focus and the typed draft.
+const DLGS = [
+  { name: "new-row", hash: "projects/all", id: "b-new", field: "#b-text" },
+  { name: "queue", hash: "queue", id: "q-new", field: "#q-task" },
+  { name: "build", hash: "releases", id: "rel-new", field: '[data-bf="version"]' },
+];
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
 async function dialogCheck(browser, page0, css) {
   const errors = [];
-  for (const [name, viewport, phone] of [["phone", VIEWPORT, true], ["desk", WIDE, false]]) {
-    const { context, page, seen } = await openPage(browser, page0, viewport, phone);
-    try {
-      await page.goto(`${ORIGIN}/#${DLG.hash}`, { waitUntil: "load" });
-      await page.waitForLoadState("networkidle");
-      if (css) await page.addStyleTag({ content: css });
-      await page.click(DLG.open, { timeout: WAIT_MS });
-      await page.waitForSelector(`${DLG.dlg}[open]`, { state: "visible", timeout: WAIT_MS });
-      await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-      await page.screenshot({ path: join(out, `dialog-${name}.png`) });
-      const m = await page.evaluate(({ dlg }) => {
-        const d = document.querySelector(dlg), r = d.getBoundingClientRect();
-        const go = d.querySelector("button[type=submit]").getBoundingClientRect();
-        const small = [...d.querySelectorAll("input, select, textarea")].map((f) => parseFloat(getComputedStyle(f).fontSize)).filter((px) => px < 16);
-        const wide = [...d.querySelectorAll("*")].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible").length;
-        return { left: r.left, right: r.right, width: r.width, bottom: r.bottom, vw: innerWidth, vh: innerHeight, goBottom: go.bottom, goRight: go.right, small, wide, focused: document.activeElement && document.activeElement.id };
-      }, { dlg: DLG.dlg });
-      if (phone) {
-        if (Math.abs(m.left) > 1 || Math.abs(m.right - m.vw) > 1) errors.push(`phone: the dialog spans ${Math.round(m.left)}..${Math.round(m.right)}px, not the screen's 0..${m.vw}px`);
-        if (Math.abs(m.bottom - m.vh) > 1) errors.push(`phone: the dialog ends at ${Math.round(m.bottom)}px, not on the screen's bottom edge ${m.vh}px`);
-        if (m.goBottom > m.vh || m.goRight > m.vw) errors.push("phone: the submit button is off the screen");
-        if (m.small.length) errors.push(`phone: ${m.small.length} field(s) under 16px text (${m.small[0]}px), so iOS zooms on focus`);
-      } else {
-        if (m.width > DLG_MAX_PX) errors.push(`desk: the dialog is ${Math.round(m.width)}px wide, over ${DLG_MAX_PX}px`);
-        if (Math.abs(m.left - (m.vw - m.right)) > 2) errors.push(`desk: the dialog is not centred (${Math.round(m.left)}px left, ${Math.round(m.vw - m.right)}px right)`);
+  for (const D of DLGS) {
+    const open = `[data-dlgopen="${D.id}"]`, dlg = `dialog#${D.id}`;
+    for (const [width, viewport, phone] of [["phone", VIEWPORT, true], ["desk", WIDE, false]]) {
+      const name = `${D.name} ${width}`;
+      const { context, page, seen } = await openPage(browser, page0, viewport, phone);
+      try {
+        await page.goto(`${ORIGIN}/#${D.hash}`, { waitUntil: "load" });
+        await page.waitForLoadState("networkidle");
+        if (css) await page.addStyleTag({ content: css });
+        await page.click(open, { timeout: WAIT_MS });
+        await page.waitForSelector(`${dlg}[open]`, { state: "visible", timeout: WAIT_MS });
+        await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+        await page.screenshot({ path: join(out, `dialog-${D.name}-${width}.png`) });
+        const m = await page.evaluate(({ dlg, field }) => {
+          const d = document.querySelector(dlg), r = d.getBoundingClientRect();
+          const go = d.querySelector("button[type=submit]").getBoundingClientRect();
+          const small = [...d.querySelectorAll("input:not([type=checkbox]), select, textarea")].map((f) => parseFloat(getComputedStyle(f).fontSize)).filter((px) => px < 16);
+          const wide = [...d.querySelectorAll("*")].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible").length;
+          const f = document.activeElement;
+          return { left: r.left, right: r.right, width: r.width, bottom: r.bottom, vw: innerWidth, vh: innerHeight, goBottom: go.bottom, goRight: go.right, small, wide, focused: !!f && f.matches(field), on: f ? f.id || f.tagName : "" };
+        }, { dlg, field: D.field });
+        if (phone) {
+          if (Math.abs(m.left) > 1 || Math.abs(m.right - m.vw) > 1) errors.push(`${name}: the dialog spans ${Math.round(m.left)}..${Math.round(m.right)}px, not the screen's 0..${m.vw}px`);
+          if (Math.abs(m.bottom - m.vh) > 1) errors.push(`${name}: the dialog ends at ${Math.round(m.bottom)}px, not on the screen's bottom edge ${m.vh}px`);
+          if (m.goBottom > m.vh || m.goRight > m.vw) errors.push(`${name}: the submit button is off the screen`);
+          if (m.small.length) errors.push(`${name}: ${m.small.length} field(s) under 16px text (${m.small[0]}px), so iOS zooms on focus`);
+        } else {
+          if (m.width > DLG_MAX_PX) errors.push(`${name}: the dialog is ${Math.round(m.width)}px wide, over ${DLG_MAX_PX}px`);
+          if (Math.abs(m.left - (m.vw - m.right)) > 2) errors.push(`${name}: the dialog is not centred (${Math.round(m.left)}px left, ${Math.round(m.vw - m.right)}px right)`);
+        }
+        if (m.wide) errors.push(`${name}: ${m.wide} element(s) in the dialog scroll sideways`);
+        if (!m.focused) errors.push(`${name}: the first field is not focused on open (${m.on || "nothing"})`);
+        await page.fill(D.field, "9.9.9");
+        await page.keyboard.press("Escape");
+        if (await page.locator(`${dlg}[open]`).count()) errors.push(`${name}: Escape did not close the dialog`);
+        await page.click(open);
+        if ((await page.inputValue(D.field)) !== "9.9.9") errors.push(`${name}: the draft was lost on reopen`);
+      } catch (e) {
+        errors.push(`${name}: ${e.message.split("\n")[0]}`);
       }
-      if (m.wide) errors.push(`${name}: ${m.wide} element(s) in the dialog scroll sideways`);
-      if (m.focused !== DLG.field.slice(1)) errors.push(`${name}: the first field is not focused on open (${m.focused || "nothing"})`);
-      await page.fill(DLG.field, "draft kept");
-      await page.keyboard.press("Escape");
-      if (await page.locator(`${DLG.dlg}[open]`).count()) errors.push(`${name}: Escape did not close the dialog`);
-      await page.click(DLG.open);
-      if ((await page.inputValue(DLG.field)) !== "draft kept") errors.push(`${name}: the draft was lost on reopen`);
-    } catch (e) {
-      errors.push(`${name}: ${e.message.split("\n")[0]}`);
+      await context.close();
+      errors.push(...seen.errors);
     }
-    await context.close();
-    errors.push(...seen.errors);
   }
   return errors;
 }
@@ -658,7 +668,8 @@ async function main() {
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
-  if (control && !dialogErrors.some((e) => e.includes("not the screen's"))) { console.log("FAIL: --control: the dialog check did not report a dialog with no phone layout"); process.exit(1); }
+  const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
+  if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
   if (noKit) {
@@ -678,7 +689,7 @@ async function main() {
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`dialog ok: New row opens a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
+  else if (!control && !wide) console.log(`dialog ok: ${DLGS.map((d) => d.name).join(", ")} each open a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
   writeFileSync(join(out, "numbers.json"), JSON.stringify(results, null, 2) + "\n");
   print(results);
   console.log(`screenshots and numbers.json: ${out}`);
