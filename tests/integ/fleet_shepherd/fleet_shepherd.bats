@@ -16,7 +16,9 @@ setup() {
   export FLEET_STATE_FILE="$HOME/state.json" FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   # every run may start a pass; the debounce has its own test
   export FLEET_SHEPHERD_DEBOUNCE_MIN=0
-  mkdir -p "$FLEET_SHEPHERD_DIR"
+  mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
+  # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
+  echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
   stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
   stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT live"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
@@ -1468,6 +1470,15 @@ prow() { jq -n --arg t "$1" --arg d "${2:-}" '{target:$t, bucket:"PARKED", nudge
   assert_line --index 3 "$id"
   refute_output --partial --max-turns
   assert_equal "$(cat "$HOME/run.env")" "holder=runner account=$HOME/.claude-acct2"
+}
+
+@test "run says so and does not wait on the pass pane when the harness map states no ready for claude" {
+  doc "[$(row a STALLED false false)]"
+  echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
+  run "$SH" run
+  assert_success
+  assert_output --partial "the pass pane is not waited on, claude's ready is unknown: it states no ready"
+  [ ! -e "$HOME/trust.calls" ] || fail "trust ran with no ready to wait for: $(cat "$HOME/trust.calls")"
 }
 
 @test "a run while another holds the run lock starts nothing and touches no tmux; with the lock free it starts a pass" {

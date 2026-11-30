@@ -453,7 +453,7 @@ pr_states() {
   jq -c 'map({number, state, mergedAt: .merged_at})' <<<"$out"
 }
 
-# inflight_done_items: the done items of this pass ($qall) whose recorded PRs (`pr:`, "owner/repo#N ...")
+# inflight_done_items: the done items of this pass ($CACHE/qall) whose recorded PRs (`pr:`, "owner/repo#N ...")
 # include one still OPEN in the PR store, one JSON line each, for the phase holders beside the live items.
 # Its phases are in flight elsewhere: 2026-11-10 agent-land closed urgent-runs-now-p2 on public #1727
 # while P3 rode private #733, done items held no phase, and hub/dotfiles:9 read LANDED "queue P3" (ar-1429).
@@ -463,12 +463,12 @@ inflight_done_items() {
   local refs repo open="" sel='def held: select(.state == "done" and ((.plan // "") != ""
       or ((.task // "") | test("(?i)\\bphases? [^\\s:,]+ of "))));
     def refs: .pr // "" | tostring | split(" ") | map(select(test("^[^#]+#[0-9]+$")));'
-  refs="$(jq -r "$sel"' held | refs[]' <<<"$qall")" || return 1
+  refs="$(jq -r "$sel"' held | refs[]' "$CACHE/qall")" || return 1
   [ -n "$refs" ] || return 0
   while IFS= read -r repo; do
     open+="$(pr_states "$repo" | jq -r --arg r "$repo" '.[] | select(.state == "OPEN") | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
-  jq -c --arg open "$open" "$sel"' ($open | split("\n")) as $o | held | select(refs | any(. as $p | $o | index($p)))' <<<"$qall"
+  jq -c --arg open "$open" "$sel"' ($open | split("\n")) as $o | held | select(refs | any(. as $p | $o | index($p)))' "$CACHE/qall"
 }
 
 # inflight_done: inflight_done_items, read once a run into $CACHE/inflight_done; a failed read is named
@@ -535,7 +535,7 @@ refused_wait() {
   awk -F'\t' -v p="$2" '$1 == p { h = $2 } END { if (h != "") print h }' "$key.refused"
 }
 
-# base_red_owner <dir> <pr> <all items, jsonl> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
+# base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
 # one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
 # else nothing. That is how an item that fixes a red base claims the PRs the red holds (fix-ci step 3): the PR is red only until
 # that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
@@ -548,7 +548,7 @@ base_red_owner() {
     | select([.pr, .open_pr] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$3" 2>/dev/null
 }
 
-# pr_not_here <host> <state> <all items> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
+# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
 # PR is not this session's work. A finished one (MERGED or CLOSED) on this machine is not when pr_made_here
 # says another session made it. An open one is unlanded work in this tree, except on a validate item's
 # session: it reviews the author item's PR from a worktree cut at its head (cmd_validate in fleet-dispatch),
@@ -557,15 +557,15 @@ base_red_owner() {
 # it: the validate session lands it itself. With no verdict yet the review is still left here, so a
 # session that died mid-review is not closed as done.
 pr_not_here() {
-  local host="$1" state="$2" qall="$3" islugs="$4"; shift 4
+  local host="$1" state="$2" q="$3" islugs="$4"; shift 4
   case "$state" in
     MERGED | CLOSED) [ "$host" = - ] && [ -s "$5" ] && ! pr_made_here "$@" ;;
-    OPEN) validate_failed_here "$qall" "$islugs" ;;
+    OPEN) validate_failed_here "$q" "$islugs" ;;
     *) return 1 ;;
   esac
 }
 
-# validate_failed_here <all items, jsonl> <item slugs, comma list|-> -> true when one of the items is a validate
+# validate_failed_here <queue lines: q_row> <item slugs, comma list|-> -> true when one of the items is a validate
 # item (tagged validate) that records a fail verdict, as the validate brief has it set before it runs agent-land.
 # Its verdict_head is not compared: a push after the fail is a new head, reviewed by a new validate item.
 validate_failed_here() {
@@ -574,7 +574,7 @@ validate_failed_here() {
     and .verdict == "fail")' <<<"$1" >/dev/null 2>&1
 }
 
-# validate_hold <all items, jsonl> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
+# validate_hold <queue lines: q_row> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
 # would say of this head (it reads the item's record; the gate reads the `review` status agent-land --verdict posts beside it):
 # "failed <validate slug>" when an item's validate item (its `validate:`) records a fail verdict that
 # covers it, "<validate slug>, a second agent's review" while that item is live on it (queued, running, waiting or review,
@@ -605,7 +605,7 @@ head_covers() {
     [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
 }
 
-# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<all items> <item slugs> <base health>] -> two lines: the landing-slot wait, then
+# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
 # the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
 # train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
 # (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,

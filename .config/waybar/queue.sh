@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: the queue chip (custom/queue), whether agent work flows. The bar is "Q:27  D:126",
 # items ready to start next and items shipped today (merged a PR), labels in the theme accent (pango.sh).
-# It lays out hub-core's Queue and Done cards (`hub cards --json --figures`, sent retained as
+# It lays out hub-core's Queue and Done cards (agent-web's `/widget.json?figures=true`, sent retained as
 # summary/cards by the fleet lease holder) and judges nothing itself: Q takes the Queue card's level
 # colour, and the hover opens with the card's Flow rows, each a sentence in its level colour with its Do
 # after the point (hub-core queue_verdict.rs, the lines the hub Queue tab draws). Then Up next (the rows

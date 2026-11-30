@@ -14,7 +14,9 @@
 # is cloned into --repo-dir (or its `dest`/<name>) with history dropped and a fresh `git init`,
 # nothing committed; a `run` template runs its generator in the registered `repo` and registers
 # the `path` it made. Templates are data in .config/project-map/scaffold.json (PROJECT_MAP_SCAFFOLD
-# overrides); a type with no entry there is refused. A failure removes what was cut.
+# overrides); a type with no entry there is refused. A failure removes what was cut. Last it
+# runs `project-stage-check <name>` and prints its rows, so the gaps show before the first commit
+# (a gap is named, not an error; a check that cannot run fails the add; STAGE_CHECK overrides it).
 #
 # forges: one row per checkout in `paths`: the forge its PRs land on (so_forge_remote, the rule
 # agent-land uses), that repo, whether it commits the GitHub mirror workflow, and every remote.
@@ -233,9 +235,9 @@ cmd_add() {
   fi
 
   echo "registry changed in $(realpath "$map"); land it with dotfiles-land"
-  if command -v project-map-doctor >/dev/null 2>&1; then
-    project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
-  fi
+  ! command -v project-map-doctor >/dev/null 2>&1 \
+    || project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
+  [ "$scaffold" = 0 ] || scaffold_stage_check "$name" || exit 1
 }
 
 # cmd_forges -- which forge each registered checkout lands on. Read from each checkout (its

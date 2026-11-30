@@ -161,7 +161,7 @@ canary_keep() {
 # the first was not run (pass null): that run is queued again (fleet-dispatch canary-close), and its next run scores.
 # Why the session ended is the item's end_reason, which fleet-dispatch's canary tail writes from the harness's
 # record once the run is over (record-end); none is unknown, and the oracle alone scores it. The row keeps it
-# as end_reason, and an end in the canary profile's outside_ends scores pass null, not run, whatever the oracle said. A
+# as end_reason, and an end in the canary profile's outside_ends scores pass null, not run, whatever the oracle said. An oracle it cannot lay or run (rc 98: a path the merge lacks, no runner) is a row too, read instrument, so canary-close can close the item (with none it sat STALLED, ar-5878). A
 # positive control run (canary_control) is marked control, and when it fails it says that its whole week now
 # reads instrument (canary_graded).
 canary_score() {
@@ -192,7 +192,6 @@ canary_score() {
   # A tree it resets is its own to relink; one it leaves as the run left it keeps its own tests/vendor.
   [ -z "$reset" ] || canary_vendor "$top" "$base" 2>>"$log" || { say "canary score: could not link $top/tests/vendor (log $log)"; return 1; }
   canary_oracle "$t" "$top" "$log" || rc=$?
-  [ "$rc" != 98 ] || { say "canary score: the oracle could not be laid over $top, or its script or runner was not found (log $log)"; return 1; }
   IFS=: read -ra repos <<<"$BENCH_CANARY_CONFIG_REPOS"
   cfg=$(for r in "${repos[@]}"; do
           printf '%s\t%s\n' "$(basename "$r")" "$(git -C "$r" rev-parse --short=12 HEAD 2>/dev/null || echo null)"
@@ -203,6 +202,7 @@ canary_score() {
   pass=false verdict=fail
   [ "$rc" != 0 ] || { pass=true verdict=pass; }
   run_type_outside_end "$(run_type_by_judge fleet-bench)" "$end" && { pass=null verdict="not run (the session ended: $end)"; }; [ $? -lt 2 ] || return 1
+  [ "$rc" != 98 ] || { pass=null verdict=instrument; say "canary score: the oracle could not be laid over $top, or its script or runner was not found, so the run reads instrument (log $log)"; }
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
     --argjson pass "$pass" --arg end "$end" --argjson control "$control" \
@@ -355,7 +355,7 @@ canary_lanes_section() {
   local j
   echo "## Canary lanes"
   echo
-  echo "Every lane that scored on the fixed canary set (\`fleet-bench canary list --by harness,model\`). Same is the tasks a lane shares with the claude lane, and its pass rate beside claude's on just those: the like-for-like number a lane graduates on. Not run is the runs whose session ended outside the model (a provider refusal, a limit, a cut, the timeout), kept out of every other column. Instrument is the runs the instrument, not the model, decided: a runner not found (rc 127), or a run in a week whose positive control failed (the claude baseline on a 1-point known-answer task); they count in no rate. Each rate shows its Wilson 95% interval and n (runs for Pass; tasks for the same-task rates, which weigh each task one, so their interval treats a task as one trial at its mean pass rate: an approximation, and wide on a few tasks). Vs claude ranks a lane against claude on the same tasks only when the intervals do not overlap (above, below); overlap is no rank. Minutes, turns, cost and tokens are per run, from the session's outcome row."
+  echo "Every lane that scored on the fixed canary set (\`fleet-bench canary list --by harness,model\`). Same is the tasks a lane shares with the claude lane, and its pass rate beside claude's on just those: the like-for-like number a lane graduates on. Not run is the runs whose session ended outside the model (a provider refusal, a limit, a cut, the timeout), kept out of every other column. Instrument is the runs the instrument, not the model, decided: a runner not found (rc 127), an oracle that could not be laid or run (rc 98), or a run in a week whose positive control failed (the claude baseline on a 1-point known-answer task); they count in no rate. Each rate shows its Wilson 95% interval and n (runs for Pass; tasks for the same-task rates, which weigh each task one, so their interval treats a task as one trial at its mean pass rate: an approximation, and wide on a few tasks). Vs claude ranks a lane against claude on the same tasks only when the intervals do not overlap (above, below); overlap is no rank. Minutes, turns, cost and tokens are per run, from the session's outcome row."
   echo
   j=$(canary_lanes json) || { echo "- canary lanes: ? (scores or outcomes unreadable)"; return 0; }
   [ -n "$j" ] || { echo "- canary lanes: no scores yet"; return 0; }

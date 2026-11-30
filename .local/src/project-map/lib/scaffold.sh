@@ -107,3 +107,20 @@ scaffold_cut() {
   [ -d "$SC_TARGET" ] || { SCAFFOLD_CREATED=""; die "--scaffold: ${run[*]} did not make $SC_TARGET"; }
   echo "scaffolded $name: ${run[*]} in $SC_DIR made $path (nothing committed)"
 }
+
+# scaffold_stage_check <name> -- a scaffold commits nothing, so the first commit is still ahead:
+# print what the stage asks of it. A new project has declared no stage, so it is checked at the
+# first rung of the ladder. A gap (exit 1) is the to-do list of a new project, not a failed add;
+# a check that cannot run (missing, or exit 2 and up) fails it.
+scaffold_stage_check() {
+  local check="${STAGE_CHECK:-project-stage-check}" first rc=0
+  command -v "$check" >/dev/null 2>&1 \
+    || { echo "project-map: $check not found; $1 was not stage-checked (the entry stays)" >&2; return 1; }
+  first="$(notes projects --stages 2>/dev/null | awk '{print $1; exit}')"
+  "$check" "$1" ${first:+--stage "$first"} || rc=$?
+  case "$rc" in
+    0) ;;
+    1) echo "project-map: $check found a gap or an error for $1 (rows above); fix it before its first commit" ;;
+    *) echo "project-map: $check could not run for $1 (exit $rc; the entry stays)" >&2; return 1 ;;
+  esac
+}
