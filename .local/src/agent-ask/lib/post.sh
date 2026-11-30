@@ -194,7 +194,7 @@ cmd_post() {
     { echo "agent-ask post: --why says why the --recommend option is the one; give --recommend too" >&2; return 2; }
   # An ask that says gh is signed out is checked against the live login first (see "THE GH LOGIN").
   # An approval is the human's by rule, and an audit quotes another ask's question.
-  local gh_login=""
+  local gh_login="" blk="" shared=""
   if [ "$kind" != approval ] && [ -z "$audit_of" ] && gh_login_ask "$question" "$blocker"; then
     if gh_clean_on "$FLEET_HOST"; then
       echo "agent-ask post: gh auth status is clean on $FLEET_HOST, so gh is signed in and this ask would wait on nothing. Rerun the step that failed; if it still fails, the cause is something else, so find it and ask about that." >&2
@@ -208,7 +208,6 @@ cmd_post() {
   # it. 2026-11-16: GitHub billing on .dotfiles-private drew 9 pending asks, one per session. A post
   # with its own --resume stays apart: that command is its poster's. The blocker lock spans the
   # lookup and the new file, so sessions that hit the blocker at once file one ask between them.
-  local blk="" shared=""
   if [ -n "$blocker" ] && [ -z "$resume" ]; then
     mkdir -p "$ASKS_ROOT" 2>/dev/null
     exec {blk}>"$ASKS_ROOT/.blocker.lock"
