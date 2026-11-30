@@ -211,8 +211,6 @@ fn sheet_and_content(p: &Profile, name: &str, lane: Lane) -> Result<Option<(Path
 /// field, so the write is optimistic concurrency without id stamps in the sheets: when the
 /// line was edited, ticked or removed since the UI read it, nothing matches, nothing is
 /// written, and the verb exits 1 so the UI refreshes. Words could hit a different row.
-/// The Backlog tier token is not an edit: the sweep after any write moves it on and off rows
-/// the UI never touched, so the line is compared without it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Pick {
     Words(String),
@@ -245,11 +243,7 @@ impl Pick {
         match self {
             Pick::Words(q) => is_match(line, q),
             Pick::Id(id) => md::is_open_task(line) && md::row_id(line).as_deref() == Some(id),
-            Pick::Exact(raw) => {
-                md::is_open_task(line)
-                    && project_sweep::with_backlog(line.trim_end(), false)
-                        == project_sweep::with_backlog(raw, false)
-            }
+            Pick::Exact(raw) => md::is_open_task(line) && line.trim_end() == raw,
         }
     }
 

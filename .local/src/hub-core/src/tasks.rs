@@ -30,11 +30,8 @@ pub struct Project {
     pub dir: String,
     pub version: Option<String>,
     pub open: usize,
-    /// The agent sheet's open rows on its board: the backlog tier (`agent_backlog`) left out.
+    /// The agent sheet's open rows on its board.
     pub agent_open: usize,
-    /// The agent sheet's open rows still carrying the retired `tier:backlog` token, which the sweep
-    /// strips.
-    pub agent_backlog: usize,
     /// The human sheet's open feature epics aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones aimed at none; standing `<system> to standard` epics are in neither.
     pub epic_open: usize,
@@ -57,12 +54,11 @@ pub struct Sprint {
 }
 
 impl Project {
-    /// Its window, agent board, Backlog tier and feature epics, as the tiers line shows them.
+    /// Its window, agent board and feature epics, as the tiers line shows them.
     pub fn tiers(&self) -> Tiers {
         Tiers {
             sprint: self.sprint.unwrap_or_default(),
             board: self.agent_open,
-            backlog: self.agent_backlog,
             epics: self.epic_open,
             epic_backlog: self.epic_backlog,
         }
@@ -152,9 +148,6 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
-    /// The agent row carries the retired `tier:backlog` token, which the sweep strips, so
-    /// no Board count holds it, and its `section` is `backlog`, after the board's `board` rows.
-    pub backlog: bool,
 }
 
 /// The sections in sheet order, then a row in none (a playtest check). `board` is the agent
@@ -486,8 +479,7 @@ pub struct FocusOpen {
 /// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line. `sprint` is every release window summed, the
-/// tiers line's Sprint and waybar's `S`. No reader counts for itself. An agent row on the backlog
-/// tier is in `backlog` alone, never in the others. `epic_open` and `epic_backlog` are every project's.
+/// tiers line's Sprint and waybar's `S`. No reader counts for itself. `epic_open` and `epic_backlog` are every project's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
@@ -496,27 +488,25 @@ pub struct Totals {
     pub human: usize,
     pub agent: usize,
     pub playtest: usize,
-    pub backlog: usize,
     pub epic_open: usize,
     pub epic_backlog: usize,
     pub sprint: Sprint,
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
-/// windows' Sprint, the board (Today), its Backlog tier, epics aimed at a release, and epics
+/// windows' Sprint, the board (Today), epics aimed at a release, and epics
 /// aimed at none (notes-cli `epics::strip_counts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
-    pub backlog: usize,
     pub epics: usize,
     pub epic_backlog: usize,
 }
 
 impl Tiers {
     /// The one form every surface shows, the words `notes board` and `notes doctor` print
-    /// (notes-cli `board::tiers`): `Sprint 12/71 | Today 75 | Backlog 210 | Epics 4 | Epic
+    /// (notes-cli `board::tiers`): `Sprint 12/71 | Today 75 | Epics 4 | Epic
     /// backlog 12`, the Sprint left out when no window is recorded.
     pub fn words(&self) -> String {
         let head = if self.sprint.committed > 0 {
@@ -525,8 +515,8 @@ impl Tiers {
             String::new()
         };
         format!(
-            "{head}Today {} | Backlog {} | Epics {} | Epic backlog {}",
-            self.board, self.backlog, self.epics, self.epic_backlog
+            "{head}Today {} | Epics {} | Epic backlog {}",
+            self.board, self.epics, self.epic_backlog
         )
     }
 }
@@ -792,7 +782,7 @@ impl Feed {
             .sum()
     }
 
-    /// The release windows, agent board and backlog counts and the feature epics in
+    /// The release windows, agent board count and the feature epics in
     /// [`Tiers::words`]: every project's from `totals`, one project's from its `projects` entry.
     /// None when the feed carries neither (an older notes, or a project it does not list), so a
     /// view shows nothing rather than a 0. The epic pair and the sprint default to 0 on a notes
@@ -802,7 +792,6 @@ impl Feed {
             None => self.totals.map(|t| Tiers {
                 sprint: t.sprint,
                 board: t.agent,
-                backlog: t.backlog,
                 epics: t.epic_open,
                 epic_backlog: t.epic_backlog,
             })?,

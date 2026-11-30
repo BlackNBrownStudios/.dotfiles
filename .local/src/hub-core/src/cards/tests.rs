@@ -176,7 +176,6 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
             open: 5,
             doing: 1,
             agent: 5,
-            backlog: 2,
             ..Default::default()
         }),
         rows: vec![
@@ -214,15 +213,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
-    assert_eq!(
-        parts,
-        [
-            ("Doing", "1"),
-            ("Requested", "1"),
-            ("Late", "1"),
-            ("Backlog", "2")
-        ]
-    );
+    assert_eq!(parts, [("Doing", "1"), ("Requested", "1"), ("Late", "1")]);
     // A recorded release window adds the tiers line's Sprint after the other parts, 0 open
     // included; none recorded (above, and committed 0 with rows open) adds no part.
     let with_sprint = |open, committed| {
@@ -280,9 +271,6 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     let c = board(&f);
     assert_eq!((c.lists[0].head.as_str(), c.level), ("Up next", Level::Ok));
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
-    // A row on the backlog tier is not a place to look: Up next is the next board row.
-    f.rows[1].backlog = true;
-    assert_eq!(board(&f).lists[0].rows[0].text, "row db-5");
 }
 
 #[test]

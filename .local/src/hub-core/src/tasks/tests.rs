@@ -274,7 +274,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
     assert_eq!(f.open_rows(Some(("bnb", "garden"))).len(), 1);
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
-    // On the agent board a backlog-tier row is in Backlog, after Board, whatever its rank.
+    // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
         let r = f.rows.iter_mut().find(|r| r.text == text).unwrap();
         r.section = Some(section.into());
@@ -293,7 +293,6 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         agent: 3,
         epic_open: 4,
         epic_backlog: 6,
-        backlog: 1,
         sprint: Sprint {
             open: 2,
             committed: 5,
@@ -304,18 +303,17 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         profile: "bnb".into(),
         project: "demo".into(),
         agent_open: 2,
-        agent_backlog: 1,
         epic_open: 1,
         epic_backlog: 2,
         ..Default::default()
     }];
     assert_eq!(
         f.agent_tiers(None).as_deref(),
-        Some("Sprint 2/5 | Today 3 | Backlog 1 | Epics 4 | Epic backlog 6")
+        Some("Sprint 2/5 | Today 3 | Epics 4 | Epic backlog 6")
     );
     assert_eq!(
         f.agent_tiers(Some(("bnb", "demo"))).as_deref(),
-        Some("Today 2 | Backlog 1 | Epics 1 | Epic backlog 2"),
+        Some("Today 2 | Epics 1 | Epic backlog 2"),
         "a project with no window has no Sprint"
     );
     assert_eq!(f.agent_tiers(Some(("bnb", "garden"))), None);
