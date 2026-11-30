@@ -57,8 +57,8 @@
 # on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate).
 # A PR on Forgejo (a checkout that commits the mirror marker, forge_canonical, or whose origin is on a
 # host SO_FORGEJO_HOSTS lists: home-config, bnb-game-servers) runs the same steps through that host's
-# API instead of gh (pr_view, pr_edit_body, fj_wait_checks, pr_merge pinned by head_commit_id,
-# pr_files) and its git steps through that remote, so this is its one writer too. Why: 12 Forgejo
+# API instead of gh (lib/forge.sh, the one forge adapter: pr_view, pr_edit_body, pr_wait_checks,
+# pr_merge pinned by head_commit_id, pr_files, pr_statuses, pr_post_status, pr_branch_policy) and its git steps through that remote, so this is its one writer too. Why: 12 Forgejo
 # merges on 2026-11-07..09 went through a raw API call and were recorded on no item (ar-1213).
 # --dry-run prints the commands and runs none. No reap: `wt done` from inside the worktree
 # ends the caller's own tmux session, so wind-down releases the worktree.
@@ -68,6 +68,8 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/forge.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/checks.sh"
 # shellcheck source=/dev/null
@@ -157,12 +159,11 @@ net=0
 # only the checks registered so far (gate guard), exits green, and GitHub refuses the merge BLOCKED on
 # the required one (#3671, 2026-11-26, ar-6328). Read after rerun_pending, so an open run is waited
 # on without limit; with none, it waits CHECKS_QUEUED_POLL apart, up to CHECKS_FIRST_RUN_TRIES times
-# per wait_checks call and per open run seen, then stops at checks naming it (a required check no workflow of the
+# per pr_wait_checks call and per open run seen, then stops at checks naming it (a required check no workflow of the
 # head produces would otherwise wait out CHECKS_WAIT_TIMEOUT). Status 1 when each is listed, or the
 # policy names none (unread, Forgejo).
 unlisted=0
-# gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
-# beside an answer is never part of it; returns gh's status.
+# gh_err: gh_read's stderr (lib/forge.sh).
 gh_err=''
 had_checks=''
 # no_checks_refusal: sets refusal to why a head with no checks reported cannot land, or returns 1
@@ -333,7 +334,7 @@ HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`, the one beside this script: harness or tooling, promoted from a row or
 # queued by hand) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>,
 # <what it found and what you did>" line in the body (n/a or empty is refused), and checks that ran
-# (wait_checks refuses "none reported" for it). The line is a claim, not proof: CI and the post-merge
+# (pr_wait_checks refuses "none reported" for it). The line is a claim, not proof: CI and the post-merge
 # hold check are the backstops.
 # Checked on the item, not where it was queued, so `agent-queue add` cannot skip it. An unreadable
 # tier counts as 3, the side that waits.
@@ -486,10 +487,10 @@ else
   # After the catch-up, so a lander sent to a conflicting PR merges its base in before the human's merge.
   workflow_gate
   shape_gate
-  wait_checks
+  pr_wait_checks
   waits=$before_waits
   while ! catch_up after "$waits"; do
-    wait_checks
+    pr_wait_checks
     waits=$((waits + 1))
   done
 
