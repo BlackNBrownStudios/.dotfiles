@@ -119,9 +119,6 @@ tmux() {
     fi
 }
 
-# # Source FZF.
-# [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
-#
 # # Source VS Code shell integration.
 # [[ "$TERM_PROGRAM" == "vscode" ]] && . "$(code --locate-shell-integration-path zsh)"
 #

@@ -271,6 +271,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
+# shellcheck source=../lib/fleet-state-doc.sh
+. "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/fleet-state-doc.sh" || exit 1   # fleet_state_rows: sample's session rows
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/sentinel-watch.sh" ||   # watch_severity, watch_is_stale: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
@@ -280,7 +282,7 @@ set -uo pipefail
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
 : "${BENCH_CAL_MIN:=0.25}"           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
-: "${BENCH_SESSIONS_CMD:=fleet-sessions --write}" # also refreshes the fleet state document
+: "${BENCH_SESSIONS_CMD:=fleet_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
@@ -860,14 +862,14 @@ def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
 '
 JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
-# sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
+# sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h).
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/kept.jq")" || return 1
-  $BENCH_SESSIONS_CMD | jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
@@ -939,23 +941,21 @@ new_scores() {
 }
 
 cmd_sample() {
-  local t rows est sc
+  local t rows est sc rows_ok=1
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
-  if ! rows=$(sample_rows "$t"); then
-    say "fleet-sessions failed; nothing written"
-    report_outcome FAILED "fleet-sessions failed"
-    return 1
-  fi
+  # Unreadable rows (a stale state document) write no progress line; the steps that need none still run.
+  rows=$(sample_rows "$t") || { rows_ok=0; rows=""; say "the session rows are unreadable; no progress line written"; }
   if [ -z "$rows" ]; then
-    say "no live session"
+    [ "$rows_ok" = 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
     budget_step
+    [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
     report_outcome NOOP "no live session"
     return 0
   fi
