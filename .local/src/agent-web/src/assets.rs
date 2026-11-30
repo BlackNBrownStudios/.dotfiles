@@ -64,6 +64,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("ci.js", JS, include_bytes!("../static/ci.js")),
     ("schedules.js", JS, include_bytes!("../static/schedules.js")),
     ("stack.js", JS, include_bytes!("../static/stack.js")),
+    ("settings.js", JS, include_bytes!("../static/settings.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -356,8 +357,8 @@ mod tests {
     #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id` and `pr`
-        // only a query's (a run's record `id:=`, a PR's runs `pr:=`).
+        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
+        // `cost` only a query's (a run's record `id:=`, a PR's runs `pr:=`).
         use hub_core::table::Row;
         let js = include_str!("../static/ci.js");
         let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
@@ -368,10 +369,10 @@ mod tests {
             .filter(|k| !k.contains('"') && !k.is_empty())
             .collect();
         let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 5]);
+        assert_eq!(keys, all[..all.len() - 6]);
         assert_eq!(
-            all[all.len() - 5..],
-            ["forge", "event", "title", "id", "pr"]
+            all[all.len() - 6..],
+            ["forge", "event", "title", "id", "pr", "cost"]
         );
     }
 
@@ -801,25 +802,16 @@ mod tests {
         // Every section a group names is one the page wraps in its inner tab's group, so a
         // section never shows under every inner tab or under none. Releases is checked per
         // inner tab below: its table and detail share one group.
-        let pages = [
-            ("alerts", include_str!("../static/alerts.js").to_string()),
-            ("costs", include_str!("../static/costs.js").to_string()),
-            ("infra", include_str!("../static/infra.js").to_string()),
-            (
-                "projects",
-                include_str!("../static/projects.js").to_string(),
-            ),
-            ("stack", include_str!("../static/stack.js").to_string()),
-            ("reports", include_str!("../static/reports.js").to_string()),
-        ];
         for t in hub_core::layout::TABS
             .iter()
             .filter(|t| !t.inner.is_empty() && !["releases", "log", "sessions"].contains(&t.id))
         {
-            let (_, js) = pages
+            // A tab's page is its own `<id>.js`.
+            let (_, _, bytes) = FILES
                 .iter()
-                .find(|p| p.0 == t.id)
+                .find(|f| f.0 == format!("{}.js", t.id))
                 .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
+            let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
             for s in t.inner.iter().flat_map(|i| i.sections) {
                 let at = format!("(\"{}\", \"{s}\"", t.id);
                 assert!(

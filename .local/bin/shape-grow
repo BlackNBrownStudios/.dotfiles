@@ -9,7 +9,7 @@ Grow: for each Python, shell or Rust file the change touches, measures every fun
 at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
 longer than at <base> (a new function counts from 0, one moved from another file from its old
 length). The cap is LIMIT, unless the repo's SIZE_CONF at <base> gives the path one. That conf also
-caps whole files: a code file (those three languages, or TypeScript, JavaScript or C#) over its
+caps whole files: a code file (those three languages, TypeScript, JavaScript or C#, or a .bats file, length only) over its
 `files` cap at <head> and longer than at <base> prints `path file base->head lines, over N` (a new
 file counts from 0, a renamed one from its old path). A SIZE_CONF line is `files <n> <path
 glob>...` or `functions <n> <path glob>...`, `#` a comment; the first line of its kind whose glob
@@ -130,6 +130,7 @@ IMPORT = {
 # TypeScript and JavaScript `function` declarations, read by --stock only (an arrow function is not).
 TS_DEF = re.compile(r'^(\s*)(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*(\w+)()[^{]*(\{.*)?$')
 STOCK_EXT = ('.ts', '.tsx', '.js', '.mjs', '.cs')
+FILE_CAP_EXT = STOCK_EXT + ('.bats',)  # measured for the files cap only: kind() has no functions for them
 # The skips a repo with no COPY_CONF gets under --stock: tests, fixtures and what a tool wrote.
 STOCK_SKIP = ['*/tests/*', 'tests/*', '*/test/*', '*.test.*', '*.spec.*', '*Tests/*', '*fixtures/*', '*vendor/*',
               '*node_modules/*', '*.min.*', '*generated*', '*.g.cs', '*.d.ts', '*package-lock.json', '*/Library/*',
@@ -317,7 +318,7 @@ def line_count(text):
 
 def file_hit(was_path, path, text, cap, base, cwd):
     """The Split hit of a code file over cap at head and longer than at base, else None."""
-    if cap is None or not (kind(path, text) or path.endswith(STOCK_EXT)):
+    if cap is None or not (kind(path, text) or path.endswith(FILE_CAP_EXT)):
         return None
     n = line_count(text)
     if n <= cap:
@@ -461,14 +462,11 @@ def consts(lang, text):
     content (empty, 0/1, true/false and the like are left out)."""
     out = {}
     pat = CONST[lang]
-    generated = False  # inside a block fleet-split writes, the same in every tool's entry by design
+    gen = False
     for i, raw in enumerate(text.split('\n'), 1):
-        if raw.startswith(SPLIT_BLOCK):
-            generated = True
-        elif raw.startswith('# <<< fleet-split'):
-            generated = False
-        m = None if generated else pat.match(raw)
-        if not m:
+        gen = in_generated(raw, gen)
+        m = pat.match(raw)
+        if gen or not m:
             continue
         val = m.group(2).strip()
         if lang != 'rs':

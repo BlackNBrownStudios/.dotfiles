@@ -140,7 +140,7 @@ pub(crate) fn in_some_version(line: &str) -> bool {
 /// release tag, backlog does not ([`in_some_version`]). A standing epic (`<system> to standard`)
 /// is upkeep, not a feature, so neither counts it, the rule Deliverables uses (hub-core
 /// `page::is_standing`); an epic on the agent sheet is not read. What the board strip shows as
-/// `Epics E | Epic backlog B`.
+/// `Release epics E | Epic backlog B`.
 pub(crate) fn strip_counts(dir: &Path) -> (usize, usize) {
     let Some(content) = project_tasks::task_sheet(dir).and_then(|p| fs::read_to_string(p).ok())
     else {
@@ -436,6 +436,27 @@ impl Index {
             .filter(|n| n.open && n.title.is_none())
             .map(|n| n.prio)
             .min()
+    }
+
+    /// Does `line` sit, at any depth, under an open epic aimed at release `v` or an earlier one:
+    /// the cut of `v` owes that epic, so the row blocks the release. An untagged epic spans
+    /// releases, a later-tagged one is not due yet, and a closed or dropped one is owed nothing,
+    /// so none of them makes its rows blockers. What a sprint
+    /// lock ranks right after its pinned rows (`window::lock`); the epic's tag is the one source,
+    /// so no blocker tag exists to drift from it.
+    pub(crate) fn blocks_release(&self, line: &str, v: V) -> bool {
+        let mut seen = HashSet::new();
+        let mut at = parent_of(line).filter(|_| !is_epic_check(line));
+        while let Some(p) = at.filter(|p| seen.insert(p.clone())) {
+            let Some(n) = self.node(&p) else {
+                return false;
+            };
+            if n.title.is_some() && n.open && n.target.is_some_and(|t| t <= v) {
+                return true;
+            }
+            at = n.parent.clone();
+        }
+        false
     }
 
     /// Where each open row under `id` is, at any depth, for a refusal to close it: an open

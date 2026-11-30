@@ -110,6 +110,9 @@ pub struct Stats {
     /// `focus` while the sheet's `#prio/focus` is live, else empty: the sprint switch, the one
     /// project tag left (a row's own priority orders work, `priority.md`).
     pub prio: String,
+    /// `paused` while the project page carries `#intake/paused` (its board takes no new agent
+    /// row), else `open` or empty.
+    pub intake: String,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -140,7 +143,8 @@ pub struct Stats {
 #[serde(default)]
 pub struct EpicRollup {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    pub title: crate::display::Shown,
     /// The system it builds, the area in `epic(<system>):`.
     pub system: String,
     /// The release it is aimed at; empty when it spans releases.
@@ -149,6 +153,15 @@ pub struct EpicRollup {
     pub done: u32,
     pub open_weight: u32,
     pub done_weight: u32,
+}
+
+/// The value the intake key writes for a project at `cur`: a paused intake reopens, an open one pauses.
+pub fn next_intake(cur: &str) -> &'static str {
+    if cur == "paused" {
+        "open"
+    } else {
+        "paused"
+    }
 }
 
 /// The value a key writes for a project at `cur`: focus toggles, on and off (`normal`).
@@ -295,6 +308,32 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
+/// `notes projects --intake <name> --profile <profile> --set paused|open`: the one writer of a
+/// project's intake pause. A paused board takes no new agent row but the person's own words.
+pub fn set_intake(
+    runner: &dyn Runner,
+    profile: &str,
+    name: &str,
+    value: &str,
+) -> Result<String, String> {
+    if !safe_name(profile) || !safe_name(name) || !["paused", "open"].contains(&value) {
+        return Err(format!("refusing intake {value} for {profile}/{name}"));
+    }
+    runner.run(
+        &[
+            "notes",
+            "projects",
+            "--intake",
+            name,
+            "--profile",
+            profile,
+            "--set",
+            value,
+        ]
+        .map(String::from),
+    )
+}
+
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
     let out = runner.run(&[
         "notes".into(),
@@ -355,6 +394,7 @@ pub struct Card {
     pub name: String,
     pub stage: String,
     pub prio: String,
+    pub intake: String,
     pub focus_until: Option<String>,
     pub version: Option<String>,
     pub goal: String,
@@ -388,7 +428,7 @@ pub struct Card {
     /// nine for a game or app, engineering and ops for infra, none for an untyped project.
     pub dept_tabs: Vec<&'static str>,
     /// The agent sheet's open rows on its board and the human sheet's
-    /// feature epics (`tasks::Project::tiers`); None until the feed joins in.
+    /// feature epics (`tasks::Project::agent_tiers`); None until the feed joins in.
     pub agent_tiers: Option<crate::tasks::Tiers>,
     /// The targeted version against its net-rate ETA; None when no target is set.
     pub on_time: Option<OnTime>,
@@ -441,6 +481,7 @@ impl Card {
             name: s.name.clone(),
             stage: s.stage.clone(),
             prio: s.prio.clone(),
+            intake: s.intake.clone(),
             focus_until: s.focus_until.clone(),
             version: s.version.clone(),
             goal: s.goal.clone(),
@@ -490,9 +531,9 @@ impl Card {
 /// sorted until asked. Empty words read as no value, the `-` a surface draws.
 impl crate::table::Row for Card {
     const COLUMNS: &'static [&'static str] = &[
-        "project", "state", "profile", "stage", "version", "prio", "open", "net7d", "doing", "hot",
-        "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait", "queued", "shipped",
-        "oldest",
+        "project", "state", "profile", "stage", "version", "prio", "intake", "open", "net7d",
+        "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait",
+        "queued", "shipped", "oldest",
     ];
     const STATES: &'static [&'static str] = &["all", "in flight", "waiting"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
@@ -509,6 +550,11 @@ impl crate::table::Row for Card {
             "stage" => Val::word(&self.stage),
             "version" => self.version.as_deref().map_or(Val::None, Val::word),
             "prio" => Val::word(&self.prio),
+            "intake" => Val::word(if self.intake == "paused" {
+                "paused"
+            } else {
+                ""
+            }),
             "open" => num(Some(self.progress.open)),
             "net7d" => self.board_7d.map_or(Val::None, |b| Val::Num(b.net as f64)),
             "doing" => Val::Num(self.doing as f64),
@@ -834,7 +880,7 @@ pub fn version_epics(epics: &[EpicRollup]) -> Vec<VersionEpics> {
     let mut out: Vec<VersionEpics> = Vec::new();
     for e in epics
         .iter()
-        .filter(|e| !e.version.is_empty() && !crate::page::standing(&e.title, &e.system))
+        .filter(|e| !e.version.is_empty() && !crate::page::standing(e.title.full(), &e.system))
     {
         let i = match out.iter().position(|v| v.version == e.version) {
             Some(i) => i,
@@ -952,6 +998,11 @@ pub fn wait_word(min: Option<i64>) -> String {
     min.map_or_else(|| "-".to_string(), |m| crate::display::fmt::age(m * 60))
 }
 
+/// A running item no card owns, as the unlinked list words it: its project and whole title.
+fn unlinked(r: &Running) -> String {
+    format!("{}: {}", r.project, r.title.full())
+}
+
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
 /// `now` dates the queue's waits and its done-today count.
 pub fn build(
@@ -973,7 +1024,7 @@ pub fn build(
                 .find(|c| c.name == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
-                c.agent_tiers = Some(p.tiers());
+                c.agent_tiers = Some(p.agent_tiers());
             }
         }
         for r in &f.rows {
@@ -1005,7 +1056,7 @@ pub fn build(
             let item = by_slug[r.slug.as_str()];
             match owner(item, &labs).and_then(|o| at(&mut cards, &o)) {
                 Some(k) => cards[k].running.push(r),
-                None => out.unlinked.push(format!("{}: {}", r.project, r.title)),
+                None => out.unlinked.push(unlinked(&r)),
             }
         }
         let midnight = crate::text::local_day_start(now.timestamp());
@@ -1130,8 +1181,8 @@ pub fn counts(c: &Card) -> String {
         c.requested,
         c.inbox
     );
-    if let Some(t) = c.agent_tiers {
-        s += &format!("; {}", t.words());
+    if let Some(w) = c.agent_tiers.as_ref().and_then(|t| t.words.as_deref()) {
+        s += &format!("; {w}");
     }
     s
 }

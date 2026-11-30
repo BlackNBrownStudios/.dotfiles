@@ -569,7 +569,39 @@ fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
 }
 
 #[test]
-fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
+fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
+    let run = |name: &str| {
+        let filers = vec![name.to_string()];
+        Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
+    };
+    let bench = run("fleet-bench");
+    let judged = |w: &Writer, text: &str| w.judged(Lane::Agent, text, false, false);
+    assert!(judged(&bench, "chore(x): tidy #low #why/upkeep"));
+    assert!(judged(&bench, "chore(x): tidy #low"));
+    // NEGATIVE CONTROLS: a fault, a higher row, an untagged row, the human sheet, a want, and
+    // the writers whose rows are already judged or committed.
+    assert!(!judged(&bench, "fix(x): flake #low #why/minor-fault"));
+    assert!(!judged(&bench, "fix(x): red #high #why/runtime-fault"));
+    assert!(!judged(&bench, "chore(x): tidy"));
+    assert!(
+        !bench.judged(Lane::Agent, "chore(x): tidy #low", false, true),
+        "--to"
+    );
+    assert!(!bench.judged(Lane::Human, "chore(x): tidy #low", false, false));
+    assert!(!bench.judged(Lane::Agent, "chore(x): tidy #low", true, false));
+    for name in ["inbox-triage", "inbox-plan"] {
+        assert!(
+            !judged(&run(name), "chore(x): tidy #low #why/upkeep"),
+            "{name}"
+        );
+    }
+    // A session or a person is no direct filer, so this rule is not theirs.
+    let person = Writer::of(None, None, None, None, &[], false, Vec::new());
+    assert!(!judged(&person, "chore(x): tidy #low"));
+}
+
+#[test]
+fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
     let run = |name: &str| {
         let filers = vec![name.to_string()];
         Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
@@ -578,8 +610,8 @@ fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
         !Writer::of(None, None, None, None, &[], false, Vec::new()).capped(),
         "a person"
     );
-    // NEGATIVE CONTROLS: the nightly docs pass, another machine filer, a hand session and a
-    // plan's phases all stay under the cap.
+    // NEGATIVE CONTROLS: the nightly docs pass, another machine filer and a hand session file new
+    // work, so they stay under the cap.
     assert!(run("docs-cleanup").capped());
     assert!(run("fleet-bench").capped());
     assert!(Writer::of(None, Some("c1".into()), None, None, &[], false, Vec::new()).capped());
@@ -594,7 +626,10 @@ fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
         Vec::new(),
     );
     assert_eq!(plan.name.as_deref(), Some(ORIGIN_PLAN));
-    assert!(plan.capped(), "a plan's phases are held like any row");
+    assert!(
+        !plan.capped(),
+        "a plan's phase is work already on the board"
+    );
 }
 
 #[test]

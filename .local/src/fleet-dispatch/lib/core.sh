@@ -8,7 +8,7 @@ dispatch_conf_load() {
   local k v missing=()
   while IFS='=' read -r k v; do
     [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
-  done < <(sed -n "s/^\(DISPATCH_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1=\2/p" "$DISPATCH_CONF" 2>/dev/null)
+  done < <(dispatch_conf_pairs "$DISPATCH_CONF")
   for k in "${DISPATCH_CONF_KEYS[@]}"; do [ -n "${!k+x}" ] || missing+=("$k"); done
   if [ "${#missing[@]}" -gt 0 ]; then
     printf 'fleet-dispatch: %s does not set %s (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default\n' \
@@ -32,6 +32,8 @@ dispatch_conf_load() {
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
+# shellcheck source=../../../lib/dispatch-conf.sh
+. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, the conf's one reading (dispatch_conf_load)
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
@@ -54,6 +56,23 @@ off_project() {
 }
 
 repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
+
+# in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
+# a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
+# the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
+# when the paths differ, so a repo that is no git checkout still matches itself; an empty path (an unmapped
+# project) never matches, and the probes drop an inherited GIT_DIR so -C is what they answer for.
+in_repo_dir() {
+  local c r cc rc ct
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  c=$(realpath -m -- "$1") r=$(realpath -m -- "$2")
+  [ "$c" != "$r" ] || return 0
+  [ -d "$c" ] && [ -d "$r" ] || return 1
+  ct=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --show-toplevel 2>/dev/null) && [ "$(realpath -m -- "$ct")" = "$c" ] || return 1
+  cc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    rc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
+}
 
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
@@ -235,6 +254,17 @@ row_line() {
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
 
+# harness_profiled <harness> -> the harness name a run-type profile lists for it: itself, else its launcher (a map
+# entry like lazer-reserve, launched by claude-lazer, behaves as the launcher's profile). Nothing, rc 1, when
+# neither is in a profile: no profile reads such a harness.
+harness_profiled() {
+  local h
+  for h in "$1" "$(harness_launcher "$1")"; do
+    run_type_of_harness "$h" >/dev/null 2>&1 && { printf '%s\n' "$h"; return 0; }
+  done
+  return 1
+}
+
 # harness_source <harness> -> the source its runs spend, its `source` in the map (a row of claude-acct's
 # sources file; claude-acct is the one reader of how much that source has left).
 harness_source() { jq -r --arg h "$1" '.harnesses[$h].source // empty' "$HARNESSES" 2>/dev/null; }
@@ -353,7 +383,7 @@ runnable() {
 # start_pull -> the AGENT_QUEUE_PULL of a `start` or `promote` from the command line: `hand` (never held by
 # the cap, agent-queue pull_ok) when no queue item's session runs it, the human at a terminal or the
 # hub; a session dispatch started that starts another is a pull like dispatch's own, capped. A machine
-# caller with no item says so with `promote --dispatch` (fleet-bench triage's reds).
+# caller with no item says so with `promote --dispatch` (fleet-triage triage's reds).
 start_pull() { [ -n "${AGENT_QUEUE_ITEM:-}" ] && echo dispatch || echo hand; }
 
 queue_headroom() {
@@ -412,6 +442,7 @@ main() {
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
+    requested-stalled) cmd_requested_stalled ;;
     stats) shift; cmd_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; PULL=$(start_pull) cmd_start "$@" ;;

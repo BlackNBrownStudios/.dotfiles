@@ -31,7 +31,7 @@ const lane = (name, markdown, open, done, line, lines) => ({ name, markdown, ite
 const day = {
   note: {
     target: "daily", profile: "personal", path: "/n/journal/daily/2026-11-05.md", rel: "journal/daily/2026-11-05",
-    title: "2026-11-05", exists: true, date: "2026-11-05", prev: "2026-11-04", next: null, hash: "aa",
+    title: { role: "title", text: "2026-11-05" }, exists: true, date: "2026-11-05", prev: "2026-11-04", next: null, hash: "aa",
     markdown: "# 2026-11-05\n\n## Focus\n- [ ] fix the menu #p:demo\n",
     links: [{ target: "outbox", label: "outbox", exists: true }, { target: "status/inbox", label: "status/inbox", exists: true },
       { target: "journal/refs/2026-11-05/briefing", label: "journal/refs/2026-11-05/briefing", exists: true },
@@ -41,7 +41,7 @@ const day = {
     lanes: [lane("Urgent", "- [ ] fix the menu #p:demo #urgent\n- [/] wire the bar", 2, 0), lane("High", "", 0, 0), lane("Done", "- [x] water plants", 0, 1)],
     rollup: "### bnb\n- [ ] a bnb row", open: 2, done: 1,
   },
-  sections: [{ title: "Morning", markdown: "See [[journal/refs/2026-11-05/briefing|the briefing]]." }],
+  sections: [{ title: { role: "title", text: "Morning" }, markdown: "See [[journal/refs/2026-11-05/briefing|the briefing]]." }],
   brief: null,
 };
 day.places = day.note.links;
@@ -56,7 +56,7 @@ function draw(data, { raw = false, arg = "" } = {}) {
 
 test("today's lanes are cards, open but Done, with counts, and the rollup and other sections fold away", () => {
   const h = draw(day);
-  assert.match(h, /<div class="dhead"><h2 class="sec">2026-11-05 <span class="n">2 open, 1 done<\/span><\/h2><div class="opts">/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">2026-11-05 <span class="n">2 open, 1 done<\/span><\/h2><div class="kb-pact">/);
   assert.match(h, /<details class="dlane urgent" data-k="lane:Urgent" open><summary class="dlh"><span class="dln">Urgent<\/span><span class="dlc">2<\/span><\/summary>/);
   assert.match(h, /<div class="dlane empty high"><div class="dlh"><span class="dln">High<\/span><span class="dlc">0<\/span><span class="muted">nothing here<\/span>/);
   assert.match(h, /<details class="dlane done" data-k="lane:Done"><summary class="dlh"><span class="dln">Done<\/span><span class="dlc">1<\/span>/);
@@ -103,11 +103,11 @@ test("day buttons link to the neighbour that exists; the nav, not the head, is t
 
 test("a note opened from a link is all sections, open, its untitled top drawn as is", () => {
   const h = draw({
-    note: { ...day.note, target: "outbox", rel: "outbox", title: "Outbox", date: null, prev: null, markdown: "# Outbox\n", links: [] },
+    note: { ...day.note, target: "outbox", rel: "outbox", title: { role: "title", text: "Outbox" }, date: null, prev: null, markdown: "# Outbox\n", links: [] },
     focus: null,
-    sections: [{ title: "", markdown: "One per line." }, { title: "Outbox", markdown: "- [ ] a line" }],
+    sections: [{ title: { role: "title", text: "" }, markdown: "One per line." }, { title: { role: "title", text: "Outbox" }, markdown: "- [ ] a line" }],
   }, { arg: "status/inbox" });
-  assert.match(h, /<div class="dhead"><h2 class="sec">outbox<\/h2>/, "a note's head is its name; Raw shows its path");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">outbox<\/h2>/, "a note's head is its name; Raw shows its path");
   assert.doesNotMatch(h, /open, .* done/, "no Focus, no counts");
   assert.match(h, /<div class="md"><p>One per line\.<\/p><\/div><details class="cfold" data-k="sec:Outbox" open>/);
 });
@@ -149,8 +149,7 @@ test("Daily writes nothing to the outbox; #daily/outbox shows the outbox view in
   run(`st.tab = "daily"; st.arg = "outbox"; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, true);
   assert.equal(box("outbox").hidden, false);
-  assert.match(box("outbox").innerHTML, /^<h2 class="sec">Outbox<\/h2><textarea/, "the nav has Daily and Inbox; the head is the name alone");
-  assert.match(box("outbox").innerHTML, /<button class="btn primary" id="o-send">Send<\/button>/);
+  assert.match(box("outbox").innerHTML, /^<div class="kb-phead"><h2 class="sec" id="sec-outbox">Outbox<\/h2><div class="kb-pact"><button type="button" class="btn primary" id="o-send">Send<\/button><\/div><\/div><div class="cline muted" id="o-said"><\/div><textarea/, "the page head: the name and its one action, Send; the save's state under it");
   run(`st.arg = ""; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, false);
   assert.equal(box("outbox").hidden, true);
@@ -273,7 +272,7 @@ const live = {
   ...day,
   note: { ...day.note, markdown: NOTE },
   focus: { lanes: [lane("Urgent", "- [ ] fix the menu #p:demo #urgent\n  - [ ] a child\n- [/] wire the bar", 2, 0, 7, [8, 9, 10]), lane("High", "", 0, 0, 12, []), lane("Done", "- [x] water plants", 0, 1, 14, [15])], rollup: "", open: 2, done: 1 },
-  sections: [{ title: "Morning", markdown: "- [ ] call back", line: 17, lines: [18] }],
+  sections: [{ title: { role: "title", text: "Morning" }, markdown: "- [ ] call back", line: 17, lines: [18] }],
 };
 const lines = (t) => t.split("\n");
 function putting(status = 200) {
@@ -399,7 +398,7 @@ test("a note changed since the read writes nothing and is shown as it is now; a 
 
 test("the day's briefing comes with the day and is drawn as one open fold after the lanes, a part of the note in the nav", () => {
   const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
-    sections: [{ title: "", markdown: "As of 06:45: 2 things need you." }, { title: "Needs you", markdown: "- a red" }] };
+    sections: [{ title: { role: "title", text: "" }, markdown: "As of 06:45: 2 things need you." }, { title: { role: "title", text: "Needs you" }, markdown: "- a red" }] };
   const h = draw({ ...day, brief });
   assert.match(h, /<details class="cfold" data-k="brief" open><summary><b>Briefing<\/b> <a class="muted" href="#daily\/journal\/refs\/2026-11-05\/briefing">open<\/a><\/summary>.*<p>As of 06:45: 2 things need you\.<\/p><h3>Needs you<\/h3><ul><li>a red/s);
   assert.ok(h.indexOf('data-k="brief"') > h.indexOf('data-k="lane:Done"'), "after the lanes");

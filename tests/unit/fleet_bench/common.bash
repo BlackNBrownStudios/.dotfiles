@@ -17,7 +17,7 @@ setup() {
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
   export BENCH_QUEUE_CMD=false   # nor the real dispatch queue
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes"   # nor the real sources, harnesses or lanes
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes" BENCH_DISPATCH_CONF="$SANDBOX/no-dispatch.conf"   # nor the real sources, harnesses, lanes or dispatch conf
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
@@ -42,6 +42,7 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
+  SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-usage wakes, canned: serves $WAKES when it exists, else fails like a missing transcript tree
   export BENCH_WAKES_CMD=wakes-stub WAKES="$SANDBOX/wakes.json"
@@ -189,7 +190,8 @@ kpi_fixture() {
 }
 
 # triage_setup: kpi_setup plus a canned systemctl (failed units from $SANDBOX/failed, one
-# "unit Result LoadState" a line) and an empty Sentinel state and manifest dir
+# "unit Result LoadState [Transient]" a line, Transient no when left out) and an empty Sentinel state
+# and manifest dir
 triage_setup() {
   kpi_setup
   export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true
@@ -198,7 +200,7 @@ triage_setup() {
   cat >> "$SANDBOX/bin/systemctl-stub" <<'SC'
 case "$2" in
   list-units) awk '{ print $1, "loaded failed failed", $1 }' "$F" ;;
-  show) awk -v u="$6" -v p="$4" '$1 == u { print (p == "Result" ? $2 : $3) }' "$F" ;;
+  show) awk -v u="$6" -v p="$4" '$1 == u { print (p == "Result" ? $2 : p == "LoadState" ? $3 : ($4 == "" ? "no" : $4)) }' "$F" ;;
   reset-failed) [ "$3" != stuck.service ] || exit 1; awk -v u="$3" '$1 != u' "$F" > "$F.new"; mv "$F.new" "$F" ;;
 esac
 SC
@@ -230,10 +232,11 @@ log_triage_setup() {
   printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$NOTIFY" > "$SANDBOX/bin/notify-stub"
   chmod +x "$SANDBOX/bin/items-stub" "$SANDBOX/bin/notify-stub"
   printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$PLOG" > "$SANDBOX/bin/promote-stub"
-  # the ask stub logs each call; post prints the id agent-ask would, show the status ASKSTATUS names
-  # and, when set, the closed_at ASKCLOSED, closed_reason ASKWHY and answered_at ASKANSWERED name
+  # the ask stub logs each call but capability-keys, which prints two human-only keys; post prints the id
+  # agent-ask would, show the status ASKSTATUS names and, when set, the closed_at ASKCLOSED, closed_reason
+  # ASKWHY and answered_at ASKANSWERED name
   ASKLOG="$SANDBOX/ask.log"; export TRIAGE_ASK_CMD=ask-stub
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || { printf "sudo-workstation\\nphysical\\n"; exit; }\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
   chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/ask-stub"
   # one error in two runs (the pid, path and stamp differ), one error in a single run, one run
   # outside the window, and a range the log rotation took away
@@ -312,7 +315,7 @@ chain_fixture() {
                    {project: "tools", lane: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", lane: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
             projects: [{project: "game", done_old: 0}, {project: "tools", done_old: 0},
-                       {project: "off", automation: false, done_old: 5}]}' > "$BJSON"
+                       {project: "off", automation: false, done_old: 5}], open_of: {"g-0": 1, "t-0": 1}}' > "$BJSON"
   # the dispatch judge skipped t-1 for its size a day before T0, under one hour short of next_up_blocked
   VERDICTS="$SANDBOX/verdicts.jsonl"
   jq -cn --arg at "$(date -d "@$((T0 - 82800))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"

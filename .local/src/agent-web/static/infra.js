@@ -192,7 +192,7 @@ const QUEUED_CELLS = {
 // One table's rows from the read.
 function infraBody(name, labels, cells, empty) {
   const d = ist.data.tables[name], t = d.table, rows = d.rows;
-  if (!rows.length) return `<div class="panel"><div class="empty">${t.total ? "No row matches." : empty}</div></div>`;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
   const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
   return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}${rows.map((r, i) =>
     `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`).join("")}</table></div>`;
@@ -356,7 +356,7 @@ const RECENT_CELLS = {
 const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };
 const PAGE_ALERT_CELLS = {
   sev: (a) => td("warn", esc(a.sev)),
-  what: (a, l) => td("wrap", tblLink(l.what, a.what)),
+  what: (a, l) => td("wrap", tblLink(l.what, shownFull(a.what))),
   source: (a) => td("muted", esc(a.source)),
   since: (a) => td("n", a.since ? stamp(a.since) : "-"),
   state: (a) => td("muted", esc(a.state)),

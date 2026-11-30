@@ -2,9 +2,9 @@ use super::*;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{oneshot, Notify};
 
-/// The caches `warm` fills, directly or through a read it makes (Home's cards fill projects,
-/// costs, schedules, alerts and the session table).
-const WARMED: [&str; 22] = [
+/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
+/// fill projects, costs, schedules, alerts and the session table).
+const WARMED: [&str; 23] = [
     "actions",
     "agents",
     "alerts",
@@ -22,6 +22,7 @@ const WARMED: [&str; 22] = [
     "releases-card",
     "schedules",
     "session-table",
+    "settings",
     "shepherd-stats",
     "stack",
     "suites-newest",
@@ -30,7 +31,7 @@ const WARMED: [&str; 22] = [
 ];
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
-/// cold belongs in `warm`. Revisit when a tab's first open passes 1.5 s.
+/// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
 const ON_OPEN: [(&str, &str); 13] = [
         (
             "reports",
@@ -92,7 +93,7 @@ fn cache_names(text: &str) -> Vec<String> {
     out
 }
 
-/// Stack's tab (#2455) shipped with a cache `warm` did not fill: 3.6 to 6.7 s on the first open
+/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
 /// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
 /// the lists above, so whoever adds it decides.
 #[test]
@@ -116,7 +117,7 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
     let unlisted: Vec<_> = found.difference(&listed).collect();
     assert!(
             unlisted.is_empty(),
-            "fill these in warm() and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
+            "fill these in warm::rest (or warm::sidebar) and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
         );
     let gone: Vec<_> = listed.difference(&found).collect();
     assert!(
@@ -460,9 +461,12 @@ fn a_retry_drops_gone_projects_and_a_late_start_adds_new_ones() {
 }
 
 #[test]
-fn pace_overrides_is_costs_and_its_temp_file_is_nothing() {
-    assert_eq!(classify(&pace_overrides()).as_deref(), Some(COSTS_EVENT));
-    assert_eq!(classify(&pace_overrides().with_extension("tmp")), None);
+fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
+    assert_eq!(
+        classify(&settings_overrides()).as_deref(),
+        Some(SETTINGS_EVENT)
+    );
+    assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, stopped, stats).
+# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, requested-stalled, stopped, stats).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
@@ -258,7 +258,7 @@ cmd_sprint_stalled() {
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
   linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | .row | sub(":"; "\t")' <<<"$linked")
+  linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$linked")
   # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   notes board --json 2>/dev/null | jq -e 'has("sprints")' >/dev/null || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
@@ -294,6 +294,59 @@ cmd_sprint_stalled() {
   stopped=$(cmd_stopped)
   [ -z "$stopped" ] || echo "$stopped"
   echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
+  return 1
+}
+
+# requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
+# own #requested is not a want) that has sat 72 hours or longer since its board date with no active
+# queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
+# child (gate_wait, gated, off). Everything else is: a verdict that never became a start, a project or tier
+# no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
+# verdict, so the row is started or reported, never silent (ar-6888: dodginballs:ucp-365 sat 254h under
+# `no worker covers dodginballs`, fleet-bench requested_unstarted_h only printing it). The age is the row's own
+# date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
+# by necessity: an unowned row has no event, so the watch requested-stalled samples it.
+cmd_requested_stalled() {
+  local board linked facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  if ! agent-hold check dispatch >/dev/null 2>&1; then
+    echo "dispatch is held (agent-hold), so no requested row is stalled"; return 0
+  fi
+  load_gates
+  [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
+  linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
+  linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$linked")
+  board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
+  [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
+  asker_map
+  now=$(date +%s)
+  # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
+  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
+      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
+        and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
+      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
+  [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
+  # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
+  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  # shellcheck disable=SC2064
+  trap "rm -rf '$facts'" RETURN
+  REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
+    { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
+  jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
+    "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
+  while IFS=$'\t' read -r project key h why; do
+    grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
+    n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
+    echo "  $key ($project, ${h}h): $why"
+  done < <(jq -r --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
+      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
+      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
+      | "\(.project)\t\(.key)\t\(.h)\t"
+        + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
+           elif $r.plan == true then "#plan, waits on inbox-plan" else "listed and runnable, no pass started it" end)
+        + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
+  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
+  echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
 }
 
@@ -342,7 +395,7 @@ cmd_headroom() {
   slots=$(( TARGET - live ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
   read -r starts pend < <(pending_load)
@@ -423,6 +476,37 @@ headroom_last() {
   printf '%s\n' "$hr"
 }
 
+# kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
+# epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
+# in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
+# time minus the wake epoch, so a start's own seconds are inside it (an upper bound on kick-to-start).
+# Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
+# The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
+# NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
+# covered_days is the log's whole span of wake-named lines, because the join exists only since
+# 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+kick_lag() {
+  local days=${1:-7} log
+  case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
+  # shellcheck source=/dev/null
+  . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
+  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
+  [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
+    def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
+      | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
+    def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+    ($now - $days * 86400) as $from
+    | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
+        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+    | [$all[] | select(.t >= $from)] as $ev
+    | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
+    | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
+       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
+       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
+    | . + {full_window: (.covered_days >= $days)}' "$log"
+}
+
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
@@ -450,7 +534,8 @@ cmd_stats() {
   case "${1:-}" in
     "") ;;
     --room) headroom_last | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
-    *) echo "usage: fleet-dispatch stats [--room]" >&2; return 2 ;;
+    --kick) shift; kick_lag "$@"; return ;;
+    *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
   now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M')
   hr=$(headroom_last)

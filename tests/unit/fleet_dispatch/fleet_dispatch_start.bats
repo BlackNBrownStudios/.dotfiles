@@ -438,6 +438,37 @@ load 'common'
   assert_output --partial '--now starts a --row'
 }
 
+@test "promote refuses a parent an open #of/ row names, the Board tab's Start too; start --now takes one and logs it; a closed child holds nothing (ar-1836)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): the parent $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): its child $T #of/gm-1 <!-- id:gm-2 -->"
+  row game agent gm-3 "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"
+  row game agent gm-4 "- [x] fix(game): its closed child $T #of/gm-3 <!-- id:gm-4 -->"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): the parent $T <!-- id:gm-1 -->"
+  assert_failure
+  assert_output --partial 'skip game: gm-1 is a parent: 1 open row(s) name it in #of/'
+  assert_not_called 'ptask game --agent --exact start -- - [ ] fix(game): the parent'
+  [ -z "$(qitem queued gm-1)" ] || fail "a parent was queued"
+  # negative control: a parent whose child closed is a row like any other
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"
+  assert_success
+  [ -n "$(qitem queued gm-3)" ] || fail "a parent with no open child was not queued"
+  # A feed with no open_of (an old notes) is said and passes: a pass already holds on it, and a hand start must not stop.
+  row game agent gm-5 "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  row game agent gm-6 "- [ ] fix(game): its child $T #of/gm-5 <!-- id:gm-6 -->"
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  assert_success
+  assert_output --partial 'promote gm-5: no open_of from notes board --json'
+  rm "$NOTES_FIXTURE/board.no_open_of"
+  printf '/one-shot the parent\n' > "$SANDBOX/brief.md"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md" --now
+  assert_success
+  [ -n "$(qitem running gm-1)" ] || fail "start --now did not take the parent"
+  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_DIR/log.md" || fail "the start past a parent was not logged"
+}
+
 @test "start --resume opens its own session on the named server running claude --resume, untagged, and leaves the sheet alone" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'
@@ -722,6 +753,18 @@ load 'common'
   [ -n "$(qitem running p)" ] || fail "p is running even when its footer never showed"
 }
 
+@test "start --item with a map that states no ready for claude says so, waits on no pane, and still starts the item" {
+  project game beta "$SANDBOX/repos/game"
+  stub claude-acct '[ "$1" = trust ] && echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
+  agent-queue add --project game --slug a "do a"
+  run cmd_start --item a
+  assert_success
+  assert_output --partial "start: claude's ready is unknown, so its pane is not waited on: it states no ready (ready in $HOME/.config/agentctl/harnesses.json)"
+  assert_not_called 'claude-acct trust'
+  [ -n "$(qitem running a)" ] || fail "a is not running"
+}
+
 @test "start --item refuses an item that is not queued, and a failed launch leaves it queued" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug a "do a"
@@ -936,6 +979,33 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
   assert_output --partial 'not a list of project names'
+}
+
+@test "an allowlisted harness may start from a worktree of its item's repo, so a resume passes the cwd check; another repo, a nested one or a stray GIT_DIR does not" {
+  harness_ready
+  harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
+  harness_sandboxed paid
+  canary_item fix-menu c-1
+  local repo="$SANDBOX/repos/game" other="$SANDBOX/other-repo"
+  git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git init -q "$repo/nested"
+  git -C "$repo" worktree add -q "$SANDBOX/game-wt" -b wt-branch
+  # Negative controls first: another repo, a repo nested in the item's, and an unrelated one under an inherited GIT_DIR.
+  local bad
+  for bad in "$other" "$repo/nested"; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$bad"
+    assert_failure 2
+    assert_output --partial "paid runs only in game's own repo, not $bad"
+  done
+  GIT_DIR="$repo/.git" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$other"
+  assert_failure 2
+  assert_output --partial "paid runs only in game's own repo, not $other"
+  assert_not_called 'opencode run'
+  # A worktree of the item's own repo passes the check and starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$SANDBOX/game-wt"
+  assert_success
+  assert_called "OPENCODE_CONFIG_DIR=$(printf '%q' "$SANDBOX/oc-public")"
 }
 
 @test "an allowlisted harness starts only as opencode with a config_dir, in its item's own repo, so no private rule or repo reaches its run" {
@@ -1982,6 +2052,16 @@ echo pass'
   assert_output 'codex opencode'
 }
 
+@test "kit answers on a node with no settings registry (the fleet-agent image), where a pass stops at the settle window" {
+  export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_success
+  # negative control: a verb that reads the load still refuses the unreadable window
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" status
+  assert_failure 78
+  assert_output --partial 'pace.WAKE_SETTLE_MIN is not a whole number of minutes'
+}
+
 @test "host_runs: a worker runs a harness its kit has, past claude only one it lists ready, and under a lane sandbox only with srt" {
   HOST_KIT[w]='claude codex' HOST_HARN[w]=''
   run host_runs w claude; assert_success
@@ -2405,6 +2485,22 @@ lane_event() {
   assert_output --partial 'An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read /home/u/.claude/plans/fix-menu.md first.'
   assert_output --partial 'left its unfinished work on branch feat/menu at abc123 on origin'
   [[ "$output" == *"read /home/u/.claude/plans/fix-menu.md first"*"left its unfinished work on branch feat/menu"* ]] || fail "the note is not named before the salvage branch"
+}
+
+@test "the brief of an item agent-land handed off awaiting its PR names the note and the landing to re-run, on a land and a fix-ci start alike (ar-6496)" {
+  started_item fix-menu lab:game-agent-1
+  f="$(qitem running fix-menu)"
+  sed -i 's|^slug: .*|&\nhandoff: /home/u/.agent/handoffs/fix-menu-land-42.md\nhandoffs: 1\nawaiting: o/r#42\npr: o/r#42|' "$f"
+  for owner in land fix; do
+    run item_brief "$(agent-queue show fix-menu --json | jq -c --arg o "$owner" '. + {pr_owner: $o, ($o + "_tries"): 1}')"
+    assert_output --partial 'ended its wait on the checks of o/r#42 before the prompt cache lapsed (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
+    refute_output --partial 'handed it to this fresh session'
+  done
+  # NEGATIVE CONTROL: a plain handoff's note (no awaiting: line) is not a lander's plan, and its stale handoff: line stays out.
+  sed -i '/^awaiting:/d' "$f"
+  run item_brief "$(agent-queue show fix-menu --json | jq -c '. + {pr_owner: "land", land_tries: 1}')"
+  refute_output --partial 'handed it to this fresh session'
+  refute_output --partial 'ended its wait on the checks'
 }
 
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.

@@ -71,6 +71,15 @@ srcs() {
   printf '%s\n' "$rows" > "$NOTES_FIXTURE/sources.json"
 }
 
+# A harness's `ready` as the real map states it (lib launch-ready.sh): a Claude TUI pane waits on the text its mode shows,
+# a headless run takes its brief as an argument. JSON, for jq --argjson or spliced into a jq program.
+READY_TUI='{"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on", "plan": "plan mode on"}}'
+READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}'
+
+# The tests dir, from this file's own place: queue_job_item.bats in tests/unit loads these fixtures too, so a path
+# relative to BATS_TEST_DIRNAME would differ per loader.
+FD_TESTS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
+
 setup() {
   # By this file's own path: a test one level up (queue_job_item.bats) loads it too.
   local tests_dir
@@ -121,6 +130,7 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
@@ -138,6 +148,9 @@ setup() {
   # (dropped_tools) and adds no telemetry unless a test stubs getent to say it is on the LAN.
   mkdir -p "$HOME/.config/shared-hooks"
   cp "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"
+  # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
+  mkdir -p "$HOME/.config/agentctl"
+  jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
@@ -184,7 +197,7 @@ started_item() {
 # unchanged: the row whose line is the query under --exact, else the one with that id, else the
 # first whose key contains it. A row going to [/] with no id gets the next gm-N and the id goes
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
-# `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, and
+# `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
 stub_notes() {
@@ -219,7 +232,9 @@ case "${args[0]}" in
   board)
     [[ " ${args[*]} " != *" --id "* ]] || [ ! -f "$F/board.id.fail" ] || { cat "$F/board.id.fail" >&2; exit 1; }
     # A fixture with board.sprints (one JSON array of the feed's `sprints`) adds them to the feed; without one it is [], as the real feed always carries it.
-    { if [ -f "$F/board.rows" ]; then jq -sc '{rows: ., done: []}' "$F/board.rows"
+    # open_of counts open rows by their of/ parent before the later.version cut, as notes reads every release for it.
+    of='open_of: ([.[] | select(.state != "done") | .tags[]? | select(startswith("of/")) | .[3:]] | group_by(.) | map({key: .[0], value: length}) | from_entries)'
+    { if [ -f "$F/board.rows" ]; then jq -sc "{rows: ., done: [], $of}" "$F/board.rows"
     else
       for f in "$F"/rows.*.*; do
         [ -f "$f" ] || continue
@@ -233,11 +248,11 @@ case "${args[0]}" in
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
             marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
-      done | jq -sc '{rows: map(select(.state != "done")), done: map(select(.state == "done"))}' |
+      done | jq -sc "{rows: map(select(.state != \"done\")), done: map(select(.state == \"done\")), $of}" |
         # $F/later.version names a release past the open one (v2.0.0): its open rows answer only --id, as the real feed lists the open release alone
         if [[ " ${args[*]} " == *" --id "* ]] || [ ! -f "$F/later.version" ]; then cat
         else jq -c --arg later "$(cat "$F/later.version")" '.rows |= map(select(.tags | index($later) | not))'; fi
-    fi; } | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
+    fi; } | if [ -f "$F/board.no_open_of" ]; then jq -c 'del(.open_of)'; else cat; fi | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
     # --id <ID>...: `{today, rows}` of every row, open or closed, with one of those ids, as the real lookup.
     if [[ " ${args[*]} " == *" --id "* ]]; then
       ids=(); for ((i = 1; i < ${#args[@]}; i++)); do [ "${args[i]}" != --id ] || ids+=("${args[i+1]}"); done
@@ -542,7 +557,7 @@ approved_plan() {
 }
 
 # codex_run <slug>... -- each a live `agent-codex run` process with AGENT_QUEUE_ITEM=<slug>, as pgrep and
-# /proc show it to codex_run_live.
+# /proc show it to process_run_live.
 codex_run() {
   local slug pid=4000 pids=''
   export DISPATCH_PROC="$SANDBOX/proc"
@@ -819,16 +834,17 @@ harness_ready() {
   game_ready
   printf 'sk-test\n' > "$SANDBOX/eval.key"
   printf 'sk-paid\n' > "$SANDBOX/paid.key"
-  jq -n --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
+  jq -n --argjson tui "$READY_TUI" --argjson none "$READY_NONE" --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
     gateway: {url: "https://gw.test", key_file: $k},
     capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"},
       unity_gate: {stack: "unity", why: "a unity PR needs the CI gate line"}},
     harnesses: {
-      "claude-lazer": {source: "eval", capabilities: ["code_review", "unity_gate"], timeout_min: 180, models: {sonnet: "sonnet"}},
-      opencode: {source: "eval", end_classifier: "opencode", headless: true, config: $c, timeout_min: 180, models: {sonnet: "litellm/claude-sonnet-5", qwen: "litellm/code (qwen-3-coder)"}},
-      paid: {launcher: "opencode", source: "paid", end_classifier: "opencode", headless: true, metered: true, config: $gc, key_file: $gk, timeout_min: 180, models: {glm: "litellm/reasoning (glm-5.3)"}},
-      codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
-      "claude-cloud": {launcher: "claude-cloud", capabilities: ["code_review"], timeout_min: 90, models: {cloud: "cloud"}}}}' > "$SANDBOX/harnesses.json"
+      claude: {ready: $tui},
+      "claude-lazer": {ready: $tui, source: "eval", capabilities: ["code_review", "unity_gate"], timeout_min: 180, models: {sonnet: "sonnet"}},
+      opencode: {ready: $none, source: "eval", end_classifier: "opencode", headless: true, config: $c, timeout_min: 180, models: {sonnet: "litellm/claude-sonnet-5", qwen: "litellm/code (qwen-3-coder)"}},
+      paid: {ready: $none, launcher: "opencode", source: "paid", end_classifier: "opencode", headless: true, metered: true, config: $gc, key_file: $gk, timeout_min: 180, models: {glm: "litellm/reasoning (glm-5.3)"}},
+      codex: {ready: $none, source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
+      "claude-cloud": {ready: $none, launcher: "claude-cloud", capabilities: ["code_review"], timeout_min: 90, models: {cloud: "cloud"}}}}' > "$SANDBOX/harnesses.json"
   export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"
   # The kinds route() keeps off a headless harness, at the path the script reads by default.
   mkdir -p "$HOME/.config/fleet-bench"

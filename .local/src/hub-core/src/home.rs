@@ -447,7 +447,7 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Running {
     pub slug: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<String>,
@@ -511,7 +511,7 @@ impl crate::table::Row for Running {
         use crate::table::Val;
         let text = |s: Option<&str>| s.map_or(Val::None, Val::word);
         match col {
-            "item" => text(Some(&self.title)),
+            "item" => text(Some(self.title.full())),
             "project" => text(Some(&self.project)),
             "row" => text(self.row.as_deref()),
             "epic" => text(self.epic.as_deref()),
@@ -569,7 +569,7 @@ impl crate::table::Row for Running {
     fn text(&self) -> String {
         let next = self.phases.as_ref().and_then(|p| p.next.as_deref());
         [
-            Some(self.title.as_str()),
+            Some(self.title.full()),
             Some(self.slug.as_str()),
             Some(self.project.as_str()),
             self.row.as_deref(),
@@ -633,6 +633,10 @@ pub struct Home {
     /// Main red card and the Queue and Alerts tabs can name what they own.
     #[serde(skip)]
     pub routed: Vec<Need>,
+    /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
+    /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
+    #[serde(serialize_with = "need_rows")]
+    pub decisions: Vec<Need>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
     pub proposals_head: String,
@@ -732,6 +736,18 @@ fn item_row(i: &Item) -> Option<&str> {
     i.row
         .as_deref()
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
+}
+
+/// The board rows (`<project>:<id>`) every live item works: its own row and each row it `takes`,
+/// whatever the row's checkbox says and whether the item is itself a need (a `lane=agent` item can
+/// work a human-sheet row that `mark_row` never started).
+fn worked_rows(items: &[&Item]) -> HashSet<String> {
+    items
+        .iter()
+        .filter(|i| i.state != State::Done)
+        .flat_map(|i| item_row(i).into_iter().chain(i.takes_list()))
+        .map(String::from)
+        .collect()
 }
 
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
@@ -845,7 +861,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: i.title(),
+                title: crate::display::Shown::name(&i.title()),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
@@ -1018,8 +1034,8 @@ pub fn needs(
     // The slugs of the queue items an ask already stands for: an answered one (`decided`), or a
     // pending one by its live owner, its `task` or its hold (`held_item`).
     let mut asked: HashSet<String> = decided(state, &items);
-    // The board rows (`<project>:<id>`) an ask, session or queue row above already stands for.
-    let mut worked: HashSet<String> = HashSet::new();
+    // The board rows (`<project>:<id>`) a live item works (`worked_rows`), plus an ask's own task.
+    let mut worked = worked_rows(&items);
     fn work(worked: &mut HashSet<String>, i: Option<&Item>) {
         worked.extend(i.and_then(item_row).map(String::from));
     }
@@ -1067,7 +1083,6 @@ pub fn needs(
         let item = item_of(session)
             .or(by_task)
             .or_else(|| held_item(&items, a, &asked));
-        work(&mut worked, item);
         asked.extend(item.map(|i| i.slug.clone()));
         let score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
@@ -1086,7 +1101,6 @@ pub fn needs(
         }
         shown.insert(name.to_string());
         let item = item_of(name);
-        work(&mut worked, item);
         let since = now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
             kind: Kind::Session,
@@ -1109,7 +1123,6 @@ pub fn needs(
         });
     }
     for i in items.iter().filter(|i| waits_alone(i, &asked, &shown)) {
-        work(&mut worked, Some(i));
         let waited = i.waiting.as_deref();
         let target = i.session.as_deref().and_then(|s| target_of(tmux_name(s)));
         let since = waited.or(i.started.as_deref()).and_then(ts);
@@ -1290,6 +1303,19 @@ fn by_owner(all: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
     (human, agent)
 }
 
+/// The human's rows split into what needs them now and the day's decisions
+/// (`Need::is_decision`), each ranked from 1 like `by_owner`'s lists.
+fn by_decision(human: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
+    let (mut now, mut day): (Vec<Need>, Vec<Need>) =
+        human.into_iter().partition(|n| !n.is_decision());
+    for list in [&mut now, &mut day] {
+        for (i, n) in list.iter_mut().enumerate() {
+            n.rank = i + 1;
+        }
+    }
+    (now, day)
+}
+
 impl Home {
     /// The proposals agent-propose holds open; a failed read says so among the errors.
     pub fn set_proposals(&mut self, open: &Result<Vec<Proposal>, String>) {
@@ -1393,12 +1419,14 @@ pub fn build(
         h.errors
             .push(format!("{e}, so no human-sheet rows are shown"));
     }
-    (h.needs, h.routed) = by_owner(needs(
+    let (human, routed) = by_owner(needs(
         state,
         queue,
         board.and_then(|b| b.as_ref().ok()),
         infra,
     ));
+    (h.needs, h.decisions) = by_decision(human);
+    h.routed = routed;
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

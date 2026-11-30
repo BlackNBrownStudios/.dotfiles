@@ -39,6 +39,7 @@
 #        · root <name> · goto <name> <session> · open <name> <file> [line]
 #        - goto <host>@<server>/<session>[:<window>]  (a fleet worker's session, over ssh)
 #        · land <name> <last|root|session[:window]> · back · mark
+#        - recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
 #        - hop-take <token>  (reads what a world key pressed in a hopped worker session asked for)
 #        - board (Prefix+i), sessionize (Prefix+f)
 #        · reload
@@ -48,6 +49,8 @@ set -uo pipefail
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
+# shellcheck source=recent.sh
+. "${SELF%/*}/recent.sh" || exit 1
 # shellcheck source=../../lib/tmux-pane.sh
 . "${SELF%/*}/../../lib/tmux-pane.sh" || exit 1
 
@@ -386,13 +389,16 @@ cmd_mark() {
   [ -n "$sock" ] && [ -n "$sess" ] && [ -n "$win" ] || return 0
   srv="${sock##*/}"
   mkdir -p "$PLACES_DIR" 2>/dev/null || return 0
+  local arrived=""
   {
     flock -w "$MARK_LOCK_SECS" 9 || return 1
     while IFS=$'\t' read -r t w; do
       [ -n "$t" ] && [ "$w" = "$win" ] && { [ -z "$tty" ] || [ "$t" = "$tty" ]; } &&
-        _mark_one "$t" "$srv" "$sess" "$win"
+        { arrived=1; _mark_one "$t" "$srv" "$sess" "$win"; }
     done < <(tmux -L "$srv" list-clients -t "=$sess" -F '#{client_tty}'$'\t''#{window_id}' 2>/dev/null)
   } 9>>"$PLACES_DIR/.lock"
+  # A visit only when a client is on that window now: a hook that ran late is not one.
+  [ -z "$arrived" ] || _seen "$srv" "$sess"
   return 0
 }
 
@@ -1211,6 +1217,7 @@ main() {
     open)         shift; cmd_open "${1:-}" "${2:-}" "${3:-}" ;;
     land)         shift; cmd_land "${1:-}" "${2:-last}" ;;
     back)         cmd_back ;;
+    recent)       shift; cmd_recent "${1:-}" ;;
     board)        cmd_board ;;
     hop-take)     shift; cmd_hop_take "${1:-}" ;;
     sessionize)   shift; exec "${SELF%/*}/sessionizer.sh" "$@" ;;

@@ -11,7 +11,7 @@ setup() {
   DRIFT="$REPO_ROOT/.local/bin/skill-drift"
   export CLAUDE_SKILLS="$SANDBOX/skills" SKILL_WATCHES="$SANDBOX/watches"
   export SKILL_SYSTEMS_DOC="$SANDBOX/systems.md" SKILL_PROJECT_MAP="$SANDBOX/project-map.json"
-  export SKILL_FLEET_BENCH="$SANDBOX/fleet-bench"
+  export SKILL_FLEET_TRIAGE="$SANDBOX/fleet-triage"
   mkdir -p "$CLAUDE_SKILLS" "$SKILL_WATCHES"
   printf '# Systems\n\n## Systems\n\n| System | Applies | What |\n| --- | --- | --- |\n| ci | base | b |\n| audio | game | a |\n\n## Criteria\n\n| zz | base | not a system |\n' > "$SKILL_SYSTEMS_DOC"
   printf '{"trackers": {"proj": {"systems": {"dispatch": {"is": "x"}}}}}\n' > "$SKILL_PROJECT_MAP"
@@ -23,8 +23,8 @@ setup() {
   watch runners 'system: ["ci"]   # the pool'
   watch loose ''
   # The route table's one reader: gate-budget routes to ci-cost, runners to no skill.
-  printf '#!/bin/sh\nfor k; do case "$k" in "watch gate-budget") printf "%%s\\tagent\\tci-cost\\t\\n" "$k" ;; *) printf "%%s\\t-\\t-\\t\\n" "$k" ;; esac; done\n' > "$SKILL_FLEET_BENCH"
-  chmod +x "$SKILL_FLEET_BENCH"
+  printf '#!/bin/sh\nfor k; do case "$k" in "watch gate-budget") printf "%%s\\tagent\\tci-cost\\t\\n" "$k" ;; *) printf "%%s\\t-\\t-\\t\\n" "$k" ;; esac; done\n' > "$SKILL_FLEET_TRIAGE"
+  chmod +x "$SKILL_FLEET_TRIAGE"
 }
 
 # skill <name> <system list> [body]
@@ -68,14 +68,14 @@ watch() { printf 'name: %s\nwhat: w\n%s\nexpiry: null\n' "$1" "$2" > "$SKILL_WAT
   CLAUDE_SKILLS="$SANDBOX/empty" run "$DRIFT" --systems
   assert_failure 2
   assert_output --partial 'no skill under'
-  SKILL_FLEET_BENCH=false run "$DRIFT" --systems
+  SKILL_FLEET_TRIAGE=false run "$DRIFT" --systems
   assert_failure 2
   assert_output --partial 'no red owner was read'
 }
 
 @test "with no watch naming a system the route table is not read at all" {
   rm "$SKILL_WATCHES"/gate-budget.yaml "$SKILL_WATCHES"/runners.yaml
-  SKILL_FLEET_BENCH=false run "$DRIFT" --systems --json
+  SKILL_FLEET_TRIAGE=false run "$DRIFT" --systems --json
   assert_success
   run jq -c '.systems[] | select(.id == "ci") | .red_owner' <<<"$output"
   assert_output '["fix-red"]'

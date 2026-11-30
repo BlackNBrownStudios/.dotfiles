@@ -66,7 +66,7 @@ impl ProposalsView {
                 vec![
                     r.stream.clone().into(),
                     r.project.clone().into(),
-                    r.title.clone().into(),
+                    r.title.text().into(),
                     hub_core::display::fmt::dur_since(r.at(), now).into(),
                     r.verb.clone().into(),
                 ]
@@ -102,7 +102,7 @@ impl ProposalsView {
                 w,
             )
         };
-        let mut out = vec![field("proposal", &r.title), field("why", &r.why)];
+        let mut out = vec![field("proposal", r.title.full()), field("why", &r.why)];
         if !r.evidence.is_empty() {
             out.push(field("evidence", &r.evidence));
         }

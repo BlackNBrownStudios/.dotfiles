@@ -190,10 +190,17 @@ impl Section {
 pub struct Item {
     pub slug: String,
     pub state: State,
-    /// What the item is, in a few words: the `title:` header when it has one, else `parse` fills
-    /// it from the task (`title()`), so every view shows the same words.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub title: String,
+    /// The `title:` header as agent-queue prints it, empty when the item has none; read, never
+    /// sent: `parse` words `title` from it.
+    #[serde(default, rename = "title", skip_serializing)]
+    pub header: String,
+    /// What the item is, in a few words: the `title:` header when it has one, else the task's
+    /// (`title()`), so every view shows the same words; set by `parse`.
+    #[serde(
+        skip_deserializing,
+        skip_serializing_if = "crate::display::Shown::is_empty"
+    )]
+    pub title: crate::display::Shown,
     #[serde(default)]
     pub project: String,
     #[serde(default)]
@@ -211,6 +218,10 @@ pub struct Item {
     /// `<project>:<id>`: the board row this item works, the ledger's one link to the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<String>,
+    /// `<project>:<id>`, space-separated as the store writes them: the further board rows the
+    /// item works and its landing closes (`takes:`); `takes_list` splits them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<String>,
     /// `<server>:<tmux session>`, or a bare tmux session on agent-queue's server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -321,6 +332,13 @@ fn lenient_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D:
     })
 }
 
+/// The words of a header that lists values, split on spaces or commas.
+fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
+    v.unwrap_or("")
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+}
+
 /// A header's text, trimmed, or None when it is blank.
 fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
@@ -370,6 +388,11 @@ pub const TRAINEE_SESSION_PREFIX: &str = "ses_";
 impl Item {
     pub fn tag_list(&self) -> impl Iterator<Item = &str> {
         self.tags.split_whitespace()
+    }
+
+    /// The rows it takes (`<project>:<id>`, its `takes:` header, space- or comma-separated).
+    pub fn takes_list(&self) -> impl Iterator<Item = &str> {
+        words(self.takes.as_deref())
     }
 
     /// The session ids it ran in, oldest first (its `sessions:` header, space- or comma-separated):
@@ -484,11 +507,7 @@ impl Item {
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
     /// spaces or commas.
     pub fn pr_refs(&self) -> impl Iterator<Item = &str> {
-        self.pr
-            .as_deref()
-            .unwrap_or("")
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty())
+        words(self.pr.as_deref())
     }
 
     /// The board row the item works as (project, id): its `row:`, else the row it was promoted
@@ -508,16 +527,16 @@ impl Item {
         said(&self.from).and_then(|f| f.split(':').next())
     }
 
-    /// What the item is in a few words: the `title:` header, else the task's first sentence
-    /// with each file path shortened to its name; either one [`crate::text::clean`] (no
-    /// `type(area):`, id or `#tag`) and capped at `TITLE_MAX` chars.
+    /// What the item is in a few words: its `title` as `parse` set it (else its `title:` header),
+    /// else the task's first sentence with each file path shortened to its name; either one
+    /// [`crate::text::clean`] (no `type(area):`, id or `#tag`) and capped at `TITLE_MAX` chars.
     pub fn title(&self) -> String {
-        let own = crate::text::clean(&self.title).text;
-        if own.is_empty() {
-            headline(&self.task).0
+        let own = if self.title.is_empty() {
+            &self.header
         } else {
-            cap(&own, TITLE_MAX)
-        }
+            self.title.full()
+        };
+        worded(own, &self.task)
     }
 
     /// The plan file and phase numbers (`4 5`) of an item `agent-queue add --plan` queued.
@@ -1058,15 +1077,30 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
         .lines()
         .filter_map(|l| serde_json::from_str::<Item>(l).ok())
         .map(|mut i| {
-            let head = i.title.trim().is_empty().then(|| headline(&i.task).0);
-            let title = head.as_deref().unwrap_or(i.title.trim());
-            match crate::plans::split_title(&home, title, i.plan()) {
-                Some((label, words)) => (i.plan_label, i.title) = (Some(label), words),
-                None => i.title = i.title(),
-            }
+            let head = i.header.trim().is_empty().then(|| headline(&i.task).0);
+            let title = head.as_deref().unwrap_or(i.header.trim());
+            let words = match crate::plans::split_title(&home, title, i.plan()) {
+                Some((label, words)) => {
+                    i.plan_label = Some(label);
+                    words
+                }
+                None => worded(&i.header, &i.task),
+            };
+            i.title = crate::display::Shown::name(&words);
             i
         })
         .collect()
+}
+
+/// `own` [`crate::text::clean`] and capped at `TITLE_MAX` chars, else the task's first sentence
+/// with each file path shortened to its name.
+fn worded(own: &str, task: &str) -> String {
+    let own = crate::text::clean(own).text;
+    if own.is_empty() {
+        headline(task).0
+    } else {
+        cap(&own, TITLE_MAX)
+    }
 }
 
 /// One item by its slug, whatever its state.
@@ -1077,13 +1111,17 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 }
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
-/// queued time. `all` is every active item plus today's finished ones. `all` and `active` come
-/// from the runner's `Memo` when it has one.
+/// queued time. `all` is every active item plus today's finished ones. Every state but `done`
+/// comes from the runner's `Memo` when it has one.
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
             "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.items(runner).map(|a| active(&a)),
+            "waiting" => return memo.items(runner).map(|a| in_state(&a, State::Waiting)),
+            "running" => return memo.items(runner).map(|a| in_state(&a, State::Running)),
+            "review" => return memo.items(runner).map(|a| in_state(&a, State::Review)),
+            "queued" => return memo.items(runner).map(|a| in_state(&a, State::Queued)),
             _ => {}
         }
     }
@@ -1151,6 +1189,12 @@ pub fn active(items: &[Item]) -> Vec<Item> {
         .filter(|i| i.state != State::Done)
         .cloned()
         .collect()
+}
+
+/// The items `list(runner, <state>)` returns for one active state, picked from a list that holds
+/// them: agent-queue's `--state` filters the same collect, in the same order.
+pub fn in_state(items: &[Item], state: State) -> Vec<Item> {
+    items.iter().filter(|i| i.state == state).cloned().collect()
 }
 
 /// The local date `days` before today, as `list_since` takes it.

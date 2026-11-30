@@ -183,8 +183,8 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
 });
 
 // A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so does an
-// opened run's job list, which app.css draws a job per block (.rdjobs).
-const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>");
+// opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
+const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
 test("every literal hand-written table header names a lead and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
@@ -444,4 +444,28 @@ test("the head is the state tiles, hued and explained by the server, over one se
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
+});
+
+test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {
+  const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
+  ctx.t = { ...summary, state: "", states };
+  // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
+  assert.match(run(`tblTiles(t)`), /^<div class="tiles stiles"><button class="tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="tile" data-ts="agents">/);
+  ctx.t = { ...summary, state: "agents", states };
+  assert.match(run(`tblTiles(t)`), /<button class="tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+});
+
+test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
+  ctx.t = { total: 9, state: "", q: "  area:ui ", states: [{ name: "mine", n: 0 }, { name: "all", n: 9 }] };
+  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
+  ctx.t = { total: 0, states: [] };
+  assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty">No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
+  ctx.t = { total: 3, state: "failed", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 0 }] };
+  assert.match(run(`tblEmpty(t, "")`), /No row on failed\. <button[^>]*data-tall="">Show active<\/button>/, "with no all chip it goes back to the first, and says so");
+  ctx.t = { total: 3, state: "", q: "x", states: [{ name: "active", n: 0 }] };
+  assert.match(run(`tblEmpty(t, "")`), /data-tall="">Clear search<\/button>/, "on the first chip only the search goes");
+  ctx.t = { total: 3, state: "", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 3 }] };
+  assert.equal(run(`tblEmpty(t, "")`), '<div class="card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
+  ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
+  assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
 });

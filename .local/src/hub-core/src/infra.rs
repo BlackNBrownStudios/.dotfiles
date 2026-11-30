@@ -178,6 +178,11 @@ pub struct Infra {
     /// The headline tiles, judged once here (`kpis`) so both surfaces draw the same numbers
     /// and hues.
     pub kpis: Vec<Kpi>,
+    /// The session count, every host (`session_table::count` over fleet-sessions' state.json), read
+    /// beside the answers and not from Prometheus; none when the document cannot be read. The
+    /// SESSIONS tile reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<crate::session_table::Count>,
     /// What Alertmanager says is firing, asked beside the queries so it is cached with them;
     /// none when it was not asked. Only the Alerts join reads it, so the Infra tab's JSON
     /// leaves it out.
@@ -218,9 +223,12 @@ pub fn gather() -> Infra {
 }
 
 fn prometheus() -> Infra {
+    let now = crate::jobs::now();
     let mut out = Infra {
-        at: crate::jobs::now().max(0) as u64,
+        at: now.max(0) as u64,
         grafana: grafana(),
+        // Read before `derive` below, which judges the SESSIONS tile from it.
+        sessions: crate::session_table::read_count(&crate::boards::fleet_state(), now),
         ..Default::default()
     };
     let base = match prom::base() {
@@ -315,8 +323,8 @@ impl Infra {
     /// k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the domain's
     /// watches row. WATCHES spans domains, so its hue is the worst of the rollup's watches rows
     /// (`cc:component_status{component="watches"}`). No series is no data, never a guess.
-    /// Sessions is a count with no verdict: `cc:sessions_working` of `cc:sessions_total`, the one
-    /// series both surfaces read.
+    /// Sessions is a count with no verdict: working of total from `sessions`, the one count of
+    /// state.json both surfaces read; `?/?` when the document cannot be read.
     pub fn kpis(&self) -> Vec<Kpi> {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
@@ -327,6 +335,8 @@ impl Infra {
             Level::Red => "RED".to_string(),
             Level::Nodata => NO_DATA.to_uppercase(),
         };
+        let (sessions_value, sessions_detail) =
+            crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
         let tile = |name: &'static str, value: String, detail: String, rollup: String, level| Kpi {
             name,
@@ -411,15 +421,8 @@ impl Infra {
             .linked("#alerts/watches"),
             tile(
                 "SESSIONS",
-                format!(
-                    "{}/{}",
-                    count("cc:sessions_working"),
-                    count("cc:sessions_total")
-                ),
-                format!(
-                    "working, {} need you",
-                    one("cc:sessions_attention").unwrap_or(0.0)
-                ),
+                sessions_value,
+                sessions_detail,
                 String::new(),
                 None,
             ),
@@ -665,11 +668,18 @@ mod tests {
                 cc("cc:domain_status", ("domain", "k3s"), 0.0),
                 cc("cc:domain_status", ("domain", "ci"), 1.0),
                 watches,
-                cc("cc:sessions_working", ("x", "y"), 3.0),
-                cc("cc:sessions_total", ("x", "y"), 9.0),
-                cc("cc:agent_sessions_running", ("x", "y"), 26.0),
+                // The Prometheus session series feed no tile: the count is state.json's.
+                cc("cc:sessions_working", ("x", "y"), 7.0),
+                cc("cc:sessions_total", ("x", "y"), 70.0),
             ],
         );
+        i.sessions = Some(crate::session_table::count(&serde_json::json!({
+            "sessions": [
+                {"bucket": "WORKING"}, {"bucket": "WORKING"}, {"bucket": "WORKING"},
+                {"bucket": "NEEDS", "host": "mini"}, {"bucket": "DONE"},
+            ],
+            "silent": [{"host": "asus", "why": "did not answer"}],
+        })));
         let k = i.kpis();
         let by = |n: &str| k.iter().find(|t| t.name == n).unwrap();
         assert_eq!(by("NODES").level, Some(Level::Ok));
@@ -682,10 +692,19 @@ mod tests {
         assert_eq!(by("WATCHES").href, Some("#alerts/watches"));
         assert_eq!(by("NODES").href, None);
         assert!(by("WATCHES").sub.ends_with("watches rollup RED"));
-        // Sessions give a count and no verdict, from cc:sessions_*, not the older gauge.
-        assert_eq!(by("SESSIONS").value, "3/9");
+        // Sessions give a count and no verdict, from state.json, and name a host it could not read.
+        assert_eq!(by("SESSIONS").value, "3/5");
         assert_eq!(by("SESSIONS").level, None);
-        assert_eq!(by("SESSIONS").detail, "working, 0 need you");
+        assert_eq!(by("SESSIONS").detail, "working, 1 need you, asus not read");
+        i.sessions = None;
+        assert_eq!(
+            i.kpis()
+                .iter()
+                .find(|t| t.name == "SESSIONS")
+                .unwrap()
+                .value,
+            "?/?"
+        );
     }
 
     #[test]

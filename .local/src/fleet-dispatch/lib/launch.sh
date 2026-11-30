@@ -79,15 +79,21 @@ new_sid() {
   printf '%s\n' "$u" | tr '[:upper:]' '[:lower:]'
 }
 
-# launch_mode <mode> -- set the caller's flags and ready: claude's flags for that mode, and the
+# set_ready <harness> <mode> -- set the caller's ready: the text the harness's pane shows once <mode> is on,
+# from the `ready` its harnesses.json entry states (lib launch-ready.sh), empty when there is none to wait for. A
+# map that cannot say is said, and the pane is not waited on (it is launched by then).
+set_ready() {
+  local why
+  ready=$(launch_ready "$HARNESSES" "$1" "$2") || { why=$ready; ready=''; say "start: $1's ready is unknown, so its pane is not waited on: $why"; }
+}
+
+# launch_mode <harness> <mode> -- set the caller's flags and ready: claude's flags for that mode, and the
 # footer that shows it came up. A session in any mode but bypass may still need bypass later (a
 # plan once approved), and claude offers it then only when it was allowed at launch.
 launch_mode() {
-  case "$1" in
-    bypassPermissions) flags="--permission-mode bypassPermissions" ready="bypass permissions on" ;;
-    plan) flags="--permission-mode plan --allow-dangerously-skip-permissions" ready="plan mode on" ;;
-    *) flags="--permission-mode $(printf '%q' "$1") --allow-dangerously-skip-permissions" ready='' ;;
-  esac
+  flags="--permission-mode $(printf '%q' "$2")"
+  [ "$2" = bypassPermissions ] || flags="$flags --allow-dangerously-skip-permissions"
+  set_ready "$1" "$2"
 }
 
 # dropped_tools <item json> -- " --disallowedTools <list>" for a queue item's claude start or resume,
@@ -122,7 +128,7 @@ claude_effort() {
 }
 
 # claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
-# fleet-bench canary queue --model): a pin like --model, so the lane is the model it says. A model a
+# fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
 # start recorded (the item has sessions) is not one, so a requeued item is picked afresh.
 claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // "") == "") | .model // empty' <<<"${1:-null}"; }
 
@@ -301,20 +307,20 @@ gateway_launch() {
   jq -e --arg h "$harness" '.harnesses | has($h)' "$HARNESSES" >/dev/null || { say "start: unknown harness: $harness"; return 2; }
   [ -n "$model" ] || { say "start: harness $harness needs --model, or a model: on the item"; return 2; }
   id=$(jq -r --arg h "$harness" --arg m "$model" '.harnesses[$h].models[$m] // empty' "$HARNESSES")
-  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }
+  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }; [ "$(harness_launcher "$harness")" = claude-lazer ] || set_ready "$harness" ''   # claude-lazer's launch_mode states its own
   # The backstop to route(): a hand --harness start reaches here without it.
   proj=$(jq -r '.project // ""' <<<"$it")
   pwhy=$(harness_project_why "$HARNESSES" "$harness" "$proj") ||
     { say "start: $harness refuses $(jq -r .slug <<<"$it"): $pwhy"; return 2; }
   # A harness with a project allowlist is public-only: an opencode run under its own config_dir (the
   # launch below), or an agy run in a lane sandbox that masks all of ~/ (agy has no switch for its
-  # global rules), each in its own lane sandbox, in the item's own repo. cwd is cmd_start's, so a hand
-  # --cwd cannot take it elsewhere. Without the sandbox its shell could read every private path and the pane env.
-  if [ "$(jq -r --arg h "$harness" '.harnesses[$h] | has("projects")' "$HARNESSES")" = true ]; then
+  # global rules), each in its own lane sandbox, in the item's own repo or a worktree of it (in_repo_dir), so a hand --cwd
+  # cannot take it elsewhere. Without the sandbox its shell could read every private path and the pane env.
+  if harness_has_allowlist "$HARNESSES" "$harness"; then
     { [ "$(harness_launcher "$harness")" = opencode ] && [ -n "$(jq -r --arg h "$harness" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
       { [ "$(harness_launcher "$harness")" = agy ] && sandbox_masks_home "$(harness_sandbox "$harness")"; } ||
       { say "start: $harness has a projects allowlist, so it must be an opencode harness with a config_dir, or an agy one whose lane sandbox masks ~/, or its run would load the private rules"; return 2; }
-    [ "$(realpath -m -- "$cwd")" = "$(realpath -m -- "$(repo_dir "$proj")")" ] ||
+    in_repo_dir "$cwd" "$(repo_dir "$proj")" ||
       { say "start: $harness runs only in $proj's own repo, not $cwd"; return 2; }
     [ -n "$(harness_sandbox "$harness")" ] ||
       { say "start: $harness has a projects allowlist, so it must name a lane sandbox (sandbox:), or its shell could read the private paths and the pane env"; return 2; }
@@ -342,7 +348,7 @@ gateway_launch() {
   fi
   case "$(harness_launcher "$harness")" in
     claude-lazer)
-      launch_mode "$(jq -r 'if .mode == "plan" then "plan" else "bypassPermissions" end' <<<"$it")"
+      launch_mode "$harness" "$(jq -r 'if .mode == "plan" then "plan" else "bypassPermissions" end' <<<"$it")"
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") $(telemetry_env "$cwd" "$slug")env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY=$(printf '%q' "$file") AGENT_HARNESS=$(printf '%q' "$harness")"
       sid=$(new_sid) || { say "start: no session id for queue item $slug; it stays queued"; return 1; }
       cmd="$cmd ANTHROPIC_CUSTOM_HEADERS=$(printf '%q' "x-litellm-tags: queue:$slug") claude-lazer --model $(printf '%q' "$id") --session-id $sid $flags $(printf '%q' "$brief")"
@@ -414,7 +420,7 @@ gateway_launch() {
         cmd="$cmd run -m $(printf '%q' "$id")"
       fi
       cmd="$cmd --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check"
-      # An item's effort: (a canary lane's, fleet-bench canary queue --effort) overrides config.toml's.
+      # An item's effort: (a canary lane's, fleet-triage canary queue --effort) overrides config.toml's.
       effort=$(jq -r '.effort // empty' <<<"$it")
       [ -z "$effort" ] || cmd="$cmd -c model_reasoning_effort=$(printf '%q' "$effort")"
       [ -n "$thread" ] || cmd="$cmd --color never"   # a resume takes no --color
@@ -520,7 +526,7 @@ harness_needs_why() {
 
 # sandbox_item_why <item json> <harness> [model] [verdict] -> why a sandboxed harness cannot run the
 # item, or nothing. Its run sees its worktree alone (no skills, queue, gh or push), so it takes a canary
-# item that names its task (`canary`, fleet-bench canary queue sets it), a row of a class model-lane
+# item that names its task (`canary`, fleet-triage canary queue sets it), a row of a class model-lane
 # promoted the pair for (direct_why), or a trainee row (trainee_why): fleet-dispatch runs the canary
 # steps, the direct landing, or the trainee's review hand-off, around the run (gateway_launch).
 sandbox_item_why() {

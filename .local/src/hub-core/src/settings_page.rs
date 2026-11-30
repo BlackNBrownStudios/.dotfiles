@@ -1,0 +1,547 @@
+//! The Settings tab's page: every registry setting, grouped, with the value in force, its default,
+//! where it came from (the schedule row that holds it: who set it, until when), whether a standing
+//! override has outlived `stale_days`, and the bounds a typed editor needs; and a key's history.
+//! Both come from the `settings` CLI (`settings --json`, `settings history KEY --json`), the same
+//! read `settings_get` answers from, so the page shows the value the readers act on. The writers
+//! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
+//! and the hub TUI.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::display::Shown;
+use crate::session_actions::{argv as argv_of, Runner};
+use crate::settings::{at, source_text, text, Row, Setting, Settings};
+
+/// A registry group's heading; a group not listed takes its id with a capital.
+pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace")];
+
+/// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Schedule {
+    pub value: String,
+    /// `Mon 14:02`, or `-` for the default.
+    pub from: String,
+    /// `Tue 22:00`, or `-` for a standing value and the default.
+    pub until: String,
+    /// `agent-web`, `hand` or `config file`.
+    pub by: String,
+    /// `In force`, `Upcoming`, `Shadowed` (a standing value under a window) or `Default`.
+    pub state: &'static str,
+    /// What `end` takes: the window's start. None for a standing value or the default.
+    pub start: Option<i64>,
+    /// The row can be ended: a window, or a standing override.
+    pub can_end: bool,
+}
+
+/// One setting as the page draws and edits it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Item {
+    pub key: String,
+    /// The registry label, else the key's own name.
+    pub label: String,
+    /// `int`, `float`, `bool`, `enum` or `list`: which editor the page draws.
+    pub kind: String,
+    /// The value in force, typed (null when unreadable), for an editor's start value.
+    pub value: Value,
+    pub value_text: String,
+    pub default: Value,
+    pub default_text: String,
+    /// `default`, `override`, `window` or `unreadable`.
+    pub source: &'static str,
+    /// `default`, `override` or `window to Tue 22:00`.
+    pub source_text: String,
+    /// When the window in force ends.
+    pub until: Option<i64>,
+    /// Who set the value in force (`agent-web`, `hand`), or `-` for the default.
+    pub by: String,
+    /// When the standing override was set or the window began, `-` for the default.
+    pub since: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub values: Vec<String>,
+    /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
+    pub range: String,
+    pub description: String,
+    pub reader: String,
+    pub scope: String,
+    /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
+    pub level: &'static str,
+    /// Why the level is not `ok`, with the command that clears it.
+    pub note: Shown,
+    pub overridden: bool,
+    /// A standing override older than the CLI's `stale_days`.
+    pub stale: bool,
+    /// Every override and window not ended, then the default.
+    pub schedule: Vec<Schedule>,
+}
+
+/// One heading of the page and its settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Group {
+    pub id: String,
+    pub title: Shown,
+    pub items: Vec<Item>,
+}
+
+/// The counts above the table.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Tally {
+    pub total: usize,
+    /// Settings whose value in force is an override or a window.
+    pub overridden: usize,
+    /// Windows not ended (in force or ahead).
+    pub windows: usize,
+    /// The soonest end of a window in force, and its words.
+    pub next_end: Option<i64>,
+    pub next_end_text: String,
+    pub stale: usize,
+    pub unreadable: usize,
+    pub stale_days: Option<u32>,
+    pub window_max_days: Option<u32>,
+}
+
+/// What the tab draws; `error` says so when `settings` could not be read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Page {
+    pub error: Option<String>,
+    pub tally: Tally,
+    pub groups: Vec<Group>,
+}
+
+fn heading(group: &str) -> String {
+    HEADINGS.iter().find(|(g, _)| *g == group).map_or_else(
+        || {
+            let mut c = group.chars();
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        },
+        |(_, t)| (*t).to_string(),
+    )
+}
+
+/// The range a set of `k` takes.
+fn range(k: &Setting) -> String {
+    let n = |v: Option<f64>| v.map_or("any".into(), |v| format!("{v}"));
+    match k.kind.as_str() {
+        "int" | "float" if k.min.is_some() || k.max.is_some() => {
+            format!("{} to {}", n(k.min), n(k.max))
+        }
+        "bool" => "true, false".into(),
+        "enum" | "list" => k.values.clone().unwrap_or_default().join(", "),
+        _ => String::new(),
+    }
+}
+
+fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
+    let mut rows: Vec<Schedule> = s
+        .schedule
+        .iter()
+        .filter(|r| r.key == k.key)
+        .map(|r| Schedule {
+            value: text(&r.value),
+            from: r.from.map_or("-".into(), at),
+            until: r.until.map_or("-".into(), at),
+            by: r.by.clone(),
+            state: match r.state.as_str() {
+                "upcoming" => "Upcoming",
+                "shadowed" => "Shadowed",
+                _ => "In force",
+            },
+            start: r.until.and(r.from),
+            can_end: true,
+        })
+        .collect();
+    rows.push(Schedule {
+        value: text(&k.default),
+        from: "-".into(),
+        until: "-".into(),
+        by: "config file".into(),
+        state: if k.source == "default" {
+            "In force"
+        } else {
+            "Default"
+        },
+        start: None,
+        can_end: false,
+    });
+    rows
+}
+
+/// The row that holds the value in force: the window now running, else the standing override.
+fn holder<'a>(s: &'a Settings, k: &Setting) -> Option<&'a Row> {
+    let mine = || s.schedule.iter().filter(|r| r.key == k.key);
+    match k.source.as_str() {
+        "window" => mine().find(|r| r.until.is_some() && r.state == "in_force"),
+        "override" => mine().find(|r| r.until.is_none()),
+        _ => None,
+    }
+}
+
+fn item(s: &Settings, k: &Setting) -> Item {
+    let held = holder(s, k);
+    let unreadable = matches!(k.source.as_str(), "" | "malformed") || k.value.is_null();
+    let stale = s.stale_days.is_some_and(|d| {
+        s.schedule.iter().any(|r| {
+            r.key == k.key
+                && r.until.is_none()
+                && r.from.is_some_and(|f| f < s.now - i64::from(d) * 86_400)
+        })
+    });
+    let (level, note) = if unreadable {
+        (
+            "bad",
+            format!(
+                "unreadable: a bad row stops its readers; settings end {} drops it",
+                k.key
+            ),
+        )
+    } else if stale {
+        let since = s
+            .schedule
+            .iter()
+            .find(|r| r.key == k.key && r.until.is_none())
+            .and_then(|r| r.from)
+            .map_or("-".into(), at);
+        (
+            "warn",
+            format!(
+                "a standing override since {since} is a second default: settings promote {key} makes it the default, settings end {key} drops it",
+                key = k.key
+            ),
+        )
+    } else {
+        ("ok", String::new())
+    };
+    Item {
+        key: k.key.clone(),
+        label: k.label.clone().unwrap_or_else(|| {
+            k.key
+                .split_once('.')
+                .map_or(k.key.clone(), |(_, n)| n.to_string())
+        }),
+        kind: k.kind.clone(),
+        value: k.value.clone(),
+        value_text: text(&k.value),
+        default: k.default.clone(),
+        default_text: text(&k.default),
+        source: if unreadable {
+            "unreadable"
+        } else {
+            match k.source.as_str() {
+                "window" => "window",
+                "override" => "override",
+                _ => "default",
+            }
+        },
+        source_text: source_text(k),
+        until: k.until,
+        by: held.map_or("-".into(), |r| r.by.clone()),
+        since: held.and_then(|r| r.from).map_or("-".into(), at),
+        min: k.min,
+        max: k.max,
+        values: k.values.clone().unwrap_or_default(),
+        range: range(k),
+        description: k.description.clone().unwrap_or_default(),
+        reader: k.reader.clone().unwrap_or_default(),
+        scope: k.scope.clone().unwrap_or_default(),
+        level,
+        note: Shown::note(&note),
+        overridden: matches!(k.source.as_str(), "override" | "window"),
+        stale,
+        schedule: schedule(s, k),
+    }
+}
+
+/// The page from one read of `settings --json`. A failed read is the page's error, never an empty
+/// all-clear.
+pub fn page(s: Result<Settings, String>) -> Page {
+    let s = match s {
+        Ok(s) => s,
+        Err(error) => {
+            return Page {
+                error: Some(error),
+                ..Page::default()
+            }
+        }
+    };
+    let mut groups: Vec<Group> = vec![];
+    for k in &s.settings {
+        let it = item(&s, k);
+        match groups.iter_mut().find(|g| g.id == k.group) {
+            Some(g) => g.items.push(it),
+            None => groups.push(Group {
+                id: k.group.clone(),
+                title: Shown::name(&heading(&k.group)),
+                items: vec![it],
+            }),
+        }
+    }
+    let items = || groups.iter().flat_map(|g| g.items.iter());
+    let next_end = items()
+        .filter(|i| i.source == "window")
+        .filter_map(|i| i.until)
+        .min();
+    let tally = Tally {
+        total: items().count(),
+        overridden: items().filter(|i| i.overridden).count(),
+        windows: s.schedule.iter().filter(|r| r.until.is_some()).count(),
+        next_end,
+        next_end_text: next_end.map_or(String::new(), at),
+        stale: items().filter(|i| i.stale).count(),
+        unreadable: items().filter(|i| i.source == "unreadable").count(),
+        stale_days: s.stale_days,
+        window_max_days: s.window_max_days,
+    };
+    Page {
+        error: None,
+        tally,
+        groups,
+    }
+}
+
+/// Read the registry and word the page.
+pub fn read(runner: &dyn Runner) -> Page {
+    page(crate::settings::read(runner))
+}
+
+/// One set or end in a key's history, worded.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Event {
+    /// When it was made, epoch seconds, for the sort.
+    pub when: i64,
+    pub at: String,
+    /// `set` or `end`.
+    pub op: String,
+    pub by: String,
+    /// What happened, in a line: `set 300 until Tue 22:00`, `ended the standing override`.
+    pub what: Shown,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Line {
+    at: i64,
+    op: String,
+    value: Value,
+    from: Option<i64>,
+    until: Option<i64>,
+    by: String,
+}
+
+fn event(l: Line) -> Event {
+    let what = match (l.op.as_str(), l.until, l.from) {
+        ("set", Some(u), Some(f)) => {
+            format!("set {} from {} until {}", text(&l.value), at(f), at(u))
+        }
+        ("set", ..) => format!("set {}, standing", text(&l.value)),
+        ("end", _, Some(f)) => format!("ended the window from {}", at(f)),
+        ("end", ..) => "ended the standing override".into(),
+        (op, ..) => op.to_string(),
+    };
+    Event {
+        when: l.at,
+        at: at(l.at),
+        op: l.op,
+        by: l.by,
+        what: Shown::note(&what),
+    }
+}
+
+/// A key as `settings history` takes it: `group.NAME`, no leading dash, nothing a shell or an
+/// option would read.
+fn key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with('-')
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Every set and end of `key`, newest first. The CLI refuses a key the registry lacks and its words
+/// come back as the error.
+pub fn history(runner: &dyn Runner, key: &str) -> Result<Vec<Event>, String> {
+    if !key_ok(key) {
+        return Err(format!("'{key}' is not a setting key"));
+    }
+    let out = runner.run(&argv_of(&["settings", "history", key, "--json"]))?;
+    let lines: Vec<Line> = serde_json::from_str(out.trim())
+        .map_err(|e| format!("settings history {key} --json: {e}"))?;
+    let mut ev: Vec<Event> = lines.into_iter().map(event).collect();
+    ev.sort_by_key(|e| std::cmp::Reverse(e.when));
+    Ok(ev)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const NOW: i64 = 1_795_516_600;
+
+    fn conf(stale_days: &str) -> Settings {
+        serde_json::from_str(&format!(
+            r#"{{"now":{NOW},"window_max_days":7,{stale_days}
+        "settings":[
+          {{"key":"pace.PACE_SLACK_PCT","group":"pace","label":"Pace slack","type":"int","value":9,"default":5,"source":"override","min":0,"max":50,"description":"d","reader":"claude-acct room"}},
+          {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","min":0,"max":1}},
+          {{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
+          {{"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":null,"default":10,"source":"malformed"}},
+          {{"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"}}],
+        "schedule":[
+          {{"key":"pace.PACE_SLACK_PCT","value":9,"from":{OLD},"until":null,"by":"hand","state":"in_force"}},
+          {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
+          {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
+            NOW_END = NOW + 70_000,
+            OLD = NOW - 20 * 86_400,
+            FROM = NOW - 600,
+            LATER = NOW + 100_000,
+            LATER_END = NOW + 200_000,
+        ))
+        .unwrap()
+    }
+
+    fn items(p: &Page) -> Vec<&Item> {
+        p.groups.iter().flat_map(|g| g.items.iter()).collect()
+    }
+
+    #[test]
+    fn a_page_groups_by_registry_group_and_carries_what_an_editor_needs() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let ids: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.title.text()))
+            .collect();
+        assert_eq!(ids, [("pace", "Pace"), ("runner", "Runner")]);
+        let it = items(&p);
+        let slack = it[0];
+        assert_eq!(
+            (slack.label.as_str(), slack.kind.as_str()),
+            ("Pace slack", "int")
+        );
+        assert_eq!(
+            (slack.min, slack.max, slack.range.as_str()),
+            (Some(0.0), Some(50.0), "0 to 50")
+        );
+        assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
+        assert_eq!(it[4].range, "true, false");
+        assert_eq!(slack.default_text, "5");
+    }
+
+    #[test]
+    fn the_value_in_force_names_who_set_it_and_until_when() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let burn = items(&p)[2];
+        assert_eq!((burn.source, burn.by.as_str()), ("window", "agent-web"));
+        assert_eq!(burn.source_text, format!("window to {}", at(NOW + 70_000)));
+        assert_eq!(burn.until, Some(NOW + 70_000));
+        let states: Vec<_> = burn.schedule.iter().map(|r| r.state).collect();
+        assert_eq!(states, ["In force", "Upcoming", "Default"]);
+        assert_eq!(burn.schedule[0].start, Some(NOW - 600));
+        assert!(burn.schedule[0].can_end && !burn.schedule[2].can_end);
+        let plain = items(&p)[1];
+        assert_eq!(
+            (plain.source, plain.by.as_str(), plain.since.as_str()),
+            ("default", "-", "-")
+        );
+    }
+
+    #[test]
+    fn a_standing_override_past_stale_days_is_amber_and_names_its_two_ways_out() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let slack = items(&p)[0];
+        assert!(slack.stale && slack.overridden);
+        assert_eq!(slack.level, "warn");
+        assert!(
+            slack
+                .note
+                .full()
+                .contains("settings promote pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note.full()
+        );
+        assert!(
+            slack
+                .note
+                .full()
+                .contains("settings end pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note.full()
+        );
+        // negative control: a window is never stale, however long ago it began
+        assert!(!items(&p)[2].stale);
+        // and with no stale_days in the read, nothing is called stale
+        let p = page(Ok(conf("")));
+        assert!(!items(&p)[0].stale && items(&p)[0].level == "ok");
+    }
+
+    #[test]
+    fn an_unreadable_row_is_red_and_says_which_command_drops_it() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let bad = items(&p)[3];
+        assert_eq!(
+            (bad.source, bad.level, bad.value_text.as_str()),
+            ("unreadable", "bad", "-")
+        );
+        assert!(bad.note.full().contains("settings end pace.RESERVE_PCT"));
+    }
+
+    #[test]
+    fn the_tally_counts_overrides_windows_the_next_end_and_stale() {
+        let t = page(Ok(conf(r#""stale_days":14,"#))).tally;
+        assert_eq!(
+            (t.total, t.overridden, t.windows, t.stale, t.unreadable),
+            (5, 2, 2, 1, 1)
+        );
+        assert_eq!(t.next_end, Some(NOW + 70_000));
+        assert_eq!(t.next_end_text, at(NOW + 70_000));
+        assert_eq!((t.stale_days, t.window_max_days), (Some(14), Some(7)));
+    }
+
+    #[test]
+    fn a_failed_read_is_the_pages_error_and_never_an_empty_all_clear() {
+        let p = page(Err("settings: boom".into()));
+        assert_eq!(p.error.as_deref(), Some("settings: boom"));
+        assert!(p.groups.is_empty() && p.tally.total == 0);
+    }
+
+    struct Fake(RefCell<Vec<String>>, String);
+    impl Runner for Fake {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            Ok(self.1.clone())
+        }
+    }
+
+    #[test]
+    fn history_is_newest_first_and_worded() {
+        let r = Fake(
+            RefCell::new(vec![]),
+            r#"[{"at":100,"op":"set","key":"k","value":"9","from":100,"until":null,"by":"hand"},
+                {"at":300,"op":"end","key":"k","value":null,"from":null,"until":null,"by":"agent-web"},
+                {"at":200,"op":"set","key":"k","value":"3","from":200,"until":900,"by":"agent-web"}]"#
+                .into(),
+        );
+        let h = history(&r, "pace.WAKE_BUDGET").unwrap();
+        assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
+        let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
+        assert_eq!(ops, ["end", "set", "set"]);
+        assert_eq!(h[0].what.full(), "ended the standing override");
+        assert_eq!(
+            h[1].what.full(),
+            format!("set 3 from {} until {}", at(200), at(900))
+        );
+        assert_eq!(h[2].what.full(), "set 9, standing");
+    }
+
+    #[test]
+    fn a_key_that_could_be_an_option_or_carry_a_shell_never_reaches_argv() {
+        let r = Fake(RefCell::new(vec![]), "[]".into());
+        for bad in ["", "--json", "-x", "a b", "a;b", "a$(b)", "a\nb", "../x"] {
+            assert!(history(&r, bad).is_err(), "{bad:?}");
+        }
+        assert!(r.0.borrow().is_empty(), "no command ran");
+        assert!(history(&r, "pace.WAKE_BUDGET").is_ok());
+    }
+}

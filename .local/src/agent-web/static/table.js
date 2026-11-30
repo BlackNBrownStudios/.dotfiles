@@ -73,17 +73,35 @@ const tblChips = (t) => t.states.map((c, i) => {
   return `<button class="${on ? "on" : ""}" data-ts="${i ? esc(c.name) : ""}">${esc(c.name)} <span class="n">${c.n}</span></button>`;
 }).join("");
 
-// The table's overview: each state but the first (the default view) as a tile with its count, in its hue (hub-core's
-// Chip.tone, rule 5) and with what it means on hover. A tap filters the table to it, a tap on the
-// one in force clears it. `extra` is a tab's own tiles after them. A table with
-// no state but `all` and no extra draws none.
+// The table's overview: each state as a tile with its count, in its hue (hub-core's Chip.tone,
+// rule 5) and with what it means on hover. A tap filters the table to it, a tap on the one in force
+// clears it back to the first, the view the table opens on. That first one is a tile too, lit when
+// no state is set, unless it is the plain `all`: a view that filters (Board's `mine`, the Queue's
+// `active`) is never in force unseen. `extra` is a tab's own tiles after them. A table with no
+// state but `all` and no extra draws none.
 function tblTiles(t, extra = "") {
-  const tiles = t.states.slice(1).map((c) => {
-    const on = c.name === t.state;
+  const shown = t.states.filter((c, i) => i || c.name !== "all");
+  const tiles = shown.map((c) => {
+    const on = c === t.states[0] ? !t.state : c.name === t.state;
     const cls = `tile${on ? " on" : ""}${c.n ? "" : " zero"}${c.tone ? ` t-${c.tone}` : ""}`;
-    return `<button class="${cls}" data-ts="${on ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
+    return `<button class="${cls}" data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
   return tiles || extra ? `<div class="tiles stiles">${tiles}${extra}</div>` : "";
+}
+
+// A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
+// the chip and the search in force by name, with a button that clears both back to every row
+// (the `all` chip where the table has one), so an empty view is never a dead end.
+function tblEmpty(t, none, cls = "card muted") {
+  if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
+  const chip = t.state || t.states?.[0]?.name || "", q = (t.q || "").trim();
+  const all = t.states?.some((c) => c.name === "all") ? "all" : "";
+  const what = `No row${chip ? ` on ${chip}` : ""}${q ? ` matches "${q}"` : ""}.`;
+  // Show all only where it would show more: not on `all` with no search, nor back to the first chip.
+  const more = q || (all ? chip !== "all" : !!t.state);
+  // The button names where it goes: no `all` chip means back to the first chip, or only the search.
+  const go = all ? "Show all" : t.state ? `Show ${t.states[0].name}` : "Clear search";
+  return `<div class="${cls}">${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">${esc(go)}</button>` : ""}</div>`;
 }
 
 // The window buttons a table can carry beside its dropdowns: each writes one URL key (`key`), a blank
@@ -168,6 +186,8 @@ function tblPatch(e) {
   if (clear) return { q: clear.dataset.tqc };
   const sort = t.closest("[data-tsort]");
   if (sort) return { sort: sort.dataset.tsort, dir: sort.dataset.tsort && sort.dataset.tdir === "asc" ? "asc" : "" };
+  const all = t.closest("[data-tall]");
+  if (all) return { s: all.dataset.tall, q: "" };
   const chip = t.closest("[data-ts]");
   if (chip) return { s: chip.dataset.ts };
   const pg = t.closest("[data-tpg]");

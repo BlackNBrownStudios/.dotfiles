@@ -81,12 +81,34 @@ impl App {
     /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
     /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
     pub fn read_stack(&mut self) {
-        if self.stack_read.want() {
+        if self.stack.read.want() {
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
                 let paths = hub_core::stack::Paths::from_env();
                 let s = hub_core::stack::read(&paths, runner.as_ref(), jobs::now());
                 let _ = tx.send(Msg::Stack(Box::new(s)));
+            });
+        }
+    }
+
+    /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
+    /// has passed.
+    pub fn read_polled(&mut self, tab: Tab, tick: bool) {
+        match tab {
+            Tab::Stack if !tick || self.stack.due(STACK_REFRESH) => self.read_stack(),
+            Tab::Settings if !tick || self.settings.due(SETTINGS_REFRESH) => self.read_settings(),
+            _ => {}
+        }
+    }
+
+    /// The Settings tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SETTINGS_REFRESH` has passed: a setting is changed by hand and no file is watched.
+    pub fn read_settings(&mut self) {
+        if self.settings.read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let page = hub_core::settings_page::read(runner.as_ref());
+                let _ = tx.send(Msg::Settings(Box::new(page)));
             });
         }
     }
@@ -1379,6 +1401,23 @@ impl App {
             let r = hub_core::projects::set_prio(runner.as_ref(), &profile, &name, value, None);
             audited(
                 entry("project.prio-set", &name).to(serde_json::json!({ "prio": value })),
+                &r,
+            );
+            let _ = tx.send(Msg::TasksActed(said(&label, r)));
+        });
+    }
+
+    /// Pause or reopen one project's intake in a worker; the answer comes back like a board write.
+    pub(super) fn intake_act(&mut self, profile: String, name: String, value: &'static str) {
+        let label = format!("{name} intake {value}");
+        self.tv.running = Some(label.clone());
+        self.tv.said = None;
+        let tx = self.tx.clone();
+        let runner = self.runner.clone();
+        std::thread::spawn(move || {
+            let r = hub_core::projects::set_intake(runner.as_ref(), &profile, &name, value);
+            audited(
+                entry("project.intake-set", &name).to(serde_json::json!({ "intake": value })),
                 &r,
             );
             let _ = tx.send(Msg::TasksActed(said(&label, r)));

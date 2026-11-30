@@ -78,7 +78,8 @@ EOF
 
 # board CUT TASK...: the game's v1.2.0 sprint, due 2026-11-20, with `cut=` CUT (- for none) and
 # each TASK as id:state[:priority[:commit[:i[:pr_repo]]]], `i` for a row that entered as an
-# interrupt, pr_repo the owner/name its `pr:` names.
+# interrupt, pr_repo the owner/name its `pr:` names. The game is not a #prio/focus project, so
+# `.sprints` is empty and only `.windows` holds its window: the cut never waits on a focus (ar-6978).
 board() {
   local cut="$1" t id st pr cm it rp tasks=() ; shift
   for t in "$@"; do
@@ -86,7 +87,7 @@ board() {
     tasks+=("{\"id\":\"$id\",\"text\":\"row $id\",\"state\":\"$st\",\"interrupt\":$([ "$it" = i ] && echo true || echo false)${pr:+,\"priority\":\"$pr\"}${cm:+,\"commit\":\"$cm\"}${rp:+,\"pr_repo\":\"$rp\"}}")
   done
   local c=""; [ "$cut" = - ] || c="\"cut\":\"$cut\","
-  printf '{"sprints":[{"profile":"p","project":"game","version":"v1.2.0","due":"2026-11-20",%s"tasks":[%s]}]}\n' \
+  printf '{"sprints":[],"windows":[{"profile":"p","project":"game","version":"v1.2.0","due":"2026-11-20",%s"tasks":[%s]}]}\n' \
     "$c" "$(IFS=,; echo "${tasks[*]}")" > "$F/board.json"
 }
 
@@ -102,6 +103,15 @@ board() {
   RELEASE_CUT_NOW=2026-11-20T22:30 run "$BIN"
   assert_output --partial 'already dispatched at ccc'
   assert_equal "$(wc -l < "$F/dispatched")" 1
+}
+
+@test "a board with no .windows (a notes binary older than it) fails the pass loudly and cuts nothing, even with the window under .sprints (ar-6978)" {
+  board 2026-11-20T21:59 g-1:done g-2:open
+  jq -c '{sprints: .windows}' "$F/board.json" > "$F/board.old" && mv "$F/board.old" "$F/board.json"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED notes board --json has no .windows'
+  assert [ ! -e "$F/dispatched" ]
 }
 
 @test "an open #urgent row holds no cut: past its time the window cuts and carries it" {

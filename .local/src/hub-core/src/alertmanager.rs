@@ -28,7 +28,7 @@ pub struct Firing {
     pub severity: String,
     /// When it started firing, epoch seconds.
     pub since: Option<i64>,
-    pub summary: String,
+    pub summary: crate::display::Shown,
     pub description: String,
     pub runbook: String,
     /// Every label but `alertname`, `severity` and `prometheus` (the stack's own name).
@@ -60,7 +60,7 @@ pub fn parse(v: &Value) -> Result<Vec<Firing>, String> {
             name: s(&a["labels"]["alertname"]),
             severity: s(&a["labels"]["severity"]),
             since: a["startsAt"].as_str().and_then(crate::fleet::ts),
-            summary: s(&a["annotations"]["summary"]),
+            summary: crate::display::Shown::sub(&s(&a["annotations"]["summary"])),
             description: s(&a["annotations"]["description"]),
             runbook: s(&a["annotations"]["runbook_url"]),
             labels: a["labels"]

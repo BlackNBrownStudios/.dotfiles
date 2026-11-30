@@ -58,13 +58,16 @@ pub const UNPRICED: &str =
 /// anything else (a curl probe, another machine) reaches Lazer with no record here.
 pub const DIRECT_NOTE: &str = "opencode lazer/*, nightly; other direct use unseen";
 
-/// One `fleet-bench models --json` row: a model on a harness, and how its queue items went.
+/// One `fleet-bench models --json` row: a model on a run type, and how its queue items went.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eval {
     /// The alias an item names (`opus`), or the whole id.
     pub model: String,
-    pub harness: String,
+    /// The run-type profile the row's items and runs key to (`.local/src/agent-run/docs/run-types.md`).
+    pub run_type: String,
+    /// The harnesses that run type takes, so a session's harness finds its row; none for `unprofiled`.
+    pub harnesses: Vec<String>,
     pub done: u64,
     pub landed: u64,
     /// What landed rate divides by: the items whose outcome was landed, no-pr or failed (an
@@ -245,9 +248,9 @@ pub struct Costs {
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
-    /// The Allowance and Pace config sections: `pace-conf`'s keys, the burn allowance in force and
-    /// its schedule (`pace_conf`).
-    pub pace: crate::pace_conf::View,
+    /// The Allowance section: the burn allowance in force (`settings`); the numbers themselves are
+    /// the Settings tab's.
+    pub pace: crate::settings::View,
     /// The Consumers section's inputs: the gateway snapshot and the runners' confs.
     pub consumers: crate::gateway::Read,
     /// `fleet-bench sections --json`; empty when it failed (named in `errors`).
@@ -324,14 +327,14 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
     }
     c.burn = read_burn(base.as_deref().ok(), paths, now, &mut c.errors);
     // The allowance in force is named on the Burn headline, and the same read is the Limits
-    // sections', so one `pace-conf` run feeds both.
+    // sections', so one `settings --json` run feeds both.
     // A failed read is the view's own `error`, which the two sections show: it is not a read error
     // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
-    let conf = crate::pace_conf::read(runner);
+    let conf = crate::settings::read(runner);
     if let Some(a) = conf.as_ref().ok().and_then(|c| c.named()) {
         c.burn.set_allowance(a);
     }
-    c.pace = crate::pace_conf::view(conf, &c.burn);
+    c.pace = crate::settings::view(conf, &c.burn);
     c.consumers = crate::gateway::read(runner, &paths.gateway);
     c
 }
@@ -469,6 +472,11 @@ pub fn alias(model: &str) -> String {
 /// Whether a fleet-bench row is this model's: its alias (`opus`), or the name an item gave a
 /// model of another harness (`sol` for `gpt-5.6-sol`). Its `unrecorded` means an item with no
 /// outcomes row, not a session with no model, so it joins nothing.
+/// Whether the row's run type takes the session's harness (`claude-lazer` is the `claude` run type's).
+fn takes(e: &Eval, harness: &str) -> bool {
+    e.harnesses.iter().any(|h| h == harness)
+}
+
 fn names_eval(e: &Eval, alias: &str, model: &str) -> bool {
     !alias.is_empty()
         && e.model != "unrecorded"
@@ -479,7 +487,7 @@ fn names_eval(e: &Eval, alias: &str, model: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Slice {
     pub session: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub project: String,
     pub harness: String,
     /// As shown (`opus-5-5`); `alias` is fleet-bench's key for it.
@@ -503,7 +511,7 @@ impl Row for Slice {
     fn val(&self, col: &str) -> Val {
         match col {
             "session" => Val::word(&self.session),
-            "title" => Val::word(&self.title),
+            "title" => Val::word(self.title.full()),
             "project" => Val::word(&self.project),
             "harness" => Val::word(&self.harness),
             "model" => Val::word(&self.model),
@@ -563,11 +571,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: s
-                    .title
-                    .clone()
-                    .or_else(|| s.item.clone())
-                    .unwrap_or_default(),
+                title: crate::display::Shown::name(
+                    s.title.as_deref().or(s.item.as_deref()).unwrap_or_default(),
+                ),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -776,7 +782,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: of(&s.title),
+                title: of(s.title.full()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),
@@ -801,7 +807,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
                 let h = l.harness.clone().unwrap_or_default();
                 evaluate(
                     &mut l,
-                    &evals.iter().filter(|e| e.harness == h).collect::<Vec<_>>(),
+                    &evals.iter().filter(|e| takes(e, &h)).collect::<Vec<_>>(),
                 );
                 l
             })
@@ -822,7 +828,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
             let (s0, h) = (ms[0], l.harness.clone().unwrap_or_default());
             let mine: Vec<&Eval> = evals
                 .iter()
-                .filter(|e| e.harness == h && names_eval(e, &s0.alias, &s0.model))
+                .filter(|e| takes(e, &h) && names_eval(e, &s0.alias, &s0.model))
                 .collect();
             evaluate(&mut l, &mine);
             l
@@ -1027,7 +1033,7 @@ pub struct Board {
     pub totals_note: &'static str,
     pub direct: Direct,
     pub burn: Burn,
-    pub pace: crate::pace_conf::View,
+    pub pace: crate::settings::View,
     /// The Consumers section in its own order; a surface re-sorts it with `gateway::build`.
     pub consumers: crate::gateway::Consumers,
     /// The sections that need a look (layout section ids), which an inner tab's label counts so

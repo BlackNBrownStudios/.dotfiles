@@ -182,6 +182,10 @@ row_sigs_load() {
 # that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
 # in it: picks re-reads workers.json and the tier ceiling on every pass.
 policy_sig() { cat "$DISPATCH_POLICY" 2>/dev/null | sig; }
+# skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
+# (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
+# holds until its row, the policy or a failure changes.
+skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 )); }
 
 # policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
@@ -270,7 +274,9 @@ gates_reread() {
 # load_extras -- fill the caller's `local -A DET PLN PAR RNK RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
 # DET the row's "<planned 0|1>\t<details json>", PLN 1 when the row is tagged #plan, RNK its feed `rank`
 # (RANK_JQ's `frank`), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
-# project's board), 1 for a parent: an open row names it in `#of/`.
+# project's board), 1 for a parent: an open row names it in `#of/`, in any release (the feed's `open_of`; its
+# `rows` hold the open release alone, so a parent whose children were aimed later read as a leaf and ran
+# empty, ar-1836 twice on 2026-11-30).
 load_extras() {
   local board p l i r t g d rd
   load_gates
@@ -287,9 +293,12 @@ load_extras() {
   local -a ds=()
   for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
   sigs_load "${ds[@]+"${ds[@]}"}"
+  # A feed with no open_of (a notes built before it) knows no parent: its key `-` (no row id) holds
+  # every row off in row_off_set, since a parent read as a leaf runs empty.
   while read -r i; do
     [ -n "$i" ] && PAR[$i]=1
-  done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing") | .tags[]? | select(startswith("of/")) | .[3:]' <<<"$board")
+  done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
+  [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -387,12 +396,14 @@ load_focus() {
 
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
-# hand `fleet-dispatch start` reads none of this. Every open agent row is planned work, so no tier
-# bars one: work never stops while a row is open (the human, 2026-11-23). It leaves KIND set (row_kind_set).
+# hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every
+# open agent row is planned work, so no tier bars one: work never stops while a row is open (the human, 2026-11-23). It leaves KIND set (row_kind_set).
 row_off_set() {
   row_kind_set "$3"; kind_off_set "$KIND"
   OFF=$KIND_OFF
-  [ -n "$OFF" ] || [ -z "${PAR[$2]:-}" ] || OFF="a parent: open rows name it in #of/"
+  local why='a parent: open rows name it in #of/'
+  [ -z "${PAR[-]:-}" ] || why='no parent is known: the board feed has no open_of'
+  [ -n "$OFF" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || OFF=$why
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 
@@ -502,8 +513,8 @@ row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
 # A malformed line is skipped, never the end of the read.
 judged_keys() {
   [ -f "$VERDICTS" ] || return 0
-  jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" "$ROW_JQ$IN_FORCE_JQ"'
-    [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries)[]
+  jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
+    [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries; $cut)[]
     | if .verdict == "failed" then [.project, .lane, .key, "*", "*"]
     elif .verdict == "error" then empty
     elif .policy == $sig or usable($rules) then [.project, .lane, .key, (.line // ""), (.dsig // "*")]

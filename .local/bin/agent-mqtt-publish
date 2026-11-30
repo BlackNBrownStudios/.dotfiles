@@ -74,19 +74,29 @@ for a in "$@"; do
     esac
 done
 
+AGENT_WEB="${AGENT_WEB_URL:-http://127.0.0.1:8790}"
+
+# web_key -> rc 0 and the curl options that send agent-web's widget key as a bearer header, one a
+# line, when the key file holds a key of token characters. curl reads the key from the file itself
+# (--variable), so it is never in argv.
+web_key() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/widget.token" key
+    key="$(cat "$f" 2>/dev/null)" || return 1
+    # A key with anything but token characters (a newline inside it) would forge a second header.
+    case "$key" in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    command -v curl >/dev/null 2>&1 || return 1
+    printf '%s\n' --variable "key@$f" --expand-header 'Authorization: Bearer {{key:trim}}'
+}
+WEB_AUTH=()
+mapfile -t WEB_AUTH < <(web_key)
+
 # Tilecast push: a poke to agent-web, which pushes "fetch now" to the phone widget when what it
 # draws changed, at most once every 30s (agent-web src/push.rs). It goes before the broker check,
 # since it needs no broker, and in the background with a short timeout, so a stopped agent-web
-# never slows a hook. No widget key, no poke. The key goes on stdin, out of argv.
+# never slows a hook. No widget key, no poke.
 poke_widget_push() {
-    local key
-    key="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/widget.token" 2>/dev/null)" || return 0
-    # A key with anything but token characters would break the quoted config line below.
-    case "$key" in "" | *[!A-Za-z0-9_-]*) return 0 ;; esac
-    command -v curl >/dev/null 2>&1 || return 0
-    printf 'header = "Authorization: Bearer %s"\n' "$key" |
-        curl -sS -o /dev/null -m 2 -X POST -K - "${AGENT_WEB_URL:-http://127.0.0.1:8790}/widget/push-send" \
-            >/dev/null 2>&1 &
+    [ "${#WEB_AUTH[@]}" -gt 0 ] || return 0
+    curl -sS -o /dev/null -m 2 -X POST "${WEB_AUTH[@]}" "$AGENT_WEB/widget/push-send" >/dev/null 2>&1 &
 }
 [ "$mode" = dry ] || poke_widget_push
 
@@ -242,15 +252,17 @@ bar_lines() {
         printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
 }
 
-# cards_lines <fd> -> the summary/cards lines for `hub cards --json --figures` read from <fd>: Home's
-# cards as the widget document /widget.json serves plus `figures`, their whole numbers by name, so every
-# figure on a snapshot surface is hub-core's own and carries `updated_at`. The document rides as
-# attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
+# cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
+# snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
+# figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
+# (about 0.1s); a cold `hub cards --json --figures` took 43s and 67 CPU-s at load 45, past
+# READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
+# send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
+# The document rides as attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
 # mqtt_figures_<tab>_<label>, which the waybar agents and health chips read; the queue chip reads the
 # document itself. No sections, no lines.
 cards_lines() {
-    local fd="$1" cards
-    cards="$(cat <&"$fd")"; exec {fd}<&-
+    local cards="$1"
     jq -e '.sections | arrays' <<< "$cards" >/dev/null 2>&1 &&
         emit summary cards mdi:view-grid "$cards"
 }
@@ -267,17 +279,39 @@ feed_lines() {
     printf '%s\t{"lease_holder":%s}\n' "agents/$HOST_ID/summary/feed" "$held"
 }
 
+# read_cards <fd> -> the cards document on <fd>, read to the end and closed; says so on stderr when empty.
+read_cards() {
+    local fd="$1" cards
+    cards="$(cat <&"$fd")"; exec {fd}<&-
+    [ -n "$cards" ] || echo "agent-mqtt-publish: agent-web cards gave nothing; the sessions figures are null this run" >&2
+    printf '%s' "$cards"
+}
+
+# sessions_summary <buckets json> <cards json> (the pane rows on stdin) -> the summary sessions payload.
+# state, working and attention are hub-core's Sessions figures from the cards document (every host, less
+# the fleet's own), null on a host that reads no cards (not the lease holder), never a pane count; `buckets`
+# are the state document's own `counts`. The pane rows are per-pane detail only.
+sessions_summary() {
+    local figs
+    figs="$(jq -c '.figures // {}' <<< "${2:-null}" 2>/dev/null)" || figs='{}'
+    jq -c --argjson f "$1" --argjson n "$figs" '
+        {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
+         attention: ($n.sessions_need_you // null),
+         buckets: ({unknown: 0} + $f.zero + ($f.counts // {})),
+         fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}'
+}
+
 snapshot() {
     local f name st dfd='' ofd='' cfd='' bfd=''
 
-    # The slow readers (fleet-dispatch stats, hub phone, hub bar, hub cards: 2s to 21s at load, each capped
+    # The slow readers (fleet-dispatch stats, hub phone, hub bar, agent-web's cards: 2s to 21s at load, each capped
     # at READER_TIMEOUT) start here and run while the runner and watch loops do, so a run costs the slowest,
     # not the sum (ar-1753). A run within READER_TTL of a reader's last send repeats that send: hooks fire
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
     bar_here && slow_reader bfd summary/bar hub bar --json
-    bar_here && slow_reader cfd summary/cards env PROM_TIMEOUT=3 hub cards --json --figures
+    bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
     for f in "$CONFIG_DIR"/*.conf; do
@@ -382,7 +416,10 @@ snapshot() {
 
     [ -n "$ofd" ] && overview_lines "$ofd"
     [ -n "$bfd" ] && bar_lines "$bfd"
-    [ -n "$cfd" ] && cards_lines "$cfd"
+    # The cards document is read once: it is a summary of its own and the Sessions figures below.
+    local cards=''
+    [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
+    [ -n "$cards" ] && cards_lines "$cards"
 
     # Interactive sessions: live Claude panes from `agent-panel list`. Glyphs are agent-panel's
     # own: `~` working, `!` needs you, anything else idle. One summary sensor, plus one sensor
@@ -399,7 +436,7 @@ snapshot() {
         # shepherd: the fleet-shepherd pass's pane (label shepherd), which is not an agent session.
         buckets="$(jq -c '{at: .generated_at, by: (.sessions | map({key: .target, value: .bucket}) | from_entries),
                            shepherd: [.sessions[] | select((.labels // []) | index("shepherd")) | .target],
-                           main_red: [.main[]?.repo], zero: (.counts // {} | map_values(0))}' \
+                           main_red: [.main[]?.repo], counts: (.counts // {}), zero: (.counts // {} | map_values(0))}' \
             "$fleet" 2>/dev/null)" || buckets='{"at":null,"by":{},"shepherd":[],"main_red":[]}'
         sessions="$(agent-panel list 2>/dev/null | jq -cR -s --argjson f "$buckets" '
             [split("\n")[] | select(length > 0) | split("\t")
@@ -407,11 +444,7 @@ snapshot() {
              | {target: .[0], glyph: .[1], project: .[2], title: .[3],
                 status: (if .[1] == "~" then "working" elif .[1] == "!" then "attention" else "idle" end),
                 bucket: ($f.by[.[0]] // null)}]')"
-        emit summary sessions mdi:console "$(jq -c --argjson f "$buckets" '
-            {state: length, working: map(select(.status == "working")) | length,
-             attention: map(select(.status == "attention")) | length,
-             buckets: ({unknown: 0} + $f.zero + (map(.bucket // "unknown") | group_by(.) | map({(.[0]): length}) | add // {})),
-             fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}' <<< "$sessions")" \
+        emit summary sessions mdi:console "$(sessions_summary "$buckets" "$cards" <<< "$sessions")" \
             '{"state_class":"measurement"}'
         # State is the group's most urgent status, so a widget or automation can key on it.
         while IFS= read -r proj; do

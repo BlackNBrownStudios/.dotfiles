@@ -25,6 +25,8 @@
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
 // --control it forces one card per row and the unpacked grid, and fails unless both are reported.
+// The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
+// phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -326,6 +328,68 @@ async function rowsCheck(browser, page0, css) {
   return errors;
 }
 
+// The dialog check (ui.md rule 7, web-kit's dialog): Board's New row opens it. At phone width it is a
+// bottom sheet the width of the screen, nothing in it scrolls sideways, its submit button is on the
+// screen and every field's text is at least 16px (under that iOS zooms on focus). At a desktop width
+// it is a panel at most DLG_MAX_PX wide, centred. At both, Escape closes it and a reopen keeps the
+// draft. `css` is the --control breakage: the phone block undone, which must be reported.
+const DLG_MAX_PX = 560;
+// Each dialog a page head opens: the page, its id, and the field that takes focus and the typed draft.
+const DLGS = [
+  { name: "new-row", hash: "projects/all", id: "b-new", field: "#b-text" },
+  { name: "queue", hash: "queue", id: "q-new", field: "#q-task" },
+  { name: "build", hash: "releases", id: "rel-new", field: '[data-bf="version"]' },
+];
+const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
+async function dialogCheck(browser, page0, css) {
+  const errors = [];
+  for (const D of DLGS) {
+    const open = `[data-dlgopen="${D.id}"]`, dlg = `dialog#${D.id}`;
+    for (const [width, viewport, phone] of [["phone", VIEWPORT, true], ["desk", WIDE, false]]) {
+      const name = `${D.name} ${width}`;
+      const { context, page, seen } = await openPage(browser, page0, viewport, phone);
+      try {
+        await page.goto(`${ORIGIN}/#${D.hash}`, { waitUntil: "load" });
+        await page.waitForLoadState("networkidle");
+        if (css) await page.addStyleTag({ content: css });
+        await page.click(open, { timeout: WAIT_MS });
+        await page.waitForSelector(`${dlg}[open]`, { state: "visible", timeout: WAIT_MS });
+        await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+        await page.screenshot({ path: join(out, `dialog-${D.name}-${width}.png`) });
+        const m = await page.evaluate(({ dlg, field }) => {
+          const d = document.querySelector(dlg), r = d.getBoundingClientRect();
+          const go = d.querySelector("button[type=submit]").getBoundingClientRect();
+          const small = [...d.querySelectorAll("input:not([type=checkbox]), select, textarea")].map((f) => parseFloat(getComputedStyle(f).fontSize)).filter((px) => px < 16);
+          const wide = [...d.querySelectorAll("*")].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible").length;
+          const f = document.activeElement;
+          return { left: r.left, right: r.right, width: r.width, bottom: r.bottom, vw: innerWidth, vh: innerHeight, goBottom: go.bottom, goRight: go.right, small, wide, focused: !!f && f.matches(field), on: f ? f.id || f.tagName : "" };
+        }, { dlg, field: D.field });
+        if (phone) {
+          if (Math.abs(m.left) > 1 || Math.abs(m.right - m.vw) > 1) errors.push(`${name}: the dialog spans ${Math.round(m.left)}..${Math.round(m.right)}px, not the screen's 0..${m.vw}px`);
+          if (Math.abs(m.bottom - m.vh) > 1) errors.push(`${name}: the dialog ends at ${Math.round(m.bottom)}px, not on the screen's bottom edge ${m.vh}px`);
+          if (m.goBottom > m.vh || m.goRight > m.vw) errors.push(`${name}: the submit button is off the screen`);
+          if (m.small.length) errors.push(`${name}: ${m.small.length} field(s) under 16px text (${m.small[0]}px), so iOS zooms on focus`);
+        } else {
+          if (m.width > DLG_MAX_PX) errors.push(`${name}: the dialog is ${Math.round(m.width)}px wide, over ${DLG_MAX_PX}px`);
+          if (Math.abs(m.left - (m.vw - m.right)) > 2) errors.push(`${name}: the dialog is not centred (${Math.round(m.left)}px left, ${Math.round(m.vw - m.right)}px right)`);
+        }
+        if (m.wide) errors.push(`${name}: ${m.wide} element(s) in the dialog scroll sideways`);
+        if (!m.focused) errors.push(`${name}: the first field is not focused on open (${m.on || "nothing"})`);
+        await page.fill(D.field, "9.9.9");
+        await page.keyboard.press("Escape");
+        if (await page.locator(`${dlg}[open]`).count()) errors.push(`${name}: Escape did not close the dialog`);
+        await page.click(open);
+        if ((await page.inputValue(D.field)) !== "9.9.9") errors.push(`${name}: the draft was lost on reopen`);
+      } catch (e) {
+        errors.push(`${name}: ${e.message.split("\n")[0]}`);
+      }
+      await context.close();
+      errors.push(...seen.errors);
+    }
+  }
+  return errors;
+}
+
 // The shell at phone width, closed then open then Escaped, and at a desktop width. Each failed
 // expectation is one error line; screenshots go beside the tabs' (nav-*.png).
 async function navCheck(browser, page0) {
@@ -583,13 +647,14 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [appsErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, results, heights] = await Promise.all([
+  const [appsErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     control || wide || noKit ? [] : slot(() => appsCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
     noKit ? [] : Promise.all(TALL.map((spec) => slot(() => heightOf(browser, spec, page)))),
   ]);
@@ -600,8 +665,11 @@ async function main() {
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
+  for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
+  const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
+  if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
   if (noKit) {
@@ -620,6 +688,8 @@ async function main() {
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
+  if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`dialog ok: ${DLGS.map((d) => d.name).join(", ")} each open a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
   writeFileSync(join(out, "numbers.json"), JSON.stringify(results, null, 2) + "\n");
   print(results);
   console.log(`screenshots and numbers.json: ${out}`);

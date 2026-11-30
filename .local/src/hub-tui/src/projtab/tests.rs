@@ -103,12 +103,12 @@ fn a_page() -> Page {
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
-            says: "1 epic landed with no live proof".into(),
+            says: hub_core::display::Shown::note("1 epic landed with no live proof"),
             items: vec!["Saves (4 of 4 rows landed)".into()],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
-            says: "7d: 1 commit (1 red on CI)".into(),
+            says: hub_core::display::Shown::note("7d: 1 commit (1 red on CI)"),
             lines: vec![hub_core::timeline::Line {
                 line: "14:02  commit  fix(web): keep the cart (#12)  CI red".into(),
                 level: hub_core::releases::Level::Bad,
@@ -145,7 +145,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
             l[7],
-            "[Overview 1] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
+            "[Overview 1] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
         );
     let body = l[9..].join("\n");
     assert!(
@@ -163,24 +163,19 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
-        sprint: hub_core::tasks::Sprint {
-            open: 12,
-            committed: 71,
-        },
-        board: 75,
-        epics: 2,
-        epic_backlog: 5,
+        words: Some("Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5".into()),
+        ..Default::default()
     });
     let t = draw(&tiered, Some(&pg), &pv).join("\n");
     assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Epics 2 | Epic backlog 5"),
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
             "{t}"
         );
     // In flight is a linked count to the Queue filtered to the project, never a table.
     let mut busy = pr.cards[0].clone();
     busy.running = vec![hub_core::home::Running {
         slug: "s1".into(),
-        title: "wire the bar".into(),
+        title: hub_core::display::Shown::name("wire the bar"),
         project: busy.name.clone(),
         ..Default::default()
     }];
@@ -669,15 +664,15 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     assert_eq!(
         s[4].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "on", "track", "personal", "alpha", "v0.0.1", "focus", "1", "+120", "0", "0",
-            "3", "2", "3", "2", "3/4", "7d", "1.0", "0", "1", "0", "0", "-"
+            "garden", "on", "track", "personal", "alpha", "v0.0.1", "focus", "-", "1", "+120", "0",
+            "0", "3", "2", "3", "2", "3/4", "7d", "1.0", "0", "1", "0", "0", "-"
         ]
     );
     assert_eq!(
         s[at.unwrap() - 2].split_whitespace().collect::<Vec<_>>(),
         [
-            "demo", "flow", "personal", "alpha", "-", "-", "2", "-", "0", "0", "0", "2", "0", "2",
-            "no", "window", "-", "1.0", "0", "0", "0", "0", "-"
+            "demo", "flow", "personal", "alpha", "-", "-", "-", "2", "-", "0", "0", "0", "2", "0",
+            "2", "no", "window", "-", "1.0", "0", "0", "0", "0", "-"
         ]
     );
     let tail = s.join("\n");
@@ -715,6 +710,11 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         total: 19,
         percent: Some(60),
         done_says: "60% 8/19".into(),
+        step: "rows".into(),
+        brief_says: "yes".into(),
+        plan_says: "2 of 7".into(),
+        plan_share: Some(2.0 / 7.0),
+        prs: 3,
         eta: Some(1),
         eta_day: "11-13".into(),
         track: track.into(),
@@ -769,12 +769,15 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     assert_eq!(s[1], "all 2  behind 1  on track 1  verify 0");
     assert_eq!(
         s[2].split_whitespace().collect::<Vec<_>>(),
-        ["PROJECT", "EPIC", "SYS", "DONE", "ETA", "TRACK"]
+        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK"]
     );
     // worst first, the web's cell words: percent, then done/all
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
-        ["garden", "school", "days", "gameplay", "60%", "8/19", "11-13", "behind"]
+        [
+            "garden", "school", "days", "gameplay", "rows", "yes", "2", "of", "7", "60%", "8/19",
+            "3", "11-13", "behind"
+        ]
     );
     assert!(
         s[5].starts_with("Coverage: 4 linked / 9 open rows (44%); percent is"),
@@ -983,7 +986,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     // Departments, the last tab, starts the second line; its chips show only when it is open.
     assert_eq!(
         t[s],
-        "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge "
+        "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge "
     );
     assert!(t[s + 1].starts_with(" Departments"), "{t:#?}");
     let titles = layout::project_page(&pv.tabs);
@@ -1089,7 +1092,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     assert_eq!(
         t[s..s + 2],
         [
-            "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge ",
+            "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge ",
             " Departments   <- -> switch"
         ]
     );

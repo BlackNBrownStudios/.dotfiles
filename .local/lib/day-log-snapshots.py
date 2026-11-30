@@ -15,9 +15,12 @@ them, and a source it cannot read keeps the previous value and is named in .unre
   fleet-bench flow --json    plan phases
   fleet-sessions stages      time per delivery stage and reason, from the shepherd's watch.log
   ~/.notes history           board rows and points opened, done, dropped, by project
-                             (`notes board --weigh` weighs each commit's rows); the chain record
-                             has no project, weight or done/dropped split yet, nor rows from
-                             before it began (2026-11-25), so open_end could not come from it
+                             (`notes board --weigh` weighs each commit's rows). The chain record
+                             carries project, size tags and added/done/dropped events since
+                             2026-11-25 but is not the board: on 2026-11-28 it held 105 added,
+                             323 unique done ids (done recurs on a reopened row) and 20 dropped
+                             against the sheets' 130 opened, 289 done and 18 dropped, and it has
+                             no open_end. A reader moves only when the record opens every row
   agent-usage tokens json    tokens, cost, sessions by kind and account (the nightly snapshot)
   outcomes/*.jsonl           sessions with no PR, time use (the nightly session-outcomes)
   agentctl runs.jsonl        last night's runner passes, priced from calls.jsonl, scored by

@@ -500,6 +500,46 @@ fn a_text_edit_keeps_the_rows_gate_tags_as_cased_and_drops_its_other_words_tags(
 }
 
 #[test]
+fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
+    // ar-6525: fleet-bench refreshes a red's row with `edit --text`, which kept the priority and
+    // dropped its #why/, so the row counted as a prio_default again after every refresh.
+    let old = "check(watch): x tripped #size/s #why/fault";
+    assert_eq!(
+        carry_sizing(old, "check(watch): x tripped again"),
+        "check(watch): x tripped again #size/s #why/fault",
+        "the reason rides over with the priority the edit keeps"
+    );
+    assert_eq!(
+        carry_sizing(old, "check(watch): x #why/upkeep"),
+        "check(watch): x #why/upkeep #size/s",
+        "a typed reason replaces the old one, never joins it"
+    );
+    assert_eq!(
+        carry_sizing(old, "check(watch): x #high"),
+        "check(watch): x #high #size/s",
+        "a typed priority takes no reason from the old row"
+    );
+    // A retext that types the row's own priority keeps its reason (ar-2363 lost #why/firing-alert
+    // to a verify session's `--text ... #high`, 2026-11-30).
+    let high = "check(watch): x tripped #size/s #why/firing-alert #high";
+    assert_eq!(
+        carry_sizing(high, "check(watch): x #high"),
+        "check(watch): x #high #size/s #why/firing-alert",
+        "the row's own priority typed again keeps the reason of it"
+    );
+    assert_eq!(
+        carry_sizing(high, "check(watch): x #normal"),
+        "check(watch): x #normal #size/s",
+        "another priority still takes no reason from the old row"
+    );
+    // NEGATIVE CONTROL: a row with no reason gets none.
+    assert_eq!(
+        carry_sizing("check(watch): x #size/s", "check(watch): y"),
+        "check(watch): y #size/s"
+    );
+}
+
+#[test]
 fn close_day_takes_a_past_day_and_refuses_a_future_or_malformed_one() {
     let today = chrono::Local::now().date_naive();
     assert_eq!(close_day(None).unwrap(), today);

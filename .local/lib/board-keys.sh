@@ -19,7 +19,7 @@
 #                   row (ar-6249). Group 2 or 3 is the name.
 #   watch_row_ok <row>  true when <row> may be a manifest's `row:`: no reserved prefix, and `notes row
 #                   parse` reads `<row>: x` back as that type and area. Status 1 when it may not, 2 when
-#                   notes could not answer. fleet-bench watch_row and sentinel-manifest --strict ask it.
+#                   notes could not answer. fleet-triage's watch_row and sentinel-manifest --strict ask it.
 #   key_watch <text>  the watch a row key or title names, by WATCH_KEY_ERE; status 1 for any other.
 #                   The one parser: fleet-bench, lib/watch-item.sh, fleet-dispatch and fleet-shepherd
 #                   read a red's watch through it.
@@ -27,9 +27,13 @@
 # Readers: fleet-bench; agentctl-inbox-triage, whose plain --backlog pass leaves these rows
 # alone, since a rewritten prefix is a row fleet-bench can neither refresh nor close (ar-2482: 54
 # rows lost theirs on 2026-11-15); and fleet-dispatch, whose skip exits leave a keyed row's lane to
-# fleet-bench triage's route (ar-6265). A new key shape in fleet-bench is added here;
+# fleet-triage triage's route (ar-6265). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
+#
+#   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
+#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
 #                   version column cut), so a keyed row aimed at a later release is still its key's
@@ -37,6 +41,8 @@
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
+: "${KPI_BOARD:=agent-runtime}"
+export KPI_BOARD
 WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'

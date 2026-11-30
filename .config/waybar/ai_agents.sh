@@ -11,7 +11,7 @@
 # per model, the stuck ones), then a section per stage, worst first, each row ending in its model and
 # a short host tag, filled to the bar channel's line cap (summary_bar.sh); a last line counts what was
 # cut and points at the click (agent-panel, every session).
-# The counts are hub-core's Sessions card figures (`hub cards --json --figures`: headline, working,
+# The counts are hub-core's Sessions card figures (agent-web's `/widget.json?figures=true`: headline, working,
 # need_you, stalled, ready_to_close; every host, less the fleet's own), which summary/cards carries to
 # Prometheus, live topics only, as health.sh reads its Health figures; this script counts no session.
 # Rows and the Machines lines are `hub bar --json` (`.sessions`, `.hosts`) from the summary/bar topic,

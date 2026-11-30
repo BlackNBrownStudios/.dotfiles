@@ -54,7 +54,7 @@ const NOW = () => Math.round(Date.now() / 1e3);
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const red = {
-  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", title: "fix the gate", branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
+  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", title: { role: "title", text: "fix the gate" }, branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
   conclusion: "failure", prs: [12], url: "https://github.com/o/binks/actions/runs/77", owner: "agent-3", state: "red", level: "bad", started: NOW() - 300, took: 125, release: null,
 };
 const bdata = (o = {}) => ({
@@ -68,7 +68,7 @@ const prow = (o = {}) => ({
   pass: 60, runs: 5, usual: 1500, p90: 2400, running: 0, ...o,
 });
 const pdata = (o = {}) => ({
-  at: NOW() - 60, summary: "2 pipelines in 1 repo: 1 red", red: 1, errors: [],
+  at: NOW() - 60, summary: { role: "sub", text: "2 pipelines in 1 repo: 1 red" }, red: 1, errors: [],
   rows: [prow(), prow({ state: "green", why: "passing", pipeline: "Lint", file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], facets: [],
     columns: ["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"].map(bcol),
@@ -133,17 +133,17 @@ test("opening a run reads its log then, and only then; clicking again closes it"
   assert.match(b, /<b>Run<\/b> github.com binks #77 attempt 2/);
   assert.match(b, /<b>PRs<\/b> #12/);
   assert.match(b, /<b>Release<\/b> <a href="#releases\/apps\/binks%2Fv1.2.0">binks v1.2.0<\/a>/);
-  assert.match(b, /<td colspan="10">/, "the detail spans every column, release included");
+  assert.match(b, /<td colspan="11">/, "the detail spans every column, class and release included");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   assert.doesNotMatch(runs.innerHTML, /joblog/);
 });
 
 const job = (i, o = {}) => ({
-  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", runner: "aws-burst-1-pool-2",
+  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", cost_text: "33m no rate", runner: "aws-burst-1-pool-2",
   steps_text: "checkout 2s, PlayMode 32m40", ...o,
 });
 const rdetail = (o = {}) => ({
-  key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: "#77 Tests red 46m",
+  key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
   header: "end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial", coverage: "partial",
   coverage_text: "partial: the archive holds 2 of the run's jobs so far", attempts: [1, 2],
   jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted" })], ...o,
@@ -158,7 +158,7 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   assert.match(b, /<b>#77 Tests red 46m<\/b>/);
   assert.match(b, /end to end 46m \| before first job 2m/);
   assert.equal((b.match(/<td data-label="job"/g) || []).length, 130, "every job, none capped");
-  assert.doesNotMatch(b, /data-label="\$"|no rate/, "no run carries money");
+  assert.match(b, /<td data-label="cost" class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
   assert.match(b, /<b>Steps<\/b>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">partial<\/span>/);
   assert.match(b, /<b>Attempts<\/b> 1, 2/);
@@ -287,6 +287,20 @@ test("the runs carry no Run times fold, and their counts are Runners' failed 24h
   assert.equal(run("failed24h()"), "", "none failed draws nothing");
 });
 
+test("the runs total each class over 24 hours and the window, worded by the server", () => {
+  const w = (says) => ({ runs: 2, says: sh(says) });
+  showBuilds(bdata({ class_totals: [
+    { class: "gate", day: w("1 run, 0.5h, $0.24"), month: w("2 runs, 2.0h, $0.96") },
+    { class: "release", day: w("0 runs, 0.0h, -"), month: w("2 runs, 2.0h, 45m no rate (1 not fetched)") },
+  ] }));
+  const h = runs.innerHTML;
+  assert.match(h, /<b>Cost by class<\/b>/);
+  assert.match(h, /<td>gate<\/td><td class="n">1 run, 0.5h, \$0.24<\/td><td class="n">2 runs, 2.0h, \$0.96<\/td>/);
+  assert.match(h, /<td>release<\/td><td class="n">0 runs, 0.0h, -<\/td><td class="n">2 runs, 2.0h, 45m no rate \(1 not fetched\)<\/td>/);
+  showBuilds();
+  assert.doesNotMatch(runs.innerHTML, /Cost by class/, "no totals, no fold");
+});
+
 test("the runs carry no Quarantine fold: the quarantine is Tests' table", () => {
   showBuilds(bdata({ quarantine: [{ repo: "o/play", level: "bad", says: "play: 5 quarantined", rows: [] }] }));
   assert.doesNotMatch(runs.innerHTML, /bld-quar|Quarantine/);
@@ -335,7 +349,7 @@ test("Infra shown before its reads answer says reading in Runs, Pipelines and Te
 
 const tcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const suite = (o) => ({ tier: "unit", suite: "a.bats", tests: 4, passed: 2, failed: 1, quarantined: 0, skipped: 1, time: 1.25, state: "failed", level: "bad", ...o });
-const pickRun = (id, o = {}) => ({ repo: "o/binks", id, attempt: 1, branch: "main", sha: "abc1234", title: "t", state: "red", level: "bad", started: NOW() - 600, prs: [], url: `https://github.com/o/binks/actions/runs/${id}`, ...o });
+const pickRun = (id, o = {}) => ({ repo: "o/binks", id, attempt: 1, branch: "main", sha: "abc1234", title: { role: "title", text: "t" }, state: "red", level: "bad", started: NOW() - 600, prs: [], url: `https://github.com/o/binks/actions/runs/${id}`, ...o });
 const TCOLS = ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"];
 const ttable = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "failed", n: 1 }, { name: "quarantined", n: 0 }, { name: "skipped", n: 0 }, { name: "passed", n: 1 }], columns: TCOLS.map(tcol), facets: [], ...o });
 const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
@@ -663,7 +677,7 @@ test("the Pipelines table states each pipeline with its why, its night's schedul
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
   showPipes();
   pdetail = { row: prow(), purpose: "Every test, nightly", crons: ["0 2 * * *"], jobs: "EditMode, PlayMode", night_title: "Tests (all) night",
-    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: "nightly", state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }] };
+    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }] };
   const KEY = "o/play|.github/workflows/test.yml";
   asked.length = 0;
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });

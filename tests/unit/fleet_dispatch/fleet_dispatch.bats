@@ -606,6 +606,36 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .verdict' <<<"$output")" skip
 }
 
+@test "picks, t3_ready and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
+  row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
+  row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
+  # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch
+  export KPI_BOARD=game
+  run picks "$(all_open)" 5
+  assert_success
+  assert_output ''
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  # negative control: on a board triage does not file on, the fill is the row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
+}
+
 @test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {
   exits_fixture
   # the reason names no open row (zz-404 is not on the board), or the row is not clear: plan
@@ -671,7 +701,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
 # 2026-11-26 (ar-6265): fleet-bench filed the board-chain check row on the agent board, the judge skipped it
 # needs-person, and skip_exits moved it to the sheet; triage dropped that copy and filed it again, an add and a
 # drop on every pass. Triage's route owns a keyed row's lane, so no exit here touches one.
-@test "skip_exits: a row fleet-bench triage filed by key takes no exit, whatever its skip; a plain row with the same skip still does (ar-6265)" {
+@test "skip_exits: a row fleet-triage triage filed by key takes no exit, whatever its skip; a plain row with the same skip still does (ar-6265)" {
   exits_fixture
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
   row game agent gk-2 "- [ ] check(alert): game Disk firing since 2026-11-25 #size/l $T <!-- id:gk-2 -->"
@@ -1452,6 +1482,22 @@ game low: fleet, #low, beta, 4d old"
   : > "$NOTES_FIXTURE/board.rows"
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-5,gm-6,ap-1,ap-2'
+  # A child aimed at a later release is out of the feed's rows and still holds its parent: the
+  # feed's open_of reads every release (ar-1836 ran empty twice under ar-5600, tagged #v0.3.1).
+  rm "$NOTES_FIXTURE/board.rows"
+  echo v2.0.0 > "$NOTES_FIXTURE/later.version"
+  sed -i '/^gm-6\t/s/#of\/gm-5/#of\/gm-5 #v2.0.0/' "$NOTES_FIXTURE/rows.game.agent"
+  run bash -c 'notes board --json | jq -r "[.rows[].id] | index(\"gm-6\")"'
+  assert_output null
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-6,ap-1,ap-2'
+  # A feed with no open_of (a notes built before it) knows no parent: no row starts, and it says so.
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run cmd_candidates
+  assert_success
+  assert_output --partial 'has no open_of'
+  refute_output --partial '"key":'
 }
 
 @test "size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge" {
@@ -2037,7 +2083,7 @@ EOF
 }
 
 # promote --dispatch is a capped pull like dispatch's own, where a caller with no queue item is otherwise
-# the human's hand start: fleet-bench triage promotes its reds with it, so the cap holds them (ar-3659).
+# the human's hand start: fleet-triage triage promotes its reds with it, so the cap holds them (ar-3659).
 # NEGATIVE CONTROL: with --dispatch ignored, the promote queues past the cap and this fails.
 @test "fleet-dispatch promote --dispatch is held at the cap; the human's Start is not" {
   unset AGENT_QUEUE_ITEM AGENT_QUEUE_PULL   # the human at a terminal, whatever session runs the suite
@@ -2349,61 +2395,6 @@ EOF
   export DISPATCH_TARGET_AWAY=0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .held] | @tsv' <<<"$output")" $'0\tpace target: 0 live sessions, the away target is 0'
-}
-
-# 2026-11-17 (ar-2851): the 0.9 pace held 150+ runnable items for an hour on a load average a spike
-# and disk waits held up, with the CPU 66% idle. The pace reads the lower of load and the cores busy now.
-@test "the load pace judges the cores busy now: a high load average with an idle CPU holds no start, a busy CPU does" {
-  two_items
-  local c; c=$(nproc)
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  echo "$(( $(date +%s) - 60 )) 0 0" > "$DISPATCH_CPU_SAMPLES"
-  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"   # 100 of 1000 jiffies busy
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_success
-  local busy; busy=$(awk -v c="$c" 'BEGIN { printf "%.1f", c * 0.1 }')
-  jq -e --argjson b "$busy" '.could_start == 2 and .held == null and .load == $b and .load1 == 99 and .cpu_busy == $b' <<<"$output" >/dev/null ||
-    fail "the pace did not read the $busy cores busy: $output"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --regexp "\(1-min load 99(\.0)?, [0-9.]+ cores busy; the pace reads the lower\)"
-  # Every core busy: the CPU is at the pace too, so load holds and the reason names both readings.
-  echo 'cpu  900 50 50 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held] | @tsv' <<<"$output")" "$(printf '0\tload %s.0 (1-min load 99.0, %s.0 cores busy; the pace reads the lower) on %s cores is over the 0.7 pace' "$c" "$c" "$c")"
-  # Waiting on its disks is busy too: a new session's git and installs would fight for them.
-  echo 'cpu  60 20 20 100 800 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .could_start <<<"$output")" 0
-}
-
-@test "the load pace reads load average alone when no CPU sample is from the last minutes, or one is too young to read" {
-  two_items
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  local now; now=$(date +%s)
-  for t in $(( now - 400 )) $(( now - 5 )); do
-    echo "$t 0 0" > "$DISPATCH_CPU_SAMPLES"
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-    jq -e '.could_start == 0 and .cpu_busy == null' <<<"$output" >/dev/null || fail "a sample at $t read as busy: $output"
-    assert_equal "$(jq -r .held <<<"$output")" "load 99.0 on $(nproc) cores is over the 0.7 pace"
-  done
-  # The newest sample old enough wins over an older one, and a younger one is passed over.
-  printf '%s 0 0\n%s 50 500\n%s 99 990\n' $(( now - 200 )) $(( now - 60 )) $(( now - 5 )) > "$DISPATCH_CPU_SAMPLES"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  jq -e --argjson b "$(awk -v c="$(nproc)" 'BEGIN { printf "%.1f", c * 50 / 500 }')" '.cpu_busy == $b' <<<"$output" >/dev/null ||
-    fail "the pace did not read the sample of 60 s ago: $output"
-}
-
-@test "the minute record keeps the CPU samples of the last five minutes for the load pace; a worker's keeps none" {
-  local now; now=$(date +%s)
-  printf '%s 0 0\n' $(( now - 400 )) $(( now - 200 )) $(( now - 100 )) > "$DISPATCH_CPU_SAMPLES"
-  echo 'cpu  60 20 20 800 100 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  FLEET_LEASE_STUB_RC=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 3
-  assert_equal "$(head -n 1 "$DISPATCH_CPU_SAMPLES")" "$(( now - 200 )) 0 0"
-  assert_equal "$(tail -n 1 "$DISPATCH_CPU_SAMPLES" | cut -d' ' -f2-)" '200 1000'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
-  assert_equal "$(wc -l < "$DISPATCH_CPU_SAMPLES")" 3
 }
 
 @test "headroom counts live sessions started by hand apart from run slots, and names the held kind" {

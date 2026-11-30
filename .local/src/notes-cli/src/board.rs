@@ -41,7 +41,12 @@ mod release;
 pub use release::*;
 
 mod ids;
+// The open rows by their #of/ parent in any release: the feed's `open_of`.
+mod open_of;
 pub use ids::*;
+use open_of::open_parents;
+// Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
+mod agent_board;
 
 pub(crate) mod id_rows;
 
@@ -144,16 +149,20 @@ fn playtest_line_for(dir: &std::path::Path, vault: &std::path::Path) -> Option<S
 fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> String {
     match lane {
         Lane::Human => format!("{} open", open.len()),
-        Lane::Agent => feed_for_dir("", name, dir, chrono::Local::now().date_naive())
-            .0
-            .tiers(),
+        Lane::Agent => {
+            feed_for_dir("", name, dir, chrono::Local::now().date_naive())
+                .0
+                .tiers
+        }
     }
 }
 
-/// `Sprint O/C | Today N | Epics E | Epic backlog B`, as every surface shows it: the
+/// `Sprint O/C | Today N | Release epics E | Epic backlog B`, as every surface shows it: the
 /// release windows' rows still open of the rows they hold ([`crate::window::Sprint`], left out
-/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows, and the human
-/// sheet's feature epics aimed at a release and not ([`crate::epics::strip_counts`]).
+/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows
+/// ([`FeedRow::on_agent_board`]), and the human sheet's feature epics aimed at a release and not
+/// ([`crate::epics::strip_counts`]). The one formatter: the feed carries its words (`tiers`, on
+/// the feed and on each project), so hub-core and agent-web show them and format none.
 pub(crate) fn tiers(
     sprint: crate::window::Sprint,
     today: usize,
@@ -164,7 +173,7 @@ pub(crate) fn tiers(
     } else {
         String::new()
     };
-    format!("{head}Today {today} | Epics {epics} | Epic backlog {epic_backlog}")
+    format!("{head}Today {today} | Release epics {epics} | Epic backlog {epic_backlog}")
 }
 
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
@@ -380,6 +389,8 @@ fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
 
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
+/// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
+/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let today = Local::now().date_naive().format("%Y-%m-%d");
     let (id, title, blurb) = match lane {
@@ -402,7 +413,7 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
         ),
     };
     let mut s = format!(
-        "---\nid: {id}\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
+        "---\nid: {id}\ngenerated: true\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
     );
 
     // Order and fold are read from config, not decided here. A board whose lead org depends
@@ -645,7 +656,7 @@ struct FeedProject {
     dir: String,
     version: Option<String>,
     open: usize,
-    /// The agent rows on the board.
+    /// The agent rows on the board ([`FeedRow::on_agent_board`]): the tiers line's Today.
     agent_open: usize,
     /// Open feature epics on the human sheet aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones not yet aimed at any ([`crate::epics::strip_counts`]).
@@ -654,6 +665,8 @@ struct FeedProject {
     playtest_open: usize,
     /// Lines waiting in the sheet's `## Inbox` for the triager.
     inbox: usize,
+    /// Its window, agent board and feature epics in [`tiers`]'s words, which every surface shows.
+    tiers: String,
     /// Closed rows past the Done window on both sheets, which the next sweep rolls off:
     /// `fleet-bench chain`'s `done_inline_old`.
     done_old: usize,
@@ -677,24 +690,14 @@ struct FeedProject {
     uncommitted: Vec<String>,
 }
 
-impl FeedProject {
-    /// Its window, agent board and feature epics in [`tiers`]'s words.
-    fn tiers(&self) -> String {
-        tiers(
-            self.sprint.unwrap_or_default(),
-            self.agent_open,
-            (self.epic_open, self.epic_backlog),
-        )
-    }
-}
-
 /// The board's one count: every open task (open or doing) on the human, agent and playtest
 /// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
-/// agent-web Projects strip show `agent`, the agent board dispatch pulls from, so none counts
+/// agent-web Projects strip show `agent`, the agent board dispatch pulls from
+/// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
 /// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
 /// waybar's `S`), and `epic_open` and `epic_backlog` every project's feature epics
-/// ([`tiers`]: `Sprint O/C | Today N | Epics E | Epic backlog B`).
+/// ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic backlog B`).
 #[derive(Debug, Default, serde::Serialize, PartialEq)]
 struct Totals {
     open: usize,
@@ -717,6 +720,7 @@ impl Totals {
         let mut t = Totals {
             epic_open: projects.iter().map(|p| p.epic_open).sum(),
             epic_backlog: projects.iter().map(|p| p.epic_backlog).sum(),
+            agent: rows.iter().filter(|r| r.on_agent_board()).count(),
             ..Totals::default()
         };
         for s in projects
@@ -730,9 +734,10 @@ impl Totals {
             .iter()
             .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
         {
+            // A held agent row is still open work on a sheet; only Today leaves it out.
             match r.lane {
                 "human" => t.human += 1,
-                "agent" => t.agent += 1,
+                "agent" => {}
                 "playtest" => t.playtest += 1,
                 _ => continue,
             }
@@ -756,9 +761,20 @@ struct Feed {
     /// and every rolled `versions/` note, never windowed: `done` is a window, so a count of an
     /// epic's closed rows reads this. Epics and dropped rows are not counted.
     closed_of: std::collections::BTreeMap<String, usize>,
+    /// Every open row by the parent its `of/<id>` tag names (lower-cased id), on every sheet and
+    /// in any release ([`open_parents`]), so a parent whose children were all aimed at a later
+    /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
+    /// with its children.
+    open_of: std::collections::BTreeMap<String, usize>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
+    /// Every project's open window, focus or not ([`open_window`]), in `sprints`' shape: what
+    /// `agentctl-release-cut` cuts, since a window is cut on its due day whether or not it is a
+    /// sprint (stages.md, Release windows, Cut).
+    windows: Vec<FeedSprint>,
+    /// `totals` in [`tiers`]'s words, which every surface shows beside the table.
+    tiers: String,
 }
 
 /// One focus window as the feed carries it: its counts and cut for a reader that sorts or
@@ -875,17 +891,12 @@ fn sprint_lines(
         .filter(|fp| fp.runs_sprints)
         .flat_map(|fp| {
             let dir = std::path::Path::new(&fp.dir);
-            let Some(cur) = fp
+            let queued = fp
                 .version
                 .as_deref()
                 .and_then(crate::projects::parse_version)
-            else {
-                return Vec::new();
-            };
-            let open = fp.sprint.zip(crate::window::frame(dir, cur)).map(|(s, f)| {
-                feed_sprint(fp, (cur, s, &f, (&fp.tasks, &fp.uncommitted)), rows, now)
-            });
-            let queued = crate::window::queued_chain(dir, cur)
+                .map(|cur| crate::window::queued_chain(dir, cur))
+                .unwrap_or_default()
                 .into_iter()
                 .filter_map(|next| {
                     let f = crate::window::frame(dir, next)?;
@@ -893,9 +904,33 @@ fn sprint_lines(
                     let s = crate::window::Sprint::of(&tasks);
                     Some(feed_sprint(fp, (next, s, &f, (&tasks, &[])), rows, now))
                 });
-            open.into_iter().chain(queued).collect()
+            open_window(fp, rows, now)
+                .into_iter()
+                .chain(queued)
+                .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Project `fp`'s open window as a [`FeedSprint`], `None` when its open version has none. Every
+/// project's, focus or not, is `.windows`, which release-cut reads; a queued sprint is never cut.
+fn open_window(
+    fp: &FeedProject,
+    rows: (&[FeedRow], &[FeedRow]),
+    now: chrono::NaiveDateTime,
+) -> Option<FeedSprint> {
+    let cur = fp
+        .version
+        .as_deref()
+        .and_then(crate::projects::parse_version)?;
+    let f = crate::window::frame(std::path::Path::new(&fp.dir), cur)?;
+    let s = fp.sprint?;
+    Some(feed_sprint(
+        fp,
+        (cur, s, &f, (&fp.tasks, &fp.uncommitted)),
+        rows,
+        now,
+    ))
 }
 
 /// One window's [`FeedSprint`]: version `v` of project `fp`, its count, frame, tasks and the
@@ -1094,24 +1129,21 @@ fn feed_for_dir(
 ) -> (FeedProject, Vec<FeedRow>) {
     let mut rows = Vec::new();
     let mut version = None;
-    let mut counts = [0usize; 3];
+    let (mut open, mut playtest_open) = (0, 0);
     let mut inbox = 0;
     let mut done_old = 0;
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
-    for (i, (lane, name)) in [(Lane::Human, "human"), (Lane::Agent, "agent")]
-        .into_iter()
-        .enumerate()
-    {
+    for (lane, name) in [(Lane::Human, "human"), (Lane::Agent, "agent")] {
         let Some(w) = project_tasks::current_rows_for_dir(&lane.dir(dir)) else {
             continue;
         };
         if lane == Lane::Human {
             version = Some(w.version.clone());
             inbox = w.inbox;
+            open = w.rows.len();
         }
-        counts[i] = w.rows.len();
         done_old += w.done_old;
         let o = Origin {
             profile,
@@ -1137,7 +1169,7 @@ fn feed_for_dir(
     let file = crate::playtest::path(dir);
     if let Ok(content) = fs::read_to_string(&file) {
         for (n, game, l) in crate::playtest::open_rows(&content) {
-            counts[2] += 1;
+            playtest_open += 1;
             let o = Origin {
                 profile,
                 project: Some(project),
@@ -1157,20 +1189,27 @@ fn feed_for_dir(
         .and_then(crate::projects::parse_version)
         .and_then(|v| crate::window::open_window(dir, v))
         .map_or((None, Vec::new()), |(t, u)| (Some(t), u));
+    let sprint = tasks.as_deref().map(crate::window::Sprint::of);
+    let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
     let proj = FeedProject {
         runs_sprints: crate::window::runs_sprints(dir),
-        sprint: tasks.as_deref().map(crate::window::Sprint::of),
+        tiers: tiers(
+            sprint.unwrap_or_default(),
+            agent_open,
+            (epic_open, epic_backlog),
+        ),
+        sprint,
         tasks: tasks.unwrap_or_default(),
         uncommitted,
         profile: profile.to_string(),
         project: project.to_string(),
         dir: dir.display().to_string(),
         version,
-        open: counts[0],
-        agent_open: counts[1],
+        open,
+        agent_open,
         epic_open,
         epic_backlog,
-        playtest_open: counts[2],
+        playtest_open,
         inbox,
         done_old,
         automation: true,
@@ -1332,3 +1371,5 @@ fn done_for_dir(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod windows_tests;

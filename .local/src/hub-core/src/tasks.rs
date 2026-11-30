@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::session_actions::Runner;
 use crate::table::Val;
 
@@ -30,7 +31,8 @@ pub struct Project {
     pub dir: String,
     pub version: Option<String>,
     pub open: usize,
-    /// The agent sheet's open rows on its board.
+    /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
+    /// `board::FeedRow::on_agent_board`): the tiers line's Today.
     pub agent_open: usize,
     /// The human sheet's open feature epics aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones aimed at none; standing `<system> to standard` epics are in neither.
@@ -42,6 +44,9 @@ pub struct Project {
     /// The open version's release window (notes-cli `window::Sprint`), `None` with no window
     /// recorded: then its agent board is the rolling Today tier alone.
     pub sprint: Option<Sprint>,
+    /// Its window, agent board and feature epics in the CLI's words (notes-cli `board::tiers`),
+    /// so no surface formats them. `None` from a notes that predates it: then no line.
+    pub tiers: Option<String>,
 }
 
 /// A release window's rows still open of the rows it holds (its snapshot plus the interrupts
@@ -55,12 +60,13 @@ pub struct Sprint {
 
 impl Project {
     /// Its window, agent board and feature epics, as the tiers line shows them.
-    pub fn tiers(&self) -> Tiers {
+    pub fn agent_tiers(&self) -> Tiers {
         Tiers {
             sprint: self.sprint.unwrap_or_default(),
             board: self.agent_open,
             epics: self.epic_open,
             epic_backlog: self.epic_backlog,
+            words: self.tiers.clone(),
         }
     }
 }
@@ -128,9 +134,11 @@ pub struct Row {
     /// The id its `#of/<id>` names.
     pub parent: Option<String>,
     /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
-    pub title: String,
+    #[serde(skip_deserializing)]
+    pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
-    pub summary: String,
+    #[serde(skip_deserializing)]
+    pub summary: Shown,
     /// The title of the epic `parent` names, when that row is on the board; set by [`feed`].
     pub epic: Option<String>,
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
@@ -355,7 +363,7 @@ impl crate::table::Row for Row {
             "since" => some(self.since.as_deref()),
             "when" => Val::word(&self.when()),
             "text" => text(&self.text),
-            "title" => text(&self.title),
+            "title" => text(self.title.full()),
             "type" => some(self.r#type.as_deref()),
             "area" => some(self.area.as_deref()),
             "epic" => some(self.epic.as_deref()),
@@ -488,8 +496,9 @@ pub struct FocusOpen {
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
 /// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
-/// show `agent`, the Today of the tiers line. `sprint` is every release window summed, the
-/// tiers line's Sprint and waybar's `S`. No reader counts for itself. `epic_open` and `epic_backlog` are every project's.
+/// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
+/// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
+/// counts for itself. `epic_open` and `epic_backlog` are every project's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
@@ -504,31 +513,17 @@ pub struct Totals {
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
-/// windows' Sprint, the board (Today), epics aimed at a release, and epics
-/// aimed at none (notes-cli `epics::strip_counts`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+/// windows' Sprint, the board (Today), release epics (aimed at a release), and epics
+/// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
+/// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
+/// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
     pub epics: usize,
     pub epic_backlog: usize,
-}
-
-impl Tiers {
-    /// The one form every surface shows, the words `notes board` and `notes doctor` print
-    /// (notes-cli `board::tiers`): `Sprint 12/71 | Today 75 | Epics 4 | Epic
-    /// backlog 12`, the Sprint left out when no window is recorded.
-    pub fn words(&self) -> String {
-        let head = if self.sprint.committed > 0 {
-            format!("Sprint {}/{} | ", self.sprint.open, self.sprint.committed)
-        } else {
-            String::new()
-        };
-        format!(
-            "{head}Today {} | Epics {} | Epic backlog {}",
-            self.board, self.epics, self.epic_backlog
-        )
-    }
+    pub words: Option<String>,
 }
 
 /// One focus window as the feed carries it: its counts and cut for a reader that sorts or
@@ -747,6 +742,9 @@ pub struct Feed {
     /// `<project> <version> <done>/<committed> cut <day time> build <state>`, so no surface
     /// formats one itself. Empty from a notes that predates it.
     pub sprints: Vec<SprintLine>,
+    /// `totals` in the CLI's words (notes-cli `board::tiers`), the tiers line; `None` from a
+    /// notes that predates it, so a view shows no line, never a 0.
+    pub tiers: Option<String>,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -792,26 +790,20 @@ impl Feed {
             .sum()
     }
 
-    /// The release windows, agent board count and the feature epics in
-    /// [`Tiers::words`]: every project's from `totals`, one project's from its `projects` entry.
-    /// None when the feed carries neither (an older notes, or a project it does not list), so a
-    /// view shows nothing rather than a 0. The epic pair and the sprint default to 0 on a notes
-    /// older than them: notes and the hub build from this one repo, so that skew lasts one rebuild.
+    /// The tiers line in the CLI's words ([`Tiers`]): every project's from the feed's `tiers`, one
+    /// project's from its `projects` entry. None when the feed carries neither (an older notes,
+    /// or a project it does not list), so a view shows nothing rather than a 0: notes and the hub
+    /// build from this one repo, so that skew lasts one rebuild.
     pub fn agent_tiers(&self, scope: Option<(&str, &str)>) -> Option<String> {
-        let t = match scope {
-            None => self.totals.map(|t| Tiers {
-                sprint: t.sprint,
-                board: t.agent,
-                epics: t.epic_open,
-                epic_backlog: t.epic_backlog,
-            })?,
+        match scope {
+            None => self.tiers.clone(),
             Some((profile, project)) => self
                 .projects
                 .iter()
-                .find(|p| p.profile == profile && p.project == project)
-                .map(Project::tiers)?,
-        };
-        Some(t.words())
+                .find(|p| p.profile == profile && p.project == project)?
+                .tiers
+                .clone(),
+        }
     }
 
     /// The release windows' lines ([`SprintLine`]): every project's, or one project's from its
@@ -844,7 +836,8 @@ impl Feed {
     /// window cuts).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            (r.title, r.summary) = row_title(home, &r.text);
+            let (title, summary) = row_title(home, &r.text);
+            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
         }
         let by: std::collections::HashMap<(String, String), String> = self
             .rows
@@ -853,7 +846,7 @@ impl Feed {
             .filter_map(|r| {
                 Some((
                     (r.project.clone()?.to_lowercase(), r.id.clone()?),
-                    r.title.clone(),
+                    r.title.full().to_string(),
                 ))
             })
             .collect();
@@ -966,7 +959,8 @@ fn row_title(home: &str, text: &str) -> (String, String) {
             crate::plans::legacy(line).map_or_else(Vec::new, |(.., w)| crate::text::clean(w).ids);
         let summary = match ids.is_empty() {
             true => label,
-            false => format!("{label} ({})", ids.join(", ")),
+            // After a comma, not in brackets: the sub this goes into drops a bracket of ids.
+            false => format!("{label}, {}", ids.join(", ")),
         };
         return (words, summary);
     }
@@ -1340,5 +1334,6 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
     runner.run(&argv(w)?)
 }
 
+pub mod count;
 #[cfg(test)]
 mod tests;

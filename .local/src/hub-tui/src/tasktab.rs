@@ -458,7 +458,7 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
     } else {
         cell(r.state.clone(), Default::default())
     };
-    let mut title = r.title.clone();
+    let mut title = r.title.text().to_string();
     if r.requested {
         title += "  #requested";
     }
@@ -492,13 +492,20 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
         clip_line(
             heading(
                 if v.project.is_some() {
-                    "ROWS"
+                    "BOARD"
                 } else {
                     "ALL PROJECTS"
                 },
-                format!("  {} of {} rows", rows.len(), all.len())
-                    + &f.agent_tiers(scope(v))
-                        .map_or(String::new(), |t| format!("; {t}")),
+                format!(
+                    "  {}",
+                    tasks::count::words(
+                        &v.table.view.state,
+                        &v.table.view.states(&all),
+                        rows.len()
+                    )
+                ) + &f
+                    .agent_tiers(scope(v))
+                    .map_or(String::new(), |t| format!("; {t}")),
                 p,
             ),
             w,
@@ -690,7 +697,7 @@ pub(crate) mod tests {
             state: "open".into(),
             priority: prio.into(),
             text: text.into(),
-            title: hub_core::text::title(text).title,
+            title: hub_core::display::Shown::title(text),
             sheet: format!("/v/{profile}/{}/{lane}.md", project.unwrap_or_default()),
             raw: format!("- [ ] {text}"),
             ..Default::default()
@@ -702,6 +709,7 @@ pub(crate) mod tests {
                     profile: "bnb".into(),
                     project: "demo".into(),
                     agent_open: 1,
+                    tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
                     ..Default::default()
                 },
                 tasks::Project {
@@ -734,6 +742,7 @@ pub(crate) mod tests {
                 playtest: 1,
                 ..Default::default()
             }),
+            tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
             ..Default::default()
         }
     }
@@ -784,7 +793,7 @@ pub(crate) mod tests {
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  5 of 5 rows; Today 1 | Epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  5 rows on all; Today 1 | Release epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
@@ -855,7 +864,7 @@ pub(crate) mod tests {
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
         assert!(
-            text(&f, &v, 120).contains("2 of 5 rows"),
+            text(&f, &v, 120).contains("2 rows on all;"),
             "the open and the closed agent row"
         );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
@@ -1146,7 +1155,7 @@ pub(crate) mod tests {
     fn one_project_wraps_its_rows_whole_and_t_tags_the_selected_one() {
         let mut f = fixture();
         f.rows[1].text = "fix the menu so the back button maps".into();
-        f.rows[1].title = hub_core::text::title(&f.rows[1].text).title;
+        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].text);
         f.rows[1].size = Some("m".into());
         let mut v = TaskView {
             project: Some(("bnb".into(), "demo".into())),
@@ -1160,7 +1169,10 @@ pub(crate) mod tests {
         v.table.view.state = "all".into();
         assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
-        assert!(s.contains("ROWS  4 of 4 rows; Today 1 | Epics 0"), "{s}");
+        assert!(
+            s.contains("BOARD  4 rows on all; Today 1 | Release epics 0"),
+            "{s}"
+        );
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),

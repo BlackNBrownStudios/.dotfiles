@@ -5,10 +5,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
 #[path = "ptask_writer/epics.rs"]
 mod epics;
-
+#[path = "ptask_writer/judged.rs"]
+mod judged;
 struct Home(PathBuf);
 
 #[test]
@@ -1824,25 +1824,14 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     h.gate();
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the eleventh row of a machine filer, a plan's phase and a hand session's
-    // evidenced fault are all held, with the cap named and nothing written.
+    // NEGATIVE CONTROL: the eleventh row of a machine filer and a hand session's evidenced fault are
+    // all held, with the cap named and nothing written.
     let held = [
         add_as(
             &h,
             &[("AGENTCTL_NAME", "fleet-bench")],
             &[],
             "fix(z1): the eleventh breaks #size/s",
-        ),
-        add_from(
-            &h,
-            "agent-queue",
-            &[
-                ("AGENT_QUEUE_ITEM", "ar-9"),
-                ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-            ],
-            &["--agent"],
-            &["--origin", "plan"],
-            "feat(z2): a plan phase past the cap #size/s",
         ),
         add_as(
             &h,
@@ -1901,8 +1890,8 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
-    // Only the person's own words are admitted on the full day, and a story row, the board's copy
-    // of an item already started.
+    // Only the person's own words are admitted on the full day, and work already on the board: a
+    // story row, the board's copy of an item already started, and a plan's phase.
     ok(&add_as(
         &h,
         &[HAND],
@@ -1917,10 +1906,21 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         &["--origin", "agent-queue"],
         "chore(w3): a story row of an item already started #size/s",
     ));
+    ok(&add_from(
+        &h,
+        "agent-queue",
+        &[
+            ("AGENT_QUEUE_ITEM", "ar-9"),
+            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
+        ],
+        &["--agent"],
+        &["--origin", "plan"],
+        "feat(w5): a plan phase past the cap #size/s",
+    ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
-    assert_eq!(ids(&h.board()).len(), 13, "{}", h.board());
-    // The record counts the ten, and the five rows the cap turned away.
-    assert_eq!(h.cap_today(), (10, 5));
+    assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
+    // The record counts the ten, and the four rows the cap turned away.
+    assert_eq!(h.cap_today(), (10, 4));
 }
 
 #[test]
@@ -1979,25 +1979,14 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next machine row, plan phase and hand row are held by the cap alone:
-    // the gate is off for demo, so a hand row with no reason is no evidence-gate refusal.
+    // NEGATIVE CONTROL: the next machine row and hand row are held by the cap alone: the gate is
+    // off for demo, so a hand row with no reason is no evidence-gate refusal.
     let held = [
         add_as(
             &h,
             &[("AGENTCTL_NAME", "fleet-bench")],
             &[],
             "fix(z1): the twelfth breaks #size/s",
-        ),
-        add_from(
-            &h,
-            "agent-queue",
-            &[
-                ("AGENT_QUEUE_ITEM", "ar-9"),
-                ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-            ],
-            &["--agent"],
-            &["--origin", "plan"],
-            "feat(z2): a plan phase past the cap #size/s",
         ),
         add_as(&h, &[HAND], &[], "chore(z3): more polish #low #size/s"),
     ];
@@ -2009,15 +1998,26 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
             "{err}"
         );
     }
-    // Only the person's want passes, and `notes ingest cap` lists the board.
+    // Work already on the board passes: a plan's phase and the person's want, and neither counts.
+    ok(&add_from(
+        &h,
+        "agent-queue",
+        &[
+            ("AGENT_QUEUE_ITEM", "ar-9"),
+            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
+        ],
+        &["--agent"],
+        &["--origin", "plan"],
+        "feat(z2): a plan phase past the cap #size/s",
+    ));
     ok(&add_as(
         &h,
         &[HAND],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 11, "{}", h.board());
-    assert_eq!(h.cap_today(), (10, 3));
+    assert_eq!(ids(&h.board()).len(), 12, "{}", h.board());
+    assert_eq!(h.cap_today(), (10, 2));
 }
 
 #[test]

@@ -472,6 +472,30 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
+@test "reap names the daily cap's reason once a pass for the verify adds it held, not 'the reason is above' (ar-6520)" {
+  project game beta "$SANDBOX/repos/game"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3},
+      {"id": "gm-9", "title": "shared login", "open": 0, "done": 2}]}]'
+  # agent-queue's story_refused output: the cap's reason, then a last line that only points above
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: no story row filed on game: game has taken its 10 new agent rows for today" >&2
+echo "agent-queue: x is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2
+exit 6'
+  run reconcile_epics
+  assert_success
+  assert_output --partial 'held the verify of 2 landed epic(s) (gm-5 gm-9): game has taken its 10 new agent rows for today'
+  assert_equal "$(grep -c 'held the verify' <<<"$output")" 1
+  refute_output --partial 'the reason is above'
+  # NEGATIVE CONTROL: any other refusal still names its epic on its own line
+  stub agent-queue '[ "$1" = add ] || exit 1
+echo "agent-queue: something else broke" >&2; exit 1'
+  run reconcile_epics
+  assert_output --partial 'could not queue the verify of epic gm-5 on game: agent-queue: something else broke'
+  refute_output --partial 'held the verify'
+}
+
 # real_epic_board -- the built notes, and a game project whose epic gm-1 has one landed leaf (gm-2):
 # sets $board. Skips with no NOTES_BIN, as agent_land.bats's end-to-end cases do.
 real_epic_board() {
@@ -648,7 +672,7 @@ real_epic_board() {
   mkdir -p "$HOME/.agent/parked"; : > "$HOME/.agent/parked/game-agent-2:1"
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-5:1\",\"status\":\"busy\",\"session_id\":\"s5\"}"'
   stub agent-ask 'exit 0'
-  codex_run codex   # its Codex run is live (codex_gone has its own test)
+  codex_run codex   # its Codex run is live (process_gone has its own test)
   export DISPATCH_REAP_CONFIRM=0   # the second witness has its own test
   run cmd_reap
   run cmd_reap
@@ -689,6 +713,30 @@ real_epic_board() {
   stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-codex (run|resume)\" ] || exit 2; echo 4998"
   cmd_reap >/dev/null; cmd_reap >/dev/null
   [ -z "$(qitem running cxblind)" ] || fail "a run that exited after pgrep listed it kept its item live"
+}
+
+@test "reap: a run type that exists only as a profile is watched by its liveness, with no code edit (ar-3937)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item wgone lab:game-agent-7 && started_item wlive lab:game-agent-8
+  sed -i 's/^agent: claude/agent: wombat/' "$AGENT_QUEUE_DIR"/running/*-wgone.md "$AGENT_QUEUE_DIR"/running/*-wlive.md
+  printf 'game-agent-%s\n' 7 8 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-7:1\",\"status\":\"busy\",\"session_id\":\"c7\"}"'
+  stub agent-ask 'exit 0'
+  jq '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "process", process_match: "agent-wombat go", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}' \
+    "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json" DISPATCH_PROC="$SANDBOX/proc" DISPATCH_REAP_CONFIRM=0
+  mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=wlive\0' > "$DISPATCH_PROC/4001/environ"
+  stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-wombat go\" ] || exit 2; echo 4001"
+  cmd_reap >/dev/null; cmd_reap >/dev/null
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-wgone.md 2>/dev/null)" ] || fail "a wombat item whose run is gone stayed active"
+  [ -n "$(qitem running wlive)" ] || fail "reaped a wombat item whose run is live"
+  # a profile with liveness none gives reap no witness: the same item is never reaped (negative control)
+  started_item wnone lab:game-agent-7
+  sed -i 's/^agent: claude/agent: wombat/' "$AGENT_QUEUE_DIR"/running/*-wnone.md
+  jq '.run_types.wombat.liveness = "none" | .run_types.wombat.process_match = ""' "$SANDBOX/run-types.json" > "$SANDBOX/rt2.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/rt2.json"
+  cmd_reap >/dev/null; cmd_reap >/dev/null
+  [ -n "$(qitem running wnone)" ] || fail "reaped an item whose run type has no liveness witness"
 }
 
 @test "reap settles a hub-window item once none of its Claude sessions is live, and keeps one whose session is" {
@@ -1754,6 +1802,59 @@ esac'
   assert_not_called 'gh pr list'
 }
 
+# fj_branch_item -- branch_item's `tk` on a Forgejo-canonical checkout; fj_list <PR json>... sets what its API lists (page 1).
+fj_branch_item() {
+  branch_item OPEN
+  mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+case "$url" in */pulls\?state=all*) cat "$NOTES_FIXTURE/fj.list" ;; *) exit 22 ;; esac'
+  : > "$NOTES_FIXTURE/calls.log"
+}
+fj_list() { printf '[%s]' "$(IFS=,; echo "$*")" > "$NOTES_FIXTURE/fj.list"; }
+# fj_pr_json <number> <merged> <state> <head ref> <sha> -- one PR of Forgejo's list
+fj_pr_json() {
+  jq -cn --argjson n "$1" --argjson m "$2" --arg st "$3" --arg r "$4" --arg s "$5" \
+    '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
+}
+
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  assert_not_called 'gh pr list'
+  grep -q 'git.example.test/api/v1/repos/o/game/pulls?state=all' "$NOTES_FIXTURE/fj.urls" || fail "the forge's PR list was not read"
+}
+
+@test "reap: branch_pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 4 false open work 0123456789abcdef0123456789abcdef01234567)"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  fj_list
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  stub gh 'echo "[]"'
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+}
+
+@test "reap: a Forgejo PR whose branch was deleted after the merge reads head.ref as refs/pull/N/head and still matches by its head sha (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 7 true closed refs/pull/7/head "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+}
+
 @test "reap: a green PR parked in review whose validate item is live gets no lander; that item's session lands it (ar-1689)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
@@ -1770,6 +1871,22 @@ esac'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
 }
 
 @test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {

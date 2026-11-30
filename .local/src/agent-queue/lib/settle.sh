@@ -5,10 +5,11 @@
 # close_on <host> <tmux-close args...> -- tmux-close here, or on that fleet worker over ssh.
 close_on() {
   local host="$1"; shift
-  [ -n "$host" ] || { "$TMUX_CLOSE" "$@"; return; }
+  # 8>&-: this runs under the writer's lock, and an ssh ControlPersist master or tmux must not inherit it (take_lock).
+  [ -n "$host" ] || { "$TMUX_CLOSE" "$@" 8>&-; return; }
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host_run >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
-  fleet_host_run "$host" tmux-close "$@"
+  fleet_host_run "$host" tmux-close "$@" 8>&-
 }
 
 cmd_cancel() {
@@ -183,9 +184,10 @@ return_chain() {
   local AQ_KEEP_AFTER=""
   [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
   by="$(cancel_who)"
-  local -a rows=() profs=() lanes=()
+  local -a rows=() profs=() lanes=() taken=()
   for i in "${!chain[@]}"; do
     rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" lane)")
+    taken+=("$(item_takes "${files[i]}" | paste -sd' ')")
   done
   # An item with a board row goes back to it with its brief, so a plain return of it is not held. The
   # cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
@@ -216,6 +218,9 @@ return_chain() {
   local rc=0 did=un-started
   [ -z "$drop" ] || did=dropped
   for i in "${!chain[@]}"; do
+    # A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
+    # drop), unless another live item took it since (unstart_takes).
+    [ -z "${taken[i]}" ] || unstart_takes ${taken[i]} || { echo "agent-queue: ${chain[i]} is returned, but a row it took stayed started: ${taken[i]}" >&2; rc=1; }
     [ -n "${rows[i]}" ] || continue
     # The gates go on while the row is still started, so no pass can pick it open without them; a row
     # that did not take them stays started rather than open with nothing to wait on.

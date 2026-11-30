@@ -27,9 +27,7 @@ impl App {
         if t == Tab::Schedules {
             self.read_schedules();
         }
-        if t == Tab::Stack {
-            self.read_stack();
-        }
+        self.read_polled(t, false);
         if t == Tab::Releases {
             self.read_releases();
         }
@@ -63,6 +61,16 @@ impl App {
         }
     }
 
+    /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
+    /// capital letter is a command (P focus, I intake).
+    fn list_keys_free(&self) -> bool {
+        self.pv.table.typing.is_none()
+            && !self.pv.sfocus
+            && !self.pv.dfocus
+            && !self.pv.cfocus
+            && !self.pv.lfocus
+    }
+
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
     /// (tasktab.rs), where Esc clears a filter first and then, like Backspace, goes back.
     pub(super) fn projects_key(&mut self, k: KeyEvent) -> bool {
@@ -81,19 +89,14 @@ impl App {
         }
         if !self.pv.open {
             let cards = self.cards().cards;
-            if k.code == KeyCode::Char('P')
-                && self.pv.table.typing.is_none()
-                && !self.pv.sfocus
-                && !self.pv.dfocus
-                && !self.pv.cfocus
-                && !self.pv.lfocus
-            {
+            if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
                 if let Some(c) = self.pv.selected(&cards) {
-                    self.prio_act(
-                        c.profile.clone(),
-                        c.name.clone(),
-                        hub_core::projects::next_prio(&c.prio),
-                    );
+                    let (profile, name) = (c.profile.clone(), c.name.clone());
+                    if key == 'P' {
+                        self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
+                    } else {
+                        self.intake_act(profile, name, hub_core::projects::next_intake(&c.intake));
+                    }
                 }
                 return true;
             }
@@ -684,6 +687,9 @@ impl App {
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.gather);
         let now = jobs::now();
+        // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
+        let reds = std::sync::OnceLock::new();
+        let reds = &reds;
         std::thread::scope(|s| {
             let sessions = s.spawn(|| {
                 use hub_core::session_table as table;
@@ -691,8 +697,11 @@ impl App {
             });
             let costs =
                 s.spawn(|| hub_core::costs::read(runner, &hub_core::costs::Paths::from_env(), now));
-            let schedules =
-                s.spawn(|| hub_core::schedules::read(&hub_core::fleet::Paths::from_env(), runner));
+            let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
+            let schedules = s.spawn(move || {
+                let paths = hub_core::fleet::Paths::from_env();
+                hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
+            });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
             let projects = s.spawn(|| projtab::load(runner));
             // `--once` with no tab has read Alerts already; it is not read twice.
@@ -702,7 +711,7 @@ impl App {
                 .filter(|_| self.alerts.is_none())
                 .map(|i| {
                     s.spawn(move || {
-                        let reds = hub_core::reds::read(runner);
+                        let reds = read_reds();
                         (hub_core::alerts::read(i, reds.clone(), now), reds)
                     })
                 });

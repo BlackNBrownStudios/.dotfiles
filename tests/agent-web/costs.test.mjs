@@ -63,17 +63,14 @@ const burn = (o = {}) => ({
   pace: { on_pace: false, at_burn: [["main", 1794000600]], idle_all_by: 1794003600, idle_rest_after_reset: false },
   legend: [["pts/h", "points of a weekly limit an hour"], ["GONE", "the share of the week gone"]], ...o,
 });
-// hub_core::pace_conf::View as serialized: the allowance at 400% from a window ending Tue 22:00, a
-// standing 300% under it, and the repo default under both.
-const paceRow = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "Shadowed", start: null, can_end: true, ...o });
+// hub_core::settings::View as serialized: the allowance at 400% from a window ending Tue 22:00. The
+// schedule and every other pace key are Settings' (settings_page), not Costs'.
 const pace = (o = {}) => ({
   error: null,
   allowance: {
-    key: "BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, max: 1000, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400, window_max_days: 7,
+    key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
     note: "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.",
-    rows: [paceRow({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", state: "In force", start: 1793990000 }), paceRow({ value: "300" }), paceRow({ value: "200", by: "config file", state: "Default", can_end: false })],
   },
-  keys: [{ key: "BURN_OVER_PCT", value: "400", source: "window to Tue 22:00", default: "200", editable: true }, { key: "PACE_WINDOW_MAX_DAYS", value: "7", source: "default", default: "7", editable: true }, { key: "RESERVE_PCT", value: "10", source: "default", default: "10", editable: false }],
   ...o,
 });
 const board = (o = {}) => ({
@@ -137,11 +134,11 @@ test("Burn points at Consumers for the keys inside a pool, and lists the pool on
   const paced = acct("alt", { used: 80, gone: 64 });
   const page = (level) => show(board({ burn: burn({ accounts: [paced, pool, key], keys: { head: "1 in lazer, 0 live, tightest reserve 96%", level } }) }));
   const quiet = page("ok");
-  assert.match(quiet, /<span class="muted">KEYS<\/span> <span class="muted">1 in lazer, 0 live, tightest reserve 96%<\/span> <a href="#costs\/consumers">rows in Consumers<\/a>/);
+  assert.match(quiet, /<span class="muted">Keys<\/span> <span class="muted">1 in lazer, 0 live, tightest reserve 96%<\/span> <a href="#costs\/consumers">rows in Consumers<\/a>/);
   assert.ok(quiet.includes("<td>lazer</td>"), "the pool is a Burn row");
   assert.doesNotMatch(quiet, /<td>reserve<\/td>/, "the key is a Consumers row, not a Burn one");
   assert.match(quiet, /<td>alt<\/td>.*?width:80\.0%[^>]*><\/span><i style="left:min\(64\.0%,calc\(100% - 2px\)\)"><\/i>/, "a paced row has its tick, held inside the box");
-  assert.match(page("warn"), /KEYS<\/span> <span class="warn">/, "a key refusing on its own is amber");
+  assert.match(page("warn"), /Keys<\/span> <span class="warn">/, "a key refusing on its own is amber");
   assert.equal(ctx.route("#costs/consumers").arg, "limits", "the pointer opens the inner tab holding Consumers");
 });
 
@@ -669,7 +666,7 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const h = show(board({ day: liveDay() }));
   const t = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-table"'));
   assert.match(t, /<h2 class="sec">Spend table <span class="n">2<\/span><\/h2>/, "a count of the groups");
-  assert.match(t, /<span class="muted">DAY<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
+  assert.match(t, /<span class="muted">Day<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
   assert.match(t, /<div class="seg fseg"><span class="muted">group<\/span><button class="on" data-cv="g" data-cval="who">who<\/button><button class="" data-cv="g" data-cval="project">project<\/button>/);
   assert.match(t, /<button class="on" data-cv="day" data-cval="">last 24h<\/button>/, "the live day is the one on");
   assert.ok(t.indexOf("<td>total</td>") < t.indexOf("<td>queue items</td>"), "the total row is on top");
@@ -735,14 +732,14 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const h = show(board({ history, day }));
   assert.ok(h.indexOf("sec-totals") < h.indexOf("sec-sessions") && h.indexOf("sec-sessions") < h.indexOf("sec-spend") && h.indexOf("sec-spend") < h.indexOf('id="sec-table"'), "the tiles, the spend table, the chart, then the outcomes table");
   assert.match(h, /<details class="csec" data-k="spend" id="sec-spend" open><summary><h2 class="sec">Spend<\/h2><\/summary>/, "open until the reader folds it");
-  assert.match(h, /<div><span class="muted">MONTH<\/span> Nov \$1,579\/day vs Oct \$1,102\/day \(\+43%\)<\/div><div><span class="muted">LAST DAY<\/span> 11-09 \$1,312 vs 7d median \$1,120 \(\+17%\)<\/div>/, "the headline is two facts in the chart's box");
+  assert.match(h, /<div><span class="muted">Month<\/span> Nov \$1,579\/day vs Oct \$1,102\/day \(\+43%\)<\/div><div><span class="muted">Last day<\/span> 11-09 \$1,312 vs 7d median \$1,120 \(\+17%\)<\/div>/, "the headline is two facts in the chart's box");
   const days = h.slice(h.indexOf('id="spend-days"'), h.indexOf("By month"));
   assert.match(days, /class="cc sel" data-key="2026-11-09"/, "the picked day is marked");
   assert.match(days, /data-key="2026-11-08" data-tip="2026-11-08: no figure"><div class="cs"><\/div>/, "a day with no figure is an empty column, never a $0 bar");
   assert.match(days, /height:60%;background:var\(--c1\)"><\/i><i style="height:40%;background:var\(--c-other\)/, "billed under estimated");
   assert.match(h, /By month<\/h3>.*data-key="2026-11"/s);
   assert.match(h, /id="sec-sessions" open><summary><h2 class="sec">Spend table <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /<div><span class="muted">DAY<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
+  assert.match(h, /<div><span class="muted">Day<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
   const sess = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-spend"'));
   assert.doesNotMatch(sess, /spend-dq|data-dq|tfacet|<select/, "no search box, no dropdowns over the sessions");
   assert.match(sess, /<th[^>]*data-label="who"/, "who is a column of the sessions");
@@ -870,13 +867,14 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
   const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
-    needs: ["lazer over its $50 cap ($228), paid by lazer, not in our total"],
+    needs: ["github unread: gh: no answer"],
     groups: [
       { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
-        { name: "lazer", kind: "litellm", cap: "$50", spent: "$228", month: "$228", note: sh("over, paid by lazer, not in our total"), status: "over" },
         { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
       ] },
       { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
+        { name: "github", kind: "github", cap: "-", spent: "-", month: "-", note: sh("unread, gh: no answer"), status: "unread" },
+        { name: "do", kind: "digitalocean", cap: "$100", spent: "$150", month: "$150", note: sh("over"), status: "over" },
         { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
@@ -890,7 +888,9 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   const b = h.slice(h.indexOf('id="sec-budget"'));
   assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
   assert.ok(b.indexOf("Needs a look 1") < b.indexOf("<table"), "what needs a look leads the bills");
-  assert.match(b, /<tr><td class="warn">lazer<\/td><td class="muted">litellm<\/td><td class="n">\$50<\/td><td class="n warn">\$228<\/td>/, "a bill over its cap is amber");
+  assert.match(b, /<tr><td class="warn">github<\/td>/, "a bill off ok is amber");
+  assert.match(b, /<tr><td class="warn">do<\/td><td class="muted">digitalocean<\/td><td class="n">\$100<\/td><td class="n warn">\$150<\/td>/, "a bill over its cap is amber");
+  assert.doesNotMatch(b, /lazer/, "a bill someone else pays is a Limits row, not a Budget bill");
   assert.match(b, /<tr><td class="">max4<\/td>.*<td class="n ">\$200<\/td>/, "an ok bill is not amber");
   assert.match(b, /<b>By project<\/b> unity-core-playground \$334, unattributed \$91/);
   assert.match(b, /<tr class="allrow"><td>Agents<\/td><td><\/td><td><\/td><td class="n">\$200<\/td>/, "a group heads its bills with our cash");
@@ -916,106 +916,44 @@ test("every Costs section is drawn in the layout's order, so each inner tab's gr
   assert.deepEqual(at, [...at].sort((a, b) => a - b), `DOM order ${drawn} at ${at}`);
 });
 
-test("Allowance draws what is in force, what it lets through, the schedule with its End buttons and the form", () => {
+test("Allowance draws what is in force and what it lets through, and links to Settings for the change", () => {
   run("st.arg = ''; cost.open = {}");
   const h = show(board());
-  assert.ok(h.indexOf("sec-allowance") > h.indexOf("sec-burn") && h.indexOf("sec-allowance") < h.indexOf("sec-pace"), "burn, allowance, pace config");
+  assert.ok(h.indexOf("sec-burn") >= 0 && h.indexOf("sec-allowance") > h.indexOf("sec-burn"), "burn, then allowance");
   assert.match(h, /400% \(window to Tue 22:00\), default 200%/);
   assert.match(h, /<span class="burn warn">4\.52\/h now<\/span> against 1\.37\/h sustainable and 5\.50\/h allowed, 3 spare sessions/, "over sustainable and within the allowance is amber");
   assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, level: "bad" } }) })), /<span class="burn bad">4\.52\/h now/, "the view's verdict hues the figure, as the hub's does");
   assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, lagging: true } }) })), /<span class="warn">claude-acct's figures are for the allowance before this one/, "a figure from before the change says so");
-  show(board());
-  assert.match(h, /claude-acct wrote the figures .*a change shows there on its next run\. Loosens only committed/);
-  assert.match(h, /Times are on this browser's clock/);
-  assert.match(h, /<td class="n">400%<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-pace-end="BURN_OVER_PCT" data-from="1793990000">End<\/button>/, "a window ends by its start");
-  assert.match(h, /<td class="n">300%<\/td>.*?<button class="btn" data-pace-end="BURN_OVER_PCT">End<\/button>/, "the standing override ends with no start");
-  assert.match(h, /<td>config file<\/td><td class="muted">Default<\/td><td><\/td>/, "the default has no End");
-  assert.match(h, /id="pace-value" type="number" min="0" max="1000"/);
-  assert.match(h, /A window is at most 7 days\./);
+  const again = show(board());
+  assert.match(again, /claude-acct wrote the figures .*a change shows there on its next run\. Loosens only committed/);
+  assert.match(again, /<a href="#settings">Settings<\/a>/, "the edit lives on Settings");
 });
 
-test("Pace config lists every key with its value and source, and marks the ones that can be set", () => {
+test("Costs no longer holds the pace config table, the schedule or the form: those are Settings'", () => {
   const h = show(board());
-  assert.match(h, /<td>PACE_WINDOW_MAX_DAYS<\/td><td class="n">7<\/td><td class="muted">default<\/td><td class="n muted">7<\/td><td class="muted">yes<\/td>/);
-  assert.match(h, /<td>RESERVE_PCT<\/td><td class="n">10<\/td><td class="muted">default<\/td><td class="n muted">10<\/td><td class="muted"><\/td>/, "a key with no maximum is not settable");
+  assert.doesNotMatch(h, /sec-pace|Pace config|pace-set|data-pace-end|pace-value|data-sk=/);
+  assert.equal(run("typeof paceAct"), "undefined");
+  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "allowance", "consumers"]);
 });
 
-test("an unreadable pace config says why in both sections, and an old server's board draws neither", () => {
-  const h = show(board({ pace: { error: "pace-conf: pace.conf not found", allowance: null, keys: [] } }));
-  assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="panel down">pace-conf: pace\.conf not found/);
-  assert.match(h, /id="sec-pace">Pace config<\/h2><div class="panel down">pace-conf: pace\.conf not found/);
+test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {
+  const h = show(board({ pace: { error: "settings: cannot read the settings registry", allowance: null } }));
+  assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="panel down">settings: cannot read the settings registry/);
   const old = show(board({ pace: undefined }));
-  assert.doesNotMatch(old, /sec-allowance|sec-pace/);
+  assert.doesNotMatch(old, /sec-allowance/);
   show(board());
 });
 
-const reply = (url, init, refuse) => {
-  if (refuse) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuse };
-  return url.startsWith("/api/costs") ? { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => board() } : { ok: true, status: 204, headers: { get: () => "" } };
-};
-
-test("Set posts the form's allowance and times for the allowance key, and the draft is cleared", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch, get = doc.getElementById;
-  const fields = { "pace-value": { value: "600" }, "pace-from": { value: "2026-11-24T22:00" }, "pace-until": { value: "2026-11-25T06:00" } };
-  doc.getElementById = (id) => fields[id] || get(id);
-  ctx.fetch = async (url, init) => { sent.push([url, init?.body]); return reply(url, init); };
-  fire("click", { type: "click", target: { id: "pace-set", closest: () => null } });
-  await tick(); await tick(); await tick();
-  // the browser's minutes go as the epochs its own clock makes of them, whatever zone the server is in
-  const epoch = (m) => `@${new Date(m).getTime() / 1000}`;
-  assert.deepEqual(sent[0], ["/api/pace/set", JSON.stringify({ key: "BURN_OVER_PCT", value: "600", from: epoch("2026-11-24T22:00"), until: epoch("2026-11-25T06:00") })]);
-  assert.deepEqual({ ...cost.paceDraft }, { value: "", from: "", until: "" });
-  assert.match(sent.at(-1)[0], /^\/api\/costs/, "the page reads the config again");
-  doc.getElementById = get;
-  ctx.fetch = f0;
-});
-
-test("Set with no allowance asks for it and sends nothing", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch, get = doc.getElementById;
-  doc.getElementById = (id) => (id.startsWith("pace-") ? { value: "" } : get(id));
-  ctx.fetch = async (url, init) => { sent.push(url); return reply(url, init); };
-  fire("click", { type: "click", target: { id: "pace-set", closest: () => null } });
-  await tick();
-  assert.deepEqual(sent, []);
-  assert.equal(cost.paceMsg, "Type the allowance in percent.");
-  doc.getElementById = get;
-  ctx.fetch = f0;
-  cost.paceMsg = "";
-});
-
-test("End posts the window's start, or no start for the standing override, and a refusal shows pace-conf's words", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch;
-  ctx.fetch = async (url, init) => { sent.push([url, init?.body]); return reply(url, init, init?.body?.includes("1793990001") ? "pace-conf: no window starts at 1793990001" : ""); };
-  const end = (dataset) => ({ id: "", closest: (sel) => (sel === "[data-pace-end]" ? { dataset } : null) });
-  fire("click", { type: "click", target: end({ paceEnd: "BURN_OVER_PCT", from: "1793990000" }) });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(sent[0], ["/api/pace/end", JSON.stringify({ key: "BURN_OVER_PCT", from: 1793990000 })]);
-  sent.length = 0;
-  fire("click", { type: "click", target: end({ paceEnd: "BURN_OVER_PCT" }) });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(sent[0], ["/api/pace/end", JSON.stringify({ key: "BURN_OVER_PCT" })]);
-  sent.length = 0;
-  fire("click", { type: "click", target: end({ paceEnd: "BURN_OVER_PCT", from: "1793990001" }) });
-  await tick(); await tick(); await tick();
-  assert.match(cost.paceMsg, /no window starts at 1793990001/);
-  assert.match(box.innerHTML, /id="pace-msg">Could not send to pace \(HTTP 400\): pace-conf: no window starts at 1793990001/);
-  ctx.fetch = f0;
-  cost.paceMsg = "";
-});
-
-test("a poll while the allowance form has focus repaints the tab and gives the field its focus back", () => {
-  show(board());
-  const get = doc.getElementById;
-  let focused = "";
-  doc.getElementById = (id) => (id === "pace-value" ? { focus: () => { focused = id; } } : get(id));
-  box.innerHTML = "stale tab";
-  doc.activeElement = { id: "pace-value", closest: (sel) => (sel === ".pace-form" ? {} : null) };
-  run("cost.render()");
-  assert.match(box.innerHTML, /id="sec-allowance"/, "the tab is not held at its old data while a field has focus");
-  assert.equal(focused, "pace-value");
-  doc.getElementById = get;
-  doc.activeElement = null;
+test("an overrides change refreshes Costs' allowance line, and another tab's does not", async () => {
+  run("st.tab = 'costs'");
+  asked.length = 0;
+  run("TABS.costs.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.ok(asked.some((u) => u.startsWith("/api/costs")), `asked ${asked}`);
+  asked.length = 0;
+  run("st.tab = 'stack'");
+  run("TABS.costs.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.deepEqual(asked, []);
+  run("st.tab = 'costs'");
 });

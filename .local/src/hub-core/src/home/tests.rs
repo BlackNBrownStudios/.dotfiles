@@ -971,6 +971,39 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
 }
 
 #[test]
+fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
+    let sheet_ids = |q: &Queue| -> Vec<String> {
+        build_all(Some(&state()), Some(q), Some(&board()), None, NOW)
+            .needs
+            .iter()
+            .filter(|n| n.kind == Kind::Sheet && n.id != "tr-51") // tr-51 is the ask test's
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    // Running with no session, so it is no need itself, and its row was never started: its `row:`
+    // and `takes:` still name open human rows.
+    let mut running = item("works", State::Running, None);
+    running.row = Some("trader:tr-117".into());
+    running.takes = Some("trader:tr-50".into());
+    let mut q = Queue {
+        items: vec![running],
+        ..Default::default()
+    };
+    assert!(sheet_ids(&q).is_empty());
+    // Negative control: with `takes` and `row` gone, every open row is listed again.
+    q.items[0].takes = None;
+    q.items[0].row = None;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+    // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
+    // nothing.
+    q.items[0].takes = Some("trader:tr-50".into());
+    q.items[0].state = State::Queued;
+    assert_eq!(sheet_ids(&q), ["tr-117"]);
+    q.items[0].state = State::Done;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+}
+
+#[test]
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
     mail.project = Some("agent-runtime".into());
@@ -1238,4 +1271,34 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
     let mut undated = state();
     undated.as_object_mut().unwrap().remove("generated_epoch");
     assert_eq!(said(&undated).len(), 1);
+}
+
+/// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
+/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+#[test]
+fn a_levelled_ask_is_a_decision_not_a_need() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "a1", "project": "repo", "question": "Unlevelled?", "kind": "question",
+         "claude_session": "sid-1", "created": 1793894400},
+        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+        {"id": "a3", "project": "repo", "question": "Critical?", "kind": "question",
+         "judge_level": "critical", "created": 1793894400},
+    ]);
+    let h = build(Some(&st), None, None, None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["a2"], "{:?}", ids(&h.decisions));
+    let needs = ids(&h.needs);
+    assert!(!needs.contains(&"a2".to_string()), "{needs:?}");
+    // Negative control: a critical ask, an unlevelled one and a session at a prompt stay.
+    for id in ["a1", "a3", "hub/dotfiles:2"] {
+        assert!(needs.contains(&id.to_string()), "{id}: {needs:?}");
+    }
+    // The count is the unsplit human list less the one decision.
+    let (human, _) = by_owner(super::needs(&st, None, None, None));
+    assert_eq!(h.waiting().count, human.len() - 1);
+    assert!(h.decisions.iter().all(|n| n.rank >= 1));
+    let v = serde_json::to_value(&h).unwrap();
+    assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
 }

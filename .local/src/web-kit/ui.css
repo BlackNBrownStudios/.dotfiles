@@ -1,4 +1,4 @@
-/* web-kit ui: the look of what kb-ui.js draws (README.md): the section head, the error block, the
+/* web-kit ui: the look of what kb-ui.js draws (README.md): the page and section heads, the button, the dialog, the error block, the
    fold, the clamped cell and the record list. Needs tokens.css. A site that wants a different
    look for one of them overrides the rule in its own CSS, after this file. */
 .muted { color: var(--muted); }
@@ -28,3 +28,51 @@ tr:hover .c12, tr.sel .c12 { white-space: normal; display: -webkit-box; -webkit-
 table.rec { width: 100%; border-collapse: collapse; }
 table.rec td { padding: 3px 10px 3px 0; vertical-align: top; }
 table.rec td a { color: var(--accent); text-decoration: none; } table.rec td a:hover { text-decoration: underline; }
+
+/* A button: the sans face (ui.md rule 5), a quiet fill; primary is the one accent fill (rule 3), the same size,
+   so a head's Refresh and New row line up. */
+.btn { border: 1px solid var(--line); background: var(--fill); color: var(--ink); border-radius: var(--radius); padding: 5px 12px; font: inherit; font-size: var(--fs-sm); line-height: 1.4; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 550; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+/* A page head (pageHead, ui.md rule 7): the title left, the one primary action right. */
+.kb-phead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 18px 0 12px; }
+.kb-phead > .sec { margin: 0; }
+.kb-pact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* A dialog (dialog): one markup, two layouts. At desktop width a centred panel at most 560px wide;
+   at phone width (the second block) a bottom sheet the full width of the screen. Flat: a hairline
+   and a tinted backdrop, no shadow (ui.md rule 2). The body scrolls; the head and foot stay. */
+dialog.kb-dlg { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: min(85dvh, 760px); padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); }
+dialog.kb-dlg::backdrop { background: color-mix(in srgb, var(--ink) 40%, transparent); }
+dialog.kb-dlg[open] { display: flex; flex-direction: column; }
+.kb-dlg-form { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; }
+.kb-dlg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.kb-dlg-h h2 { margin: 0; font-size: var(--fs-lg); font-weight: 650; }
+.kb-dlg-x { border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-lg); line-height: 1; width: 32px; height: 32px; border-radius: var(--radius); cursor: pointer; }
+.kb-dlg-x:hover { background: var(--fill); color: var(--ink); }
+.kb-dlg-b { display: grid; gap: 12px; padding: 16px; overflow-y: auto; min-height: 0; }
+.kb-dlg-b label { display: grid; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.kb-dlg-b input:not([type=checkbox]), .kb-dlg-b select, .kb-dlg-b textarea { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-md); }
+.kb-dlg-b textarea { min-height: 96px; resize: vertical; }
+.kb-dlg-b :focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* A set of checkboxes (kb-dlg-checks): its legend over the boxes in a wrapping row. */
+.kb-dlg-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.kb-dlg-checks legend { padding: 0; margin-bottom: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.kb-dlg-b .kb-dlg-checks label { display: flex; align-items: center; gap: 6px; min-height: 36px; color: var(--ink); font-size: var(--fs-md); }
+.kb-dlg-checks input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.kb-dlg-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.kb-dlg-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.kb-dlg-foot .err { margin-right: auto; }
+.kb-dlg-foot .btn { font-size: var(--fs-md); padding: 7px 14px; }
+@media (max-width: 760px) {
+  dialog.kb-dlg { width: 100vw; max-height: 90dvh; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--radius) var(--radius) 0 0; }
+  .kb-dlg-row { grid-template-columns: 1fr; }
+  /* 16px text, or iOS zooms the page on focus; 44px is the tap target. */
+  .kb-dlg-b input:not([type=checkbox]), .kb-dlg-b select, .kb-dlg-b textarea { min-height: 44px; font-size: var(--fs-lg); }
+  .kb-dlg-b .kb-dlg-checks label { min-height: 44px; font-size: var(--fs-lg); }
+  .kb-dlg-foot { flex-wrap: wrap; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .kb-dlg-foot .err { flex-basis: 100%; }
+  .kb-dlg-foot .btn { flex: 1; min-height: 44px; }
+  .kb-dlg-x { width: 44px; height: 44px; }
+}

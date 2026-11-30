@@ -16,8 +16,12 @@
 //! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
-//! Only the person's own words (`--want`, a person at a terminal) pass it (the human, 2026-11-29:
-//! "remove the exempts causing it to go in, we need intake done now"); every other writer is held.
+//! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
+//! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
+//! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
+//! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
+//! the board, a story row or a plan's phase (`Writer::capped`); every
+//! other writer is held (the human, 2026-11-29: "remove the exempts causing it to go in").
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -174,11 +178,12 @@ fn board_of(e: &Event) -> &str {
     }
 }
 
-/// Whether `e` is a new agent row the cap counts against `project`: a row a session, a plan or a
-/// machine filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left
-/// out: a story row (the board's copy of an item already started, `ingest::ORIGIN_STORY`), the
-/// person's own add (no origin, writer `human`) and any `--want`, an epic, and a `dup`, which joins
-/// an open row and so is no new one.
+/// Whether `e` is a new agent row the cap counts against `project`: a row a session or a machine
+/// filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left out, as
+/// work already on the board: a story row (the board's copy of an item already started,
+/// `ingest::ORIGIN_STORY`), a plan's phase (`project_tasks::ORIGIN_PLAN`), the person's own add
+/// (no origin, writer `human`) and any `--want`, an epic, and a `dup`, which joins an open row and
+/// so is no new one.
 pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     let on_board = match e.action.as_str() {
         "added" => e.from == project,
@@ -188,7 +193,10 @@ pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     on_board
         && e.lane == "agent"
         && e.want.is_none()
-        && e.origin.as_deref() != Some(ingest::ORIGIN_STORY)
+        && !matches!(
+            e.origin.as_deref(),
+            Some(ingest::ORIGIN_STORY | crate::project_tasks::ORIGIN_PLAN)
+        )
         && !(e.origin.is_none() && e.by == "human")
         && !crate::epics::is_epic(&e.text)
 }
@@ -205,9 +213,17 @@ fn admitted(events: &[Event], project: &str) -> usize {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
+}
+
+/// Why a paused board (`#intake/paused`, `notes projects --intake`) takes no new agent row: the cap
+/// at 0 for this one board, with the way back named.
+fn paused_why(project: &str) -> String {
+    format!(
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
 }
 
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
@@ -227,7 +243,11 @@ pub(crate) fn cap_refusal(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
     let taken = admitted(&events, project) + pending;
-    let why = cap_why(project, taken, cap);
+    let why = if crate::projects::intake_paused(p, project) {
+        Some(paused_why(project))
+    } else {
+        cap_why(project, taken, cap)
+    };
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
@@ -504,7 +524,7 @@ mod tests {
         assert!(c(&ev("added", "agent-runtime", "", row)));
         assert!(c(&ev("filed", "", "agent-runtime", row)), "triage's filing");
         // NEGATIVE CONTROLS: another board, a join (dup), a refusal, the person's want and own add,
-        // a story row, an epic and a human-lane row are no new agent row of this board.
+        // a story row, a plan's phase, an epic and a human-lane row are no new agent row of this board.
         assert!(!c(&ev("added", "other", "", row)));
         assert!(!c(&ev("filed", "", "other", row)));
         assert!(!c(&ev("dup", "agent-runtime", "", row)));
@@ -518,6 +538,9 @@ mod tests {
         let mut story = ev("added", "agent-runtime", "", row);
         story.origin = Some(ingest::ORIGIN_STORY.into());
         assert!(!c(&story));
+        let mut phase = ev("added", "agent-runtime", "", row);
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        assert!(!c(&phase), "a plan's phase is work already on the board");
         assert!(!c(&ev(
             "added",
             "agent-runtime",

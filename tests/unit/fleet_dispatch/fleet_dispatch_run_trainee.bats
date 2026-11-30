@@ -269,6 +269,9 @@ load 'fleet_dispatch_run_trainee'
   pr_lane_verdict t3-a wt
   # No verdict: no claude session pulls it, a trainee does.
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  # A watch red on the board triage files on is triage_promote's alone (ar-6096).
+  row game agent tr-red "- [ ] check(watch): game-budget tripped since 2026-11-16, expected: x #pts/1 #low $T <!-- id:tr-red -->"
+  export KPI_BOARD=game
   run trainee_rows
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
@@ -346,7 +349,7 @@ load 'fleet_dispatch_run_trainee'
 }
 
 # trainee-steady-queue P3: a harness's slots are its source's room (claude-acct room --source), which counts
-# every item live on the source, canaries too (claude_acct.bats "a source with canaries live gets the smaller cap").
+# every item live on the source, canaries too (claude_acct_sources.bats "a source with canaries live gets the smaller cap").
 @test "trainee floor: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {
   trainee_ready
   local conf='{"candidates":[{"harness":"gotrain","model":"glm"}],"max_waiting":5}'

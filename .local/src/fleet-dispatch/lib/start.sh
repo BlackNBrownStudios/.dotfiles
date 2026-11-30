@@ -105,12 +105,13 @@ start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
 # under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
 # one wait on the queue lock, as long as a start waits for the start lock, so a start never holds that lock past
-# what the next one waits.
+# what the next one waits. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then .lock,
+# agent-queue take_lock), so each gets half of what is left.
 start_record() {
   local item=$1 server=$2 session=$3 host=$4 end=$((SECONDS + DISPATCH_START_WAIT))
   shift 4
-  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 1 ? DISPATCH_START_WAIT : 1)) agent-queue set "$item" "$@" >/dev/null &&
-    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 1 ? end - SECONDS : 1)) agent-queue move "$item" running >/dev/null && return 0
+  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 3 ? DISPATCH_START_WAIT / 2 : 1)) agent-queue set "$item" "$@" >/dev/null &&
+    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 3 ? (end - SECONDS) / 2 : 1)) agent-queue move "$item" running >/dev/null && return 0
   if on_host "$host" tmux-close -L "$server" session "$session" >/dev/null 2>&1; then
     say "started $session, but could not mark queue item $item running; closed $session, so $item stays queued with no session on it (wt gc reaps its empty worktree)"
   else
@@ -186,7 +187,7 @@ cmd_start() {
   [[ "$prompt" != -* ]] || { say "start: --prompt cannot start with -: claude would read it as a flag"; return 2; }
   case "$qmode" in '' | oneshot | plan) ;; *) say "start: --mode is oneshot or plan, not $qmode"; return 2 ;; esac
   [ -z "$qmode" ] || [ -n "$brief_file" ] || { say "start: --mode sets the item --brief makes; a queued item keeps its own"; return 2; }
-  [ -z "$START_NOW" ] || [ -n "$brief_file" ] || { say "start: --now starts a --row past its #after gates, so it needs --brief"; return 2; }
+  [ -z "$START_NOW" ] || [ -n "$brief_file" ] || { say "start: --now starts a --row past its #after gates and open #of/ children, so it needs --brief"; return 2; }
   if [ -n "$host" ]; then
     [ -n "$item" ] && [ -z "$resume$brief_file" ] || { say "start: --host starts a queued --item"; return 2; }
     fleet_hosts >/dev/null
@@ -239,7 +240,7 @@ cmd_start() {
         # A harness that resumes takes up its last thread, the one id resume_thread names.
         resumes "$rh" || { say "start: $item ran on $rh, which cannot resume; --resume is for claude or a harness that resumes"; return 2; }
         [ "$(resume_thread "$it" "$rh" | cut -d' ' -f1)" = "$resume" ] || { say "start: $resume is not the last $rh thread of $item with a rollout, and no PR on the item; nothing to resume"; return 1; }
-        ! codex_run_live "$item" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
+        ! process_run_live "$item" "$rh" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
       fi
     else
       [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
@@ -276,7 +277,7 @@ cmd_start() {
       [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
       gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
     else
-      launch_mode "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
+      launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
       eff=$(claude_effort "$it") || return 2
       [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
       lane_sandbox "$cwd" || return 1
@@ -316,7 +317,7 @@ cmd_start() {
       lane_sandbox "$cwd" "$host" || return 1
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
       [ "$mode" = plan ] || mode=bypassPermissions
-      launch_mode "$mode"
+      launch_mode claude "$mode"
       cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
       acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
     else
@@ -389,9 +390,9 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-bench triage queues one for a watch whose red came back
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
 # after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-bench triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
+# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
 # probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
 # cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
@@ -399,11 +400,23 @@ cause_line() {
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
   w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
-  out=$([ -z "$c" ] || [ -z "$q" ] || fleet-bench triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
+  out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage asks the human once."
+  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+}
+
+# final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):
+# what each earlier try (its retry: slugs) recorded on its note or cancel reason, read from the queue now, and how
+# to end when the fix is a step only the human can take. A slug the queue cannot show is named with no finding.
+final_line() {
+  local s f found=''
+  for s in $(grep -oE ' retry:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }' | tr , ' '); do
+    f=$(agent-queue show "$s" --json 2>/dev/null | jq -r '[.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]' 2>/dev/null)
+    found+="${found:+; }$s: ${f:-nothing recorded}"
+  done
+  echo "Every fix for this red did not hold, its escalation included, so this is its final item: triage queues none after it. What each earlier item found: ${found:-none named (retry: is empty)}. Before any fix, do the root-cause pass of fix-red section 3 across them, and fix it if an agent can. If the fix is a step only the human can take (the human-only table of ~/.local/src/docs/capabilities.md, a key from its Key column), post no ask yourself: close this item with agent-queue move $1 done --status cancelled --why \"capability: <key> <the step, one sentence> <what you found>\"; triage then asks the human once for every red of its family (fix-red section 6)."
 }
 
 # measure_item <slug> <tags> <item json>: a measure-only item, which closes on a report, not a PR: a `measure` tag, or
@@ -429,7 +442,7 @@ measure_item() {
 # on one plans first (plan_stage). A start that resumes the item's last run (resume_thread) gets
 # resume_brief instead, and one that does not, of an item with salvaged work, is told where it is
 # (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
-# A `canary` item (fleet-bench canary queue) opens no PR: its task is the whole brief, as is a trainee's
+# A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
 # canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree.
 item_brief() {
@@ -454,8 +467,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; return ;;
-  land) land_brief "$it" "$harness"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -486,8 +499,9 @@ item_brief() {
   pr_line "$it"
   stack_line "$it" "$([ "$mode" = plan ] || [ -n "$nopr$pr_only" ] || echo 1)"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
-  [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item why each earlier try did not hold. If this one does not hold either, triage asks the human once, pointing at what this item found."
+  [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item (its note) why each earlier try did not hold. If this one does not hold either, triage queues one final root-cause item that starts from what this item found."
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
+  [[ "$tags" != *" final "* ]] || final_line "$slug" "$tags"
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
   row=$(item_row "$it")
   key=$(cut -d$'\x1f' -f4 <<<"$row")
@@ -535,11 +549,23 @@ plan_stage() {
   echo
 }
 
+# awaiting_line <item json> -- handoff_line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
+# a plain handoff's note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
+awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || handoff_line "$1"; }
+
 # handoff_line <item json> -- an earlier run of the item handed it to this fresh session to keep its context
 # small (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
+# An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496) has `awaiting:`
+# its PR: the session that starts on that PR's checks finishing is a lander or a fix-ci session, and the note holds
+# the landing command to re-run.
 handoff_line() {
-  local note; note=$(jq -r '.handoff // empty' <<<"$1")
+  local note aw; note=$(jq -r '.handoff // empty' <<<"$1")
   [ -n "$note" ] || return 0
+  aw=$(jq -r '.awaiting // empty' <<<"$1")
+  if [ -n "$aw" ]; then
+    echo "An earlier run of this item ended its wait on the checks of $aw before the prompt cache lapsed (agent-queue handoff --await): read $note first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red."
+    return 0
+  fi
   echo "An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read $note first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan."
 }
 

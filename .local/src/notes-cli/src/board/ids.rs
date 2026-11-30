@@ -156,7 +156,10 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         rows: Vec::new(),
         done: Vec::new(),
         closed_of: Default::default(),
+        open_of: Default::default(),
         sprints: Vec::new(),
+        windows: Vec::new(),
+        tiers: String::new(),
     };
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
@@ -194,6 +197,9 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
                     *feed.closed_of.entry(e.to_lowercase()).or_default() += 1;
                 }
             }
+            for e in open_parents(dir) {
+                *feed.open_of.entry(e).or_default() += 1;
+            }
             fp.automation = automation;
             for r in rows.iter_mut().chain(done.iter_mut()) {
                 r.automation = automation;
@@ -207,11 +213,12 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
     feed.totals = Totals::of(&feed.rows, &feed.projects);
-    feed.sprints = sprint_lines(
-        &feed.projects,
-        (&feed.rows, &feed.done),
-        Local::now().naive_local(),
-    );
+    feed.tiers = feed.totals.tiers();
+    let now = Local::now().naive_local();
+    feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
+    feed.windows = (feed.projects.iter())
+        .filter_map(|fp| open_window(fp, (&feed.rows, &feed.done), now))
+        .collect();
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
 }

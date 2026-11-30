@@ -1060,6 +1060,37 @@ lost_host_item() {
   assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
 }
 
+# fleet-home-resilience P7, end to end (ar-6908): the killed worker's item is picked up by a node that
+# answers. The two reaps above and the brief are each proven alone; this runs the pass that follows them.
+@test "a killed worker's item is started again by the next pass on a node that answers, from its pushed branch, never on the lost host" {
+  lost_host_item
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
+  echo $(( $(date +%s) - 700 )) > "$MISS"
+  touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
+  [ -n "$(qitem queued fix-crash)" ] || fail "the lost host's item is not back in the queue"
+  : > "$NOTES_FIXTURE/calls.log"
+  # The start's brief is the last shell word of the command wt opens the pane with (printf %q'd there).
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; eval "set -- $WT_NEW_CMD"; printf "%s\n" "${@: -1}" > "$NOTES_FIXTURE/brief.txt"; echo "game-agent-1"'
+  # The worker still does not answer (ssh 255), so no probe lists it: the pass has only this machine.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item fix-crash'
+  assert_not_called 'wt new --host razer-laptop'
+  f=$(qitem running fix-crash)
+  [ -n "$f" ] || fail "fix-crash did not start again"
+  [ "$(qfield "$f" host)" != razer-laptop ] || fail "the item went back to the lost host"
+  # The new session is told to start from the pushed branch and what the lost run last said.
+  run cat "$NOTES_FIXTURE/brief.txt"
+  assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
+  assert_output --partial 'Its last note: patched the parser, tests next'
+  # The lost run's session stays named on the item: the Stop hook's fence for a host that wakes up.
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .lost)" 'razer-laptop sid-a'
+}
+
 @test "reap: a host that answers between misses clears its mark, and a gap longer than DISPATCH_HOST_DEAD starts the count again" {
   lost_host_item
   run cmd_reap
@@ -1446,6 +1477,49 @@ esac'
   grep -q 'moved game row gm-21 from #after/gm-20 to #after/hm-20: row gm-20 went there' "$FLEET_DISPATCH_DIR/log.md"
   grep -q '^- \[ \] feat(game): waits on shaders .*#after/gm-24 <!-- id:gm-25 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on the old drop .*#after/gm-22 <!-- id:gm-23 -->' <<<"$agent"
+}
+
+@test "reap follows a dead #after/ gate to every open row a 'moved:' drop names, and leaves one moved to a file (ar-5747)" {
+  project game beta "$SANDBOX/repos/game"
+  # a human row split into agent rows (the 2026-11-30 playground review): one open, one in progress, one closed
+  row game human hm-30 "- [x] feat(game): netcode marks <!-- id:hm-30 carried:2 dropped: moved: agent rows gm-31, gm-32, gm-33 -->"
+  row game agent gm-31 "- [ ] feat(game): registry stores lag marks $T <!-- id:gm-31 -->"
+  row game agent gm-32 "- [/] feat(game): matches page shows them $T <!-- id:gm-32 -->"
+  row game agent gm-33 "- [x] feat(game): marks schema $T <!-- id:gm-33 -->"
+  row game agent gm-34 "- [ ] feat(game): session pull $T #after/hm-30 <!-- id:gm-34 -->"
+  # moved to a file, no row: nowhere to follow, so it stays for dead_holds and a person
+  row game human hm-35 "- [x] feat(game): ingest a clip <!-- id:hm-35 dropped: moved: improvements.md -->"
+  row game agent gm-36 "- [ ] feat(game): pin bump for the clip $T #after/hm-35 <!-- id:gm-36 -->"
+  # NEGATIVE CONTROL: a drop that names only the gated row itself, or only closed rows, moves nothing
+  row game human hm-37 "- [x] feat(game): folded <!-- id:hm-37 dropped: moved: agent rows gm-38 -->"
+  row game agent gm-38 "- [ ] feat(game): waits on its own move $T #after/hm-37 <!-- id:gm-38 -->"
+  row game human hm-39 "- [x] feat(game): finished elsewhere <!-- id:hm-39 dropped: moved: agent rows gm-33 -->"
+  row game agent gm-40 "- [ ] feat(game): waits on closed work $T #after/hm-39 <!-- id:gm-40 -->"
+  # NEGATIVE CONTROL: split siblings that kept the dead gate never wait on each other; an outside row still follows both
+  row game human hm-41 "- [x] feat(game): siblings <!-- id:hm-41 dropped: moved: agent rows gm-42 and gm-43 -->"
+  row game agent gm-42 "- [ ] feat(game): first half $T #after/hm-41 <!-- id:gm-42 -->"
+  row game agent gm-43 "- [ ] feat(game): second half $T #after/hm-41 <!-- id:gm-43 -->"
+  row game agent gm-44 "- [ ] feat(game): after both halves $T #after/hm-41 <!-- id:gm-44 -->"
+  # NEGATIVE CONTROL: an id in the drop's free text is not where the work went
+  row game human hm-45 "- [x] feat(game): parked <!-- id:hm-45 dropped: moved: improvements.md (superseded by gm-31) -->"
+  row game agent gm-46 "- [ ] feat(game): waits on parked $T #after/hm-45 <!-- id:gm-46 -->"
+  run follow_moved_gates
+  assert_success
+  local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] feat(game): session pull .*#after/gm-31 #after/gm-32 <!-- id:gm-34 -->' <<<"$agent"
+  [[ $agent != *'#after/hm-30'* && $agent != *'#after/gm-33'* ]]
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/hm-30 --add after/gm-31 --add after/gm-32 gm-34' "$NOTES_FIXTURE/calls.log"
+  grep -q 'moved game row gm-34 from #after/hm-30 to #after/gm-31 #after/gm-32: row hm-30 went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q '^- \[ \] feat(game): pin bump for the clip .*#after/hm-35 <!-- id:gm-36 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on its own move .*#after/hm-37 <!-- id:gm-38 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on closed work .*#after/hm-39 <!-- id:gm-40 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): first half .*#after/hm-41 <!-- id:gm-42 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
+  run cmd_starved
+  refute_output --partial 'gm-34 ('
+  assert_output --partial 'gm-36 (game, #after/hm-35: '
 }
 
 @test "file_row says the new row's id, which skip_exits writes into the drop that follow_moved_gates reads (ar-4825)" {
