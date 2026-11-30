@@ -213,13 +213,14 @@ impl Writer {
     /// triage's and inbox-plan's own filings, which are already judged. A `#low` that names
     /// `minor-fault` is a fault and files now; one with another reason, or none, waits to be judged
     /// (QUEUE.md "Intake channels").
-    pub(super) fn judged(&self, lane: Lane, text: &str, want: bool) -> bool {
+    pub(super) fn judged(&self, lane: Lane, text: &str, want: bool, to: bool) -> bool {
         let Some(name) = self.name.as_deref() else {
             return false;
         };
         self.direct()
             && lane == Lane::Agent
             && !want
+            && !to
             && ![ORIGIN_PLAN, crate::ingest::ORIGIN_STORY, TRIAGE, INBOX_PLAN].contains(&name)
             && crate::md::task_priority(text).is_some_and(|t| t.eq_ignore_ascii_case("#low"))
             && crate::reasons::slug_of(text).as_deref() != Some(FAULT_LOW)
@@ -431,6 +432,33 @@ pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> boo
             .iter()
             .any(|e| e.action == "judged" && e.to == board && e.why.as_deref() == Some(k))
     })
+}
+
+/// [`inbox_followup`], except that a keyed filer's judged row is left out of the outbox while its
+/// last proposal is within [`JUDGED_DAYS`]: exit [`EXIT_INBOXED`] all the same, so the filer
+/// takes it as handed over.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn inbox_or_hold(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    lane: Lane,
+    text: &str,
+    want: Option<&str>,
+    details: &[String],
+    writer: &Writer,
+) -> Result<i32> {
+    if writer.inboxes() || !writer.judged(lane, text, want.is_some(), false) {
+        return inbox_followup(p, log, name, lane, text, want, details);
+    }
+    if already_judged(p, name, writer.key.as_deref()) {
+        println!("inboxed earlier: {text}");
+        return Ok(EXIT_INBOXED);
+    }
+    let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
+    ev.why = writer.key.clone();
+    crate::ingest::record(p, &ev);
+    inbox_followup(p, log, name, lane, text, want, details)
 }
 
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its

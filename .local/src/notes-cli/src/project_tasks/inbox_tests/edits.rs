@@ -575,7 +575,7 @@ fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
         Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
     };
     let bench = run("fleet-bench");
-    let judged = |w: &Writer, text: &str| w.judged(Lane::Agent, text, false);
+    let judged = |w: &Writer, text: &str| w.judged(Lane::Agent, text, false, false);
     assert!(judged(&bench, "chore(x): tidy #low #why/upkeep"));
     assert!(judged(&bench, "chore(x): tidy #low"));
     // NEGATIVE CONTROLS: a fault, a higher row, an untagged row, the human sheet, a want, and
@@ -583,8 +583,12 @@ fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
     assert!(!judged(&bench, "fix(x): flake #low #why/minor-fault"));
     assert!(!judged(&bench, "fix(x): red #high #why/runtime-fault"));
     assert!(!judged(&bench, "chore(x): tidy"));
-    assert!(!bench.judged(Lane::Human, "chore(x): tidy #low", false));
-    assert!(!bench.judged(Lane::Agent, "chore(x): tidy #low", true));
+    assert!(
+        !bench.judged(Lane::Agent, "chore(x): tidy #low", false, true),
+        "--to"
+    );
+    assert!(!bench.judged(Lane::Human, "chore(x): tidy #low", false, false));
+    assert!(!bench.judged(Lane::Agent, "chore(x): tidy #low", true, false));
     for name in ["inbox-triage", "inbox-plan"] {
         assert!(
             !judged(&run(name), "chore(x): tidy #low #why/upkeep"),
