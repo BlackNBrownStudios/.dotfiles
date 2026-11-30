@@ -1296,6 +1296,7 @@ MD
 
 @test "queue_gate_of: the oldest gate's minutes, the repo it lands in and the PR agent-land names (ar-4303)" {
   # 2026-11-21 lab/dotfiles-agent-24 waited on a lander for unity-core-playground #2492 and its line read dotfiles #2492.
+  local qlive=""; local -a qline=() qvalid=(); local -A qidx=()  # collect declares the index q_index fills
   mkdir -p "$SANDBOX/wt"
   git -C "$SANDBOX/wt" init -q
   git -C "$SANDBOX/wt" remote add origin https://github.com/o/ucp.git
@@ -1325,7 +1326,9 @@ MD
   assert_output "$(printf '10\ta/b\t-')"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # flags before the number, and a number inside --phase text, are not the PR; the item's own pr: names the repo
-  qall='{"slug":"it","pr":"x/y#5 a/c#2492"}'
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf '%s\n' '{"slug":"other","pr":"z/z#2492"}' '{"slug":"it","pr":"x/y#5 a/c#2492"}' > "$CACHE/qall"
+  q_index "$CACHE/qall"
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it 2492 --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
   gate=$!
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
@@ -1333,7 +1336,7 @@ MD
   run queue_gate_of "$SANDBOX/wt"
   assert_output "$(printf '10\ta/c\t2492')"
   kill "$gate"; wait "$gate" 2>/dev/null || true
-  qall=""
+  : > "$CACHE/qall"; q_index "$CACHE/qall"
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
   gate=$!
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
@@ -4448,4 +4451,27 @@ seed_live() {
   owner running "$repo#12"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = 'PR #9 CI red' ]
+}
+
+@test "q_row: a row reads the live items, its own and their validate items, in queue order, never the whole queue (ar-6918)" {
+  # 2026-11-30 a week of items was 7.5 MB, and each of 60 rows passed it into ten jq calls: the tick took 275s.
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf '%s\n' \
+    '{"slug":"old","state":"done"}' \
+    '{"slug":"a","state":"done","validate":"validate-a-1"}' \
+    '{"slug":"live","state":"running"}' \
+    '{"slug":"validate-a-1","state":"done","verdict":"fail","verdict_head":"abc"}' \
+    '{"slug":"a","state":"done","project":"other"}' \
+    '{"slug":"b","state":"queued"}' > "$CACHE/qall"
+  local qlive; local -a qline qvalid; local -A qidx
+  q_index "$CACHE/qall"
+  [ "$(q_row - | jq -r .slug | paste -sd' ')" = "live b" ]
+  [ "$(q_row a | jq -r .slug | paste -sd' ')" = "a live validate-a-1 a b" ]
+  # what each reader would pick in the whole queue, it picks in the slice
+  [ "$(validate_hold "$(q_row a)" a abc - )" = "failed validate-a-1" ]
+  [ "$(q_items a | jq -sc 'map(.project)')" = '[null,"other"]' ]
+  # a validate slug with no item, an empty slug and an unknown one add nothing
+  printf '%s\n' '{"slug":"c","state":"done","validate":"gone"}' > "$CACHE/qall"
+  q_index "$CACHE/qall"
+  [ "$(q_row ",c,zz" | jq -r .slug)" = c ]
 }
