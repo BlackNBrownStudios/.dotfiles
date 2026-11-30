@@ -35,6 +35,11 @@ SELF="$(realpath "$0")"
   || . "$HOME/.config/shared-hooks/project-name.sh" 2>/dev/null \
   || . "$(dirname "$SELF")/../../.config/shared-hooks/project-name.sh" 2>/dev/null \
   || true
+# The repo's key in the PR store and its reader, for the merges a tag sorts rows by (roll_merges).
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$SELF")/../lib/origin-repo.sh"
+# shellcheck source=../lib/main-state.sh
+. "$(dirname "$SELF")/../lib/main-state.sh"
 
 USAGE="usage: notes-roll [--tag vX.Y.Z] <profile> <project> [auto|patch|minor|major|vX.Y.Z] [carry|renumber|carry,renumber]"
 RENUMBER_TO=""  # set by roll_now: the version a --renumber roll opens
@@ -119,15 +124,32 @@ roll_tag_guard() { # $1=profile $2=project
   return 1
 }
 
+# roll_merges <checkout> -> one `<PR number><TAB><merge SHA>` line per merged PR of the repo (the PR
+# store), so notes places a closed row with no `commit:` by its PRs' merges (shipped.rs). Fails when
+# the store cannot answer: the roll goes on without it, those rows freeze with the tag as before, and
+# `hub releases check` flags any the tag did not ship.
+roll_merges() {
+  local store
+  store="$(origin_store_name "$1")" || return 1
+  pr_store "$store" --state merged | jq -r '.[] | select(.merge_sha) | "\(.number)\t\(.merge_sha)"'
+}
+
 # The roll itself plus everything that has to happen after it: the agent changelog, then
 # the LLM summaries. NO PROMPT - the bump level arrives as flags.
 roll_do() { # $1=profile $2=project $3=flags ('' | --patch | --minor | --major | --next vX.Y.Z, plus --carry)
   local profile="$1" name="$2" flag="${3:-}" out frozen
   roll_tag_guard "$profile" "$name" || return 1
-  local fam=()
-  [ -z "$FAMILY" ] || fam=(--checkout "$_PTS_REPO" --family /dev/stdin)
+  local fam=() merges=""
+  if [ -n "$FAMILY" ]; then
+    fam=(--checkout "$_PTS_REPO" --family /dev/stdin)
+    if merges="$(roll_merges "$_PTS_REPO")"; then
+      fam+=(--merges /dev/fd/3)
+    else
+      printf 'roll: no PR store answer for %s: rows with no commit: freeze with the tag\n' "$name" >&2
+    fi
+  fi
   # shellcheck disable=SC2086  # $flag is zero or more flag words, deliberately unquoted
-  out="$(notes --profile "$profile" projects --release "$name" $flag ${TAG:+--tag "$TAG"} ${fam[@]+"${fam[@]}"} 2>&1 <<<"$FAMILY")" \
+  out="$(notes --profile "$profile" projects --release "$name" $flag ${TAG:+--tag "$TAG"} ${fam[@]+"${fam[@]}"} 2>&1 <<<"$FAMILY" 3<<<"$merges")" \
     || { echo "$out"; echo "roll failed"; return 1; }
   echo "$out"
   # the note that was just frozen (path is in the `(froze <path>)` line)

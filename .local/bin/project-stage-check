@@ -720,6 +720,12 @@ doc_grep() {
   fi
 }
 
+# budget <global|repo|memory>: the context budget in bytes, read from the file the guard reads
+# (.config/context-budget/budget.conf), the one home of those numbers.
+budget() {
+  sed -n "s/^CONTEXT_BUDGET_${1^^}=//p" "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/context-budget/budget.conf"
+}
+
 # The repo helpers, the same tree as the doc helpers but from the repo root, whatever ROOT is, for a
 # predicate that reads a file outside the project's folder: repo_files (every tracked file),
 # repo_text <path> (prints one) and repo_grep <ERE> <path>... (any match under those pathspecs).
