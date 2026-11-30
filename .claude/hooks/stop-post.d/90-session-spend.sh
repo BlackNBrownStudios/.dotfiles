@@ -24,7 +24,9 @@ set -u
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 
 INPUT=$(cat) || exit 0
-SID=$(jq -r '.session_id // empty' <<<"$INPUT") || exit 0
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "90-session-spend: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_context "$INPUT"
 [[ "$SID" =~ ^[A-Za-z0-9-]+$ ]] || exit 0
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT") || CWD=
 

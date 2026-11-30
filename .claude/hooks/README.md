@@ -44,6 +44,8 @@ The coordinator writes `status=PASS|FAIL|SKIPPED` and `note=...` to `$XDG_CACHE_
 
 Each `*.sh` runs sequentially with stdout/stderr piped straight to the coordinator's stdout/stderr. This means a post-check *could* block by printing a Claude Code Stop-hook JSON object on stdout (`{"decision":"block","reason":"..."}`), or by exiting 2 with a stderr message - same protocol as a top-level Stop hook. Most post-checks never block; `88-ask-filed.sh` and `89-coord-watch.sh` block a turn once, with the instruction to follow.
 
+PROJECT_DIR, PROJECT_NAME and SID come from `.local/lib/stop-hook-context.sh` (`hook_context <payload>`, then `hook_project_name`), sourced through the hook's own link; no hook computes them inline.
+
 Current post-checks, in order:
 - `80-session-register.sh`: records the session in the session registry.
 - `85-sync-plans.sh`: links the plans this session wrote into `~/.agent/plans/<proj>/`, each a relative link into `~/.agent/plans/_live/`, the one store (`~/.claude/plans` links to it, `claude-acct plans-store`). It also runs as PostToolUse(Write|Edit|MultiEdit) on the one file written, since a turn that ends on an interrupt gets no Stop (ar-3571).
