@@ -362,20 +362,40 @@ git_prev_tag() {
   printf '%s' "${all%%$'\n'*}"
 }
 
-# git_first_tag <repo> <name> <scoped> <glob> <sha> - "<tag> <epoch>": the oldest tag of the
-# line that contains <sha>, prereleases included (a beta build shipped it too). The epoch is
-# git's creatordate: the tagger date of an annotated tag, but the tagged commit's date for a
-# lightweight one, which records no creation time, so there it is a lower bound. Empty when no
-# tag holds it yet; 1 when git fails, so a failed read is never taken for "not released".
-git_first_tag() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" sha="$5" g out
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$sha" ] && command -v git >/dev/null 2>&1 || return 1
+# git_first_tags <repo> <name> <scoped> <glob> <commit>... - one line per <commit> (a full sha), in
+# order: "<commit> <tag> <epoch>", the oldest tag of the line that contains it, prereleases included
+# (a beta build shipped it too), or "<commit>" alone when no tag holds it yet. The epoch is git's
+# creatordate: the tagger date of an annotated tag, but the tagged commit's date for a lightweight
+# one, which records no creation time, so there it is a lower bound. One rev-list per tag, oldest
+# first, of the commits no older tag holds, so the cost is the line's tag count, not the commit
+# count: a `tag --contains` per commit took 0.8 s each on a 600-commit project, minutes a chain count.
+# A tag naming a tree or a blob holds no commit, as `tag --contains` reads it. 1 when
+# git fails, so a failed read is never taken for "not released".
+git_first_tags() {
+  local repo="$1" name="$2" scoped="$3" glob="${4:-}" g list="" out short at ref type c
+  local -a not=()
+  local -A first=() left=()
+  shift 4 || return 1
+  [ -n "$repo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1 || return 1
+  for c in "$@"; do [[ "$c" =~ ^[0-9a-f]{40,64}$ ]] || return 1; left[$c]=1; done
   g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
-  [ -n "$g" ] || return 0
-  _gr_pats "$g"
-  out=$(_gr_tags "$repo" --contains "$sha" --sort=creatordate \
-    --format='%(refname:short) %(creatordate:unix)') || return 1
-  printf '%s' "${out%%$'\n'*}"
+  if [ -n "$g" ]; then
+    _gr_pats "$g"
+    list=$(_gr_tags "$repo" --sort=creatordate \
+      --format='%(refname:short) %(refname) %(if)%(*objecttype)%(then)%(*objecttype)%(else)%(objecttype)%(end) %(creatordate:unix)') || return 1
+  fi
+  while [ "${#left[@]}" -gt 0 ] && read -r short ref type at; do
+    [ -n "$short" ] || continue
+    case "$type" in tree | blob) continue ;; esac
+    out=$(git -C "$repo" rev-list "$ref^{commit}" --not "${not[@]}" 2>/dev/null) || return 1
+    while read -r c; do
+      [ -n "$c" ] || continue
+      first[$c]="$short $at"
+      unset "left[$c]"
+    done < <(grep -Fx -f <(printf '%s\n' "${!left[@]}") <<<"$out" || :)
+    not+=("$ref^{commit}")
+  done <<<"$list"
+  for c in "$@"; do printf '%s\n' "$c${first[$c]:+ ${first[$c]}}"; done
 }
 
 # git_tags_since <repo> <name> <scoped> <glob> <YYYY-MM-DD> - every tag in the family whose
