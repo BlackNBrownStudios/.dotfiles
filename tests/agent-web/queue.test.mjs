@@ -42,7 +42,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", hot: false, stopped: false, to: null, stop: null, facts: [], problems_n: 0, problems: [], gap: null, elsewhere: null, ...o });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
-  node("backlog", "agent backlog", { count: "312" }),
+  node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
   node("queued", "queued", { count: "272", hot: true, stopped: true, stop: "Dispatch stopped 9h50m", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
   node("needs", "needs you", { count: "2", hot: true }),
@@ -64,6 +64,8 @@ test("the line draws a point per step and opens no detail until one is picked", 
   assert.match(open, /272 items, bound 12h \(5\.7x\)/);
   assert.match(open, /<a class="glink" href="#queue\/next">open<\/a>/, "a step with no problems links its section");
   assert.equal((open.match(/rdetail/g) || []).length, 1);
+  // NEGATIVE CONTROL: the tab slot encoded the slash, `#projects%2Fall`, which no route names.
+  assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#projects\/all\?s=agents">open<\/a>/, "agent backlog opens Board's agents chip");
 });
 
 test("amber is a step past its bound, red one nothing can leave, and a problem alone is neither", () => {

@@ -3,6 +3,7 @@
 # (typed-prefixes.sh and claude-recall fleet_typed), so the three matchers cannot diverge.
 fleet	/wind-down
 fleet	/wind-down auto
+fleet	/wind-down quiet
 fleet	 /wind-down\nauto
 human	/wind-downs
 human	/wind-down-later

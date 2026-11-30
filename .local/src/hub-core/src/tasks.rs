@@ -315,11 +315,15 @@ impl crate::table::Row for Row {
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane",
         "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
     ];
+    // Three boards first: the human's open tasks (the view Board opens on), the agent board, and
+    // the epics; then every lane's tasks, open and closed, and the slices of them.
     const STATES: &'static [&'static str] = &[
+        "mine",
+        "agents",
+        "epics",
         "all",
         "in progress",
         "held",
-        "epics",
         "filed today",
         "urgent",
         "requested",
@@ -363,16 +367,22 @@ impl crate::table::Row for Row {
         }
     }
 
-    /// Every chip but `epics` lists tasks: an epic is a deliverable, listed on its own chip with
-    /// what hangs under it. A held row is not work that can start, so it lists on `held`. An
-    /// `id:=` term still finds either on the default chip (`PIN`).
+    /// `mine`, the view Board opens on: the human sheet's open tasks. Every chip but `epics` lists
+    /// tasks: an epic is a deliverable, listed on its own chip with what hangs under it. A held row
+    /// is not work that can start, so it lists on `held`. An `id:=` term still finds any row, epic,
+    /// held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
-        !self.is_epic() && !self.held()
+        self.lane == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
+            // The agent board: what dispatch pulls from, open or started.
+            "agents" => {
+                self.lane == LANES[1] && self.state != "done" && !self.is_epic() && !self.held()
+            }
             "epics" => self.is_epic(),
+            "all" => !self.is_epic() && !self.held(),
             "in progress" => self.doing() && !self.is_epic(),
             // Open rows dispatch holds until their `#at/` date: off the default chip, here.
             "held" => self.held() && !self.is_epic(),
