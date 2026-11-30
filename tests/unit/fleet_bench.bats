@@ -3065,6 +3065,30 @@ fix_item() {
   refute_output --partial FAILED
 }
 
+# ar-5747: a key's open row aimed at a later release is its row: read from the open release alone it was
+# missing, the add was refused as its twin, and every pass read FAILED (three check rows placed at v0.3.1).
+@test "triage: a key's open row aimed at a later release is edited in place, with no add and no failure" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
+  chmod +x "$SANDBOX/bin/notes-twin"
+  printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 -->\tv9.9.9\n' > "$BOARD.later"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  refute_output --partial 'board write failed'
+  run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent add check(watch): links' "$NLOG"
+  assert_output 0
+  run outcome
+  refute_output --partial FAILED
+  # negative control: with no such row the add is refused as a twin and the pass fails
+  rm "$BOARD.later"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  assert_output --partial 'board write failed for check(watch): links tripped since'
+}
+
 @test "triage: a dispatch hold or an unreadable queue queues nothing, and the row still files" {
   log_triage_setup
   lock_route
