@@ -1484,6 +1484,15 @@ live_samples() {
   assert_output --partial 'blind prom:cc:pool_slots'
 }
 
+@test "findings: the local gates pool (busy row, no slots) adds no taken slots to the fleet total" {
+  use_fixture
+  # ar-1836: cc:pool_busy{pool="gates"} counts running gates, which hold no pool slot. Summed in, 5/6 read 9/6.
+  { cat "$FX/prom.tsv"; printf 'cc:pool_busy\tgates\t%s\t4\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+}
+
 @test "findings: a starved pool says what binds it; pool other is always labels" {
   use_fixture
   eval_at 09:30
