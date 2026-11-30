@@ -25,7 +25,8 @@ use crate::reasons::{self, Reason};
 use anyhow::Result;
 
 /// What `ptask add` and `ptask file` exit with when the gate refuses a row: nothing was written,
-/// and the reason is on stderr. `agentctl-inbox-triage` keeps such a line as an improvement.
+/// and the reason is on stderr. `agentctl-inbox-triage` keeps a gate refusal as an improvement and
+/// holds a line past the daily cap in its inbox until the board has room.
 pub const EXIT_GATED: i32 = 6;
 
 /// The reason levels that admit a row: the evidenced ones.
