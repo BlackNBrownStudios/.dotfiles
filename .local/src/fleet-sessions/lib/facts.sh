@@ -1,0 +1,663 @@
+# shellcheck shell=bash
+# fleet-sessions lib/facts.sh: Per-session facts collect reads that are not PRs: asks, panes, git checkout state, main health, queue item and plan, parked lines and remote panels.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# --- facts ------------------------------------------------------------------------------
+# asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
+# asking session owns an ask. The tmux session name is not a fallback: every window in it
+# and every later session that reuses the name share it, and a 10-24 ask held a 10-28
+# session open that way. An ask with no owner blocks nobody; the state document still
+# lists it under `asks`.
+asks_for() {
+  [ -n "$1" ] || return 0
+  # The store keeps every ask ever filed, so collect reads it once for its whole pass.
+  awk -F'\t' -v s="$1" '$1 == s { print $2 }' <<<"${PENDING_ASKS-$(pending_asks)}"
+}
+
+# item_asks <live items, jsonl> <item_of's answer> <this session id> <panel rows, jsonl> -> the pending asks the item's
+# earlier sessions filed (sessions: order), one id per line, skipping any a panel row shows live: it owns its ask (ar-4650).
+item_asks() {
+  case "${2:-}" in own:* | here:*) ;; *) return 0 ;; esac
+  local slugs="${2#*:}" sib x
+  slugs="${slugs%% *}"
+  sib="$(jq -rn --arg own ",$slugs," --arg me "$3" --slurpfile pan <(printf '%s\n' "${4:-}") '
+    ([$pan[] | .session_id // empty | tostring]) as $live
+    | [inputs | select(.slug as $s | $own | contains("," + $s + ","))
+      | (.sessions // "" | split(" ") | map(select(. != ""))) as $l | ($l | index($me)) as $i
+      | ($l | if $i == null then . else .[:$i] end)[] | select(. as $x | $live | index($x) | not)]
+    | unique[]' <<<"$1" 2>/dev/null)"
+  while IFS= read -r x; do [ -z "$x" ] || asks_for "$x"; done <<<"$sib"
+  return 0
+}
+
+# held_asks <live items, jsonl> <item_of's answer> -> the pending asks an item running here (own:, never a waiting here:) holds through an
+# ask:<id>[=<option>] tag, one id per line. They are this session's to wait on, whoever posted them: the qheld hand-over
+# (ar-764) takes such an ask from its poster, and gave it to nobody, so the holder read STALLED (ar-5878: agent-39, OtPvmy, 9h).
+held_asks() {
+  case "${2:-}" in own:*) ;; *) return 0 ;; esac
+  local ids slugs="${2#*:}"
+  slugs="${slugs%% *}"
+  ids="$(jq -r --arg own ",$slugs," 'select(.slug as $s | $own | contains("," + $s + ","))
+    | (.tags // "") | splits("\\s+") | select(startswith("ask:")) | .[4:] | sub("=.*"; "")' <<<"$1" 2>/dev/null)"
+  [ -n "$ids" ] || return 0
+  grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
+}
+
+# pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
+# every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
+# still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
+# returns 1 with nothing, and collect marks its pass blind (tick keeps every last cell, as for a
+# failed panel read) rather than drop every NEEDS.
+pending_asks() {
+  local l
+  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --pending 2>/dev/null)" || return 1
+  [ -n "$l" ] || return 0
+  awk -v ids="$(cut -f1 <<<"$l")" '
+    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+    function flush(   i, id) {
+      id = file; sub(/.*\//, "", id); sub(/\.md$/, "", id)
+      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id
+      k = 0
+    }
+    FNR == 1 { if (file != "") flush(); file = FILENAME }
+    /^claude_session: ./ { owner[++k] = substr($0, 17) }
+    END { if (file != "") flush() }' "$ASK_ROOT"/*/*.md 2>/dev/null
+}
+
+# Panes (<server>/<pane id>, agent-panel's .pane) holding a heavy process, one per line, from
+# fleet-assess's PANE column. Keyed on the pane, not the tmux session: one session's windows
+# are separate agents, and a build in one is not work in the others (ar-290).
+heavy_panes() {
+  local fa
+  fa="$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")"
+  "$fa" 2>/dev/null | awk 'f && NF == 0 { exit } f && $8 != "" && $8 != "-" { print $8 } /^PID /{ f = 1 }' | sort -u
+}
+
+# restored_panes <agent-panel rows> -> "<server>/<pane id> <epoch>" of each pane fleet-dispatch restore
+# reopened, the epoch its @fleet_restored option holds (when its server was last seen alive), one per
+# line, one tmux call per server the local rows name. The option dies with the pane, so a later hand
+# resume of the same conversation is a new pane without it.
+restored_panes() {
+  local srv
+  for srv in $(jq -r 'select((.host // "") == "") | .pane // "" | select(contains("/")) | sub("/.*"; "")' <<<"$1" 2>/dev/null | sort -u); do
+    tmux -L "$srv" list-panes -a -f '#{@fleet_restored}' -F '#{pane_id} #{@fleet_restored}' 2>/dev/null | sed "s|^|$srv/|"
+  done
+}
+
+# quiet_before <restored_panes lines> <host> <server>/<pane id> <since epoch> -> quiet_before_min, the
+# minutes a restored pane's conversation had been quiet when its server was last seen alive (its last
+# entry to its @fleet_restored epoch), or - for a remote row or a pane restore did not reopen. CLOSE_JQ
+# adds it to the age: the pane's claude is new, its conversation is not (ar-4141).
+quiet_before() {
+  [ "$2" = - ] || { echo -; return; }
+  awk -v p="$3" -v s="$4" '$1 == p && $2 ~ /^[0-9]+$/ && s > 0 { q = int(($2 - s) / 60); r = q > 0 ? q : 0; exit }
+    END { print (r == "" ? "-" : r) }' <<<"$1"
+}
+
+# main_state: main_runs JSON (any order) on stdin -> one line per workflow whose latest
+# decided run failed: "workflow \t first_red_sha \t last_green_sha|-". The red sha is the
+# FIRST failure after the last green (the oldest in the window when there is none), so the
+# fact holds still while a red streak runs on, and the suspect range ends where it broke.
+# Cancelled, skipped, running and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
+# and so is a workflow MAIN_LIVE drops (no run in MAIN_STALE_HOURS before the branch's newest run).
+main_state() {
+  jq -r --arg partial "$FLEET_PARTIAL_RUNS" \
+    'map(select(.workflowName // "" | test($partial) | not))
+     | '"$MAIN_LIVE | $MAIN_STREAKS"' | [.workflow, .red.headSha, (.green.headSha // "-")] | @tsv'
+}
+
+# main_health <dir> -> "RED \t <detail> \t <red sha>", "OK" or "UNKNOWN", cached per repo per
+# pass. The cache line adds the repo name, and for an UNKNOWN whose ledger is down for a shared cause
+# (branch_runs rc 4) a fifth field `ledger`: main_rows folds those repos into one run ledger row.
+# A red workflow's range is last-green..red on this clone, and its (#N) squash subjects are
+# its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
+# No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
+main_health() {
+  local dir="$1" url key blame base b runs st wf red green wfs="" sha="" range one named p rc=0
+  url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
+  key="$CACHE/main_$(repo_slug "$dir")"
+  blame="$CACHE/blame_$(repo_slug "$dir")"
+  if [ ! -f "$key" ]; then
+    : > "$blame"
+    base="$(default_base "$dir")"
+    b="${base#*/}"
+    # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
+    # cannot read, as healthy.
+    runs="$(branch_runs "$dir" "$b")" || rc=$?
+    if [ "$rc" -eq 4 ]; then
+      printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$key"
+      cut -f1-3 "$key"; return
+    fi
+    if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
+      printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$key"
+      cut -f1-3 "$key"; return
+    fi
+    while IFS=$'\t' read -r wf red green; do
+      [ -n "$wf" ] || continue
+      [ -n "$sha" ] || sha="$red"
+      named=""
+      if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
+      elif [ "$green" = - ]; then range="no green in window"
+      elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
+           || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
+      else
+        range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
+        range="${range% }"
+        if [ -z "$range" ]; then range="no PR in range"
+        elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
+        else range="$(wc -w <<<"$range") PRs since green"; fi
+      fi
+      # No green: the oldest red in view slides as runs age out, so that fact names no sha.
+      if [ "$green" = - ]; then one="$wf ($range)"; else one="$wf @${red:0:8} ($range)"; fi
+      wfs="${wfs:+$wfs, }$one"
+      for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
+    done <<<"$st"
+    # Every field non-empty: read with a tab IFS folds an empty field into the next.
+    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" > "$key"
+    else echo OK > "$key"; fi
+  fi
+  [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # a later row of the repo read the same failed ledger
+  cut -f1-3 "$key"
+}
+
+# main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;
+# rc 1 for none. It runs main_health itself (a cache hit after the first), so its file is always there. Only those are its merge's to fix: agent-10's #2983
+# was a suspect of Drop closed gates alone, and its close verdict also held it for iOS release, Phone
+# release, Release builds and Slim tour, reds whose ranges did not name it (ar-3985).
+main_blame() {
+  main_health "$1" > /dev/null
+  awk -F'\t' -v p="$2" '$1 == p { out = out (out == "" ? "" : ", ") $2 } END { if (out == "") exit 1; print out }' \
+    "$CACHE/blame_$(repo_slug "$1")" 2>/dev/null
+}
+
+store_landed() {
+  local s t
+  [ -n "$1" ] || return 1
+  if [ -z "$STORE_TOPS" ]; then
+    STORE_TOPS=:
+    for s in "$AGENT_STORE" "$NOTES_STORE"; do
+      t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
+    done
+  fi
+  [[ "$STORE_TOPS" == *":$1:"* ]]
+}
+
+# edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
+# session edited. Never scan unrelated sibling worktrees or count their work as ours, nor a
+# store store-sync lands (store_landed), nor a submodule pointer there it did not move (foreign_pin).
+edited_work_blockers() {
+  local cwd="$1" edited="$2" top path dir g dirty ahead pr state ci inpr branch behind conflicts fork oid names why bucket red health workflows kind=WORKING out=""
+  [ -n "$edited" ] || return 0
+  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ "$dir" != "$top" ] && ! store_landed "$dir" || continue
+    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$dir" "$edited" - "" 1)
+    red=-
+    if [ "$state" = MERGED ]; then
+      IFS=$'\t' read -r health _ < <(main_health "$dir")
+      if [ "$health" = RED ] && workflows="$(main_blame "$dir" "$pr")"; then
+        red="$workflows"
+        [ -z "${3:-}" ] || printf '%s\t%s\n' "$(repo_slug "$dir")" "$3" >> "$CACHE/owners"
+      fi
+    fi
+    # A completed checklist suppresses plan blockers: only this tree's git facts matter.
+    why="$(work_blockers '' idle 0 0 0 30 "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
+    if [ -n "$why" ]; then
+      bucket="$(session_bucket idle 0 0 0 "$FLEET_IDLE_MIN" "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
+      [ "${bucket%% *}" != STALLED ] || kind=STALLED
+      out="${out:+$out; }$dir: $why"
+    fi
+  done < <(
+    while IFS= read -r path; do
+      [[ "$path" = /* ]] || continue
+      dir="$(dirname -- "$path")"
+      while [ ! -d "$dir" ] && [ "$dir" != / ]; do dir="$(dirname -- "$dir")"; done
+      git -C "$dir" rev-parse --show-toplevel 2>/dev/null
+    done <<<"$edited" | sort -u
+  )
+  [ -z "$out" ] || printf '%s unlanded work in %s' "$kind" "$out"
+}
+
+# dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES of them for a reason, "+N more"
+# past that; - when there are none. "1 dirty file(s)" alone sent agent-18 (2026-11-04) and the
+# human guessing: the one file was a submodule Unity had re-imported.
+dirty_names() {
+  awk -v k="$FLEET_DIRTY_NAMES" 'NF { n++; if (n <= k) s = s (n > 1 ? ", " : "") $0 }
+    END { if (n > k) s = s ", +" (n - k) " more"; print (n ? s : "-") }' <<<"$1"
+}
+
+# pass_base <dir>: default_base after this pass's fetch of <dir>; the base reader a pass hands unlanded_files.
+pass_base() { fetch_once "$1"; default_base "$1"; }
+
+# sync_facts <dir> <base> -> "behind conflicts fork": commits on the base this branch lacks,
+# whether merging the base in would conflict (yes|no), and on a conflict the merge base (else
+# -). merge-tree touches no checkout. The merge base moves only when the branch takes the base
+# in, so it names one conflict across pushes and the base moving on.
+sync_facts() {
+  local d="$1" base="$2" behind conflicts=no fork=-
+  behind="$(git -C "$d" rev-list --count "HEAD..$base" 2>/dev/null)" || { echo "- - -"; return; }
+  if [ "$behind" -gt 0 ]; then
+    git -C "$d" merge-tree --write-tree --no-messages "$base" HEAD >/dev/null 2>&1
+    case $? in 0) ;; 1) conflicts=yes ;; *) conflicts=- ;; esac
+  fi
+  [ "$conflicts" = yes ] && fork="$(git -C "$d" merge-base "$base" HEAD 2>/dev/null)"
+  echo "$behind $conflicts ${fork:--}"
+}
+
+# off_default_checkouts -> each checkout stow deploys (the two dotfiles-drift reads) that is not on
+# its default branch, one per line. Worktrees are never in it: a branch is what they are for.
+# The local answer (merge_proof_branch) settles the usual case, so a clean pass costs no gh call. Each is its real path,
+# which is how a session's cwd reads.
+off_default_checkouts() {
+  local d cur base rem
+  for d in "$PUB" "$PRIV"; do
+    [ -e "$d/.git" ] || continue
+    cur="$(git -C "$d" symbolic-ref -q --short HEAD)"
+    rem="$(canonical_remote "$d")"
+    [ -n "$cur" ] && [ "$cur" = "$(MERGE_PROOF_REMOTE="$rem" merge_proof_branch "$d")" ] && continue
+    base="$(default_base "$d")"
+    [ "$cur" = "${base#*/}" ] || realpath "$d"
+  done
+}
+
+# in_checkout <dir> <checkouts, one per line>: <dir> is one of them or inside one.
+in_checkout() {
+  local c
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    case "$1/" in "$c"/*) return 0 ;; esac
+  done <<<"$2"
+  return 1
+}
+
+# pr_of_head <dir> <branch> -> prs_for's row for the PR that holds this clone's HEAD, or nothing.
+# A PR whose head commit is HEAD wins whatever its head branch is: a slot branch is reused and its
+# work can go out on another branch (2026-11-07: agent-20 landed as #1500 via all-sources-p5-scoring,
+# and the older closed #1490 of the same name was named the blocker). Else an open PR of the local or
+# upstream branch name whose head holds HEAD, else the newest of them, except a closed one that does not hold
+# HEAD: that is an old PR. Open first: slot branch `agent-69` with upstream refactor/ar-88-delete-batch-rerun read the
+# bare name's old merged #2125, not the open #2014 its upstream heads, and its row "no PR" (ar-1582).
+# A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
+# machine's clone of its repo, which may not have that head.
+pr_of_head() {
+  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit prs named
+  if [ -z "$head" ]; then
+    head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
+    up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
+  fi
+  # The PR store lists every PR of the repo (thousands of rows): awk picks the few rows a bash
+  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16).
+  prs="$(prs_for "$d")"
+  [ -n "$prs" ] || return 0
+  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' <<<"$prs")"
+  [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
+  # A branch cut from the default branch tracks it: that name is no PR of its own.
+  if [ -n "$up" ]; then hit="$(default_base "$d")"; [ "$up" != "${hit#*/}" ] || up=""; fi
+  # Names go in by ENVIRON, not -v, which would read a backslash in a branch name as an escape.
+  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' <<<"$prs")"
+  [ -n "$named" ] || return 0
+  while IFS= read -r row; do
+    IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
+    [ "$s" = OPEN ] && git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && { printf '%s\n' "$row"; return; }
+  done <<<"$named"
+  while IFS= read -r row; do
+    IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
+    if [ "$s" = CLOSED ] && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; then continue; fi
+    printf '%s\n' "$row"; return
+  done <<<"$named"
+}
+
+# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch>] -> the PR row git_facts reads: pr_of_head's,
+# unless HEAD has files the base lacks and that PR is missing, or finished without holding HEAD; then the
+# open PR whose head holds HEAD (pr_holding_head) when there is one. Work that went out on another head
+# branch is found by HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone
+# lacks stays: nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one)
+# is held by no PR here, so it scans none. A worker's checkout passes <head> and <upstream>.
+pr_for_head() {
+  local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
+  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
+  IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
+  [ "$ahead" -gt 0 ] && git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
+  if [ -z "$row" ] || { [ "$s" != OPEN ] && git -C "$d" cat-file -e "$o^{commit}" 2>/dev/null \
+       && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; }; then
+    held="$(pr_holding_head "$d" "$head")"
+    [ -z "$held" ] || row="$held"
+  fi
+  [ -z "$row" ] || printf '%s\n' "$row"
+}
+
+# pr_holding_head <dir> -> prs_for's row for the oldest OPEN PR whose head holds this clone's HEAD
+# (the nearest of a stack, which lands it first), or nothing. A stacked branch has no PR of its own when its commits went out inside the PR of the
+# branch built on it (ar-82: agent-51 feat/tourney-daily-cap inside #1674). pr_for_head asks only
+# when HEAD has files the base lacks, so a HEAD still on the base, held by every PR, never asks.
+# A worker's checkout passes its <head>, as pr_of_head.
+pr_holding_head() {
+  local d="$1" head="${2:-}" row o hit=""
+  [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
+  while IFS= read -r row; do
+    IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
+    git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && hit="$row"
+  done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
+  [ -z "$hit" ] || printf '%s\n' "$hit"
+}
+
+# merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new: the PR is
+# MERGED and the commits after it hold no file the base lacks (ahead 0: a merge of the default branch, or
+# the squashed commits a deleted PR branch no longer holds), else 0. ar-5151: dotfiles-agent-4 on
+# razer-laptop merged origin/main after #2798 and read STALLED "commits after merged PR" for four days, so
+# its wind-down never closed the window. Only a measured 0 counts: ahead_files reads 0 when HEAD has no
+# merge base with the base, so <based> (1: HEAD shares history with the base) must hold too.
+merged_inpr() {
+  [ "$1" = MERGED ] && [ "$2" = 0 ] && [ "$3" = 1 ] && echo 1 || echo 0
+}
+
+# One session's facts as the session_bucket arguments after status/plan/asks/heavy/idle,
+# plus branch, sync, the PR head and the dirty names (last: they may hold spaces):
+# "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names". <shell job> is the
+# open job of the session's background shell, for gate_ci (- when it has none); <chain> is chain_hold's answer;
+# <foreign> (1) marks a repo the session edited that is not its cwd (dirty_paths).
+git_facts() {
+  local d="$1" edited="${2:-}" shell="${3:--}" chain="${4:-}" foreign="${5:-}" branch dirty=0 paths ahead base prb pr state ci oid red inpr=1 head
+  [ -d "$d" ] || { echo "gone 0 0 - - - 1 - - - - - -"; return; }
+  git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo "0 0 0 - - - 1 - - - - - -"; return; }
+  branch="$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  # A session working in a store reads other writers' files and store-sync's unpushed commit there (ar-3883).
+  store_landed "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" && { echo "1 0 0 - - - 1 ${branch:--} 0 no - - -"; return; }
+  fetch_once "$d"
+  paths="$(dirty_paths "$d" "$edited" "$foreign")"
+  [ -n "$paths" ] && dirty="$(wc -l <<<"$paths")"
+  base="$(default_base "$d")"
+  ahead="$(unlanded_files "$d" "$base" pass_base)"
+  IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead")
+  [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
+  if [ -n "${oid:-}" ]; then
+    head="$(git -C "$d" rev-parse HEAD)"
+    # HEAD is in the PR when it is the PR head or behind it; an unknown oid means the
+    # remote holds commits this clone lacks, which is also "nothing new here". HEAD already
+    # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
+    # name is an old one whose head this HEAD has moved past.
+    if [ "$head" != "$oid" ] && git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
+       && ! git -C "$d" merge-base --is-ancestor HEAD "$oid" 2>/dev/null \
+       && ! git -C "$d" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then inpr=0; fi
+  fi
+  [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$(git -C "$d" merge-base HEAD "$base" >/dev/null 2>&1 && echo 1)")"
+  echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr ${branch:--} $(sync_facts "$d" "$base") ${oid:--} $(dirty_names "$paths")"
+}
+
+# worker_clone <main checkout> <origin url> -> this machine's clone of the repo a worker's checkout is in,
+# or nothing: the path of the worker's main checkout (a worker clones each repo where this machine has
+# it, the roster's fleet_repos) when it is here with the same origin repo (url_repo, so an https and an
+# ssh spelling match). Repo-wide reads (the PR store, main health, the run ledger) go through it; nothing
+# reads its tree as the worker's.
+worker_clone() {
+  local d="$1" url="$2" here
+  [ -n "$d" ] && [ -n "$url" ] || return 0
+  here="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 0
+  { [ "$here" = "$url" ] || [ "$(url_repo "$here")" = "$(url_repo "$url")" ]; } && printf '%s\n' "$d"
+  return 0
+}
+
+# worker_git_facts <worker row> <clone here|-> <shell job> [<chain>] -> git_facts' line for a session on a fleet worker,
+# from the `git` the worker read (fleet-worker-panel.sh), its PR looked up in <clone>'s PR store by its head
+# and branch as pr_of_head does; a checkout with no commit has no PR. HEAD is in the PR as git_facts reads
+# it when this clone has HEAD (it was pushed); a HEAD only the worker has is in it unless it carries
+# commits no remote holds. behind, conflicts and fork are not read on a worker (-). A row with no `git`,
+# or a repo with no clone here, is a read with a gap: named unreadable and blind_row, so tick keeps the
+# row's last cells.
+worker_git_facts() {
+  local d="$2" shell="${3:--}" chain="${4:-}" f g branch head up unpushed ahead based paths dirty prb pr state ci oid red inpr=1
+  # One jq: host, in, origin, branch, head, upstream, unpushed, ahead, based, then each dirty path on its own line.
+  mapfile -t f < <(jq -r '.host // "a worker", (.git // {} | (.in // "-"), .origin // "-", .branch // "-", .head // "",
+    .upstream // "", .unpushed // 0, .ahead // 0, (if .based == true then 1 else 0 end), (.dirty // [])[])' <<<"$1" 2>/dev/null)
+  g="${f[1]:--}"
+  case "$g" in
+    gone|0|1) ;;
+    *) unreadable "git facts on ${f[0]:-a worker}"; blind_row; g=0 ;;
+  esac
+  [ "$g" = 1 ] || { echo "$g 0 0 - - - 1 - - - - - -"; return; }
+  branch="${f[3]:--}" head="${f[4]:-}" up="${f[5]:-}" unpushed="${f[6]:-0}" ahead="${f[7]:-0}" based="${f[8]:-0}"
+  paths="$(printf '%s\n' "${f[@]:9}")"; dirty=$(( ${#f[@]} - 9 ))
+  if [ "$d" = - ]; then
+    unreadable "PR store for ${f[2]} (no clone here)"; blind_row
+  elif [ -n "$head" ]; then
+    IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead" "$head" "$up")
+    [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
+  fi
+  if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
+    if git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null; then
+      git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
+        && ! git -C "$d" merge-base --is-ancestor "$head" "$oid" 2>/dev/null \
+        && ! git -C "$d" merge-base --is-ancestor "$head" "$(default_base "$d")" 2>/dev/null && inpr=0
+    elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
+  fi
+  [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$based")"
+  echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr $branch - - - ${oid:--} $(dirty_names "$paths")"
+}
+
+# activity_line <status> <open job> <doing> <dir|-> <branch> <head sha|-> <now epoch> -> what the
+# session is doing now, for the ACTIVITY column on Sessions (nc-41), first match wins:
+# parked; testing (a test command runs); building (a Unity authoring run); editing (busy, its last tool call an edit); waiting on
+# <workflow> <N>m (a run on its head still open in the run ledger, the oldest, N since it was
+# queued, +K for the others); red on <workflow>[, ...] (MAIN_STREAKS over its head's runs); gating
+# (a gate command runs); else the status word. CI is read only for a <dir> given (a branch off the
+# default one), at <head>, else HEAD. The ledger lags a run by up to one schedules-sync pass (10m).
+activity_line() {
+  local status="$1" ojob="$2" doing="$3" d="$4" br="$5" head="$6" now="$7" runs ci=""
+  [ "$status" = parked ] && { echo parked; return; }
+  [ "$ojob" = test ] && { echo testing; return; }
+  [ "$ojob" = build ] && { echo building; return; }
+  if [ "$status" = busy ] && [ -n "$EDIT_TOOLS_RE" ] && [[ "$doing" =~ ^($EDIT_TOOLS_RE)(:|$) ]]; then echo editing; return; fi
+  if [ "$d" != - ]; then
+    [ "$head" != - ] || head="$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null || echo -)"
+    if [ "$head" != - ] && runs="$(branch_runs "$d" "$br")"; then
+      ci="$(jq -r --arg h "$head" --argjson now "$now" '
+        map(select(.headSha == $h))
+        | (map(select(.status != "completed")) | sort_by(.createdAt)) as $open
+        | if ($open | length) > 0 then
+            "waiting on \($open[0].workflowName) \([($now - ($open[0].createdAt | fromdateiso8601)) / 60 | floor, 0] | max)m"
+            + (if ($open | length) > 1 then " +\(($open | length) - 1)" else "" end)
+          else ['"$MAIN_STREAKS"' | .workflow] | if length > 0 then "red on \(join(", "))" else empty end
+          end' <<<"$runs" 2>/dev/null)"
+    fi
+  fi
+  if [ -n "$ci" ]; then echo "$ci"; return; fi
+  { [ "$ojob" = gate ] || [ "$ojob" = queue ]; } && { echo gating; return; }
+  echo "${status:--}"
+}
+
+park_pane_gone() {
+  local srv="" pane="" parked="" k v created
+  while IFS='=' read -r k v; do
+    case "$k" in server) srv="$v" ;; pane) pane="$v" ;; parked) parked="$v" ;; esac
+  done <"$1"
+  [ -n "$srv" ] && [ -n "$pane" ] || return 1
+  [ -n "${PARK_PANES[$srv]+x}" ] || PARK_PANES[$srv]="$(tmux -L "$srv" list-panes -a -F '#{pane_id} #{session_created}' 2>/dev/null)" || return 1
+  [ -n "${PARK_PANES[$srv]}" ] || return 1
+  created="$(awk -v p="$pane" '$1 == p { print $2; exit }' <<<"${PARK_PANES[$srv]}")"
+  [ -n "$created" ] || return 0
+  [[ "$parked" =~ ^[0-9]+$ && "$created" =~ ^[0-9]+$ ]] && [ "$created" -gt "$parked" ]
+}
+
+# parked_lines <agent-panel lines> -> one agent-panel-shaped line, status parked, per park
+# ledger whose tmux session (a session:%pane ledger: whose pane) has no live claude again, so a
+# parked session's git, PR and main facts are read like any other's. A ledger beside a live claude
+# is stale: the live row wins. A window ledger is one claude of a shared session (hub/dotfiles),
+# whose other windows stay live; it is stale only when a claude lives in its own pane, since the
+# window index its target recorded renumbers. A legacy session:window_index ledger (before #2116)
+# has a pane id a tmux restart made unmatchable, so it dedupes on its session like a session ledger.
+parked_lines() {
+  local f live panes
+  PARK_PANES=()
+  live="$(jq -r '.target' <<<"$1" 2>/dev/null)"
+  panes="$(jq -r '.pane' <<<"$1" 2>/dev/null)"
+  for f in "$PARKED_DIR"/*; do
+    [ -f "$f" ] || continue
+    park_pane_gone "$f" && continue
+    jq -cn --rawfile l "$f" --arg live "$live" --arg panes "$panes" --arg key "${f##*/}" '
+      ([$l | split("\n")[] | capture("^(?<key>[a-z_]+)=(?<value>.*)$")] | from_entries) as $p
+      | ($p.target // "\($p.server)/\($p.session)") as $t
+      | (if ($key | contains(":%")) then ["\($p.server)/\($p.pane)", ($panes | split("\n"))]
+         else [($t | sub(":[^:]*$"; "")), ($live | split("\n") | map(sub(":[^:]*$"; "")))] end) as [$me, $all]
+      | select($all | index($me) | not)
+      | {target: $t, pane: "\($p.server)/\($p.pane)", status: "parked", plan_mode: false,
+         session_id: $p.session_id, cwd: $p.cwd, idle_since: ($p.parked | tonumber? // 0),
+         context_tokens: 0, plan_file: ""}' 2>/dev/null
+  done
+}
+
+# item_of <qitems> <session id> <server:tmux session> <claudes in that tmux session> <claude start epoch|->
+# -> the queue item this session worked: own:<slug>[,<slug>...] while any runs here (every one,
+# so a merged side item never hides the one still open), moved:<slug> moved on
+# (<where>) once it is done, requeued or running elsewhere, or -. sessions: (Claude session ids)
+# is the match for an item that records them. session: (the tmux session) counts only for one that
+# records none, when one claude lives there, and a done item by it only when it finished after this
+# claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
+# An item still running or waiting here wins over one that moved on; an item that recorded no
+# session: (added by hand, `add --running`) is here when it names this Claude session, and
+# here:<slug> is one waiting here, which decides no bucket but names the item on the row.
+# review:<slug> is one this session parked in review/: its open PR is the item's, and
+# fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
+# so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
+# refused, and the reap, which waits for the session to end, never took over. A - or moved: answer whose
+# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184).
+item_of() {
+  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" '
+    function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
+    {
+      bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
+      if (!bysid && !bysess) next
+      if (($1 == "running" || $1 == "waiting" || $1 == "review") && ($2 == me || ($2 == "-" && bysid))) {
+        if ($1 == "running") own = own (own == "" ? "" : ",") $4
+        else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }
+        if (hereslug == "") hereslug = $4
+        here = 1; next
+      }
+      if ($1 == "done" && !bysid && !(start ~ /^[0-9]+$/ && $5 + 0 >= start + 0)) next
+      if (moved != "") next
+      where = ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
+      moved = $4 " moved on (" where ")"
+    }
+    END {
+      if (own != "") print "own:" own
+      else if (here) print "here:" hereslug
+      else if (rev != "") print "review:" rev
+      else if (moved != "") print "moved:" moved
+      else print "-"
+    }' <<<"$1"
+}
+
+# item_plan <islugs: the comma list of this session's item slugs, or -> <started epoch> <fallback plan> -> the plan this
+# session wrote for its item (one-shot step 1: ~/.claude/plans/<slug>.md), the first slug's that exists, else the fallback.
+# A file older than this claude is an earlier run's of a reused slug. It outranks the plan the transcript last landed against
+# or ticked (collect), so a session that ticked a phase in another plan reads its own (ar-379).
+item_plan() {
+  local sl f
+  if [[ "${2:-}" =~ ^[0-9]+$ ]]; then
+    while IFS= read -r sl; do
+      f="$HOME/.claude/plans/$sl.md"
+      [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$2" ] && { printf '%s\n' "$f"; return 0; }
+    done < <(tr ',' '\n' <<<"${1#-}" | grep .)
+  fi
+  printf '%s\n' "${3:--}"
+}
+
+# canonical_plan <plan file|-> -> the plan phases are read from: the one home of the plan, ~/.agent/plans, never a
+# plan-mode copy. A file under ~/.claude*/plans that is a real file (an account whose plans dir claude-acct has
+# not linked to _live, a peer store-sync has not reached) is a copy that goes stale: 2026-11-18 the tilecast
+# coordinator read 0/5 overdue from one while 2/5 had landed in the canonical plan (ar-3465). A link into
+# ~/.agent/plans already is the canonical file. The copy's canonical is _live/<same name>, else the one live
+# project dir (not _archive, _unscoped) that holds a file of that name, links followed; with neither, or when the
+# candidate is older than the copy (an earlier run's plan of a reused slug, as item_plan rejects), the copy is all
+# there is.
+canonical_plan() {
+  local f="$1" b="${1##*/}" home="$HOME/.agent/plans" c r
+  [[ "$f" == "$HOME"/.claude*/plans/*.md && -f "$f" ]] || { printf '%s\n' "$f"; return 0; }
+  r="$(realpath -q -- "$f" 2>/dev/null)" || r="$f"
+  [[ "$r" == "$home"/* ]] && { printf '%s\n' "$f"; return 0; }
+  if [ -f "$home/_live/$b" ]; then c="$home/_live/$b"
+  else
+    c="$(find -L "$home" -mindepth 2 -maxdepth 2 -name "$b" -type f -not -path "$home/_*" 2>/dev/null)"
+    [ -n "$c" ] && [ "$(wc -l <<<"$c")" -eq 1 ] || c=
+  fi
+  if [ -n "$c" ] && [ "$(stat -L -c %Y "$c")" -ge "$(stat -c %Y "$f")" ]; then printf '%s\n' "$c"; else printf '%s\n' "$f"; fi
+}
+
+# own_slugs <item_of's answer> -> the comma list of slugs it joined to this session (own:a,b running here, or
+# the one waiting here), else nothing. They are the session's own work, not a phase handed off, so they hold no
+# plan phase: the phase is this session's next one until it lands (ar-475: dotfiles-agent-4 read DONE while P4
+# was its own running item, joined by sessions: alone).
+own_slugs() {
+  case "$1" in own:* | here:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
+}
+
+# chain_hold <all items, jsonl> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
+# that one of the session's live items is `after:` and that is not done, else nothing. agent-land's stack_gate refuses to
+# merge (exit 4) while any `after:` item has not closed ok, before any gate runs: a red Merge gate line is that refusal,
+# not the PR's own red (ar-4314: unity-core-playground #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR
+# is held, not stalled (ar-4420: %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it
+# too. A dependency that is done, ok or not, is no wait: ok releases it, and any other close never does, which is the
+# session's to resolve. One of the session's own slugs is no wait either: it holds nothing back that the session is not
+# itself doing.
+chain_hold() {
+  case "${3:-}" in own | review | here) ;; *) return 0 ;; esac
+  [ -n "${2:-}" ] && [ "${2:--}" != - ] || return 0
+  jq -rn --arg own ",$2," '[inputs] as $all
+    | [$all[] | select(.state != "done" and (.slug as $s | $own | contains("," + $s + ",")))
+        | (.after // "") | split(" ")[] | select(. != "" and (. as $d | $own | contains("," + $d + ",") | not))] as $deps
+    | first($all[] | select(.state != "done" and (.slug as $s | $deps | any(. == $s))) | .slug) // empty' <<<"$1" 2>/dev/null
+}
+
+# dispatch_tag <collect's items: "<slug>\t<project>: <slug>" lines> <item_of's relation> <its comma list of slugs>
+# -> the row's [dispatch: <project>: <slug>] tag, else -. It is the row's own item by item_of's join (own, here,
+# review), never its tmux lane: a recycled lane would show the previous Claude's item (ar-860).
+dispatch_tag() {
+  local d=
+  case "$2" in own | here | review) d="$(awk -F'\t' -v sl=",$3," 'index(sl, "," $1 ",") { print $2; exit }' <<<"$1")" ;; esac
+  printf '%s' "${d:--}"
+}
+
+# handoff_of <items: collect's qhand, the jsonl of doc+ask items with a report and an ask> <item_of's answer> -> "<ask id>\t<doc>"
+# when the item is of a doc+ask kind (kinds.json `exit`, by the item's `type`) and has handed its work
+# over: its `report` doc exists and its `ask` is filed. That ask is the deliverable, so it is not the
+# session's open question, and the item has moved on. Else nothing.
+handoff_of() {
+  local slug="${2#*:}" ask doc
+  case "$2" in own:* | moved:*) ;; *) return 0 ;; esac
+  [ -n "$1" ] || return 0
+  IFS=$'\t' read -r ask doc < <(jq -r --arg s "${slug%% *}" 'select(.slug == $s) | [.ask, .report] | @tsv' <<<"$1" 2>/dev/null)
+  [ -n "${ask:-}" ] && [ -f "${doc/#\~/$HOME}" ] && compgen -G "$ASK_ROOT/*/$ask.md" >/dev/null && printf '%s\t%s\n' "$ask" "$doc"
+  return 0
+}
+
+remote_panel_lines() {
+  local name out rc why all='' quiet=()
+  fleet_hosts >/dev/null
+  while IFS= read -r name; do
+    # Exit 3 is a read with a gap (agent-panel README): keep its rows, and name it so tick does
+    # not log the sessions it missed as gone.
+    rc=0; out="$(fleet_host_panel "$name")" || rc=$?
+    [ "$rc" -eq 3 ] && { unreadable "agent-panel@$name"; echo + >> "$CACHE/blind"; }
+    [ "$rc" -eq 0 ] || quiet+=("$name")
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+      # ssh exits 255 when the host does not answer; 124 is fleet_host_panel's timeout; any other code is agent-panel's own failure.
+      why="did not answer"; [ "$rc" -eq 255 ] || why="ran agent-panel, which exited $rc"; [ "$rc" -ne 124 ] || why="ran past ${_FH_PANEL_SECS}s"
+      jq -cn --arg h "$name" --arg w "$why" '{host: $h, why: $w}' >> "$CACHE/silent"
+      continue
+    fi
+    [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
+  done < <(fleet_hosts | jq -r .name)
+  printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
+    echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
+  return 0
+}
+
+# phases_word <plan file|-> <in plan mode 0|1> <done> <total|-> -> session_bucket's <phases> word. A plan the pane
+# recorded that does not exist (every account shares ~/.claude/plans, claude-acct) is not a session with no plan:
+# its phases are unknown, so it is never read as finished (ar-2368). In plan mode, though, the pane names the plan
+# path before Claude writes it: no file yet is no plan, not missing (ar-3918).
+phases_word() {
+  if [ "$1" = - ] || { [ "$2" = 1 ] && [ ! -f "$1" ]; }; then echo -
+  elif [ ! -f "$1" ]; then echo missing
+  elif [ "$4" = - ]; then echo none
+  else echo "$3/$4"; fi
+}

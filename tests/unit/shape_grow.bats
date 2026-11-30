@@ -276,6 +276,36 @@ EOF
   assert_failure 1
 }
 
+@test "copy: a constant a monolith moved into its tool folder is no copy; the same constant in a third file is (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/other"; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src/tool"; ln -s src/tool/tool "$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/src/tool/tool"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/third.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'third.sh:2 copy constant LEDGER'
+}
+
+@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+  cnf 'block-lines 6'
+  : >"$R/README"; a=$(commit)
+  for t in one two; do
+    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+  done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  for t in three four; do printf '#!/usr/bin/env bash\nSPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")\n' >"$R/$t"; done; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'copy constant SPLIT_DIR'
+}
+
 @test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)

@@ -5,9 +5,10 @@
 # agent-notify records its page instead of reaching a phone.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/tool_text'
+  load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
   SH="$REPO_ROOT/.local/bin/fleet-shepherd"
@@ -2662,7 +2663,7 @@ gw_accts() {
   STUB_ACCTS="$(accts true 40 40)" run "$SH" due
   assert_success
   assert_output 'limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move hub/dotfiles:2 --to alt'
-  run grep -nE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$REPO_ROOT/.local/bin/fleet-shepherd"
+  run grep -nE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$(tool_file fleet-shepherd)"
   assert_failure
 }
 
@@ -2911,14 +2912,15 @@ gw_accts() {
   doc "[$(row a STALLED false false)]"
   "$SH" check >/dev/null
   # a copy whose cmd_due fails loudly: skip must not call it
-  # (in a bin/ with the repo's lib beside it: the script sources ../lib/tmux-servers.sh)
-  mkdir -p "$BATS_TEST_TMPDIR/bin"
-  ln -s "$(dirname "$(readlink -f "$SH")")/../lib" "$BATS_TEST_TMPDIR/lib"
-  sed 's/^cmd_due() {$/cmd_due() { echo "cmd_due called" >\&2; return 9;/' "$SH" > "$BATS_TEST_TMPDIR/bin/sh-nocmd"
-  chmod +x "$BATS_TEST_TMPDIR/bin/sh-nocmd"
-  grep -q 'cmd_due called' "$BATS_TEST_TMPDIR/bin/sh-nocmd"   # the sed matched
-  FLEET_LEAD_FUNCTIONS="$(dirname "$(readlink -f "$SH")")/../../.config/fleet-lead/functions.tsv" \
-    run "$BATS_TEST_TMPDIR/bin/sh-nocmd" skip 'nudge STALLED: a f-a' 'why'
+  # (a copy of the tool folder whose ../../bin is the repo's: the script sources ../lib/tmux-servers.sh)
+  local c="$BATS_TEST_TMPDIR/copy"
+  mkdir -p "$c/src"
+  cp -r "$REPO_ROOT/.local/src/fleet-shepherd" "$c/src/fleet-shepherd"
+  ln -s "$REPO_ROOT/.local/bin" "$c/bin"
+  sed -i 's/^cmd_due() {$/cmd_due() { echo "cmd_due called" >\&2; return 9;/' "$c/src/fleet-shepherd/lib/check.sh"
+  grep -q 'cmd_due called' "$c/src/fleet-shepherd/lib/check.sh"   # the sed matched
+  FLEET_LEAD_FUNCTIONS="$REPO_ROOT/.config/fleet-lead/functions.tsv" \
+    run "$c/src/fleet-shepherd/fleet-shepherd" skip 'nudge STALLED: a f-a' 'why'
   assert_success
   refute_output --partial 'cmd_due called'
 }
