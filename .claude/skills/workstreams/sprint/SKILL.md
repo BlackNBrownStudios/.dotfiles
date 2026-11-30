@@ -51,7 +51,7 @@ Not for fixing or re-sending a release the system cut (builds, Steam upload, the
 
    `--hours` runs from one minute up to 720 hours. The command prints the rows committed, the capacity they filled, how many rows the earlier snapshot held, and the pinned rows left out. What it does:
    - The capacity is what the agent lane shipped over its budget window, scaled to `h` hours.
-   - Rows fill it in this order: `#urgent`, then in progress, then `#requested`, then the rest, smallest first within each. A row too heavy for what is left is skipped.
+   - Rows fill it in this order: `#urgent`, then in progress, then the release's blockers, then `#requested`, then the rest, smallest first within each. A blocker is a row under an epic tagged for this version or an earlier one (`#of/<epic>` at any depth); to make a row a blocker, file it under that epic, since there is no blocker tag. A row too heavy for what is left is skipped.
    - A row that cannot land by the cut is left out: one behind `#after/<id>` of a row still open, or one held by an `#at/` gate that opens at or after the cut or cannot be read (a malformed `#at/9pm` keeps a row out).
    - The human lane commits nothing, because it has no measured pace.
    - A session runs it only on a version with no snapshot yet. Replacing a snapshot is a relock, which only the human can run from their own terminal; nothing waits on one (step 4). Every roll writes the next version's snapshot, so a rolled open version is usually already locked; a session sets up the next sprint by queueing it (step 7).
