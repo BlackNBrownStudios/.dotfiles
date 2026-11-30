@@ -1239,3 +1239,31 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
     undated.as_object_mut().unwrap().remove("generated_epoch");
     assert_eq!(said(&undated).len(), 1);
 }
+
+/// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
+/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+#[test]
+fn a_levelled_ask_is_a_decision_not_a_need() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "a1", "project": "repo", "question": "Unlevelled?", "kind": "question",
+         "claude_session": "sid-1", "created": 1793894400},
+        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+        {"id": "a3", "project": "repo", "question": "Critical?", "kind": "question",
+         "judge_level": "critical", "created": 1793894400},
+    ]);
+    let h = build(Some(&st), None, None, None, NOW);
+    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&h.decisions), ["a2"], "{:?}", ids(&h.decisions));
+    let needs = ids(&h.needs);
+    assert!(!needs.contains(&"a2".to_string()), "{needs:?}");
+    // Negative control: a critical ask, an unlevelled one and a session at a prompt stay.
+    for id in ["a1", "a3", "hub/dotfiles:2"] {
+        assert!(needs.contains(&id.to_string()), "{id}: {needs:?}");
+    }
+    assert_eq!(h.waiting().count, h.needs.len());
+    assert!(h.decisions.iter().all(|n| n.rank >= 1));
+    let v = serde_json::to_value(&h).unwrap();
+    assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
+}

@@ -970,17 +970,19 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
 }
 
 pub fn build(i: &Inputs) -> Briefing {
-    let n = i.home.waiting().count;
-    let d = i.home.needs.iter().filter(|r| r.is_decision()).count();
-    let waits: Vec<Need> = i
+    // Home lists the day's decisions apart from Needs you; the briefing counts both.
+    let rows: Vec<Need> = i
         .home
         .needs
         .iter()
-        .filter(|r| !r.is_decision())
+        .chain(&i.home.decisions)
         .cloned()
         .collect();
+    let n = rows.len();
+    let d = rows.iter().filter(|r| r.is_decision()).count();
+    let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
     let needs = needs(&waits, i.now);
-    let decisions = decisions(&i.home.needs, i.now);
+    let decisions = decisions(&rows, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
