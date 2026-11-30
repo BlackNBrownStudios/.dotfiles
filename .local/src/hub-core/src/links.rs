@@ -349,6 +349,45 @@ mod tests {
     }
 
     #[test]
+    fn the_counts_kinds_have_one_address_on_each_surface() {
+        let rows = [
+            (
+                Kind::ReleaseRuns,
+                "",
+                "#infra/runs?bq=release:*",
+                "infra",
+                "runs release:*",
+            ),
+            (
+                Kind::JobsView,
+                "source:unity result:fail",
+                "#infra/jobs?q=source%3Aunity%20result%3Afail",
+                "infra",
+                "jobs source:unity result:fail",
+            ),
+            (
+                Kind::SessionCost,
+                "ab12cd",
+                "#costs/spend?sid=ab12cd",
+                "costs",
+                "spend sid=ab12cd",
+            ),
+            (
+                Kind::ProjectQueue,
+                "dotfiles",
+                "#queue?q=project:dotfiles",
+                "queue",
+                "project:dotfiles",
+            ),
+        ];
+        for (kind, id, href, tab, args) in rows {
+            let l = Link::to(kind, id);
+            assert_eq!(l.href(), href);
+            assert_eq!(l.tab_args(), Some((tab, args.to_string())));
+        }
+    }
+
+    #[test]
     fn each_kind_has_one_address_on_each_surface() {
         let both = |k, id: &str| {
             let l = Link::to(k, id);
@@ -431,34 +470,6 @@ mod tests {
             (
                 "#infra/runs?bq=pr:=Kblack0610%2F.dotfiles%231924".into(),
                 a("infra", "runs pr:=Kblack0610/.dotfiles#1924")
-            )
-        );
-        assert_eq!(
-            both(Kind::ReleaseRuns, ""),
-            (
-                "#infra/runs?bq=release:*".into(),
-                a("infra", "runs release:*")
-            )
-        );
-        assert_eq!(
-            both(Kind::JobsView, "source:unity result:fail"),
-            (
-                "#infra/jobs?q=source%3Aunity%20result%3Afail".into(),
-                a("infra", "jobs source:unity result:fail")
-            )
-        );
-        assert_eq!(
-            both(Kind::SessionCost, "ab12cd"),
-            (
-                "#costs/spend?sid=ab12cd".into(),
-                a("costs", "spend sid=ab12cd")
-            )
-        );
-        assert_eq!(
-            both(Kind::ProjectQueue, "dotfiles"),
-            (
-                "#queue?q=project:dotfiles".into(),
-                a("queue", "project:dotfiles")
             )
         );
         assert_eq!(
