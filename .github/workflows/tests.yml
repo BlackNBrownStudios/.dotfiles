@@ -70,7 +70,11 @@ defaults:
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
-# tests/unit/ci_gate.bats fails on a job with any other runs-on.
+# tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
+# shards' overflow: the repo variable CI_POOL_SHARDS (N) sends the shards past the first N of a run
+# to GitHub-hosted (the matrix `runner` field, tests/shard.sh --matrix), and a fork's shards always
+# go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
+# loads the test image from the Actions cache, as a fork does.
 jobs:
   # A push to main whose tree a green pull_request run already tested skips the suite: tests/gated.sh
   # holds the invariant (one squash commit, an up-to-date head with main's tree, a green run on it)
@@ -177,6 +181,9 @@ jobs:
       actions: read
     env:
       FAST_SHARDS: unit=24 integ=6
+      # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
+      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
+      SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
       table: ${{ steps.junit.outputs.table }}
@@ -347,10 +354,11 @@ jobs:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image]
     if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' }}
-    runs-on: &job-pod ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
-    # An empty image runs the job on the runner itself.
+    # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
+    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
+    # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image
-      image: ${{ needs.image.outputs.job-image }}
+      image: ${{ matrix.runner != 'hosted' && needs.image.outputs.job-image || '' }}
       credentials:
         username: ci
         password: ${{ secrets.CI_REGISTRY_PASSWORD }}
@@ -388,7 +396,7 @@ jobs:
           cat "$RUNNER_TEMP/split"
           [ ! -s "$RUNNER_TEMP/files" ] || echo run=true >>"$GITHUB_OUTPUT"
       # The image (tests/Dockerfile), only for a shard with files to run and not already in it.
-      - if: steps.pick.outputs.run == 'true' && needs.image.outputs.job-image == ''
+      - if: steps.pick.outputs.run == 'true' && (needs.image.outputs.job-image == '' || matrix.runner == 'hosted')
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -777,8 +785,8 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - name: lint
         run: tests/docker.sh lint
-      # No long function grows and no copy is added (.local/bin/shape-grow, whose header holds the
-      # rules; .config/shape-grow/copy.conf at the base tunes the copy checks). A pull request
+      # No long function or file grows and no copy is added (.local/bin/shape-grow, whose header holds
+      # the rules; .config/shape-grow/copy.conf and size.conf at the base tune them). A pull request
       # only: it measures what the merge adds to the base tip. The body comes from the API when the
       # step runs, not from the event, so a re-run after adding a "Split:" or "Dup:" line sees it;
       # agent-land checks that each such row is open and names what it covers. A body that cannot

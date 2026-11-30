@@ -541,10 +541,11 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
     // is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
     // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
-    // 0 would be a guess, so the kinds read nothing.
+    // 0 would be a guess, so the kinds read nothing. So too with GitHub's own runners' jobs unread.
     let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
     let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
-        && (!pods_running || !infra.get("job_kind").is_empty());
+        && (!pods_running || !infra.get("job_kind").is_empty())
+        && !crate::ci::hosted_unread(infra);
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
     let mut out: Vec<Pool> = names
         .into_iter()

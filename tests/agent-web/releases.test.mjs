@@ -17,7 +17,7 @@ const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
-const parts = { "rel-head": part(), "rel-facets": part(), "rel-tiles": part(), "rel-body": part(), "rel-tail": part(), "relrun-head": part(), "relrun-facets": part(), "relrun-tiles": part(), "relrun-body": part() };
+const parts = { "rel-head": part(), "rel-facets": part(), "rel-tiles": part(), "rel-body": part(), "rel-tail": part() };
 const doc = { body: el(), getElementById: (id) => (id === "releases" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, activeElement: null, hidden: false };
 const asked = [];
 const posted = [];
@@ -191,7 +191,7 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   const b = box.innerHTML;
   assert.match(b, /^<div class="seg fseg istrip" role="tablist">/, "the strip stays on top");
   assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="bad">drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
-  assert.doesNotMatch(b, /rel-q|<tr class="jr"|relrun-head/, "no search bar, list or Release runs under a page");
+  assert.doesNotMatch(b, /rel-q|<tr class="jr"|Release runs:/, "no search bar, list or Release runs line under a page");
   assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="warn">alpha: no alpha target deployed<\/span><\/div>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">prev 1\/1, deployed 1\/2 \(1 none declared\)<\/span>/);
   run("st.views.releases = ''");
@@ -385,52 +385,37 @@ test("leaving the page for the table draws the list again", async () => {
 });
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
-const shipped = {
-  forge: "github.com", repo: "o/binks", id: 77, attempt: 1, workflow: "Deploy", title: "deploy v2", branch: "v2", event: "push", sha: "abc", status: "completed",
-  conclusion: "success", prs: [], url: "https://github.com/o/binks/actions/runs/77", owner: "", state: "green", level: "ok", started: NOW() - 300, took: 125, release: { project: "binks", tag: "v2", href: "#releases/apps/binks%2Fv2" },
-};
-const bdata = (o = {}) => ({
-  at: NOW() - 60, stale_after: 1800, rows: [shipped], more: 0, errors: [], times: [], quarantine: [],
-  table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], columns: ["started", "state", "repo", "workflow", "branch", "took", "owner", "release", "forge", "event", "title"].map(bcol), facets: [] },
-  ...o,
-});
-const showRuns = (d = bdata()) => { show(); Object.assign(run("relRuns"), { data: d, err: null, sel: null, log: null, detail: null }); run("relst.render()"); };
+// The Apps footer: the served Release runs count (hub_core::builds::release_line, Releases::release_runs).
+const RUNS_LINE = { says: { role: "note", text: "Release runs: 3 in 30d, 1 failed" }, n: 3, level: "bad", href: "#infra/runs?bq=release:*" };
+const showApps = (d = data({ release_runs: RUNS_LINE })) => { show(d); };
 
-test("Release runs lists the runs tied to a release with the tag each ran on", () => {
-  showRuns();
+test("the Apps table ends in the served Release runs count, linking to Infra's Runs with the release facet", () => {
+  showApps();
   const b = box.innerHTML;
-  assert.match(b, /<div data-tbl="b"><div id="relrun-head"><h2 class="sec" id="sec-runs">Release runs <span class="n">1<\/span><\/h2><\/div>/);
-  assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv2" title="this release as a pipeline">v2<\/a><\/td><\/tr>/);
-  assert.ok(b.indexOf("sec-runs") > b.indexOf(`data-key="binks"`), "after the apps");
-  showRuns(bdata({ rows: [], table: { ...bdata().table, total: 0, shown: 0 } }));
-  assert.match(box.innerHTML, /No run tied to a release in 30 days\./);
+  assert.match(b, /<div class="cline"><a class="bad" href="#infra\/runs\?bq=release:\*">Release runs: 3 in 30d, 1 failed<\/a><\/div>/);
+  assert.ok(b.indexOf("Release runs:") > b.indexOf(`data-key="binks"`), "after the apps");
+  assert.doesNotMatch(b, /relrun|sec-runs|<tr class="br/, "no run table here: Infra's Runs is its one home");
 });
 
-test("a builds event re-reads Release runs (scope=release, its own view keys) and the apps, whose build runs it changes, only while the tab is open", async () => {
-  builds = bdata();
+test("a failed builds read shows the count line as not read, never a zero", () => {
+  const NOT_READ = run("NOT_READ");
+  showApps(data({ release_runs: { says: { role: "note", text: `Release runs: ${NOT_READ}` }, n: null, level: "warn", href: "#infra/runs?bq=release:*" } }));
+  assert.match(box.innerHTML, new RegExp(`>Release runs: ${NOT_READ}<`));
+  assert.doesNotMatch(box.innerHTML, /Release runs: 0/);
+});
+
+test("a builds event re-reads the apps, whose count and build runs it changes, only while the tab is open", async () => {
   body = data();
-  run("st.tab = 'releases'; st.views.releases = 'q=project%3Abinks&bq=repo%3Ao%2Fbinks'");
+  run("st.tab = 'releases'; st.views.releases = 'q=project%3Abinks'");
   asked.length = 0;
   run("TABS.releases").onEvent({ kind: "builds" });
   await settled();
-  assert.deepEqual(asked, ["/api/releases?q=project%3Abinks", "/api/builds?bq=repo%3Ao%2Fbinks&scope=release"]);
+  assert.deepEqual(asked, ["/api/releases?q=project%3Abinks"], "one read: the count rides the apps read, Release runs has no read of its own");
   run("st.tab = 'home'; st.views.releases = ''");
   asked.length = 0;
   run("TABS.releases").onEvent({ kind: "builds" });
   await settled();
   assert.equal(asked.length, 0);
-});
-
-test("opening a release run reads its jobs and log inside the Releases page", async () => {
-  showRuns();
-  detail = { key: {}, title: "#77 Deploy green", header: "end to end 2m", coverage: "full", coverage_text: "full", attempts: [1], jobs: [] };
-  asked.length = 0;
-  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "tr.br" ? { dataset: { bkey: "github.com|o/binks|77|1" } } : null) } });
-  await settled();
-  assert.deepEqual(asked, ["/api/builds/detail?forge=github.com&repo=o%2Fbinks&run_id=77&attempt=1", "/api/builds/log?forge=github.com&repo=o%2Fbinks&run_id=77&attempt=1"]);
-  assert.match(box.innerHTML, /<b>Release<\/b> <a href="#releases\/apps\/binks%2Fv2">binks v2<\/a>/);
-  assert.match(box.innerHTML, /<b>#77 Deploy green<\/b>/);
-  run("relRuns.sel = null; relRuns.log = null; relRuns.detail = null");
 });
 
 test("a new snapshot re-reads only while the tab is open", async () => {
@@ -461,35 +446,33 @@ test("showing the tab reads the view in the URL, which a Projects badge links to
 });
 
 
-// Inner tabs: Apps (the table and an opened app) and Release runs, over hub_core::layout's groups.
+// Inner tabs: Apps (the table and an opened app) and Flow, over hub_core::layout's groups.
 const shownIn = (h, id) => !new RegExp(`data-in="${id}" hidden`).test(h) && new RegExp(`data-in="${id}"`).test(h);
-const relOn = (arg) => { run(`st.arg = ${JSON.stringify(arg)}; st.section = null`); showRuns(); return box.innerHTML; };
+const relOn = (arg) => { run(`st.arg = ${JSON.stringify(arg)}; st.section = null`); show(); return box.innerHTML; };
 
-test("Releases opens on Apps, and a URL naming Release runs opens it with Apps hidden", () => {
+test("Releases opens on Apps, and the old Release runs address is Infra's Runs under the release facet", () => {
   // An empty arg is the first inner tab (Apps); a section id is the inner tab holding it.
-  for (const [hash, arg] of [["#releases", ""], ["#releases/runs", "runs"], ["#releases/detail", "apps"], ["#releases/table", "apps"], ["#releases?q=project:binks", ""]]) {
+  for (const [hash, arg] of [["#releases", ""], ["#releases/detail", "apps"], ["#releases/table", "apps"], ["#releases?q=project:binks", ""]]) {
     assert.equal(ctx.route(hash).arg, arg, hash);
   }
-  // Builds and Tests moved to Infra's CI (layout::MOVED).
-  for (const hash of ["#releases/builds", "#releases/tests"]) assert.equal(ctx.route(hash).tab, "infra", hash);
+  // Builds and Tests moved to Infra's CI, Release runs to Infra's Runs filtered to release (layout::ALIASES).
+  for (const hash of ["#releases/builds", "#releases/tests", "#releases/runs"]) assert.equal(ctx.route(hash).tab, "infra", hash);
+  const r = ctx.route("#releases/runs");
+  assert.deepEqual([r.section, r.query], ["runs", "bq=release:*"]);
+  assert.equal(ctx.route("#releases/builds").query, "", "the other moved runs address carries no search");
   const apps = relOn("");
-  assert.ok(shownIn(apps, "apps") && !shownIn(apps, "runs"));
+  assert.ok(shownIn(apps, "apps") && !shownIn(apps, "flow"));
   assert.match(apps, /data-itab="apps" class="on" aria-selected="true"/);
-  assert.doesNotMatch(apps, /data-itab="builds"|data-itab="tests"/);
-  const r = relOn("runs");
-  assert.ok(shownIn(r, "runs") && !shownIn(r, "apps"));
+  assert.doesNotMatch(apps, /data-itab="builds"|data-itab="tests"|data-itab="runs"|>Release runs</);
   run("st.arg = ''");
 });
 
-test("a count shows beside an inner tab needing a look: a bad app, a release run needing a look", () => {
+test("a count shows beside an inner tab needing a look: a bad app", () => {
   const h = relOn("");
   assert.doesNotMatch(h, />Apps <span class="pill/);
-  assert.doesNotMatch(h, />Release runs <span class="pill/, "a run without look set counts nothing");
   Object.assign(relst.data, { look: true });
-  Object.assign(run("relRuns").data, { look: true });
   run("relst.render()");
   assert.match(box.innerHTML, />Apps <span class="pill warn">1<\/span>/);
-  assert.match(box.innerHTML, />Release runs <span class="pill warn">1<\/span>/);
   run("st.arg = ''");
 });
 
@@ -548,7 +531,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   await settled();
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
-  assert.ok(shownIn(h, "flow") && !shownIn(h, "apps") && !shownIn(h, "runs"));
+  assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");

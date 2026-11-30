@@ -23,7 +23,7 @@ Land a dotfiles change that spans the TWO-repo public/private split correctly - 
 | Repo | Path | Remote | Default | Holds |
 |---|---|---|---|---|
 | PUBLIC | `~/.dotfiles` | `git@github.com:Kblack0610/.dotfiles.git` | `main` | generic, shareable config |
-| PRIVATE overlay | `~/.dotfiles-private` | `git@github.com:Kblack0610/.dotfiles-private.git` | `main` | anything referencing internal infra |
+| PRIVATE overlay | `~/.dotfiles-private` | Forgejo `kblack0610/.dotfiles-private` (its URL: the overlay's `dotfiles-private-remotes`); `git@github.com:Kblack0610/.dotfiles-private.git` is its mirror, remote `github` | `main` | anything referencing internal infra |
 
 - Both are stowed onto `$HOME` (`stow --no-folding .`), so their trees overlap. A runtime file
   like `~/.local/bin/notes-sync` is a stow symlink into ONE of the two repos' working copies.
@@ -86,8 +86,9 @@ git worktree add -b feat/<slug> "$WT" origin/main
 diff "$WT/<path>" ~/.dotfiles/<path>           # should show ONLY your changes
 cp ~/.dotfiles/<path> "$WT/<path>"
 ( cd "$WT" && bash -n <script> && git add <path> && git commit -m '...' && git push -u origin feat/<slug> )
-gh pr create -R Kblack0610/.dotfiles-private ...
 ```
+
+The overlay's PRs are on Forgejo, which `gh` cannot reach: open one with the forgejo-ops skill's "Pull requests" recipe (owner `kblack0610`, repo `.dotfiles-private`, base `main`). A PR opened on the GitHub mirror is closed on sight.
 
 ## Step 3 - merge both, then clean up
 
