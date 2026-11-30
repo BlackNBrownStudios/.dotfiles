@@ -7,11 +7,11 @@
 
 set -euo pipefail
 
-DOTFILES="$HOME/.dotfiles"
+STOWED="$HOME/.dotfiles"
 SYNC_PATH=".config/codex/sync-ai-global-config.sh"
-SYNC_SCRIPT="$DOTFILES/$SYNC_PATH"
+SYNC_SCRIPT="$STOWED/$SYNC_PATH"
 
-[ "$(git rev-parse --show-toplevel)" = "$(cd "$DOTFILES" 2>/dev/null && pwd -P)" ] || exit 0
+[ "$(git rev-parse --show-toplevel)" = "$(cd "$STOWED" 2>/dev/null && pwd -P)" ] || exit 0
 
 # Not grep -q: it would exit at the first match, and pipefail would read diff-tree's SIGPIPE as no match.
 if git diff-tree --no-commit-id --name-only -r HEAD | grep -xF "$SYNC_PATH" >/dev/null; then
