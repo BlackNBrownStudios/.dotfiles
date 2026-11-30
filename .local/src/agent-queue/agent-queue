@@ -648,8 +648,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  stats) shift; queue_stats "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

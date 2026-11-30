@@ -829,10 +829,10 @@ J
 
 @test "stats: held_s is how long the hold has stood, 0 with none" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c .held_s <<<"$output")" 0
   hold_for 90 'fleet-assess says HOLD, queue item one waits'
-  run cmd_stats
+  run dispatch_stats
   jq -e '.held_s >= 5400 and .held_s < 5500' <<<"$output"
 }
 
@@ -909,10 +909,10 @@ J
   new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
   queued_item one high "$new"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
-  DISPATCH_LOW_WATER=1 run cmd_stats
+  DISPATCH_LOW_WATER=1 run dispatch_stats
   assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
 }
 
@@ -938,7 +938,7 @@ J
     printf -- '- %s reaped game-agent-8: queue item parked review -> waiting\n' "$(t 32)"
     printf -- '- %s reaped game-agent-8: queue item parked waiting -> review\n' "$(t 22)"
   } > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[13,1,["undone"]]'
 }
@@ -961,7 +961,7 @@ J
     printf -- '- %s reaped game-agent-2: queue item a waiting -> running\n' "$(t 10)"
     printf -- '- %s reaped game-agent-9: session gone, queue item z done with PR 7\n' "$(t 5)"
   } > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.runnable, .runnable_urgent]' <<<"$output")" '[2,1]'
   # ar-2310: the starved verdict is the queue-starved watch's; recomputing it here cost 18s.
@@ -985,14 +985,14 @@ J
     jq -nc '{steps: [{step: "queued", in_1h: 1, in_6h: 2, in_24h: 3}, {step: "running", in_1h: 4, in_6h: 5, in_24h: 6},
       {step: "done", in_1h: 7, in_6h: 8, in_24h: 9, done_ok: 6, done_failed: 2, done_cancelled: 1}]}'
   }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.added_1h, .added_6h, .added_24h, .started_1h, .started_6h, .started_24h, .done_1h, .done_6h, .done_24h, .failed_24h]' <<<"$output")" '[1,2,3,4,5,6,7,8,9,2]'
   # The queue's own counts still ride along beside it.
   assert_equal "$(jq -r .queued <<<"$output")" 1
   # NEGATIVE CONTROL: no record, no flow keys, and the rest of stats still reads.
   notes() { [ "$*" = "log --steps --json" ] && return 1; command notes "$@"; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("done_1h"), has("added_24h"), has("failed_24h"), .runnable]' <<<"$output")" '[false,false,false,1]'
 }
@@ -1004,7 +1004,7 @@ J
   for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -r .runnable <<<"$output")" 80
 }
@@ -1020,18 +1020,18 @@ J
   sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
   export DISPATCH_STARVED_MIN=100000
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[2,2]'
   jq -e '.oldest_urgent_s >= 10790 and .oldest_urgent_s <= 10900 and .oldest_high_s >= 10790 and .oldest_high_s <= 10900' <<<"$output"
   # No urgent item a start would take: none counted and no age, not the high ones' age.
   rm "$AGENT_QUEUE_DIR"/queued/*-urgent-ok.md "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high, .oldest_urgent_s]' <<<"$output")" '[0,2,null]'
   jq -e '.oldest_high_s >= 10790' <<<"$output"
   # A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
   sed -i "s/^queued: /asked: $(date +%F)\ntags: requested\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-high-a.md
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[1,1]'
 }
 
@@ -1052,17 +1052,17 @@ J
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
   # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
   assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
   notes() { echo '{"rows":[{"lane":"agent","state":"open"}]}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
   notes() { return 1; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
 }
@@ -1082,18 +1082,18 @@ J
               {"lane":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
               {"lane":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
   }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
   assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
   # No row shipped in the window: days_left is null, the counts stay.
   notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
   # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
   notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
 }
@@ -1107,28 +1107,28 @@ J
       {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
       {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
   }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
   # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
   notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, .sprints[0].size, .sprints[0].days_left]' <<<"$output")" '[2,5,null]'
   # A board without sprints, or one that fails, leaves the key out: a reader shows -, never 0.
   notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2}}'; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("sprints")]' <<<"$output")" '[true,false]'
   notes() { return 1; }
-  run cmd_stats
+  run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("sprints")' <<<"$output")" false
 }
 
 @test "stats fails, saying so, when the queue is unreadable" {
   stub agent-queue 'exit 1'
-  run cmd_stats
+  run dispatch_stats
   assert_failure
   assert_output '{"error":"agent-queue unreadable"}'
 }
@@ -1746,7 +1746,7 @@ J
   assert_equal "$(jq -c '[.focus, .focus_runnable, .runnable]' <<<"$output")" '[["game"],1,2]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'focus:     game, whose release windows run as sprints; 1 runnable item(s) of it'
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
 }
 

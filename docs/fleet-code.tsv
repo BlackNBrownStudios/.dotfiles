@@ -188,7 +188,7 @@ agent-queue	cmd_mine	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_ask_holds	.local/src/agent-queue/lib/list.sh
 agent-queue	resume_takes	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_human_work	.local/src/agent-queue/lib/list.sh
-agent-queue	queue_stats	.local/src/agent-queue/lib/list.sh
+agent-queue	cmd_stats	.local/src/agent-queue/lib/list.sh
 agent-queue	move_to	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_claim	.local/src/agent-queue/lib/move.sh
 agent-queue	set_hand_host	.local/src/agent-queue/lib/move.sh
@@ -1046,7 +1046,7 @@ fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	headroom_last	.local/src/fleet-dispatch/lib/status.sh
-fleet-dispatch	cmd_stats	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	dispatch_stats	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	harness_ready_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_harness_ready	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_kit	.local/src/fleet-dispatch/lib/hosts.sh
