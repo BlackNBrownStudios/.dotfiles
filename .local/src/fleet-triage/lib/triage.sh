@@ -280,8 +280,8 @@ cause_tries() {
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
-    | if any(.[]; .state == "queued" or .state == "running" or .state == "review" or .state == "waiting"
-                or (.state == "done" and (.merged // "") != "" and (settles >= $now or after_verdict)))
+    | if any(.[]; .state != "done"
+                or ((.merged // "") != "" and (settles >= $now or after_verdict)))
          or ($owned and any($tries[]; .state == "done" and .status == "ok"))
       then -1 else ($tries | length) end' <<<"$1"
 }
@@ -512,7 +512,7 @@ triage_ask_held() {
   # no call. A word missed here shortens the hold to TRIAGE_ASK_HOLD_SEC, never posts at once.
   words=$(grep -oE '[A-Za-z0-9]+(-[A-Za-z0-9]+)*' <<<"$why" | sort -u)
   jq -e --arg w "$words" '($w | split("\n") | map(select(contains("-")))) as $s
-    | any(.[]; (.slug | IN($s[])) and (.state | IN("queued", "running", "review", "waiting")))' <<<"$2" >/dev/null 2>&1 && return 0
+    | any(.[]; (.slug | IN($s[])) and .state != "done")' <<<"$2" >/dev/null 2>&1 && return 0
   for tok in $words; do
     [[ "$tok" =~ ^[A-Za-z0-9]{6}$ && "$tok" =~ [A-Z0-9] ]] || continue
     at=$($TRIAGE_ASK_CMD show "$tok" 2>/dev/null) || continue
@@ -547,7 +547,7 @@ alerts_readable() {
 row_in_hand() {
   local rc
   [[ $2 =~ id:([a-z]+-[0-9]+) ]] || return 0
-  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; (.state | IN("queued", "running", "waiting", "review"))
+  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .state != "done"
     and ((.row // "") | . == $id or endswith(":" + $id)))' <<<"$1" >/dev/null 2>&1
   rc=$?; [ "$rc" != 1 ]
 }

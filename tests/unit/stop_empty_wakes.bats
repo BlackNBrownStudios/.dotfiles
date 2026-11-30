@@ -27,6 +27,8 @@ user() { jq -cn --arg t "$1" '{type: "user", isSidechain: false, message: {role:
 expiry() { user $'<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "w"</summary>\n<event>[Monitor expired after 30m with no events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>'; }
 result() { jq -cn '{type: "user", message: {content: [{type: "tool_result", content: "Monitor started (task b2)"}]}}' >> "$TX"; }
 wake() { expiry; result; }
+# The harness marks its compaction summary isCompactSummary, as a live transcript has it.
+compaction() { jq -cn '{type: "user", isSidechain: false, isCompactSummary: true, message: {role: "user", content: "This session is being continued from a previous conversation that ran out of context."}}' >> "$TX"; }
 run_check() { run bash "$CHECK" <<<"$(jq -cn --arg t "$TX" '{session_id: "sid-1", transcript_path: $t, cwd: "/r/dotfiles", stop_hook_active: false}')"; }
 
 @test "EMPTY_WAKE_MAX empty expiries since the human's prompt block once with the step and label the session spinning" {
@@ -59,7 +61,7 @@ run_check() { run bash "$CHECK" <<<"$(jq -cn --arg t "$TX" '{session_id: "sid-1"
 }
 
 @test "a compaction, a skill load and a Stop-hook note neither count nor reset the run" {
-  user "go"; wake; user "This session is being continued from a previous conversation that ran out of context."
+  user "go"; wake; compaction
   user "Base directory for this skill: /x"; wake; user "Stop hook feedback: x"; wake
   run_check
   [ "$(jq -r .decision <<<"$output")" = block ]

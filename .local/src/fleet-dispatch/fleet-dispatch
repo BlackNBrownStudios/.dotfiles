@@ -131,7 +131,7 @@ set -uo pipefail
 : "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
-  DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_STATE_FRESH_MIN DISPATCH_MAX_LOAD
+  DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
   DISPATCH_PROJECT_SHARE DISPATCH_PROJECT_SHARE_H
@@ -184,6 +184,8 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
+# shellcheck source=../lib/fleet-state-doc.sh
+. "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
