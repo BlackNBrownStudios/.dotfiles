@@ -332,9 +332,22 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         }
         PtaskCmd::Epics => project_tasks::list_epics(prof, name),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
-        PtaskCmd::Move { to, project, query } => {
-            ptask_move(prof, log, name, &pick(&query)?, to, project, lane, writer)
-        }
+        PtaskCmd::Move {
+            to,
+            project,
+            children,
+            query,
+        } => ptask_move(
+            prof,
+            log,
+            name,
+            &pick(&query)?,
+            to,
+            project,
+            lane,
+            writer,
+            children.as_ref(),
+        ),
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
@@ -686,7 +699,7 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         }
         (_, _, _, Some(n), ..) => {
             let family = match (&a.checkout, &a.family) {
-                (Some(c), Some(f)) => Some(shipped::Family::load(c, f)?),
+                (Some(c), Some(f)) => Some(shipped::Family::load(c, f, a.merges.as_deref())?),
                 _ => None,
             };
             projects::release(

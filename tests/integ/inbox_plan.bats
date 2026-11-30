@@ -49,7 +49,7 @@ record() { cat "$HOME/.local/state/notes/ingest.jsonl" 2>/dev/null; }
   assert_output --partial 'planned 1, split into 2 rows, refused 0'
   grep -qF "type one of $("$NOTES_BIN" row types)," "$NOTES_FIXTURE/args.txt" || fail "the row types never reached the model"
   run cat "$SHEET"
-  assert_output --regexp '- \[ \] feat\(brand\): a brand kit #size/l .*id:sc-1'
+  assert_output --regexp '- \[ \] feat\(brand\): a brand kit .*#size/l .*id:sc-1'
   refute_output --partial '#plan'
   assert_output --partial '  was: brand kit for the studio'
   assert_output --partial '  goal: one kit with logo, colors and type'
@@ -292,7 +292,8 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   before="$(cat "$SHEET")"
   run "$PLAN" --dry-run
   assert_success
-  assert_output --partial 'would plan [scratch] sc-1 -> feat(brand): a brand kit #size/m'
+  assert_output --partial 'would plan [scratch] sc-1 -> feat(brand): a brand kit:'
+  assert_output --partial 'then tag --add size/m'
   [ "$(cat "$SHEET")" = "$before" ] || fail "a dry run wrote the sheet"
   [ -z "$(record)" ] || fail "a dry run wrote the record"
 }

@@ -371,6 +371,23 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     assert_eq!(n.ci.glance.drain, None);
 }
 
+/// ar-7062: a pool switched off never drains, so its waiting jobs give the head no ETA or reason.
+#[test]
+fn a_pool_that_is_off_is_left_out_of_the_drain() {
+    let cc = |n: &str, p: &str, v: &'static str| (json!({"__name__": n, "pool": p}), v);
+    let mut i = crate::machines::tests::fleet();
+    i.instant.get_mut("cc").unwrap().extend(series(vec![
+        cc("cc:pool_slots", "unity-build", "0"),
+        cc("cc:pool_waiting", "unity-build", "19"),
+        cc("cc:pool_done_1h", "unity", "4"),
+    ]));
+    i.derive();
+    assert!(i.ci.glance.kinds.iter().any(|k| k.kind == "unity-build"));
+    let d = i.ci.glance.drain.clone().unwrap();
+    assert_eq!((d.secs, d.why), (Some(1800), None));
+    assert_eq!(d.pool, "unity");
+}
+
 /// With pods running and no job kind read the pools count nothing, so the head takes the
 /// machine rows' count rather than read 0 over rows that show jobs.
 #[test]

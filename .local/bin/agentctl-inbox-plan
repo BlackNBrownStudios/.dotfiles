@@ -183,11 +183,9 @@ plan_row() {
     proof_why "$p $id: $held split rows held, $(door_reason)"
   fi
   size="$(jq -r '.size // "" | tostring' <<<"$ans")"
-  # The row's words without #plan, its size the plan's.
+  # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
-  if [[ "$size" =~ ^[sml]$ ]]; then
-    new="$(sed -E 's/(^| )#size\/[a-z]+( |$)/ /g; s/  +/ /g; s/ $//' <<<"$new") #size/$size"
-  fi
+  [[ "$size" =~ ^[sml]$ ]] || size=""
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
   epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
@@ -197,6 +195,7 @@ plan_row() {
   if [ "$DRY" = 1 ]; then
     printf 'would plan [%s] %s -> %s:' "$p" "$id" "$new"; printf ' %q' "${dets[@]}" "${rows[@]}"
     [ "${#tags[@]}" = 0 ] || { printf ' then tag'; printf ' %q' "${tags[@]}"; }
+    [ -z "$size" ] || printf ' then tag --add size/%s' "$size"
     echo; return 0
   fi
   local err rc
@@ -208,6 +207,9 @@ plan_row() {
     say "$p $id: planned, but not put under $epic"; proof_why "$p $id: tag refused of/$epic"; FAILED=$((FAILED + 1))
   elif [ "${#tags[@]}" = 0 ] && [ -n "$parent" ] && [ -n "$epic" ] && [ "$epic" != "$parent" ]; then
     say "$p $id: stays under $parent, not the plan's $epic"
+  fi
+  if [ -n "$size" ] && ! notes ptask "$p" "${lanes[@]}" tag --add "size/$size" -- "$id" >/dev/null; then
+    say "$p $id: planned, but not sized $size"; proof_why "$p $id: tag refused size/$size"; FAILED=$((FAILED + 1))
   fi
   add_splits "$p" "$id" "$lane" "${rows[@]}"
   why="$why$SPLIT_WHY"

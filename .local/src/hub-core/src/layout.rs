@@ -425,18 +425,32 @@ pub const TABS: [Tab; 14] = [
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
     // (the pace numbers moved here from Costs' Limits, 2026-11-30). Past the tenth, so Tab
-    // reaches it.
+    // reaches it. Switches and Watches are the live state that has a writer of its own (holds,
+    // the pause, the machine mode, a Sentinel watch's pause: `hub_core::settings_live`), which the
+    // page reads and calls.
     Tab {
         id: "settings",
         group: "System",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings"],
-        inner: &[Inner {
-            id: "fleet",
-            title: "Fleet",
-            sections: &["settings"],
-        }],
+        sections: &["settings", "switches", "watches"],
+        inner: &[
+            Inner {
+                id: "fleet",
+                title: "Fleet",
+                sections: &["settings"],
+            },
+            Inner {
+                id: "switches",
+                title: "Switches",
+                sections: &["switches"],
+            },
+            Inner {
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
+            },
+        ],
     },
 ];
 

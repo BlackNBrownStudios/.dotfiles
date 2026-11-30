@@ -481,7 +481,7 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
 }
 
 @test "burn: origin joins a session to the queue item that ran in its worktree, with model and size" {
-  # s1 ran in demo-agent-1 while demo-task (origin run, #size/s) did; old-task used the same
+  # s1 ran in demo-agent-1 while demo-task (origin run, size: s) did; old-task used the same
   # tmux name a day earlier and does not claim it. h1 is headless and no item names it.
   assert_equal "$(burn '.by_session.s1 | [.origin, .item, .size, .models, .subagent_turns]')" \
     '["run","demo-task","s",{"claude-opus-5-5":4,"claude-sonnet-5-5":1},1]'

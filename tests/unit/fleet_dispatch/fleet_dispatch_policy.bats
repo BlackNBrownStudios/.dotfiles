@@ -555,6 +555,22 @@ J
   assert_failure 2
 }
 
+@test "requested-stalled: a #plan row says inbox-plan is off when the human switched it off; on, it only waits on it (ar-6987)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
+  cmd_candidates() { jq -cn '{project: "game", lane: "agent", key: "gm-1", plan: true}'; }
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
+  run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan, but inbox-plan is off \(ENABLED=no\), agentctl enable inbox-plan turns it on; never judged'
+  # Negative control: with the runner on, the row only waits on it.
+  stub agentctl 'exit 0'
+  run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
+  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
+}
+
 @test "idle pool rank: fill reads the pool from prometheus and picks a row on an idle pool ahead of another project's on a tie, naming and logging it; a busy pool or no knob gives no boost" {
   export DISPATCH_PROFILES=bnb DISPATCH_CLASSES="$SANDBOX/classes.json"
   project game beta "$SANDBOX/repos/game"

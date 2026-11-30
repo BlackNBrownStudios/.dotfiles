@@ -567,7 +567,7 @@ ask_text() {
 # judge_record <file> <judge> <rule> <reason> <call id> [<key> <value>...]: the verdict's fields
 # on the ask, with any more of the verdict's pairs ahead of them, in one write. A judge the guard
 # (judge_guarded) ends between writes left `judge` set with no `judge_rule`, which the guard reads
-# as a verdict and nothing answers (agent_ask.bats, run 45675382228).
+# as a verdict and nothing answers (agent_ask_judge.bats, run 45675382228).
 judge_record() {
   local f="$1" kv=("${@:6}" judge "$2")
   [ -n "$3" ] && kv+=(judge_rule "$3")

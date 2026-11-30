@@ -51,6 +51,7 @@ pub(crate) async fn rest(s: Shared) {
         outcomes::kept(),
         s.stack.read(),
         settings::read(),
+        settings::live_read(),
         built,
         tests,
     );

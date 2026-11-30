@@ -685,12 +685,35 @@ bucket_facts() {
       if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else echo "STALLED PR #$pr closed without merging"; fi ;;
     *)
-      if [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
+      local cs; cs="$(canary_open "$item")"
+      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
+      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
+      elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
       elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$item" "$cron" "$carried"; fi ;;
   esac
 }
+
+# canary_open <item> -> the slug of a weekly claude-lane canary item still running for this session (own:, or moved:
+# while it runs under another name, as a worker's does), else nothing. Only that lane's slug ends in its ISO week
+# (fleet-triage canary_slug); another lane's adds -<harness>[-<model>] and runs sandboxed, scored and closed by
+# fleet-dispatch's tail, so its session has no such step. A canary's dirty tree is its run's diff: the score lays its
+# oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge, which the
+# canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
+canary_open() {
+  local s
+  case "$1" in
+    own:*) s="${1#own:}" ;;
+    moved:*"(running in "*) s="${1#moved:}" ;;
+    *) return 0 ;;
+  esac
+  [[ ",${s%% *}," =~ ,(canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}), ]] && echo "${BASH_REMATCH[1]}"
+  return 0
+}
+
+# canary_step <slug> -> what an open canary does next, as its brief words it (canary-queue.sh canary_brief).
+canary_step() { echo "canary $1 still open: fleet-bench canary score unless it scored, then fleet-dispatch canary-close $1; a canary opens no PR"; }
 
 # validate_failed_bucket <pr> <validate slug> <item> <dirty> <in_pr> -> the bucket of an open PR whose head a second
 # agent failed (validate_hold): agent-land sent its item back to the queue with the findings, so nothing here is
@@ -755,7 +778,7 @@ salvaged_here() {
 }
 
 # superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on from
-# this session closed done ok with merged commits (another run of it landed the work), every file this branch
+# this session landed (outcome landed, agent-queue's one rule) with merged commits (another run of it landed the work), every file this branch
 # holds ahead of the base is one those commits changed, and HEAD (committer time) is no newer than the newest
 # of them: the commits here were a draft the landing came after, so nothing is left to land. An edit made
 # after the merge, a merged commit <clone> lacks, or a path no merge changed holds the branch. Each merge
@@ -766,7 +789,7 @@ salvaged_here() {
 superseded_here() {
   local d="$3" paths="$4" head_at="${5:-}" m c t newest=0 changed=""
   [ -n "$paths" ] && [ "$d" != - ] && [[ "$head_at" =~ ^[0-9]+$ ]] || return 1
-  m="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s and .state == "done" and (.status // "") == "ok")
+  m="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s and .outcome == "landed")
     | .merged // empty)' <<<"$1" 2>/dev/null)"
   [ -n "$m" ] || return 1
   for c in $m; do
@@ -811,7 +834,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged"
+        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -838,8 +861,13 @@ work_blockers() {
           else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm, no PR")
-      [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR") ;;
+      cs="$(canary_open "${20:--}")"
+      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
+      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
+      else
+        [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm, no PR")
+        [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
+      fi ;;
   esac
   # A failed validation sent the item and its phase back to the queue (validate_failed_bucket): no phase is left here.
   [ "$vfail" = 1 ] ||

@@ -27,7 +27,7 @@ setup() {
   cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
      "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 
-  export FLEET_STATE_FILE="$SANDBOX/state.json"
+  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_DOC_LIB="$REPO_ROOT/.local/lib/fleet-state-doc.sh"
 }
 
 # state <epoch> <session json>...: write a fleet state file generated at <epoch>.

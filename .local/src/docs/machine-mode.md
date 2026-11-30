@@ -30,7 +30,10 @@ machine-mode reserved   # switch
 machine-mode next       # the next mode, wrapping
 machine-mode hours      # the day's parts and which one is now
 machine-mode auto       # give the mode back to the clock
+machine-mode --json     # the status as one JSON document: mode, level, by, part, window, clock_mode, dispatch_held_by, modes
 ```
+
+`--json` is the Settings tab's one read of the machine mode (`hub_core::settings_live`); the tab switches it with `machine-mode <mode>` or `machine-mode auto` and nothing else, so a hold or a claim is never set from there. `tests/unit/machine_mode.bats` pins the document's fields.
 
 The waybar chip shows in every mode, `open` included, as the mode's initial (F, R, S or O) with the rest in its hover, right of the disk chip on the desktop bar. A click on it runs `machine-mode next`. The chip is neutral: a mode is your choice, not a health state.
 
