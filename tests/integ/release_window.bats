@@ -52,7 +52,7 @@ EOF
   printf 'game\t%s/summary.md\tactive\tv1.2.0\n' "$LAB" > "$NOTES_FIXTURE/projects.personal"
   echo v1.2.0 > "$NOTES_FIXTURE/version-of.game"
   echo '[{"profile":"personal","name":"game","epics":[]}]' > "$NOTES_FIXTURE/stats.json"
-  echo '{"sprints":[{"profile":"personal","project":"game","version":"v1.2.0","due":"2026-11-20","cut":"2026-11-20T22:00","tasks":[{"id":"g-1","text":"row g-1","state":"done"},{"id":"g-2","text":"row g-2","state":"open"}]}]}' > "$NOTES_FIXTURE/board.json"
+  echo '{"windows":[{"profile":"personal","project":"game","version":"v1.2.0","due":"2026-11-20","cut":"2026-11-20T22:00","tasks":[{"id":"g-1","text":"row g-1","state":"done"},{"id":"g-2","text":"row g-2","state":"open"}]}]}' > "$NOTES_FIXTURE/board.json"
   printf 'p\t1\tg-2\trow g-2\np\t2\tg-3\trow g-3\n' > "$NOTES_FIXTURE/ptask.personal.game"
 
   # gh: GitHub's answers through the real jq; the tag exists once it is in the bare repo.

@@ -242,7 +242,7 @@ fn only_a_focus_project_shows_sprints() {
 }
 
 /// `sheet <name>` -> a temp project dir holding that README body.
-fn sheet(name: &str, body: &str) -> std::path::PathBuf {
+pub(super) fn sheet(name: &str, body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "notes-board-{name}-{}-{:?}",
         std::process::id(),
@@ -429,7 +429,7 @@ fn a_version_feed_project_has_its_rows_and_window_days_and_none_with_no_row() {
 }
 
 /// Give a fixture project the agents' half, at the one path `Lane::Agent` resolves.
-fn write_agent_sheet(dir: &std::path::Path, body: &str) {
+pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
     let agent = dir.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
     std::fs::write(agent.join("README.md"), body).unwrap();
