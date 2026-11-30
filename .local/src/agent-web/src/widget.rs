@@ -27,6 +27,11 @@ pub struct WidgetQuery {
     pub(crate) t: Option<String>,
     /// The cards to show, by card id, comma separated; absent, every card in Home's order.
     cards: Option<String>,
+    /// `figures=true` adds the shown cards' whole numbers by name (`widget_doc::figures`):
+    /// agent-mqtt-publish's summary/cards, read from these kept reads instead of a cold
+    /// `hub cards` that took 43s at load 45 (ar-6913).
+    #[serde(default)]
+    figures: bool,
 }
 
 /// The key opens the page only when one is set and the request names it exactly.
@@ -168,6 +173,7 @@ pub async fn doc(
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let mut d = widget_doc::document(&shown, &missing, now, base.as_deref());
     d.push = base.as_deref().and_then(push_register);
+    d.figures = q.figures.then(|| widget_doc::figures(&shown));
     if by_key {
         let ua = user_agent(&headers);
         let hit = serde_json::json!({
@@ -353,6 +359,20 @@ mod tests {
         let ua = header::HeaderValue::from_bytes(b"Bot\xc3\xa9/1").unwrap();
         h.insert(header::USER_AGENT, ua);
         assert_eq!(user_agent(&h), "Bot\u{e9}/1");
+    }
+
+    #[test]
+    fn figures_are_added_only_when_the_query_asks_for_them() {
+        let q = |u: &str| {
+            Query::<WidgetQuery>::try_from_uri(&u.parse().unwrap())
+                .unwrap()
+                .0
+        };
+        assert!(q("/widget.json?figures=true").figures);
+        assert!(q("/widget.json?cards=queue&figures=true").figures);
+        // Negative control: the phone app's fetch names no figures and gets none.
+        assert!(!q("/widget.json").figures);
+        assert!(!q("/widget.json?t=k").figures);
     }
 
     #[test]
