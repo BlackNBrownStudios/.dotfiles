@@ -40,8 +40,10 @@ name: shell tests
 #          under its 10-minute guard, so the stage was never pushed (ar-5740).
 #   gated  first, on a push to main only: whether a green pull_request run already tested this
 #          tree (tests/gated.sh). When it did, every job below skips and gate passes on that.
-#   gate   the one required check: red unless every gating job ran and passed.
-#   report the fast and ui tiers' JUnit, drawn on the run's Summary page: a row per file
+#   fail-before  a fix pull request's new or changed bats tests, on the merge base: one must fail
+#          there for the bug's reason (tests/fail-before.sh).
+#   gate   the one required check: red unless every gating job ran and passed. It also draws the
+#          fast and ui tiers' JUnit on the run's Summary page (bats results): a row per file
 #          and every failed test, so a red reads without opening the logs.
 on:
   # `push` is restricted to main on purpose. With `branches: ['**']` every job runs TWICE on
@@ -61,6 +63,10 @@ on:
     - cron: '17 4 * * *'     # daily 04:17 UTC
   workflow_dispatch:
 
+# On main a run is never cancelled in progress. GitHub keeps one running and at most one pending run
+# per group, so a newer push cancels the pending one (0 jobs) and main tests its newest commit;
+# fleet-bench reads that as superseded, not red. A group per main push would put every push's ~35
+# pods on a pool where a main run waited 12-42 min for its first pod on 2026-11-27 (ar-6266).
 # The event is in the group so a push to main cannot replace a pending schedule run: a group holds
 # one pending run, and a newer one cancels it, which would drop main's one full suite of the day.
 # The cost: the schedule run can share the pool with a push run, once a day.
@@ -550,46 +556,54 @@ jobs:
   # The one check branch protection requires. It is green only when every gating job ran and
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. weights gates through fast, which skips without
-  # its pick, and report only draws, so neither is in needs. tests/unit/ci_gate.bats keeps `needs`
-  # complete: a new job either joins it or is named there as not a gate. always(), not
-  # !cancelled(): a skipped required check counts as passed, so a cancelled run must read red.
+  # its pick, so it is not in needs. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
+  # required check counts as passed, so a cancelled run must read red.
+  # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
+  # separate report job was one more pool wait holding main's group, ar-6266); ci_gate.bats fails on
+  # a job besides gate that needs fast or ui. The draw steps run first, so a red gets its table too,
+  # and continue-on-error plus fail-on-error: false keep a drawing error or a failed test from
+  # reddening the gate: the tier jobs are the gate. The reporter writes the job summary
+  # (use-actions-summary, its default), so a read token is enough and it runs on fork PRs too.
+  # The old report job ran 14-20 s and the check 4-5 s (runs 45704325971, 46083821831): 5 min is a
+  # hang guard.
   # gated is no gate (a pull request skips it); on a main push whose gated job said skip=true the
-  # rest must all have skipped, and the PR run named on the Summary page is the test run.
+  # rest must all have skipped, the draw steps skip with the tiers, and the PR run named on the
+  # Summary page is the test run.
   gate:
     name: gate
-    needs: [gated, image, fast, ui, rust, notes, skills, lint]
+    needs: [gated, image, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
-    runs-on: *pool
-    timeout-minutes: 2
-    steps:
-      - name: Every gating job passed
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          SKIP: ${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg skip "${SKIP-}" 'del(.gated) | length > 0 and all(.[]; .result == (if $skip == "true" then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
-
-  # Draws only: the tier jobs are the gate, and fail-on-error: false keeps a failed test from
-  # failing this job too. The reporter writes the job summary (use-actions-summary, its
-  # default), so a read token is enough and it runs on fork PRs too.
-  report:
-    name: test report
-    needs: [fast, ui]
-    if: ${{ !cancelled() && (needs.fast.result != 'skipped' || needs.ui.result != 'skipped') }}
     runs-on: *pool
     timeout-minutes: 5
     permissions:
       contents: read
+    # Each draw step has its own 1-minute guard, so a hung API call fails that step, which
+    # continue-on-error absorbs, and the check still runs inside the job's guard. The draw steps
+    # run only when a tier ran: a main push the gated job skipped has no JUnit to draw.
+    env:
+      DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        if: ${{ env.DRAW == 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
       - uses: actions/download-artifact@v4
+        id: junit
+        if: ${{ env.DRAW == 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           pattern: junit-*
           path: junit
       # bats names a suite by its file's basename, and seven basenames exist in two tiers
       # (unit/worktree.bats, integ/worktree.bats). The artifact name carries the tier.
       - name: Name each suite by tier
+        id: tiers
+        if: ${{ env.DRAW == 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
         run: |
           for f in junit/junit-*/*/report.xml; do
             [ -e "$f" ] || continue
@@ -597,6 +611,10 @@ jobs:
             sed -i "s#<testsuite name=\"#&$tier/#" "$f"
           done
       - uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
+        id: draw
+        if: ${{ env.DRAW == 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           name: bats results
           path: 'junit/**/*.xml'
@@ -604,6 +622,20 @@ jobs:
           list-tests: failed
           fail-on-error: false
           fail-on-empty: false
+      # A draw that failed says so, since the missing table would otherwise read as no results.
+      - name: Say when the table was not drawn
+        if: ${{ env.DRAW == 'true' && (steps.checkout.outcome != 'success' || steps.junit.outcome != 'success' || steps.tiers.outcome != 'success' || steps.draw.outcome != 'success') }}
+        run: |
+          msg="bats results not drawn: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, naming ${{ steps.tiers.outcome }}, reporter ${{ steps.draw.outcome }}"
+          echo "::warning::$msg"
+          echo "$msg" >>"$GITHUB_STEP_SUMMARY"
+      - name: Every gating job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          SKIP: ${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e --arg skip "${SKIP-}" 'del(.gated) | length > 0 and all(.[]; .result == (if $skip == "true" then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
 
   rust:
     name: rust crates (test + fmt + clippy)
@@ -858,3 +890,56 @@ jobs:
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
             | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
           tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD
+
+  # A fix's new or changed bats tests must fail on the merge base for the bug's reason
+  # (tests/fail-before.sh, whose header holds the rule). It checks a pull request whose title type
+  # is fix and whose diff adds or changes a tests/unit or tests/integ file; any other run passes at
+  # the step that finds nothing to check, since the gate reads a skipped job as red. The title comes
+  # from the API when the step runs, so a re-run after a retitle sees it.
+  fail-before:
+    name: fix tests fail on the base
+    needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    runs-on: *pool
+    timeout-minutes: 10
+    env:
+      TEST_IMAGE_KIND: lean   # bats and git, as the fast tier
+    steps:
+      - name: A fix pull request?
+        id: fix
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          title=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') ||
+            { echo "::warning::could not read the PR title, so the event's is used"; title=$EVENT_TITLE; }
+          if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then echo run=true >>"$GITHUB_OUTPUT"; else echo "not a fix pull request, nothing to check: $title"; fi
+      - if: steps.fix.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          # The merge commit and its first parent, the base tip; the script makes a worktree of that.
+          fetch-depth: 2
+      - name: The new or changed test files
+        id: files
+        if: steps.fix.outputs.run == 'true'
+        run: |
+          files=$(tests/fail-before.sh --files HEAD^1)
+          if [ -n "$files" ]; then echo run=true >>"$GITHUB_OUTPUT"; printf '%s\n' "$files"; else echo "no new or changed test file under tests/unit or tests/integ, nothing to check"; fi
+      - if: steps.files.outputs.run == 'true'
+        uses: ./.github/actions/test-image
+        with:
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - if: steps.files.outputs.run == 'true'
+        uses: ./.github/actions/bats-vendor
+      # The verdict lines go on the Summary page; each base run's TAP stays in the log.
+      - name: Each new or changed test on the merge base
+        if: steps.files.outputs.run == 'true'
+        run: |
+          rc=0
+          tests/docker.sh --run tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
+          cat "$RUNNER_TEMP/verdict"
+          grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true
+          exit $rc

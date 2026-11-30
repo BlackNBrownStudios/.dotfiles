@@ -4790,6 +4790,11 @@ LIB
   open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
+  # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
+    {project: "game", lane: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
   restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
@@ -4809,12 +4814,38 @@ LIB
   # an open epic whose every leaf is done, waiting on proof of its outcome
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
   check 'landed_unverified 1 (max 0)'
+  # negative controls (ar-6771): a standing epic stays open by design, and an open leaf in another project
+  # is one the per-project rollup cannot see
+  jq -c '.[0].epics[0] += {open: 0, standing: true}' "$PJSON.ok" > "$PJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
+  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
   # the doctor failed a check
   printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
   check 'doctor_fail 1 (max 0)'
   # an open row whose #of/ parent is no open row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   check 'orphan_request_rows 1 (max 0)'
+  # negative control: a parent open in another project is a link, ptask keeps it as written (ar-6771: ar-2487)
+  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # negative control: a parent the open-version feed lacks but a later release holds open is a link (ar-6747)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
+  printf '{"rows":[{"project":"game","id":"g-9","state":"open","version":"v9.0.0"}]}\n' > "$SANDBOX/ids.json"
+  run "$SUBJECT" chain --check
+  assert_success
+  # an unreadable lookup is no count, never a guess
+  BENCH_BOARD_IDS_CMD=false run "$SUBJECT" chain --json
+  run jq -c '.orphan_request_rows["7d"]' <<<"$output"
+  assert_output 'null'
+  printf '{"rows":[]}\n' > "$SANDBOX/ids.json"
+  restore
   # an open row a merged item names as its subject while it worked another row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"ga-3: the fix","merged":"def456"}' >> "$DONE"
@@ -4867,9 +4898,6 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   restore
-  # a parent is looked up in the row's own project: t-1 is open on tools, not on game
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "t-1", tags: ["of/t-1"]}]' "$BJSON.ok" > "$BJSON"
-  check 'orphan_request_rows 1 (max 0)'
   # the judge skipped an open row for a split over 24h ago, and nothing split it
   jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
   run "$SUBJECT" chain

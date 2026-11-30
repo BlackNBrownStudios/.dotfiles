@@ -34,7 +34,7 @@
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
 #   fleet-dispatch trainee-reject SLUG [--cause C | --end E] --why TEXT  send a trainee's row back to the normal queue, on claude
-#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT  queue a second agent's review of an item's critical PR (agent-land)
+#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT  queue a second agent's review of an item's PR: critical, gate-change or a tier-3 sample (agent-land)
 #   fleet-dispatch adopt-prs [--dry-run]  queue an owner item for each stranded PR no queue item names (run calls it once a pr-stranded probe)
 #   fleet-dispatch rollup [--dry]  each cause of a run that did not land (a trainee reject, a failed or no-PR item, a model-lane demote or retire) seen DISPATCH_ROLLUP_MIN times in DISPATCH_ROLLUP_DAYS: one fix row on the board, joined night to night by its cause (nightly-measure runs it)
 #   fleet-dispatch direct-land SLUG [--rc N]  a direct run's tail, in its worktree: a clean run's diff committed, a PR opened and landed on CI
@@ -177,6 +177,8 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
+# shellcheck source=../lib/pr-slug.sh
+. "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
@@ -1159,8 +1161,12 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN), any other leaves the item as it was.
 reap_close_ok() {
   local rc=0
-  agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
+  SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
+  if [ "$rc" = 75 ]; then
+    [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
+    REAP_WATCH_BUSY=0; return 1
+  fi
   [ "$rc" = 6 ] || return 1
   if [ "$4" != review ]; then
     agent-queue move "$1" review --if "$4" >/dev/null || return 1
@@ -3786,7 +3792,7 @@ trainee_brief() {
   # (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq, an svg or a scratch json).
   echo "Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a Cargo.toml or package.json${trees:+ ($trees)}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff."
   echo "Do not commit, push or open a pull request: leave your edits in the working tree. They are checked and landed, or the task is sent back, after you stop."
-  echo "If you change nothing, say why in one word on the first line of a file named .no-diff in this worktree: already-fixed when the code already does what the task asks, blocked when the task cannot be done without a decision from the human or access you lack. No file means you failed."
+  echo "Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done. Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost."
 }
 
 # linked_base -> HEAD of the linked worktree this runs in, rc 1 in a main checkout or none: a ladder
@@ -3820,8 +3826,8 @@ cmd_trainee_review() {
       already-fixed | blocked) cmd_trainee_reject "$slug" --cause "$nodiff" --why "$(trainee_empty_why "$it" "$trn" "$nodiff")" ;;
       *) end=$(trainee_end "$it")
          # A run that ended outside the model is queued again unrated, never filed as the trainee's redo.
-         if outside_end "$end"; then cmd_trainee_reject "$slug" --end "$end" --why "$(trainee_empty_why "$it" "$trn" "" "$end")"
-         else cmd_trainee_reject "$slug" --why "$(trainee_empty_why "$it" "$trn" "" "$end")"; fi ;;
+         if outside_end "$end"; then cmd_trainee_reject "$slug" --end "$end" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"
+         else cmd_trainee_reject "$slug" --why "$(trainee_empty_why "$it" "$trn" "$nodiff" "$end")"; fi ;;
     esac
     return
   fi
@@ -3843,16 +3849,16 @@ cmd_trainee_review() {
 }
 
 # trainee_no_diff_kind -> the kind of no-diff the trainee declared on the first line of .no-diff in the
-# worktree (trainee_brief): already-fixed, blocked, or nothing for any other word or no file. The file is
-# removed, so a diff never carries it. The kind is a word the run chose from the brief, never read out of
-# its message text.
+# worktree (trainee_brief): already-fixed, blocked, other for a file whose first word is neither, or nothing for
+# no file. The file is removed, so a diff never carries it. The kind is a word the run chose from the brief,
+# never read out of its message text.
 trainee_no_diff_kind() {
   local f=.no-diff w=''
   [ -f "$f" ] || return 0
   # The first word of the first line, lower-case; "already fixed" and "already_fixed" read as already-fixed.
   w=$(head -n1 "$f" | tr '[:upper:]_' '[:lower:]-' | sed -E 's/^[[:space:]]*already[[:space:]]+fixed/already-fixed/; s/^[[:space:]]*([a-z-]+).*/\1/')
   rm -f "$f"
-  case "$w" in already-fixed | blocked) echo "$w" ;; esac
+  case "$w" in already-fixed | blocked) echo "$w" ;; *) echo other ;; esac
   return 0
 }
 
@@ -3860,11 +3866,10 @@ trainee_no_diff_kind() {
 # item's host is dropped and its record is read here.
 trainee_end() { item_end "$(jq -c 'del(.host)' <<<"$1")"; }
 
-# trainee_empty_why <item json> <trainee> [already-fixed|blocked] [end] -> the reject reason for a run that left no diff: what ended its
-# session (item_end) when that was not the model finishing its turn, else "left no diff". The review runs
-# where the run ran, so the item's host is dropped and its record is read here. 12 of 16 empty-diff
-# free-model runs on 2026-11-19 ended on a provider refusal or the timeout (agent-runtime
-# docs/canary-free-failures-2026-11-19.md), and "left no diff" read as the model giving up.
+# trainee_empty_why <item json> <trainee> [already-fixed|blocked|other] [end] -> the reject reason for a run that left no diff: what ended its
+# session (item_end) when that was not the model finishing its turn, else that it stopped with no diff and no .no-diff it could read, with the end it
+# had (stopped, or "not found": no record here). The review runs where the run ran, so the item's host is dropped. ar-4265's counts are in PR #3989;
+# rollup_causes counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
 trainee_empty_why() {
   local end
   case "${3:-}" in
@@ -3878,7 +3883,7 @@ trainee_empty_why() {
     limit) echo "$2's session ended on a usage limit (end limit), with no diff" ;;
     timeout) echo "$2's session ran out its harness timeout (end timeout), with no diff" ;;
     cut) echo "$2's session was cut off mid-work (end cut), with no diff" ;;
-    *) echo "$2 left no diff" ;;
+    *) echo "$2 stopped with no diff and $([ "${3:-}" = other ] && echo 'a .no-diff the review cannot read: its first word is neither already-fixed nor blocked' || echo 'no .no-diff marker') (session end: ${end:-not found})" ;;
   esac
 }
 
@@ -4107,8 +4112,9 @@ cmd_trainee_reject() {
 }
 
 # cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text>: agent-land's hand-off of a
-# critical landing (validate_gate). It files validate-<slug>-<head:0:8>, a second agent's review of that
-# head, which records its verdict on its own item and runs agent-land again. It is `after:` the author
+# landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
+# validate-<slug>-<head:0:8>, a second agent's review of that head, whose session posts its verdict as
+# the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item, live with that open PR, so its worktree is cut from the PR's head (stack_base). From
 # auto:validate, so admission never holds it. One already filed for the head is left as it is.
 cmd_validate() {
@@ -4133,7 +4139,7 @@ cmd_validate() {
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
-  logline "queued $vslug: $ref is critical ($why)"
+  logline "queued $vslug: $ref needs a second agent ($why)"
   say "validate: queued $vslug"
 }
 
@@ -4168,13 +4174,12 @@ validate_task() {
     [ -z "$name" ] || land=" --plan $plan --phase '${name//$sq/$q}'"
   fi
   cat <<EOF
-This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. The work is critical ($5), so agent-land merges it only on your pass verdict. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
+This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. It needs one ($5), so agent-land merges it only on your pass, posted as the \`review\` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
 
 1. Work at the PR's head $4. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`gh pr checkout $n -R $repo --detach\`.
 2. Read what it was asked to do (\`agent-queue show $2\`) and the change (\`gh pr view $n -R $repo\`, \`gh pr diff $n -R $repo\`). Run /code-review high on it, and the tests that cover what it changed.
-3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail. Record it on this item, with what you checked or the findings on one line:
-   \`agent-queue set $1 verdict=<pass|fail> verdict_head=\$(git rev-parse HEAD) note="<what you checked, or the findings>"\`
-4. Run \`agent-land $n --repo $repo --item $2$land\` from this worktree. On a pass it merges the PR and closes $2; on a fail it leaves the PR open and sends $2 back to the queue with your note.
+3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.
+4. From this worktree, run \`agent-land $n --repo $repo --item $2$land --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
 5. Run \`agent-queue move $1 done --status ok\`, then wind down.
 EOF
 }
@@ -4189,7 +4194,7 @@ EOF
 
 # rollup_causes <since> <stamps json> -> the trainee rejects in LANE_RUNS since <since>. A reject is a lane
 # trainee run with an outcome of redo or failed. Its cause is the `(end <reason>)` trainee_empty_why writes,
-# "no diff" for "left no diff", "no reason recorded" for a run with no `why`, "touch a file the sandbox
+# "no diff or marker" for a run that stopped with no diff and no .no-diff it could read (and the "left no diff" older runs wrote, while they are in the window), "no reason recorded" for a run with no `why`, "touch a file the sandbox
 # cannot build" for a diff trainee_diff_why refused (whatever the file), else the reviewer's first four
 # words; at most 40 characters, so the title fits the board's 80. A line of the log that is no JSON (a torn
 # append) is skipped, and a run the union merge of ~/.agent doubled counts once, by its newest rating
@@ -4206,7 +4211,7 @@ rollup_causes() {
       | ((.why // "") | ltrimstr($pair + "'"'"'s ") | ltrimstr($pair + " ")) as $w
       | ([$w | capture("\\(end (?<e>[a-z-]+)").e] | first) as $e
       | {pair: $pair, harness: (.harness // "claude"), ts: .ts[0:19], why: (.why // "no reason recorded (outcome \(.outcome))"),
-         cause: (if $e then "keep ending on end " + $e elif $w == "left no diff" then "keep leaving no diff"
+         cause: (if $e then "keep ending on end " + $e elif ($w == "left no diff" or ($w | startswith("stopped with no diff and"))) then "keep stopping with no diff or marker"
                  elif $w == "" then "end with no reason recorded"
                  elif ($w | test("^its diff touches .* which is no markdown file")) then "touch a file the sandbox cannot build"
                  else "are rejected for " + ($w | words) end | fit)}]
@@ -4412,10 +4417,10 @@ cmd_direct_land() {
   local lrc=0
   agent-land "$pr" --item "$slug" --ran-checks || lrc=$?
   [ "$lrc" != 0 ] || { say "direct-land: $slug landed as #$pr, by $drc with no review"; return 0; }
-  # Exit 5: critical work waits on its validate item, whose session lands it; the PR stays open.
+  # Exit 5: the PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it; the PR stays open.
   if [ "$lrc" = 5 ]; then
     agent-queue move "$slug" review >/dev/null || say "direct-land: could not park $slug in review; it stays running"
-    say "direct-land: #$pr is critical, so it waits on a second agent's review; $slug is in review"; return 0
+    say "direct-land: #$pr waits on a second agent's review; $slug is in review"; return 0
   fi
   # agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
   [ "$(gh pr view "$pr" --json state -q .state 2>/dev/null)" != MERGED ] ||
@@ -6614,9 +6619,7 @@ cmd_adopt_prs() {
     [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
     # An off project gets no session from a probe either: its PR waits for the human or the project's return.
     [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
-    # Owner and repo in the slug, so two repos' PR #N never share one.
-    slug=$(tr 'A-Z' 'a-z' <<<"pr-${repo%%/*}-${repo#*/}-${ref##*#}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
-    [ -z "$(item_state "$slug")" ] || continue
+    slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
     if [ -n "$dry" ]; then
       [ "$room" -gt 0 ] || { echo "would stop at $ref: the queue is at its cap"; break; }
       room=$((room - 1)); echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
@@ -6860,13 +6863,21 @@ trainee_floor_start() {
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
   queued=${NEXT_QUEUED-$(next_items --points)}
+  local nb refused; refused=$(mktemp) || return 1
   for h in "${hs[@]}"; do
     [ -n "$(harness_sandbox "$h")" ] || { shut+=("$h runs in no lane sandbox"); continue; }
     why=$(ladder_open_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
     if [ -z "$it" ]; then
       [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
-      c=$(trainee_board_pick "$h" "$board")
+      : >"$refused"
+      c=$(trainee_board_pick "$h" "$board" "$refused")
+      if [ -s "$refused" ]; then
+        # a failed filter keeps the board as read: an empty one would mark every later harness dry
+        if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
+          | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
+        else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
+      fi
       [ -n "$c" ] || { shut+=("$h has a slot, and no queued or board row is one it takes"); dry+=("$h"); continue; }
       key=$(jq -r .key <<<"$c")
       board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
@@ -6878,9 +6889,10 @@ trainee_floor_start() {
       say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
     fi
     TRAINEE_PASS=1 TRAINEE_HARNESS=$h FLOOR_QUIET=1 UNITS_FREE=2 start_items "$it" 1; rc=$?
-    [ "$rc" = 0 ] || return "$rc"
+    [ "$rc" = 0 ] || { rm -f "$refused"; return "$rc"; }
     queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
   done
+  rm -f "$refused"
   [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); say "trainee floor: ${why%; }"; }
   # Each harness with a slot and no row it takes is dry since the first pass that found it so, one line
   # a harness; a harness that started or was shut for another reason drops its line. starved reads the
@@ -6921,26 +6933,31 @@ trainee_queued_pick() {
   return 0
 }
 
-# trainee_board_pick <harness> <trainee_rows> -> the first row, in their rank, the harness's trainees
-# may run once promoted (its item as row_item builds it, trainee_row_why).
+# trainee_board_pick <harness> <trainee_rows> [refused file] -> the first row, in their rank, the harness's
+# trainees may run once promoted (its item as row_item builds it, trainee_row_why). With a file, each row
+# trainee_why refuses, a verdict no harness changes, is added to it as "<project> TAB <key>", so the floor
+# drops it before the next harness walks the board: three harnesses judged the same 430 rows, 47 s of a
+# pass (2026-11-29, ar-6530).
 trainee_board_pick() {
-  local c
+  local c rc
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    trainee_row_why "$c" "$1" >/dev/null && { echo "$c"; return 0; }
+    rc=0; trainee_row_why "$c" "$1" >/dev/null || rc=$?
+    [ "$rc" != 0 ] || { echo "$c"; return 0; }
+    [ "$rc" != 1 ] || [ -z "${3:-}" ] || jq -r '(.project // "") + "\t" + (.key // "")' <<<"$c" >>"$3"
   done < <(jq -c 'select((.text // "") | test("#pts/[0-9]+"; "i"))' <<<"$2" 2>/dev/null)
   return 0
 }
 
 # trainee_row_why <candidate row> <harness>... -> why no trainee takes the board row, rc 1, or nothing
-# (rc 0): the first refusal of trainee_why (which holds trainee_public_why), then each harness's projects
-# allowlist. The verdict trainee_board_pick reads per harness, asked once for them all.
+# (rc 0): the first refusal of trainee_why (which holds trainee_public_why), rc 1, then each harness's projects
+# allowlist, rc 2. The verdict trainee_board_pick reads per harness, asked once for them all.
 trainee_row_why() {
   local ri h row="$1"; shift
   ri=$(row_item "$row")
   trainee_why "$ri" || return 1
   for h in "$@"; do harness_project_why "$HARNESSES" "$h" "$(jq -r '.project // ""' <<<"$ri")" >/dev/null && return 0; done
-  echo "no trainee harness takes its project"; return 1
+  echo "no trainee harness takes its project"; return 2
 }
 
 # trainee_reason_key <why> -> the refusal with its row's own words taken out (a number, a file, a repo
@@ -9107,15 +9124,15 @@ reap_replays() {
   done
 }
 
-# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's
-# session closed ok reads closed here, not running. A worker's session closes its item in its own
-# clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
-# copy makes a second close of the same item, a merge conflict that stops the peer's sync
-# (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
+# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's session closed ok reads closed here, not running.
+# A worker's session closes its item in its own clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
+# copy makes a second close of the same item, a merge conflict that stops the peer's sync (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
+# It runs a full sync, never `--now`, for board_fresh's reason: a clean `--now` fetches nothing, so the age check passed on the last write's push
+# and a reap requeued the stale running copy of an item razer-laptop had closed two minutes before (after-deploy-3792-ce29a78-dotfiles, 2026-11-27, ar-6542).
 # The check, not store-sync's exit code, is the verdict (worker_store_pull): a SKIP or BACKUP exits 0.
 store_fresh() {
   if [ -z "${REAP_FRESH:-}" ]; then
-    if timeout "$WORKER_PULL_SECS" store-sync --now </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
+    if timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
       REAP_FRESH=yes
     else
       REAP_FRESH=no
@@ -9156,10 +9173,11 @@ board_fresh() {
 # what that one settled and what changed since it began; past the wait it stands down and says so.
 cmd_reap() {
   local fd rc=0
-  mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; return 1; }
+  mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
-    exec {fd}>&-; say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down"; return 0
+    exec {fd}>&-; say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down"; pass_mark "reap wait"; return 0
   }
+  pass_mark "reap wait"
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"
@@ -9167,7 +9185,7 @@ cmd_reap() {
 
 reap_once() {
   local s d slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST REAP_FRESH; REAP_HOST=()
+  unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   # A board item cancelled or failed with no session of its own (cancelled while queued, say).
   for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
@@ -9176,13 +9194,15 @@ reap_once() {
       jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
       while IFS= read -r s; do settle_row "$s"; done
   done
-  reap_jobs
+  pass_mark "reap rows"
+  reap_jobs; pass_mark "reap jobs"
   # The guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue move
   # settles them as it closes the item, so this finds only a close from before that, or a settle that
   # did not finish. Idempotent: an item already returned or asked about is left as it is.
   local settled
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
+  pass_mark "reap settle-after"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -9254,13 +9274,20 @@ reap_once() {
   [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
   # A re-post's record outlives any pass that could still find a row on its cancelled ask.
   [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
-  reap_replays
-  unstart_orphans
-  ask_failed_rows
-  settle_answered_gates
-  follow_moved_gates
-  reconcile_plans
-  reconcile_epics
+  pass_mark "reap sessions"
+  reap_reconcile
+}
+
+# reap_reconcile -- the reap's closing steps over what the session loop left: replays, orphaned starts,
+# held rows, answered and moved gates, plans and epics, each timed by its own pass_mark.
+reap_reconcile() {
+  reap_replays; pass_mark "reap replays"
+  unstart_orphans; pass_mark "reap orphans"
+  ask_failed_rows; pass_mark "reap failed rows"
+  settle_answered_gates; pass_mark "reap answered gates"
+  follow_moved_gates; pass_mark "reap moved gates"
+  reconcile_plans; pass_mark "reap plans"
+  reconcile_epics; pass_mark "reap epics"
   return 0
 }
 
@@ -9611,41 +9638,8 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (fleet-bench's
-# landed_unverified, read the same way): its session gathers proof of the outcome and closes the epic
-# on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
-# landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a slug
-# the queue ever held is never queued again: a verify that failed or found gaps waits for a human or
-# for the gap rows to land, which raises the count and queues the next check. A profile with board
-# automation off gets none. Admission never holds its add (`from: auto:epics`, agent-queue admit),
-# however deep the queue: one item per landed epic. Its story row carries `#of/<epic>` (--epic), so
-# the item links the epic it checks; notes reads a `check(epics)` row as no leaf (epics::is_epic_check),
-# so it neither holds the epic open nor raises the done count that would key a second verify.
-reconcile_epics() {
-  [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
-  local landed prof project id done_ title slug out rc it
-  landed=$(notes projects --stats --json 2>/dev/null | jq -r '.[] | select(.automation != false) | . as $p
-    | (.epics // [])[] | select(.open == 0 and .done > 0)
-    | [($p.profile // ""), $p.name, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
-  [ -n "$landed" ] || return 0
-  while IFS=$'\x1f' read -r prof project id done_ title; do
-    slug="verify-$id-$done_"
-    # One lookup per landed epic, active or done: the whole queue is seconds to read every pass. An item
-    # the cap bumped unrun (make_room: returned, "made room for ...") is queued again, linking its open
-    # row; a hand return, or a show that answers but does not parse, keeps the slug spent. make_room
-    # bumps only for an urgent, red or after-pull add, and this high add bumps nothing, so no ping-pong.
-    if it=$(agent-queue show "$slug" --json 2>/dev/null); then
-      jq -e '.end_reason == "returned" and ((.cancel_why // "") | startswith("made room for "))' <<<"$it" >/dev/null 2>&1 || continue
-    fi
-    out=$(epic_verify_task "$prof" "$project" "$id" "$title" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add --project "$project" --slug "$slug" --epic "$id" \
-      --title "check(epics): verify $id $title" --priority high --tags verify --from auto:epics 2>&1); rc=$?
-    if [ "$rc" -eq 0 ]; then
-      logline "queued $slug: every leaf of epic $id on $project has landed"
-    elif [ "$rc" -ne "$AQ_EX_FINISHED" ]; then
-      say "could not queue the verify of epic $id on $project: ${out##*$'\n'}"
-    fi
-  done <<<"$landed"
-}
+# shellcheck source=../src/fleet-dispatch/epics.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
 # epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item (reconcile_epics):
 # what the epic promised, proof of it seen live, and the epic closed on that proof. item_brief gives
@@ -10005,6 +9999,12 @@ KICK_WAIT_S=${KICK_WAIT_S:-120}
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
 REAP_WAIT_S=${REAP_WAIT_S:-300}
+# The longest a reap's close of a red watch item waits for the Sentinel loop's lock (reap_close_ok). The
+# close waited out the loop's own 600 s, holding the reap and its lock: three closes behind an agent probe
+# held one reap 994 s and stood the next passes' reaps down (2026-11-29, ar-6530). A busy lock leaves the
+# item in review, and the next pass's close is the recheck; once one close found it busy, the rest of
+# the reap's closes take it only if it is free.
+REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 # The most sessions one round of a kick starts; the rest of the room waits for the next wake or pass. A start
@@ -10231,7 +10231,7 @@ cmd_run() {
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
   beside_mark
 
-  [ "$DRY" = 1 ] || { cmd_reap; pass_mark reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
+  [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
@@ -10240,18 +10240,18 @@ cmd_run() {
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }
+  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
-  [ -z "$TOTAL_LIVE" ] || fresh_starts
+  [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, so the pace target cannot be read"; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
-  pass_room
+  pass_room; pass_mark room
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
-  ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY
+  ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
   local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
@@ -10261,10 +10261,10 @@ cmd_run() {
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
-  fi
+  fi; pass_mark preempt
   sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
-  canary_top_up
+  canary_top_up; pass_mark top-ups
   # The side floors start past the target, in this order, before the queue order buries what they hold: each
   # trainee's row and a due batch review (trainee_floor_start, queued or promoted from the board in the same
   # step) and the urgent rows of an open sprint (sprint_floor_start). With room, each start takes one of it,
@@ -10276,7 +10276,7 @@ cmd_run() {
     if [ "${STARTED:-0}" -gt "$fbefore" ]; then
       unset NEXT_QUEUED; room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
     fi
-  done
+  done; pass_mark floors
   if [ "$room" -le 0 ]; then
     local full="$live of $TARGET run units${HOST_FREE[*]:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
@@ -10322,7 +10322,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps only=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0
+    HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
@@ -10354,7 +10354,7 @@ cmd_run() {
 
   # Unread findings would hold whatever fill promotes, so they stop the pass before the judge.
   load_findings || { settle_board NOOP "fleet-bench findings unreadable, starting nothing"; [ "$DRY" = 1 ] || return 0; }
-  fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }
+  fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
@@ -11186,7 +11186,7 @@ main() {
       PASS_TIMES='' PASS_MARK=$SECONDS
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
-      pass_mark "pass (${STARTED:-0} started)"
+      pass_mark "rest (${STARTED:-0} started)"
       # After the pass, so the floors and the cap's let-go have started what they would; under its lock.
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
       pass_mark share
