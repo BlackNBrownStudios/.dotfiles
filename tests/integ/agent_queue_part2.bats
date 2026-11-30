@@ -1887,7 +1887,7 @@ notes --profile work ptask level run lv-8'
   [ -z "$(item queued capped)" ]
 }
 
-@test "a plan whose first phase the cap refuses queues nothing and says to add it again tomorrow, not now" {
+@test "a plan whose first phase the cap refuses queues nothing and says to add it again the next day, not now" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
   echo 'level has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config), so nothing was added' > "$NOTES_FIXTURE/story.out"
@@ -1895,7 +1895,8 @@ notes --profile work ptask level run lv-8'
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cp.md" --project level --slug cp
   assert_failure
   assert_output --partial "the board's daily cap refused cp-p1"
-  assert_output --partial "run the same add again tomorrow"
+  assert_output --partial "run the same add again the next day"
+  refute_output --partial "approved.jsonl"
   refute_output --partial "run the same add again to queue them"
   [ -z "$(item queued cp-p1)" ]
 }
