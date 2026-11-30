@@ -13,6 +13,8 @@ tests/pick.sh
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
 .config/shape-grow/*
+# The secret scan (gitleaks over the lines a PR adds).
+tests/secret-scan.sh
 # Ratchets: a line may go and a number fall (down), or a line may be added (up).
 down tests/skill-lint.baseline
 up .githooks/sensitive-tokens.txt
