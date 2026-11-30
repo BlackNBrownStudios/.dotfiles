@@ -90,7 +90,7 @@ There is no Stop-time judge. The session eval is `agentctl-session-outcomes` (ni
 
 Every Python PreToolUse hook shares `hooklib.py`: `hooklib.run(decide)` is its entry point (read the payload, print the deny when `decide` returns a reason, exit 0 on any error), `hooklib.deny` the one deny printer and `hooklib.load("<hook>")` the one loader of a sibling hook (forge-guard's walker, block-poll's parse, hand_methods). A hook gets it by `import hooklib`, which Python resolves in the dir the hook's stow link points at, so a new hooklib needs no restow (`tests/integ/walker_guards.bats`). Code outside this dir loads a hook through hooklib with this dir on `sys.path` (`claude-recall` `hook_module`).
 
-A deny (PreToolUse) or block (Stop) reason starts with `<hook-name>: `. session-outcomes counts each denial under that name in the outcome row's `guards`, which is how a guard's effect is counted; a reason with no name lead is invisible to it (`tests/unit/session_outcomes.bats` "guards").
+A deny (PreToolUse) or block (Stop) reason starts with `<hook-name>: `. session-outcomes counts each denial under that name in the outcome row's `guards`, which is how a guard's effect is counted; a reason with no name lead is invisible to it (`tests/unit/session_outcomes/*.bats` "guards").
 
 ## PostToolUse hooks (user-global)
 
