@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""review-findings - the findings record of /code-review and kb-reviewer: its one writer and reader.
+
+  review-findings record [--reviewer NAME] [--pr N] [--level L]
+      append one review line, and one line per finding, to the record. stdin is a JSON list of
+      findings or {findings: [...]}, each {file, line, category, severity, summary} (short_summary
+      is taken for summary when there is none); the review is of the checkout in the current
+      directory at its HEAD. kb-reviewer runs it with --reviewer kb-reviewer.
+  review-findings record --hook
+      the PostToolUse hook on ReportFindings (settings.json): stdin is the hook payload. The
+      reviewer is the newest review command in the transcript (/code-review by default), and a PR
+      number, PR URL or branch in its arguments is the review's target. A re-report after fixes
+      (a finding with an `outcome`) records nothing. Never fails the tool call: an error goes to
+      stderr and exits 0.
+
+The record (REVIEW_FINDINGS, default ~/.agent/reviews/findings.jsonl) is append-only, one JSON
+object a line. A review line: {kind: "review", rid, at, reviewer, repo, root, branch, head, pr,
+level, findings}. A finding line carries the same keys but findings, plus file, line, category,
+severity, summary and ctx, ctx_n: the hash and line count of the finding's neighbourhood, the
+CTX_LINES lines each side of it as the reviewer read them (the working tree for a review of the
+current checkout, the head commit for one of another target). A finding is right when that
+neighbourhood changes before the PR merges, or a fix or revert after merge changes it; the lane and
+its truth: ~/.local/src/docs/judges.md, "Ground truth per lane", review-fixed.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+RECORD = os.environ.get("REVIEW_FINDINGS") or os.path.expanduser("~/.agent/reviews/findings.jsonl")
+LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
+# Lines each side of a finding's line that identify it: the finding counts as fixed when any of
+# them changes. Wider over-counts an unrelated edit nearby as a fix; narrower misses a fix one
+# line over. Revisit when the lane's precision moves on a change that touched no flagged line.
+CTX_LINES = 3
+# The transcript tail read for the review command: a review's turn is far smaller than this.
+TAIL_BYTES = 2_000_000
+LEVELS = {"low", "medium", "high", "xhigh", "max"}
+REVIEW_CMD = re.compile(r"<command-name>/?([a-z-]*review)</command-name>")
+ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+
+
+def git(root, *args):
+    r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def lib(func, arg):
+    """One call of a shell lib's function: origin_repo and main_checkout (origin-repo.sh) are the one
+    parse of a checkout's repo and main checkout (fleet-states.md Owners)."""
+    r = subprocess.run(["bash", "-c", '. "$1" && "$2" "$3"', "review-findings",
+                        os.path.join(LIB, "origin-repo.sh"), func, arg], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def ctx_hash(lines):
+    """The neighbourhood's identity: its lines with trailing space dropped, joined. label reads
+    every window of a later version of the file the same way."""
+    return hashlib.sha1("\n".join(s.rstrip() for s in lines).encode()).hexdigest()[:16]
+
+
+def neighbourhood(text, line):
+    """(ctx, ctx_n) of the CTX_LINES lines each side of 1-based `line` in `text`, or (None, 0)."""
+    rows = text.split("\n")
+    if text.endswith("\n"):
+        rows.pop()
+    if not isinstance(line, int) or line < 1 or line > len(rows):
+        return None, 0
+    win = rows[max(0, line - 1 - CTX_LINES):line + CTX_LINES]
+    return ctx_hash(win), len(win)
+
+
+def review_command(transcript):
+    """(reviewer, args) of the newest review slash command in the transcript, else (None, "")."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - TAIL_BYTES))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None, ""
+    for raw in reversed(tail):
+        if "<command-name>" not in raw:
+            continue
+        try:
+            msg = (json.loads(raw).get("message") or {}).get("content")
+        except ValueError:
+            continue
+        text = msg if isinstance(msg, str) else " ".join(
+            c.get("text", "") for c in msg or [] if isinstance(c, dict))
+        m = REVIEW_CMD.search(text)
+        if m:
+            a = ARGS.search(text)
+            return m.group(1), (a.group(1).strip() if a else "")
+    return None, ""
+
+
+def target(args):
+    """(level, pr, ref) from a review command's arguments: its level word, a PR number or URL,
+    and any other bare word (a branch or path); flags and their values are dropped."""
+    level = pr = ref = None
+    words = args.split()
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "--max-findings":
+            i += 2
+            continue
+        if w.startswith("-"):
+            pass
+        elif w in LEVELS and level is None:
+            level = w
+        elif re.fullmatch(r"#?\d+", w):
+            pr = int(w.lstrip("#"))
+        elif re.search(r"/pull/(\d+)", w):
+            pr = int(re.search(r"/pull/(\d+)", w).group(1))
+        elif ref is None:
+            ref = w
+        i += 1
+    return level, pr, ref
+
+
+def store_head(repo, pr):
+    """The PR store's head sha of PR `pr` (schedules-sync prs is its one reader), or ""."""
+    r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True)
+    try:
+        rows = json.loads(r.stdout or "[]")
+    except ValueError:
+        return ""
+    return next((p.get("head_sha") or "" for p in rows if p.get("number") == pr), "")
+
+
+def record(findings, cwd, reviewer, pr=None, level=None, ref=None, other=False):
+    """Append the review and its findings. `pr` names the PR; with `other` it is also the target,
+    a PR other than this checkout, read at the PR store's head."""
+    top = git(cwd, "rev-parse", "--show-toplevel")
+    if not top:
+        raise RuntimeError(f"{cwd} is not a git checkout")
+    repo, root = lib("origin_repo", top), lib("main_checkout", top) or top
+    branch, head = git(top, "rev-parse", "--abbrev-ref", "HEAD"), git(top, "rev-parse", "HEAD")
+    # A review of another target read its files at that target's head, not this working tree.
+    if ref and git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
+        branch, head = ref, git(top, "rev-parse", ref + "^{commit}")
+    elif other and pr is not None:
+        branch, head = "", store_head(repo, pr) if repo else ""
+    from_tree = not ref and not (other and pr is not None)
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    base = {"at": at, "reviewer": reviewer, "repo": repo, "root": root, "branch": branch,
+            "head": head, "pr": pr}
+    rid = hashlib.sha1(json.dumps(base, sort_keys=True).encode()).hexdigest()[:12]
+    lines = [{"kind": "review", "rid": rid, **base, "level": level, "findings": len(findings)}]
+    for f in findings:
+        path, line = f.get("file") or "", f.get("line")
+        text = None
+        if path and from_tree:
+            try:
+                with open(os.path.join(top, path), encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+            except OSError:
+                pass
+        elif path and head:
+            r = subprocess.run(["git", "-C", top, "show", f"{head}:{path}"], capture_output=True)
+            text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+        ctx, n = neighbourhood(text, line) if text is not None else (None, 0)
+        lines.append({"kind": "finding", "rid": rid, **base, "file": path, "line": line,
+                      "category": f.get("category") or "", "severity": f.get("severity") or "",
+                      "summary": (f.get("summary") or f.get("short_summary") or "")[:200],
+                      "ctx": ctx, "ctx_n": n})
+    os.makedirs(os.path.dirname(RECORD), exist_ok=True)
+    data = "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines).encode()
+    # One write on an O_APPEND descriptor, so two reviewers recording at once never interleave lines.
+    fd = os.open(RECORD, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    return len(findings)
+
+
+def cmd_record(argv):
+    hook, reviewer, pr, level = False, None, None, None
+    while argv:
+        a = argv.pop(0)
+        if a == "--hook":
+            hook = True
+        elif a in ("--reviewer", "--pr", "--level") and argv:
+            v = argv.pop(0)
+            reviewer, pr, level = (v, pr, level) if a == "--reviewer" else \
+                (reviewer, int(v.lstrip("#")), level) if a == "--pr" else (reviewer, pr, v)
+        else:
+            raise SystemExit(f"review-findings: unknown argument {a}")
+    data = json.load(sys.stdin)
+    ref, cwd, other = None, os.getcwd(), False
+    if hook:
+        cwd = data.get("cwd") or cwd
+        name, args = review_command(data.get("transcript_path") or "")
+        level, pr, ref = target(args)
+        other = pr is not None
+        reviewer = name or "code-review"
+        data = data.get("tool_input") or {}
+    findings = data.get("findings", []) if isinstance(data, dict) else data
+    if not isinstance(findings, list):
+        raise SystemExit("review-findings: stdin holds no findings list")
+    if any(isinstance(f, dict) and f.get("outcome") for f in findings):
+        return
+    record([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other)
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if argv[0] != "record":
+        print(f"review-findings: unknown command {argv[0]}", file=sys.stderr)
+        return 2
+    hook = "--hook" in argv
+    try:
+        cmd_record(argv[1:])
+    except (Exception, SystemExit) as e:
+        print(f"review-findings: {e}", file=sys.stderr)
+        # The hook never fails the review it records.
+        return 0 if hook else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

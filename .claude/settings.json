@@ -194,6 +194,16 @@
         ]
       },
       {
+        "matcher": "ReportFindings",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.local/bin/review-findings record --hook",
+            "timeout": 30
+          }
+        ]
+      },
+      {
         "matcher": "",
         "hooks": [
           {
