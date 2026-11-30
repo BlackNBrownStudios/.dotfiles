@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # pr-slug.sh: pr_item_slug <owner/repo> <N> prints the agent-queue slug of a PR's owner item, the one
 # fleet-dispatch adopt-prs files a stranded PR under and finds it by on the next probe.
 # Owner and repo are in the slug, so two repos' PR #N never share one. agent-queue cuts a slug at 40
