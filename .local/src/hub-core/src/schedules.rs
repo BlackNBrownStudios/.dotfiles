@@ -1319,23 +1319,16 @@ fn read_timers(
 /// Every schedule the four sources know of. They read at once, as `jobs::collect` does: only the
 /// triage routes wait, on the rows they are asked about.
 pub fn read(paths: &fleet::Paths, runner: &(dyn Runner + Sync)) -> Schedules {
-    read_with(paths, runner, None)
+    read_with(paths, runner, || reds::read(runner).map(|r| r.open))
 }
 
-/// The open reds as given, or read when not.
-fn open_reds(
-    given: Option<Result<Vec<Red>, String>>,
-    runner: &dyn Runner,
-) -> Result<Vec<Red>, String> {
-    given.unwrap_or_else(|| reds::read(runner).map(|r| r.open))
-}
-
-/// As `read`, with the open reds already read when `reds` is given: agent-web's Alerts tab keeps
-/// them, so the slowest source (`fleet-bench reds`) runs once for both tabs.
+/// As `read`, with the open reds from `reds`, run beside the other sources: agent-web's Alerts tab
+/// and the hub's Home pass hand in the reads they share, so the slowest source (`fleet-bench
+/// reds`) runs once for both.
 pub fn read_with(
     paths: &fleet::Paths,
     runner: &(dyn Runner + Sync),
-    reds: Option<Result<Vec<Red>, String>>,
+    reds: impl FnOnce() -> Result<Vec<Red>, String> + Send,
 ) -> Schedules {
     let at = jobs::now();
     let off = Local::now().offset().local_minus_utc();
@@ -1346,7 +1339,7 @@ pub fn read_with(
     let (timers, k8s, reds, queued, board, live) = std::thread::scope(|s| {
         let timers = s.spawn(|| read_timers(runner, at, &home));
         let k8s = s.spawn(|| read_k8s(at, off));
-        let reds = s.spawn(|| open_reds(reds, runner));
+        let reds = s.spawn(reds);
         let queued = s.spawn(|| queue::list(runner, "queued"));
         let board = s.spawn(|| tasks::feed(runner));
         let live = s.spawn(|| {
