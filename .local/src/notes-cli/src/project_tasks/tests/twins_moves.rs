@@ -335,8 +335,7 @@ fn archive_moves_done_rows_to_the_versions_note_the_proof_is_in() {
         "# demo\nVersion: v0.3.0 #beta\n\n## Tasks\n- [ ] human row\n",
     )
     .unwrap();
-    // A closed row archived with a tier token left on it goes into the note without one.
-    let board = BOARD.replace("<!-- pr:12 -->", "<!-- pr:12 tier:backlog -->");
+    let board = BOARD.to_string();
     fs::write(dir.join("agent/README.md"), &board).unwrap();
     p.projects = Some(projects);
     p.project_index = Some(index);

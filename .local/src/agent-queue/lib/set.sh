@@ -1,0 +1,330 @@
+# shellcheck shell=bash
+# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names: editing an open item's fields, owners, priority, project and row.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+cmd_bump() {
+  local slug="${1:?usage: agent-queue bump <slug> <priority>}" prio="${2:?usage: agent-queue bump <slug> <priority>}" f
+  prio_rank "$prio" >/dev/null || die "priority is urgent, high, normal or low, not $prio"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  fm_set "$f" priority "$prio"
+  item_event item-set "$f" --why "priority=$prio"
+  echo "$slug -> $prio"
+  # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
+  unlock
+  row_prio_write "$f" "$prio"
+  front_sync "$slug"
+  # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
+  local after hold
+  after="$(fm_get "$f" after)"
+  [ "$prio" = urgent ] && [ -n "$after" ] && [[ "$f" == */queued/* ]] || return 0
+  hold="$(hold_reason "$f")"
+  case "$hold" in
+    "after "*" closed "*) echo "agent-queue: $slug is held $hold" >&2 ;;
+    "after "*" "*) echo "agent-queue: $slug is held $hold: it starts when those land; agent-queue set $slug after= runs it now" >&2 ;;
+    "after "*) echo "agent-queue: $slug is held $hold: it starts when that lands; agent-queue set $slug after= runs it now" >&2 ;;
+  esac
+}
+
+cmd_set() {
+  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k
+  shift
+  [ $# -gt 0 ] || die "usage: agent-queue set <slug> <key=value>..."
+  for kv in "$@"; do
+    k="${kv%%=*}"
+    [ "$k" != "$kv" ] || die "not key=value: $kv"
+    case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
+    [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
+    [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
+    [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is urgent, high, normal or low, not ${kv#*=}"
+    [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
+    # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
+    [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
+    # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.
+    [ "$k" != merged ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9a-f]+( [0-9a-f]+)*)?$ ]] || die "merged is the merge commit sha of each PR in pr:, not ${kv#*=}"
+    # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
+    [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
+    [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
+    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
+    [ "$k" != review_fix ] || [[ "${kv#*=}" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not ${kv#*=}"
+    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
+    [ "$k" != verdict ] || [[ "${kv#*=}" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not ${kv#*=}"
+    [ "$k" != verdict_head ] || [[ "${kv#*=}" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not ${kv#*=}"
+    [ "$k" != effort ] || [[ "${kv#*=}" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not ${kv#*=}"
+    # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
+    # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
+    [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
+    if [ "$k" = project ] && [ "$(project_resolve "${kv#*=}")" != "${kv#*=}" ]; then
+      die "unknown project: ${kv#*=} (not a canonical project in $AQ_MAP)"
+    fi
+  done
+  lock
+  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
+  # A gate on a queued item sends it back to its board row (below), so one with no row is refused
+  # before anything is written: it would stay queued with a pending hold.
+  local new_after new_tags HOLD HOLD_DEAD
+  if [ "$(state_of "$f")" = queued ] && [[ " $* " == *" tags="* || " $* " == *" after="* ]] && [ -z "$(item_row "$f")" ] && [[ " $* " != *" row="* ]]; then
+    new_after="$(fm_get "$f" after)" new_tags="$(fm_get "$f" tags)"
+    for kv in "$@"; do
+      case "$kv" in after=*) new_after="$(word_list "${kv#*=}")" ;; tags=*) new_tags="${kv#*=}" ;; esac
+    done
+    hold_for "$new_after" "$new_tags" "" "$f"
+    [ -z "$HOLD" ] || die "$slug has no board row to wait on its gate ($HOLD): give it one (agent-queue set $slug row=<board>:<id>) first; the queue holds only work that can start"
+  fi
+  # The row it works before the set, with the profile and lane that row is on (item_row).
+  local left_row="" left_prof="" left_lane="" set_kv=()
+  case " $* " in *" row="* | *" from="*)
+    left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_lane="$(fm_get "$f" lane)" ;;
+  esac
+  # merged: is the merge of each PR in pr:, so a new pr: drops an old merged: unless this set names
+  # one too (agent-land sets both), or done ok would pass on the last PR's merge (cmd_move). A done ok
+  # item has passed that check, so its merged: is the proof it shipped: a pr: fixed or cleared after
+  # the PR record is gone keeps it, unless the new pr: lists a different number of PRs, which would
+  # put the lists out of step for reopen --unland (ar-3899, seen 2026-11-19 on the audio items).
+  # Keys are matched per argument: a title= or note= value holding " merged=" names no merged:.
+  local new_pr="" set_pr="" set_merged=""
+  for kv in "$@"; do
+    case "${kv%%=*}" in pr) set_pr=1 new_pr="$(word_list "${kv#*=}")" ;; merged) set_merged=1 ;; esac
+  done
+  if [ -n "$set_pr" ] && [ -z "$set_merged" ] && [ "$new_pr" != "$(fm_get "$f" pr)" ]; then
+    local -a new_refs old_oids
+    read -ra new_refs <<<"$new_pr"
+    read -ra old_oids <<<"$(fm_get "$f" merged)"
+    [ "$(state_of "$f")" = done ] && [ "$(fm_get "$f" status)" = ok ] &&
+      { [ "${#new_refs[@]}" -eq 0 ] || [ "${#new_refs[@]}" -eq "${#old_oids[@]}" ]; } ||
+      header_del "$f" merged
+  fi
+  for kv in "$@"; do
+    case "$kv" in
+      session=*) kv="session=$(qualified "${kv#*=}")" || exit 1 ;;
+      after=*) kv="after=$(word_list "${kv#*=}")" ;;
+      # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
+      # failed all five PRs of release-lane-reserve 'no merge recorded' (2026-11-09, ar-1228).
+      pr=*) kv="pr=$(word_list "${kv#*=}")" ;;
+      # a number set by hand wins: the keys add --plan wrote would move it back (phases_resolve)
+      phases=*) kv="phases=$(word_list "${kv#*=}")"; header_del "$f" phase_keys ;;
+      title=*) kv="title=$(oneline "${kv#*=}")" ;;
+    esac
+    fm_set "$f" "${kv%%=*}" "${kv#*=}"
+    set_kv+=("$kv")
+  done
+  [ "$(state_of "$f")" != done ] || stamp_outcome "$f"
+  item_event item-set "$f" --why "${set_kv[*]}"
+  # A queued item the set gave a gate waits on its board row, not in the queue (cmd_add): judged under the
+  # lock, so no start comes between the set and that check; it goes back there below (return_gates).
+  local gate=''
+  case " $* " in *" tags="* | *" after="*)
+    if [ "$(state_of "$f")" = queued ]; then hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"; gate=$HOLD; fi ;;
+  esac
+  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
+  local cur
+  if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
+  echo "$slug: $*"
+  # priority= goes on the row too, as bump writes it: the order reads the row (row_prios).
+  for kv in "$@"; do
+    [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
+    row_prio_write "$f" "${kv#*=}"
+  done
+  [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
+  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
+  [ -n "$gate" ] || return 0
+  ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
+    die "$slug is queued with a gate ($gate) it could not take back to its board row: agent-queue return $slug --why <why>, or set it back"
+}
+
+# set_owners <slug> <item file> <key=value>...: the owner checks of a set on a live item (live_owner): a
+# tags= with a cause: another item owns, a plan= or phases= that puts it on a phase another item holds. A claim
+# by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
+# open_pr= is never refused: agent-land and reap record the PR an item opened or merged, a fact about the
+# PR, whoever else lists it (a refusal there failed agent-land's record step). Under the lock.
+set_owners() {
+  local slug="$1" f="$2" kv plan ph
+  shift 2
+  plan="$(fm_get "$f" plan)" ph="$(fm_get "$f" phases)"
+  for kv in "$@"; do
+    case "${kv%%=*}" in
+      tags) cause_owner "${kv#*=}" "$slug" ;;
+      plan) plan="${kv#*=}" ;;
+      phases) ph="$(word_list "${kv#*=}")" ;;
+    esac
+  done
+  case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
+}
+
+# repoint_row <slug> <file> <row> <profile> <lane> -- an active item re-pointed to another row
+# (`set row=` or `from=board:`) no longer works <row> (on <profile> and <lane>, as it was before the
+# set), so that row is un-started now instead of reading as board_orphan_started until reap's orphan
+# pass, and the row it works now is marked as a move to its state would mark it (mark_row). A row
+# another active item names is that item's, and a done item's rows are its close's business.
+repoint_row() {
+  local slug=$1 f=$2 row=$3 prof=$4 other
+  [ "$(state_of "$f")" != done ] && command -v notes >/dev/null || return 0
+  other="$(collect_rows $ACTIVE | jq -r --arg r "$row" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
+    { echo "agent-queue: $slug left row ${row#*:}, not un-started: the queue could not be read" >&2; return 0; }
+  if [ -n "$other" ]; then :
+  elif unstart_row "$row" "$prof" "$5"; then
+    echo "$slug: board row ${row#*:} on ${row%%:*} un-started, the item works another row"
+  else
+    echo "agent-queue: $slug left board row ${row#*:} on ${row%%:*}, not un-started; if it is still started: $UNSTART_HINT" >&2
+  fi
+  case "$(state_of "$f")" in queued) mark_row "$f" start ;; *) mark_row "$f" run ;; esac
+}
+
+# cmd_rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human] -- every
+# active item working board row <row-id> on the board <from> left now works it on <board> (row:, and
+# profile:/lane: when given; a `from: board:` naming the old row follows it). `notes ptask move --project`
+# calls it after a move: the row keeps its id and its started mark, so the item's row: named a board that
+# no longer held it, and close_row_on_item, mark_row and fleet-dispatch's close_row acted on that board
+# (ar-5938; agent-land found the row by id since ar-2751). Ids are minted per board prefix, so an item on
+# another board with the same id is left alone. Not `set row=`: that un-starts the row the item leaves,
+# and that row left with the move. The item's project: stays, it is the work's project, not the row's.
+cmd_rehome() {
+  local id="${1:-}" from="" board="" prof="" lane="" slug f rb rows n=0 old
+  [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || die "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human]"
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) from="${2:?--from needs a project}"; shift 2 ;;
+      --board) board="${2:?--board needs a project}"; shift 2 ;;
+      --profile) prof="${2:?--profile needs a name}"; shift 2 ;;
+      --lane) lane="${2:?--lane needs agent or human}"; shift 2 ;;
+      *) die "rehome: unknown argument: $1" ;;
+    esac
+  done
+  [ -n "$board" ] && [ -n "$from" ] || die "rehome needs --from <project> and --board <project>"
+  case "$lane" in '' | agent | human) ;; *) die "rehome --lane is agent or human, not $lane" ;; esac
+  lock
+  rows="$(collect_rows $ACTIVE)" || die "could not read the queue"
+  while IFS=$'\t' read -r slug rb; do
+    [ -n "$slug" ] || continue
+    # The same board by name, or by owner when the map folds one project's board into another's.
+    [ "${rb,,}" = "${from,,}" ] || { [ -n "$(project_resolve "$rb")" ] && [ "$(project_resolve "$rb")" = "$(project_resolve "$from")" ]; } || continue
+    f="$(find_item "$slug" any)"; [ -n "$f" ] || continue
+    old="$rb:$id"
+    fm_set "$f" row "$board:$id"
+    [ "$(fm_get "$f" from)" != "board:$old" ] || fm_set "$f" from "board:$board:$id"
+    [ -z "$prof" ] || fm_set "$f" profile "$prof"
+    [ -z "$lane" ] || fm_set "$f" lane "$lane"
+    item_event item-set "$f" --why "row=$board:$id (the row moved boards)"
+    echo "$slug: row $board:$id"
+    n=$((n + 1))
+  done < <(jq -r --arg id "${id,,}" '.[] | select((.row // "" | ascii_downcase) | endswith(":" + $id)) | [.slug, (.row | sub(":[^:]*$"; ""))] | @tsv' <<<"$rows")
+}
+
+# unstart_row <row> <profile> <lane> [<why>] -- un-start that board row through notes, the rows' one
+# writer (the agent lane's flag and the profile as mark_row gives them); given a why, drop it
+# undelivered instead (return --drop). Fails when notes does, with the command to run by hand in
+# UNSTART_HINT. The caller has let the queue lock go.
+unstart_row() {
+  local row=$1 prof=$2 flag=() verb=unstart why=()
+  case "$3" in '' | agent) flag=(--agent) ;; esac
+  [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
+  UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
+  command -v notes >/dev/null &&
+    notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
+}
+
+# retask <slug> [task...] -- replace a queued item's task, from args or stdin like add: the correction
+# for a task that holds a wrong fact, since the task is what its session is briefed with. A started
+# item is refused: its session already has the brief, so tell the session instead. The header stays
+# as filed (its row, title and holds); `set title=` when the correction changes what the item is
+# called, `set type= area=` when it changes its kind.
+# The row is the task's record, so its brief is rewritten first (row_brief, `notes ptask edit
+# --brief`), and the item's body is then the snapshot of the new task; a row that cannot be
+# rewritten leaves both as they were.
+cmd_retask() {
+  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was row prof flag=() words out
+  shift
+  if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
+  [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f"): its session already has the brief; tell the session"
+  row="$(item_row "$f")"
+  if [ -n "$row" ]; then
+    prof="$(fm_get "$f" profile)"
+    case "$(fm_get "$f" lane)" in '' | agent) flag=(--agent) ;; esac
+    # notes writes the row and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
+    unlock
+    command -v notes >/dev/null || die "$slug: no notes on PATH to rewrite its board row ${row#*:}"
+    words="$(notes board --json 2>/dev/null | jq -r --arg p "${row%%:*}" --arg k "${row#*:}" \
+      'first(.rows[]? | select(.project == $p and .id == $k) | .text) // empty')"
+    [ -n "$words" ] || die "$slug: its board row ${row#*:} is not open on ${row%%:*}, so nothing was rewritten"
+    out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" edit "${row#*:}" "--brief=$(row_brief "$words" "$text")" 2>&1)" ||
+      die "$slug: its board row ${row#*:} on ${row%%:*} was not rewritten, so neither was the item: ${out##*$'\n'}"
+    lock
+    f="$(find_item "$slug")"
+    [ -n "$f" ] && [ "$(state_of "$f")" = queued ] ||
+      die "$slug started while its row was rewritten: row ${row#*:} has the new brief, its session the old; tell the session"
+  fi
+  was="$(fm_body "$f" | awk 'NR==1')"
+  item_write_ok "$f"
+  tmp="$(mktemp "$(dirname "$f")/.retask.XXXXXX")" || die "cannot write in $(dirname "$f")"
+  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; } > "$tmp" && mv -- "$tmp" "$f"
+  item_event item-set "$f" --why "task rewritten, was: $was"
+  echo "$slug: task rewritten"
+}
+
+# attribute <slug> -- credit an item by the files its PR changed, repo-relative paths on stdin.
+# The candidates are the registry projects with a `path` in the item's repo (its project's `repo`,
+# else the project itself). The one owning the most changed files gets the item, and every one
+# owning any is recorded in `touches:`. No file under a path, or a tie for the most, leaves
+# `project:` as it is. agent-land runs it on a merge. Prints what it recorded, or nothing.
+cmd_attribute() {
+  [ $# -eq 1 ] || die "usage: agent-queue attribute <slug> < changed-paths"
+  local f project res win touches
+  [ -f "$AQ_MAP" ] || return 0
+  lock
+  f="$(find_item "$1" any)"; [ -n "$f" ] || die "no item: $1"
+  project="$(fm_get "$f" project)"
+  res="$(credit_of "$project")" || die "could not read $AQ_MAP"
+  [ -n "$res" ] || return 0
+  win="${res%%$'\t'*}" touches="${res#*$'\t'}"
+  fm_set "$f" touches "$touches"
+  if [ -n "$win" ] && [ "$win" != "$project" ]; then
+    fm_set "$f" project "$win"
+    echo "credited to $win (touches $touches)"
+  else
+    echo "touches $touches"
+  fi
+}
+
+# credit_of <project> < changed-paths -> "<winner>\t<touches>", or nothing when no path matches: the
+# attribution rule itself, shared by `attribute` (which records it), `credit-of` (which only prints
+# it, for credit-backfill) and session-outcomes. A path is an app's when it is under the app's tracker
+# `path`, else when one of its directories is named after the app (infra/flux/apps/prod/<app>/,
+# store/<app>/). The winner owns the most paths, and is empty on a tie.
+credit_of() {
+  jq -nRr --slurpfile m "$AQ_MAP" --arg p "$1" '
+    ($m[0].trackers // {}) as $t
+    | (($t[$p] | objects | .repo) // $p) as $repo
+    | [$t | to_entries[] | select((.value | objects | .repo) == $repo and (.value.path // "") != "")
+       | {key, dir: (.value.path | rtrimstr("/") + "/")}] as $cands
+    | [inputs | select(. != "") | . as $f
+       | [$cands[] | .dir as $d | select($f | startswith($d)) | .key] as $in
+       | if $in != [] then $in[] else ($f | split("/") | .[0:-1]) as $ds | $cands[] | select(.key as $k | $ds | index($k)) | .key end]
+    | group_by(.) | map({key: .[0], n: length})
+    | sort_by(-.n, .key)
+    | select(length > 0)
+    | (if length > 1 and .[0].n == .[1].n then "" else .[0].key end) + "\t" + (map(.key) | sort | join(" "))'
+}
+
+# grant-names <slug> -> item_grant_names of that item, space-separated: what agent-land asks
+# agent-hold covers --for, so a hold's grant reads the same names for a PR as for its item's start.
+cmd_grant_names() {
+  # gate: none
+  [ $# -eq 1 ] || die "usage: agent-queue grant-names <slug>"
+  local f; f="$(find_item "$1")"
+  [ -n "$f" ] || die "no item $1"
+  item_grant_names "$f"; echo
+}
+
+cmd_credit_of() {
+  [ $# -eq 1 ] || die "usage: agent-queue credit-of <project> < changed-paths"
+  [ -f "$AQ_MAP" ] || return 0
+  credit_of "$1" || die "could not read $AQ_MAP"
+}
+
+# END_REASONS and UNRATED_ENDS: lib/end-reasons.sh.
+check_end() { case " $END_REASONS " in *" $1 "*) ;; *) die "end_reason is one of: $END_REASONS, not $1" ;; esac; }

@@ -1,0 +1,578 @@
+# shellcheck shell=bash
+# agent-ask lib/judge.sh: The judge: judge, precedents, standing and batch, routing an ask by known credentials, capabilities and physical tasks, standing orders, and settling or joining asks by verdict.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them (named_option): the option itself, one with a note ("a (human: ...)", "b: go
+# with the recs") or free text typed in a session (its "in session: " stamp dropped). The rest
+# carry no label, and a reader treats such an ask as unscorable rather than comparing its text.
+answer_picks() {
+  local id opts ans
+  while IFS=$'\t' read -r id opts ans; do
+    named_options_into "$opts" "${ans#in session: }"
+    # An if, not &&: an ask with no single pick as the last one would end the loop on 1, a failure under pipefail.
+    if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then printf '%s\t%s\n' "$id" "${NAMED_OPTIONS[0]}"; fi
+  done < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# precedents <before>: the human's disagreements decided before an ISO time, newest first, capped
+# by PRECEDENTS in ask-judge.conf, one line each: an ask they answered with another option than
+# the recommendation, or a live answer they overrode. Only earlier ones count, so a re-judged ask
+# never reads its own answer. Computed from the ask files, never stored.
+cmd_precedents() {
+  local before="${1:-}"; [ -n "$before" ] || { echo "usage: agent-ask precedents <before>" >&2; return 2; }
+  local asks
+  asks="$(judge_ask_docs "$ASKS_ROOT" | jq -c 'select(.status == "answered"
+    and (.options // "") != "" and (.recommend // "") != "" and (.kind // "") != "approval")')"
+  [ -n "$asks" ] || return 0
+  jq -sr --argjson picks "$(answer_picks "$asks")" --arg before "$before" --argjson cap "$(judge_conf PRECEDENTS 30)" "$JQ_EPOCH"'
+    def note($o): . as $a | ($a.options | split("|") | index($o)) as $i
+      | (($a.option_notes // "") | split("|")[$i // 99] // "") as $n | if $n == "" then $o else "\($o) (\($n))" end;
+    map((.judge_override // "") as $over
+      | if $over != "" and $over != "none" and $over != "kept" then
+          . + {said: (.assume_answer // .answer), chose: $over, at: .judge_override_at}
+        elif .answered_by == "judge" then empty
+        elif (.answered_by // "human") == "human" then
+          . as $a | ($picks[.id] // .answer) as $h
+          | select(($a.options | split("|") | index($h)) and ($h | ascii_downcase) != ($a.recommend | ascii_downcase))
+          | . + {said: .recommend, chose: $h, at: .answered_at}
+        else empty end)
+    | map(select((.at | epoch) as $t | $t != null and $t < ($before | epoch)))
+    | sort_by(.at | epoch) | reverse | .[:$cap][]
+    | "\(.id) (\(.project)): \(.question) | recommended: \(note(.said)) | the human chose: \(note(.chose))"' <<<"$asks"
+}
+
+# judge <id>: what the answer judge would do with this ask. Shadow only: it records its call
+# and never answers. Runs once per ask; an approval is the human's without a model call. Every
+# outcome is recorded: `judge` is human, take-recommend, answer:<text>, or error when the call
+# failed or its reply was not a full score; `judge_rule` is what decided it, `judge_type` the
+# kind of question, `judge_met` the criteria that held, `judge_reason` the why, `judge_evidence`
+# the quote behind the rule, and `judge_call` the id of the call's calls.jsonl line.
+cmd_judge() {
+  local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask judge <id>" >&2; return 2; }
+  local f; f="$(find_ask "$id")"
+  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  # A pending ask is scored every time: a verdict made under an older policy must not pin it.
+  # An answered one keeps the verdict judge-eval scores it on.
+  [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
+  # shellcheck disable=SC2086 # a word list
+  drop_field "$f" $VERDICT_FIELDS
+  if [ "$(field "$f" kind)" = approval ]; then
+    judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
+    return 0
+  fi
+  # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
+  local policy floor; policy="$(judge_conf PROMPT "")"
+  if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+    judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
+    return 0
+  fi
+  local prompt precedents older out wd rc verdict call rule answer cid settled said_in="${AGENT_ASK_SAID:-}"
+  # An ask once judged with what the human already said is judged with it on every pass, in one call.
+  [ -n "$said_in" ] || [ -z "$(field "$f" judge_human_said)" ] || said_in="$(human_said "$f")"
+  precedents="$(cmd_precedents "$(field "$f" created)" 2>/dev/null)"
+  # What can settle the ask with no human (policy, Settled already): the older asks still waiting,
+  # one of which may be this same question.
+  older="$(older_asks "$f")"
+  # The policy is the agent's PROMPT file; agentctl-run puts it ahead of this input.
+  prompt="## The ask
+
+project: $(field "$f" project)
+agent: $(field "$f" agent)
+task: $(field "$f" task)
+question: $(field "$f" question)
+context: $(field "$f" context)
+options: $(field "$f" options)
+option_notes: $(field "$f" option_notes)
+recommend: $(field "$f" recommend)
+recommend_why: $(field "$f" recommend_why)
+${precedents:+
+## Past disagreements
+
+$precedents
+}${older:+
+## Older pending asks
+
+$older
+}${said_in:+
+## What the human already said
+
+$said_in
+}
+## Answer
+
+Return the verdict in the structured output."
+  # An empty directory: from inside a repo, that repo's Stop hook would answer instead (see
+  # fleet-dispatch judge).
+  wd=$(mktemp -d)
+  cid="$(judge_call_id)"
+  # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
+  out=$(cd "$wd" && AGENTCTL_CALL_ID="$cid" $AGENT_ASK_JUDGE_CMD -p "$prompt" 2>"$wd/err")
+  rc=$?
+  # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep
+  # asks again. It is not an error for judge_errors to count.
+  if [ "$rc" = "$EX_BUDGET" ]; then
+    drop_field "$f" judge judge_reason judged_at
+    queue_changed
+    rm -rf -- "$wd"
+    echo "agent-ask: judge stopped at its budget for $id" >&2; return "$rc"
+  fi
+  if [ "$rc" != 0 ]; then
+    judge_record "$f" error "" "call failed (exit $rc): $(head -c 200 "$wd/err")" "$cid"
+    rm -rf -- "$wd"
+    echo "agent-ask: judge call failed for $id" >&2; return 1
+  fi
+  rm -rf -- "$wd"
+  # The reply is the schema's one object (SCHEMA in the agent's conf); anything else is an error.
+  verdict=$(judge_derive <<<"$out")
+  if [ -z "$verdict" ]; then
+    judge_record "$f" error "" "the reply had no verdict: ${out:0:200}" "$cid"
+    echo "agent-ask: no judge verdict for $id" >&2; return 1
+  fi
+  rule=$(jq -r .rule <<<"$verdict"); answer=$(jq -r .answer <<<"$verdict")
+  call=human
+  if [ "$(jq -r .answerable <<<"$verdict")" = true ]; then
+    if [ -n "$answer" ]; then call="answer:$(oneline "$answer")"
+    elif [ -n "$(field "$f" recommend)" ]; then call=take-recommend
+    else rule=grounded   # nothing to take: no recommendation and no answer of its own
+    fi
+  fi
+  local fields=(judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
+    judge_evidence "$(oneline "$(jq -r .evidence <<<"$verdict")")")
+  # The level: the judge's widest rating, raised to fleet by a policy floor name.
+  # judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only
+  # is the human-stop flag beside it (external, or not reversible), never a level.
+  local level lev_ev floor raised=false ho=()
+  level=$(jq -r .level <<<"$verdict"); lev_ev=$(jq -r .level_evidence <<<"$verdict")
+  if [ "$level" = self ] || [ "$level" = repo ]; then
+    floor="$(judge_floor_hit "$policy" "$(ask_text "$f")" "Fleet floor")" &&
+      { level=fleet; lev_ev="the ask names $floor"; raised=true; }
+  fi
+  [ "$(jq -r .human_only <<<"$verdict")" = true ] &&
+    ho=(judge_human_only true judge_human_only_evidence "$(oneline "$(jq -r .human_only_evidence <<<"$verdict")")")
+  fields+=(judge_level "$level" judge_level_evidence "$(oneline "$lev_ev")" judge_level_raised "$raised" "${ho[@]}")
+  settled=$(jq -r .settled_by <<<"$verdict")
+  [ -z "$settled" ] || fields+=(judge_settled_by "$(oneline "$settled")")
+  [ -z "$said_in" ] && [ -z "$(field "$f" judge_human_said)" ] || fields+=(judge_human_said "${said_in:+$(grep -c '^- ' <<<"$said_in") lines}")
+  judge_record "$f" "$call" "$rule" "$(jq -r .reason <<<"$verdict")" "$cid" "${fields[@]}"
+  # A human fact the human may already have told: judged once more with what mem0 and the
+  # project's lessons hold on it. The second verdict replaces the first; a second call that fails,
+  # or that the guard ends (judge_guarded), leaves the first as it was ($f.first).
+  if [ -z "$said_in" ] && [ "$call" = human ] && [ "$(jq -r .type <<<"$verdict")" = human_fact ]; then
+    local said
+    said="$(human_said "$f")"
+    [ -n "$said" ] || return 0
+    verdict_save "$f"
+    AGENT_ASK_SAID="$said" cmd_judge "$id" || { [ "$(field "$f" status)" != pending ] || verdict_restore "$f"; }
+    rm -f -- "$f.first"
+  fi
+  return 0
+}
+
+# human_said <file>: what mem0 and the ask's project lessons already hold on its question, one
+# `- <source>: <text>` line each; nothing when neither has a hit or neither can be read.
+human_said() {
+  local q lf
+  q="$(field "$1" question) $(field "$1" context)"
+  {
+    if [ -n "${AGENT_ASK_MEM0_CMD:-}" ]; then
+      # shellcheck disable=SC2086 # a word list, like AGENT_ASK_JUDGE_CMD
+      $AGENT_ASK_MEM0_CMD "$q"
+    elif mem0_load >/dev/null 2>&1; then
+      MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search "$q" 3   # inside the judge's guard: one short try
+    fi 2>/dev/null | sed '/^$/d; s/^/- mem0: /'
+    # pick heads its hits with a "## Lessons" line; only the "- " rows are lessons.
+    lf="$AGENT_ASK_LESSONS_DIR/$(field "$1" project).md"
+    # shellcheck disable=SC2086 # a word list
+    [ ! -r "$lf" ] || $AGENT_ASK_LESSONS_CMD pick -n 3 --matched "$lf" "$q" 2>/dev/null | sed -n 's/^- *\(..*\)/- lesson: \1/p'
+  } | cut -c1-300 | awk 'NR<=8'
+}
+
+# held_credential <text>: when the text names a credential we hold, print what to do instead and
+# succeed. A service we run is a row of home-config's credentials table (its first table, the
+# Service cell's first word, whole-word and case-blind), and the mint is its Admin path cell. An
+# rbw item is named whole, and only a specific name (one with a - . / _ or a digit) counts, so a
+# bare vendor word such as github never stands for one. A locked or absent vault is no match: rbw
+# is asked whether it is unlocked first, so post never opens an unlock prompt.
+held_credential() {
+  local text="$1" svc admin name
+  [ -r "$AGENT_ASK_CREDENTIALS_DOC" ] ||
+    echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked (HOME_CONFIG)" >&2
+  if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
+    while IFS=$'\t' read -r svc admin; do
+      [ -n "$svc" ] && grep -qiwF -- "$svc" <<<"$text" || continue
+      printf 'a credential for %s, a service we run: mint a scoped one through its admin path (%s), see home-config docs/credentials.md\n' "$svc" "$admin"
+      return 0
+    done < <(awk -F'|' '
+      /^## / { exit }
+      /^\|/ && $2 !~ /^[ -]*Service[ ]*$/ && $2 !~ /^[- ]+$/ {
+        svc = $2; gsub(/`/, "", svc); sub(/^ +/, "", svc); split(svc, w, /[ :(]/)
+        adm = $3; gsub(/`/, "", adm); gsub(/^ +| +$/, "", adm)
+        print w[1] "\t" substr(adm, 1, 200)
+      }' "$AGENT_ASK_CREDENTIALS_DOC")
+  fi
+  # shellcheck disable=SC2086 # a word list
+  timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1 || return 1
+  # shellcheck disable=SC2086 # a word list
+  while IFS= read -r name; do
+    [[ "$name" =~ [-./_0-9] && ${#name} -ge 4 ]] || continue
+    grep -qiwF -- "$name" <<<"$text" || continue
+    printf 'a credential we hold in rbw: rbw get %s\n' "$name"
+    return 0
+  done < <(timeout 5 $AGENT_ASK_RBW_CMD list 2>/dev/null)
+  return 1
+}
+
+# post_settle <file> <kind> <extra> <wait>: what settles a judged ask before any answer of the
+# judge's own. An older ask on the same question settles it, and a joined ask prints the one it
+# joined, as a shared blocker does; then a knowledge route (route_knowledge). Returns 10 when
+# neither settled it and post goes on, else the status post returns.
+post_settle() {
+  local f="$1" settled rc=0
+  settled="$(settle_by_verdict "$f")" || settled=""
+  if [[ "$settled" == joined\ * ]]; then
+    joined_reply "$(find_ask "${settled#joined }")" "This question" "the same question" "$4"
+    return
+  fi
+  route_knowledge "$f" "$2" "$3" || rc=$?
+  [ "$rc" -eq 1 ] || return "$rc"
+  standing_settle "$f" "$3" "$4" || return 10
+}
+
+# route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
+# 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
+# for every other post) for a credential we hold, an action ask that names no human-only capability
+# key, or a physical action, 1 when the ask is not routed. <extra> is non-empty for
+# a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
+# answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
+route_knowledge() {
+  local f="$1" held type keys
+  [ "$2" = question ] && [ -z "$3" ] || return 1
+  type="$(field "$f" judge_type)"
+  case "$type" in
+    credential_or_account)
+      # The question only: the context of an ask for an outside account often names a
+      # service we run, and a refusal there would keep the real ask from the human.
+      if held="$(held_credential "$(field "$f" question)")" &&
+          close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
+        echo "agent-ask post: no ask filed: this asks for $held. If the credential you need is another service's, name only that one in the ask." >&2
+        return 2
+      fi ;;
+  esac
+  case "$type" in
+    credential_or_account | human_physical_action)
+      keys="$(human_only_keys)"
+      if held="$(capability_unkeyed "$f" "$keys")" &&
+          close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
+        echo "agent-ask post: no ask filed: $held. Any action outside the human-only table of $AGENT_ASK_CAPABILITIES_DOC is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: $(paste -sd' ' <<<"$keys")." >&2
+        return 2
+      fi ;;
+  esac
+  [ "$type" = human_physical_action ] && route_physical "$f" && return 2
+  return 1
+}
+
+# human_only_keys: the keys of the human-only table in capabilities.md (the `## The human's`
+# section, first cell of each row), one per line.
+human_only_keys() {
+  awk -F'|' '/^## / { on = ($0 ~ /^## The human/); next }
+    on && $2 ~ /^ *`[a-z0-9-]+` *$/ { k = $2; gsub(/[ `]/, "", k); print k }' "$AGENT_ASK_CAPABILITIES_DOC" 2>/dev/null
+}
+
+# capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only
+# keys, one per line) as `capability: <key>`, print why and succeed. Any such token that is a key
+# passes, so prose that says "capability:" before the key line cannot hide it. No keys (the doc
+# unreadable or moved) is no refusal, said on stderr, so a moved doc cannot keep a human-only ask
+# from the human.
+capability_unkeyed() {
+  local named key
+  if [ -z "$2" ]; then
+    echo "agent-ask post: no human-only keys read from $AGENT_ASK_CAPABILITIES_DOC; no action ask is checked" >&2
+    return 1
+  fi
+  named="$(field "$1" context | grep -oE '(^|[^A-Za-z0-9_-])capability: *[A-Za-z0-9-]+' | sed 's/^.*capability: *//')"
+  if [ -z "$named" ]; then
+    echo 'an action ask with no capability: line'
+    return 0
+  fi
+  while IFS= read -r key; do
+    grep -qxF -- "$key" <<<"$2" && return 1
+  done <<<"$named"
+  printf 'capability %s is no key of the human-only table\n' "$(head -n1 <<<"$named")"
+}
+
+# route_physical <file>: a physical action is no decision, so the pending ask becomes a row on the
+# project's human sheet and a resource hold `human-<id>` the waiting work checks (agent-hold check),
+# and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
+# when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
+route_physical() {
+  local f="$1" id project profile board q hold row rid
+  id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
+  board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
+  q="$(board_text "$(field "$f" question)")"
+  hold="human-$id"
+  # The hold first: work waits on it, and a row the human could not tie to a hold would be a
+  # second copy of the ask. A row that fails takes the hold back.
+  # shellcheck disable=SC2086 # a word list
+  if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask \
+      "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
+    echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
+    return 1
+  fi
+  if ! row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)"; then
+    # shellcheck disable=SC2086 # a word list
+    $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
+    echo "agent-ask post: a physical action, but no row could be added to the $project sheet; the ask stays with the human" >&2
+    return 1
+  fi
+  rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
+  if ! close_ask cancelled "$id" "routed at post: a physical action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+    # shellcheck disable=SC2086 # a word list
+    $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
+    echo "agent-ask post: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
+    return 1
+  fi
+  echo "agent-ask post: no ask filed: a physical action is the human's to do, not to decide. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+}
+
+ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }
+
+# standing_orders: the rows of standing-orders.conf, `<project>/<kind>/<shape>=<answer>` a line, comments
+# and blanks dropped. A plain file, not ask-judge.conf (which is sourced): a shape holds quotes and `$`.
+standing_orders() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; /^(#|$)/d' "$AGENT_ASK_STANDING_FILE" 2>/dev/null; }
+
+# standing_order_for <file>: the standing-orders.conf row that settles this ask, `<row key><TAB><answer>`,
+# or fail. The human accepted each row as a proposal, so it is their word for that shape. It never settles an ask that has a resume of its
+# own (the answer starts work: a post to send), an audit, one at the human floor, one the judge sent
+# to the human as critical, or one whose answer is not among its options.
+standing_order_for() {
+  local f="$1" kind key row ans opt orders
+  orders="$(standing_orders)"
+  [ -n "$orders" ] || return 1
+  kind="$(field "$f" kind)"
+  case "$kind" in question|gate|approval) ;; *) return 1 ;; esac
+  [ -z "$(field "$f" audit_of)" ] && [ -z "$(field "$f" resume)" ] || return 1
+  [ "$(field "$f" judge_level)" != critical ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
+  case "$(field "$f" judge_rule)" in external|knowledge) return 1 ;; esac
+  ! human_floor "$(ask_text "$f")" "$f" >/dev/null || return 1
+  key="$(field "$f" project)/$kind/$(ask_shape "$(field "$f" question)")"
+  while IFS= read -r row; do
+    [ "${row%=*}" = "$key" ] || continue
+    ans="${row##*=}"
+    [ -n "$ans" ] || return 1
+    if [ -n "$(field "$f" options)" ]; then
+      opt="$(tr '|' '\n' <<<"$(field "$f" options)" | grep -ixF -m1 -- "$ans")" || return 1
+      ans="$opt"
+    fi
+    printf '%s\t%s\n' "$key" "$ans"
+    return 0
+  done <<<"$orders"
+  return 1
+}
+
+# standing_settle <file> <extra> <wait>: answer a freshly judged ask by its standing order, as a live
+# judge answer is at post (answer_live): recorded `answered_by: judge` with `standing_order:` naming
+# the row, and told to the asker on stderr. <extra> is non-empty for a blocker or resume ask, which
+# needs the human. Fails, changing nothing, when no order settles it.
+standing_settle() {
+  local f="$1" row ans key
+  [ -z "$2" ] || return 1
+  row="$(standing_order_for "$f")" || return 1
+  key="${row%%$'\t'*}"; ans="${row#*$'\t'}"
+  record_answer "$f" judge "$ans" standing_order "$key" || return 1
+  told_at_post "$f" "Answered by a standing order ($key): $ans. The human accepted it after answering the same way every time; they can override in this session."
+  if [ "$3" -eq 1 ]; then field "$f" answer; else field "$f" id; fi
+}
+
+# cmd_standing [--propose]: the ask shapes the human answered the same way the last STANDING_BAR times
+# within STANDING_DAYS, none already a standing-orders.conf row: `<project><TAB><kind><TAB><shape><TAB>
+# <answer><TAB><n><TAB><ids>`. Only the human's own answers count (never the judge's or an agent's),
+# of asks with no resume or audit of their own, and an option answer counts by the option it names.
+# The floor and level checks of standing_order_for run at post, on the ask itself. --propose files each as one agent-propose, verb queue, so accepting it queues the row's PR
+# and rejecting it is remembered: nothing is added to the conf without the human's accept.
+cmd_standing() {
+  local propose="" asks rows project kind shape answer n ids key title row
+  case "${1:-}" in --propose) propose=1 ;; '') ;; *) echo "usage: agent-ask standing [--propose]" >&2; return 2 ;; esac
+  asks="$(judge_ask_docs "$ASKS_ROOT" | jq -c 'select(.status == "answered"
+    and ((.answered_by // "") | IN("", "human")) and ((.kind // "") | IN("question", "gate", "approval"))
+    and (.audit_of // "") == "" and (.resume // "") == "" and (.answer // "") != "")')"
+  [ -n "$asks" ] || return 0
+  rows="$(jq -sr --argjson picks "$(answer_picks "$asks")" --argjson bar "$(judge_conf STANDING_BAR 3)" \
+      --argjson days "$(judge_conf STANDING_DAYS 60)" --arg orders "$(standing_orders)" \
+      "$JQ_EPOCH$JQ_SHAPE"'
+    ($orders | split("\n") | map(sub("=[^=]*$"; ""))) as $have
+    | map(select((.answered_at | epoch) as $t | $t != null and $t >= (now - $days * 86400))
+        | . + {pick: $picks[.id], shape: (.question | shape)}
+        | select(.pick != null))
+    | group_by([.project, .kind, .shape])[]
+    | sort_by(.answered_at | epoch) | .[-$bar:] as $last
+    | select(length >= $bar and ($last | map(.pick | ascii_downcase) | unique | length) == 1)
+    | select("\(.[0].project)/\(.[0].kind)/\(.[0].shape)" as $k | any($have[]; . == $k) | not)
+    | [.[0].project, .[0].kind, .[0].shape, $last[-1].pick, ($last | length), ($last | map(.id) | join(","))] | @tsv' <<<"$asks")" || return 1
+  while IFS=$'\t' read -r project kind shape answer n ids; do
+    [ -n "$project" ] || continue
+    if [ -z "$propose" ]; then printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$project" "$kind" "$shape" "$answer" "$n" "$ids"; continue; fi
+    key="standing/$project/$kind/$(printf '%s' "$shape" | sha256sum | cut -c1-12)"
+    row="$project/$kind/$shape=$answer"
+    title="Standing order: answer '$answer' to $project $kind asks like '$shape'"
+    # The queue project is the one that owns the conf, not the ask's. A repeat is the open or the
+    # decided proposal (a rejected shape is not proposed again); a cap hit is retried at the next hourly pass.
+    $AGENT_ASK_PROPOSE_CMD add --stream standing-orders --project agent-runtime --verb queue --key "$key" \
+      --why "The human answered the same way $n times running (asks $ids). Accepting queues one PR adding the row to standing-orders.conf in the private repo; later asks of this shape then settle with '$answer' at post, never one with a resume of its own, a critical one or one at the human floor. Delete the row to undo." \
+      --evidence "$ids" \
+      --arg "feat(asks): add the standing order \`$row\` to standing-orders.conf in the private repo, .config/agentctl/agents (the human accepted it after $n same answers: asks $ids) #size/s" \
+      "$title" >/dev/null || echo "agent-ask standing: could not file the proposal for '$project/$kind/$shape'" >&2
+  done <<<"$rows"
+}
+
+# standing_pass: cmd_standing --propose at most once an hour, from each assume-due pass. It reads every
+# ask file, so a pass each minute would repeat that read for nothing new: precedents grow by answers.
+standing_pass() {
+  find "$AGENT_ASK_STANDING_STAMP" -mmin -60 2>/dev/null | grep -q . && return 0
+  mkdir -p "$(dirname "$AGENT_ASK_STANDING_STAMP")" 2>/dev/null && : > "$AGENT_ASK_STANDING_STAMP" || return 0
+  cmd_standing --propose || true
+}
+
+# cmd_batch [--take]: the daily Decisions batch, the asks the briefing lists once a day with the
+# recommendation picked (hub-core briefing.rs `decisions`). A batchable ask is a pending question or
+# gate the judge levelled below critical (self, repo or fleet): an ask with no level, an approval and
+# a critical one stay in Needs you and page, since nothing proves they can wait a day.
+#   agent-ask batch           the once-a-day pass (agentctl-briefing, before its reader): park each ask
+#                             the last batch listed that is still pending, for its PARK_DAYS (the days
+#                             park.conf gives for its item's priority), never answering it, then list
+#                             today's batch and keep it. A second call the same day prints the same batch.
+#   agent-ask batch --take    answer each ask of the batch still pending with its recommendation, as the
+#                             one reply the human gives; one with no recommendation is left for its card.
+#                             An agent session answers as agent, so what only the human may answer stays pending.
+# Output: the batch, one `<id>\t<project>\t<recommend>\t<question>` row each.
+cmd_batch() {
+  local today id rec f tmp
+  today="$(date +%F)"
+  case "${1:-}" in
+    --take)
+      while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        f="$(find_ask "$id")"
+        [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
+        rec="$(field "$f" recommend)"
+        if [ -z "$rec" ]; then echo "agent-ask batch: $id has no recommendation; left for its card" >&2; continue; fi
+        cmd_answer_cli "$id" "$rec" </dev/null
+      done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
+      echo "agent-ask batch: took the recommendation on each pending pick" >&2
+      return 0 ;;
+    '') ;;
+    *) echo "usage: agent-ask batch [--take]" >&2; return 2 ;;
+  esac
+  if [ "$(awk -F'\t' 'NR == 1 { print $1 }' "$AGENT_ASK_BATCH" 2>/dev/null)" = "$today" ]; then
+    cut -f2- "$AGENT_ASK_BATCH"; return 0
+  fi
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    f="$(find_ask "$id")"
+    [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
+    [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] && continue
+    cmd_park "$id" </dev/null 2>/dev/null || true
+  done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
+  mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
+  tmp="$(mktemp "$AGENT_ASK_BATCH.XXXXXX")" || return 1
+  cmd_list --all --pending | awk -F'\t' -v day="$today" '
+    $33 == "" && $5 != "approval" && ($34 == "self" || $34 == "repo" || $34 == "fleet") {
+      q = $6; gsub(/[\t\n]/, " ", q); print day "\t" $1 "\t" $2 "\t" $11 "\t" substr(q, 1, 300) }' > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$AGENT_ASK_BATCH"
+  echo "agent-ask batch: cut today's batch, parked what the last one left open" >&2
+  cut -f2- "$AGENT_ASK_BATCH"
+}
+
+# older_asks <file>: the pending asks posted before this one that another can join (settle_by_verdict),
+# `- <id> (<project>): <question>`, newest first, at most 30.
+older_asks() {
+  local f="$1" me created g
+  me="$(field "$f" id)"; created="$(field "$f" created)"
+  while IFS= read -r g; do
+    load_ask "$g"
+    [ "${ASK[id]:-}" != "$me" ] && [[ "${ASK[created]:-}" < "$created" ]] && joinable || continue
+    printf '%s\t- %s (%s): %s\n' "${ASK[created]}" "${ASK[id]}" "${ASK[project]:-}" "${ASK[question]:-}"
+  done < <(ask_files --all | ask_open_files) |
+    sort -r | awk 'NR<=30' | cut -f2-
+}
+
+# joinable: the ask in ASK (load_ask) is pending, not parked, and can take another session's
+# question: a question or gate (an approval and an audit are the human's own review), with no
+# resume command of its own. Read from ASK, since older_asks runs it on every pending ask per judge call.
+joinable() {
+  local r="${ASK[resume]:-}" p="${ASK[parked_until]:-}"
+  [ "${ASK[status]:-}" = pending ] && [ "${ASK[kind]:-}" != approval ] && [ -z "${ASK[audit_of]:-}" ] &&
+    { [ -z "$r" ] || [ "$r" = "$REOPEN_RESUME" ]; } && { [ -z "$p" ] || ! [[ "$p" > "$(now_utc)" ]]; }
+}
+
+# settle_by_verdict <file>: close the ask on what the judge said already settles it
+# (policy, Settled already), each premise checked again here, since the model only reads text.
+# `ask:<id>`: an older joinable ask asks the same, so this ask's sessions wait on that one and this
+# one is cancelled. Prints `joined <id>`. Fails, changing nothing, on any other verdict or a premise gone. Never an
+# approval, an audit, an ask a queue item waits on (a join cancels it, which leaves the item held),
+# or one with a resume command of its own.
+settle_by_verdict() {
+  local f="$1" by id
+  by="$(field "$f" judge_settled_by)"; id="$(field "$f" id)"
+  [ -n "$by" ] || return 1
+  load_ask "$f"; joinable && ! queue_waits "$id" && [ -n "${QUEUE_READ:-}" ] || return 1
+  case "$by" in
+    ask:?*)
+      # Only an ask with sessions to move and no blocker key of its own (a later post on that key
+      # looks for this file) joins another.
+      [ -n "$(ask_sessions "$f")" ] && [ -z "${ASK[blocker]:-}" ] || return 1
+      local to; to="$(find_ask "${by#ask:}")"
+      [ -n "$to" ] && [[ "$(field "$to" created)" < "${ASK[created]:-}" ]] && { load_ask "$to"; joinable; } || return 1
+      join_ask "$f" "$to" || return 1
+      close_ask cancelled "$id" "joined $(field "$to" id): the same question" 2>/dev/null
+      printf 'joined %s\n' "$(field "$to" id)" ;;
+    *) return 1 ;;
+  esac
+}
+
+# join_ask <from file> <to file>: every session waiting on <from> waits on <to> as well, with the
+# reopen-on-answer of each that had one, in one locked write. Fails, writing nothing, when <to> was
+# answered or cancelled meanwhile.
+join_ask() {
+  local from="$1" to="$2" sid add=() reopen=()
+  while IFS= read -r sid; do add+=("$sid"); done < <(ask_sessions "$from")
+  [ "$(field "$from" resume)" != "$REOPEN_RESUME" ] ||
+    while IFS= read -r sid; do reopen+=("$sid"); done < <(reopen_sessions "$from")
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    [ "$(field "$to" status)" = pending ] || exit 1
+    for sid in "${add[@]}"; do grep -qxF "claude_session: $sid" "$to" || printf 'claude_session: %s\n' "$sid" >> "$to"; done
+    [ "${#reopen[@]}" -eq 0 ] || add_reopen "$to" "${reopen[@]}"
+  ) 9>"$(dirname "$to")/.lock" || return 1
+  queue_changed
+}
+
+# add_reopen <file> <sid>...: the answer reopens each session too. The caller holds the ask dir's
+# lock. An ask set to reopen before `reopen:` lines existed reopened its asker; that one is kept.
+add_reopen() {
+  local f="$1" sid; shift
+  [ "$(field "$f" resume)" != "$REOPEN_RESUME" ] || grep -q '^reopen: ' "$f" ||
+    printf 'reopen: %s\n' "$(field "$f" claude_session)" >> "$f"
+  for sid; do grep -qxF "reopen: $sid" "$f" || printf 'reopen: %s\n' "$sid" >> "$f"; done
+  [ "$(field "$f" resume)" = "$REOPEN_RESUME" ] || FM_LOCKED=1 fm_set "$f" resume "$REOPEN_RESUME"
+}
+
+# ask_text <file>: the ask's words the judge reads, on one line, for the policy's floors.
+ask_text() {
+  local k; for k in task question context options option_notes recommend_why; do printf '%s ' "$(field "$1" "$k")"; done
+}
+
+# judge_record <file> <judge> <rule> <reason> <call id> [<key> <value>...]: the verdict's fields
+# on the ask, with any more of the verdict's pairs ahead of them, in one write. A judge the guard
+# (judge_guarded) ends between writes left `judge` set with no `judge_rule`, which the guard reads
+# as a verdict and nothing answers (agent_ask.bats, run 45675382228).
+judge_record() {
+  local f="$1" kv=("${@:6}" judge "$2")
+  [ -n "$3" ] && kv+=(judge_rule "$3")
+  kv+=(judge_reason "$(oneline "$4")")
+  [ -n "$5" ] && kv+=(judge_call "$5")
+  fm_set "$f" "${kv[@]}" judged_at "$(now_iso)"
+  queue_changed
+}

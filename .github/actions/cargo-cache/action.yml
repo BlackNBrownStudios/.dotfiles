@@ -1,0 +1,68 @@
+name: cargo cache
+description: >-
+  The cargo cache of tests.yml's rust and notes jobs (.cargo-ci's registry and git, every crate's
+  target): restore it, save it, or look up whether it exists. On a home-pool runner it lives in the
+  LAN registry (cargo-cache.sh), elsewhere (GitHub-hosted, a fork) in the Actions cache, and one
+  never stands in for the other. The registry is used only when both inputs registry (host:port, a
+  repo variable) and registry-password (a repo secret) are set and the runner is self-hosted, as in
+  test-image. Why: on a pool pod the Actions cache came over the WAN, where 4 of 31 restores of the
+  ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
+  compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
+inputs:
+  mode:
+    description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save
+    default: restore
+  key:
+    description: the cache key
+    required: true
+  restore-keys:
+    description: the prefix a restore falls back to when the key is missing, as actions/cache's restore-keys (one prefix)
+    default: ''
+  registry:
+    description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
+    default: ''
+  registry-password:
+    description: the registry login's password (tests.yml passes secrets.CI_REGISTRY_PASSWORD); empty turns the registry off
+    default: ''
+outputs:
+  cache-hit:
+    description: true when the exact key was found (a restore-keys match is false, as in actions/cache)
+    value: ${{ steps.reg.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+  cache-primary-key:
+    description: the key input, for the save that follows a restore
+    value: ${{ inputs.key }}
+  restore-keys:
+    description: the restore-keys input, for the save that follows a restore (the registry's tag starts with its hash)
+    value: ${{ inputs.restore-keys }}
+runs:
+  using: composite
+  steps:
+    # The paths have one home, the script; the Actions cache's version hashes them, so a save and
+    # a restore or lookup must read the same list.
+    - id: paths
+      shell: bash
+      run: |
+        { echo 'list<<EOF'; "$GITHUB_ACTION_PATH/cargo-cache.sh" paths; echo EOF; } >>"$GITHUB_OUTPUT"
+    - id: reg
+      if: runner.environment == 'self-hosted' && inputs.registry != '' && inputs.registry-password != ''
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        KEY: ${{ inputs.key }}
+        RESTORE_KEYS: ${{ inputs.restore-keys }}
+        REGISTRY: ${{ inputs.registry }}
+        PASSWORD: ${{ inputs.registry-password }}
+      run: '"$GITHUB_ACTION_PATH/cargo-cache.sh" "$MODE"'
+    - id: restore
+      if: steps.reg.outcome == 'skipped' && inputs.mode != 'save'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.list }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+        lookup-only: ${{ inputs.mode == 'lookup' }}
+    - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.paths.outputs.list }}
+        key: ${{ inputs.key }}

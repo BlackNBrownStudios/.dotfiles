@@ -78,14 +78,15 @@ impl Paths {
         }
     }
 
-    /// Whether a changed file is the ledger, its sync record, the job archive, the quarantine or
-    /// the run tags: what wakes the section.
+    /// Whether a changed file is the ledger, its sync record, the job archive, the quarantine, the
+    /// run tags or the flake score: what wakes the section.
     pub fn is_ledger_file(&self, p: &Path) -> bool {
         p == self.ledger
             || p == self.sync
             || p == self.jobs
             || p == self.quarantine
             || p == self.run_tags
+            || p == crate::flake::flake_json()
     }
 }
 

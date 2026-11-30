@@ -17,11 +17,20 @@
 //! opened suite reads its tests from `/api/tests/cases`, which uses the same kept read; their view
 //! keys carry a `c` (`cq`, `cs`, `csort`, `cdir`, `cpg`). The quarantine rides the builds read, so
 //! its file's change pushes the `builds` event the section already listens to.
+//!
+//! The Flake table is the page repo's cases from `flake.json` (`hub_core::flake_read`): verdict,
+//! fails/runs, 95% bound, flips, cause and patterns, worst first, under a footer with the gate's
+//! false-red line. Its keys carry an `f` (`fq`, `fs`, `fsort`, `fdir`, `fpg`). A file older than
+//! `flake_read::FLAKE_STALE_SECS` or one that does not parse shows its line above the table; no file
+//! draws nothing. The file is 16 MB, so it is parsed once per change (`flake_read::read`), and its
+//! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
 
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use hub_core::builds::{Builds, STALE_SECS};
+use hub_core::flake::flake_json;
+use hub_core::flake_read::{self, Reading};
 use hub_core::jobs;
 use hub_core::junit::{self, Case, Loaded, PickRun, Suite, Totals};
 use hub_core::layout;
@@ -53,6 +62,11 @@ pub struct Query {
     pub qsort: String,
     pub qdir: String,
     pub qpg: String,
+    pub fq: String,
+    pub fs: String,
+    pub fsort: String,
+    pub fdir: String,
+    pub fpg: String,
 }
 
 /// An opened suite: its tier and file name, and its tests' view under the `c` prefix.
@@ -87,6 +101,7 @@ struct Shown<'a> {
     /// `table` carries its columns, counts and pager.
     table: Summary,
     quarantine: Held<'a>,
+    flake: Flake<'a>,
 }
 
 /// One lane of the page: a declared test workflow, the run shown of it and that run's suites.
@@ -129,6 +144,56 @@ struct HeldLane<'a> {
     url: Option<&'a str>,
 }
 
+/// The Flake table: the page repo's cases from `flake.json`, worst first.
+#[derive(Serialize)]
+struct Flake<'a> {
+    /// The repo these cases are of, as `flake.json` names it; none when it has no score of it.
+    repo: Option<&'a str>,
+    /// When the score was written, unix seconds.
+    scored: Option<i64>,
+    /// The cases scored, before the view's filter.
+    cases: usize,
+    /// The gate's false-red line over the policy window; none in a file from before it was scored.
+    gate: Option<Gate>,
+    /// Why the score cannot be trusted by its age.
+    stale: Option<String>,
+    /// Why the file did not parse: the table's red line.
+    error: Option<&'a str>,
+    rows: Vec<&'a flake_read::Entry>,
+    table: Summary,
+}
+
+#[derive(Serialize)]
+struct Gate {
+    says: String,
+    level: Level,
+}
+
+fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'a> {
+    let file = r.file.as_deref();
+    let scored = repo.and_then(|n| file?.repo(n));
+    let cases: &[flake_read::Entry] = scored.map_or(&[], |s| &s.cases);
+    let view = View::new::<flake_read::Entry>(&q.fq, &q.fs, &q.fsort, &q.fdir);
+    let (mut rows, mut table) = view.summary(cases);
+    let page = q.fpg.parse().unwrap_or(1);
+    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
+    Flake {
+        repo: repo
+            .and_then(|n| file?.repos.keys().find(|k| k.eq_ignore_ascii_case(n)))
+            .map(String::as_str),
+        scored: scored.map(|s| s.generated_at),
+        cases: cases.len(),
+        gate: scored.and_then(|s| s.window.as_ref()).map(|w| Gate {
+            says: w.says(),
+            level: w.level(),
+        }),
+        stale: file.and_then(|f| f.stale(now)),
+        error: r.error.as_deref(),
+        rows,
+        table,
+    }
+}
+
 fn held<'a>(b: &'a Builds, entries: &'a [Entry], q: &Query) -> Held<'a> {
     let view = View::new::<Entry>(&q.qq, &q.qs, &q.qsort, &q.qdir);
     let (mut rows, mut table) = view.summary(entries);
@@ -165,6 +230,7 @@ struct LaneRead<'a> {
 /// What a read of the ledger and each lane's run produced.
 struct Read<'a> {
     builds: &'a Builds,
+    flake: &'a Reading,
     runs: &'a [PickRun],
     repo: Option<&'a str>,
     lanes: Vec<LaneRead<'a>>,
@@ -226,6 +292,7 @@ fn render(r: &Read, q: &Query) -> String {
         errors: r.errors.clone(),
         table,
         quarantine: held(r.builds, &entries, q),
+        flake: flake(r.flake, r.repo, jobs::now(), q),
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["lanes", "repos"], e.to_string()))
 }
@@ -363,6 +430,12 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         Ok(b) => b,
         Err(e) => return failed(&["lanes", "repos"], e),
     };
+    let flake = off(|| flake_read::read(&flake_json()))
+        .await
+        .unwrap_or_else(|e| Reading {
+            error: Some(e),
+            ..Default::default()
+        });
     let registry = project_map::cached();
     let runs = junit::pickable(&b, registry.as_deref());
     let ids = run_ids(&q.trun);
@@ -401,6 +474,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
     render(
         &Read {
             builds: &b,
+            flake: &flake,
             runs: &runs,
             repo,
             lanes: read,
@@ -493,10 +567,22 @@ mod tests {
     fn page(
         b: &Builds,
         runs: &[PickRun],
+        repo_q_trun: (&str, &str),
+        declared: &[&str],
+        load: impl Fn(&PickRun) -> Option<Loaded>,
+        q: &Query,
+    ) -> serde_json::Value {
+        page_with(b, runs, repo_q_trun, declared, load, q, &Reading::default())
+    }
+
+    fn page_with(
+        b: &Builds,
+        runs: &[PickRun],
         (repo_q, trun): (&str, &str),
         declared: &[&str],
         load: impl Fn(&PickRun) -> Option<Loaded>,
         q: &Query,
+        flake: &Reading,
     ) -> serde_json::Value {
         let ids = run_ids(trun);
         let (repo, why) = choose_repo(runs, repo_q, &ids);
@@ -524,6 +610,7 @@ mod tests {
             .collect();
         let r = Read {
             builds: b,
+            flake,
             runs,
             repo,
             lanes: read,
@@ -990,5 +1077,137 @@ mod tests {
         let v = body(None, Query::default());
         assert!(v["quarantine"]["lanes"].as_array().unwrap().is_empty());
         assert_eq!(v["quarantine"]["error"], serde_json::Value::Null);
+    }
+
+    /// A `flake.json` of the picked repo (`pick`s `Org/app`): three flagged cases and a stable one,
+    /// scored `age` seconds ago, over a gate window past its budget.
+    fn scored(age: i64) -> Reading {
+        let at = jobs::now() - age;
+        let case = |n: &str, f: u32, flips: u32, o: u32, up: f64, v: &str| {
+            format!(
+                r#""{n}":{{"fullname":"{n}","class":"C","cause":"clock","patterns":["wait"],"pooled":{{"n":100,"f":{f},"flips":{flips},"order_flips":{o},"upper":{up},"verdict":"{v}"}}}}"#
+            )
+        };
+        let cases = [
+            case("A.Locks", 100, 0, 0, 1.0, "broken"),
+            case("A.Opens", 9, 3, 1, 0.14, "flaky"),
+            case("A.Shuts", 4, 2, 0, 0.08, "flaky"),
+            case("A.Holds", 0, 0, 0, 0.03, "stable"),
+        ]
+        .join(",");
+        let text = format!(
+            r#"{{"generated_at":{at},"repos":{{"Org/App":{{"generated_at":{at},"false_red_window":{{"days":7,"budget":0.005,"runs":1015,"false_red":22,"rate":0.0217,"over":true}},"cases":{{{cases}}}}}}}}}"#
+        );
+        Reading {
+            file: Some(Arc::new(flake_read::parse(&text).unwrap())),
+            ..Default::default()
+        }
+    }
+
+    fn flake_body(r: &Reading, q: Query) -> serde_json::Value {
+        let b = Builds {
+            at: 300,
+            ..Default::default()
+        };
+        page_with(&b, &[pick(7)], ("", ""), &[], |_| None, &q, r)["flake"].clone()
+    }
+
+    #[test]
+    fn the_flake_table_lists_the_flagged_cases_worst_first_under_the_gate_line() {
+        let v = flake_body(&scored(60), Query::default());
+        let rows = v["rows"].as_array().unwrap();
+        let cases: Vec<&str> = rows.iter().map(|r| r["case"].as_str().unwrap()).collect();
+        assert_eq!(
+            cases,
+            ["A.Locks", "A.Opens", "A.Shuts"],
+            "the stable case is not flagged"
+        );
+        assert_eq!(rows[1]["verdict"], "flaky");
+        assert_eq!(rows[1]["fails"], "9/100");
+        assert_eq!(rows[1]["bound"], "14.0%");
+        assert_eq!(rows[1]["flips"], "3o");
+        assert_eq!(rows[1]["cause"], "clock");
+        assert_eq!(v["repo"], "Org/App");
+        assert_eq!(v["cases"], 4);
+        assert_eq!(
+            v["gate"]["says"],
+            "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%"
+        );
+        assert_eq!(v["gate"]["level"], "bad");
+        assert_eq!(v["stale"], serde_json::Value::Null);
+        assert_eq!(v["error"], serde_json::Value::Null);
+        let columns: Vec<&str> = v["table"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            columns,
+            ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"]
+        );
+    }
+
+    #[test]
+    fn the_flake_keys_filter_and_leave_the_other_tables_alone() {
+        let all = flake_body(
+            &scored(60),
+            Query {
+                fs: "all".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(all["rows"].as_array().unwrap().len(), 4);
+        let one = flake_body(
+            &scored(60),
+            Query {
+                fq: "verdict:broken".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(one["rows"].as_array().unwrap().len(), 1);
+        // the suites' and quarantine's keys do not touch it
+        let other = flake_body(
+            &scored(60),
+            Query {
+                tq: "x".into(),
+                qs: "ended".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(other["rows"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_stale_score_shows_the_stale_line_and_still_lists_its_rows() {
+        let v = flake_body(&scored(40 * 3600), Query::default());
+        assert!(
+            v["stale"]
+                .as_str()
+                .unwrap()
+                .starts_with("flake.json is 40 h old (over 36 h)"),
+            "{}",
+            v["stale"]
+        );
+        assert_eq!(v["rows"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_malformed_file_shows_the_parse_error_and_a_missing_one_draws_nothing() {
+        let dir = std::env::temp_dir().join(format!("suites-flake-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("flake.json");
+        std::fs::write(&p, "{\"repos\": [").unwrap();
+        let v = flake_body(&flake_read::read(&p), Query::default());
+        assert!(
+            v["error"].as_str().unwrap().starts_with("flake.json: "),
+            "{v}"
+        );
+        assert!(v["rows"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let v = flake_body(&Reading::default(), Query::default());
+        assert_eq!(v["error"], serde_json::Value::Null);
+        assert_eq!(v["repo"], serde_json::Value::Null);
+        assert!(v["rows"].as_array().unwrap().is_empty());
     }
 }

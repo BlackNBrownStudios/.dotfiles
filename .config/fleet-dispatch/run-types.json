@@ -1,0 +1,20 @@
+{
+  "schema": {
+    "kind": ["harness", "mode", "agent-run"],
+    "liveness": ["panel", "process", "none"],
+    "judged_by": ["end_classifier", "fleet-bench", "trainee-review", "pr", "none"],
+    "fields": ["kind", "harnesses", "default", "item_match", "liveness", "judged_by"]
+  },
+  "run_types": {
+    "claude":       {"kind": "harness",   "harnesses": ["claude-lazer", "lazer-reserve"], "default": true,  "item_match": "",                                "liveness": "panel",   "judged_by": "end_classifier"},
+    "claude-cloud": {"kind": "harness",   "harnesses": ["claude-cloud"],                  "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "pr"},
+    "codex":        {"kind": "harness",   "harnesses": ["codex"],                         "default": false, "item_match": "",                                "liveness": "process", "judged_by": "end_classifier"},
+    "opencode":     {"kind": "harness",   "harnesses": ["opencode", "opencode-go"],       "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
+    "ocfree":       {"kind": "harness",   "harnesses": ["ocfree"],                        "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
+    "nim":          {"kind": "harness",   "harnesses": ["nim"],                           "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
+    "agy":          {"kind": "harness",   "harnesses": ["agy", "agy-claude"],             "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "end_classifier"},
+    "canary":       {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.from // \"\") == \"canary\"",    "liveness": "none",    "judged_by": "fleet-bench"},
+    "trainee":      {"kind": "mode",      "harnesses": [],                                "default": false, "item_match": "(.trainee // \"\") != \"\"",      "liveness": "none",    "judged_by": "trainee-review"},
+    "raw":          {"kind": "agent-run", "harnesses": [],                                "default": false, "item_match": "",                                "liveness": "none",    "judged_by": "none"}
+  }
+}

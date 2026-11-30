@@ -41,12 +41,12 @@
       "name": "session-bucket",
       "source": {
         "shell_var": [
-          ".local/bin/fleet-sessions",
+          ".local/src/fleet-sessions/fleet-sessions",
           "BUCKET_ORDER"
         ]
       },
       "home": [
-        ".local/bin/fleet-sessions",
+        ".local/src/fleet-sessions/fleet-sessions",
         ".local/src/agent-core/src/vocab.rs"
       ]
     },
@@ -61,7 +61,7 @@
         ]
       },
       "home": [
-        ".local/bin/claude-acct",
+        ".local/src/claude-acct/lib/park.sh",
         ".local/src/agent-core/src/account.rs"
       ]
     }
@@ -74,7 +74,8 @@
         "pr|merged"
       ],
       "writers": [
-        ".local/bin/agent-queue",
+        ".local/src/agent-queue/lib/list.sh",
+        ".local/src/agent-queue/agent-queue",
         ".local/src/hub-core/src/queue.rs"
       ],
       "window": 10
@@ -84,17 +85,17 @@
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "rank",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "entry",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "exit",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     }
   ],
   "schema_docs": [

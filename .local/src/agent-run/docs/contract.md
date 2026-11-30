@@ -183,6 +183,10 @@ The real fix is a sandbox with no writable mount (a lane sandbox, above, bounds 
 described as airtight. Say so in any doc that describes such a role. The codex
 harness is the exception: its read-only sandbox covers the shell.
 
+## Run types
+
+A run type (claude, codex, opencode, canary, trainee, raw) is a data profile that groups harnesses and modes the way fleet-dispatch treats them: `docs/run-types.md`.
+
 ## Adding a harness
 
 1. Write `harnesses/<name>.sh` exposing `harness_supports` and `harness_exec`.

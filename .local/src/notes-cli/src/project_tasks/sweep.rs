@@ -779,11 +779,7 @@ pub(crate) fn archive_blocks(
     let rows: Vec<String> = blocks
         .iter()
         .filter(|b| md::row_id(&b[0]).is_none_or(|id| !have.contains(&id)))
-        .flat_map(|b| {
-            // A closed row is in no tier, here as on the sheet: `reopen` brings it back clean.
-            let first = project_sweep::with_backlog(&b[0], false);
-            std::iter::once(first).chain(b[1..].iter().cloned())
-        })
+        .flat_map(|b| b.iter().cloned())
         .collect();
     if !rows.is_empty() {
         md::write_atomic(&note, &append_done_rows(&prior, section, &rows))?;

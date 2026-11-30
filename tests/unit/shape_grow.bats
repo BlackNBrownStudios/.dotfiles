@@ -265,6 +265,47 @@ EOF
   assert_output ''
 }
 
+@test "copy: a function moved out of a file that becomes a link is no copy, nor a grown function; a new one beside it still is" {
+  cnf 'block-lines 6'; shf other.sh moved_helper 1; shf tool 'moved_helper' 160; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src"; shf src/tool moved_helper 160; ln -s src/tool "$R/tool"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf src/more merge_proof_branch 2; shf lib.sh merge_proof_branch 1; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+}
+
+@test "copy: a constant a monolith moved into its tool folder is no copy; the same constant in a third file is (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/other"; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src/tool"; ln -s src/tool/tool "$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/src/tool/tool"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/third.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'third.sh:2 copy constant LEDGER'
+}
+
+@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+  cnf 'block-lines 6'
+  : >"$R/README"; a=$(commit)
+  for t in one two; do
+    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+  done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  for t in three four; do printf '#!/usr/bin/env bash\nSPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")\n' >"$R/$t"; done; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'copy constant SPLIT_DIR'
+}
+
 @test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)
@@ -535,6 +576,15 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
+}
+
+@test "coupling: a call through a nested \"\$(dirname \"\$(readlink -f \"\$0\")\")/tool\" path is a call, so a tool moved into a folder keeps its edge count" {
+  real; fn .local/bin/agent-land show 'fleet-dispatch stopped' '"$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate'; a=$(commit)
+  rm "$R/.local/bin/agent-land"; mkdir -p "$R/.local/src/agent-land"
+  fn .local/src/agent-land/agent-land show 'fleet-dispatch stopped' '"$LAND_BIN/fleet-dispatch" validate'; ln -s ../src/agent-land/agent-land "$R/.local/bin/agent-land"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
 }
 
 @test "coupling: a call after \${#x} or a \$((1<<n)) shift counts, a <<\\EOF body does not, and \$HOME/.local/bin/tool is a call" {

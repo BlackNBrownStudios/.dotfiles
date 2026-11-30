@@ -17,7 +17,8 @@ Every number comes from a deterministic source, never a model's score of a trans
 
 | Stage | Source |
 |---|---|
-| queue wait and run, by origin | `agent-queue stats --json --flow --since D`, `agent-queue list --json --state all --since D` |
+| queue flow: arrivals per step, done as ok, failed and cancelled, lead, queue wait and run | `notes log --steps --from D --to E --json`, the one flow source; `agent-queue stats --flow` reads it per local day and `fleet-dispatch stats` over 1h, 6h and 24h |
+| queue wait from ready, by origin | `agent-queue stats --json --since D` (`wait_minutes_*`, `by_source`), `agent-queue list --json --state all --since D` |
 | why dispatch did not start something | `~/.local/state/agentctl/fleet-dispatch/passes.jsonl` (one `{ts, outcome, gate, started, floor}` line per pass; `fleet-bench pipeline` reads it). `activity.log` beside it is the human-readable tail |
 | time per session stage, waits by reason, CI reruns, PR open to merged, conflicts, phase ticks and unticks, wind-down | `fleet-sessions stages --from T --to T --json` (replays `~/.agent/shepherd/watch.log`) |
 | sessions with no PR, time use, cost | the nightly session outcomes, read through the day-log record's `agents.outcomes` |
@@ -58,6 +59,6 @@ Siblings: token spend is `usage-cleanup`; CI pass rate and CI time are `ci-clean
 
 - Do not score transcripts with a model, and do not start a live claude probe to measure anything.
 - Do not read `agent-queue stats` wait as dispatch latency without the `after:` split: a held item waits by design.
-- Do not read `fleet-bench pipeline` in, out or dwell for the running step while its `drift:` line is not 0: the drift has several causes (`pipeline_json` in `fleet-bench` lists them), and the one that corrupts the running step is a finished item with no `item-moved -> done` event, which stays running there: a worker's close landed in the worker's own record until `worker_records` (fleet-dispatch `record`) carried it over (ar-4993); one still counted after that is a close no event reached. Take counts from `agent-queue stats --flow`.
+- Do not read `fleet-bench pipeline` in, out or dwell for the running step while its `drift:` line is not 0: the drift has several causes (`pipeline_json` in `fleet-bench` lists them), and the one that corrupts the running step is a finished item with no `item-moved -> done` event, which stays running there: a worker's close landed in the worker's own record until `worker_records` (fleet-dispatch `record`) carried it over (ar-4993); one still counted after that is a close no event reached, and every flow figure misses it, since they all read the record. Name the drift beside any count from that window, and the closes it lacks from `agent-queue list --json --state done --since D`.
 - Do not count `no_pr` sessions as lost work before splitting off the runner rows (`runner: true` or `project: _runner`); the `day-log` skill owns the rule.
 - Do not restate fleet-bench, day-log, shepherd, usage-cleanup or ci-cleanup here; name them.

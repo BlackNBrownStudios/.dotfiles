@@ -437,15 +437,13 @@ fn released_text(
 /// Gatus group of it reported in a week, `not read` when the read failed.
 pub fn check_badge(read: &Result<HashMap<String, Badge>, String>, app: &str) -> Badge {
     match read {
-        Ok(m) => m.get(app).cloned().unwrap_or(Badge {
-            says: "no check".into(),
-            level: Level::Ok,
-        }),
-        Err(_) => Badge {
-            says: NOT_READ.into(),
-            level: Level::Warn,
-        },
+        Ok(m) => m
+            .get(app)
+            .cloned()
+            .unwrap_or(Badge::new("no check", Level::Ok)),
+        Err(_) => Badge::new(NOT_READ, Level::Warn),
     }
+    .linked(crate::links::Kind::App, app)
 }
 
 impl Releases {
@@ -1058,10 +1056,7 @@ fn app(
         stage_text,
         stage_level,
         stage_rank: None,
-        checks: Badge {
-            says: NOT_READ.into(),
-            level: Level::Warn,
-        },
+        checks: Badge::new(NOT_READ, Level::Warn),
     }
 }
 
@@ -1247,6 +1242,25 @@ pub struct Badge {
     /// `v1.19.0 prod, ok; channels 4 ok, 1 released, 2 not read`.
     pub says: String,
     pub level: Level,
+    /// Where its words lead (the page that holds the fact in full), when it knows its project.
+    pub link: Option<crate::links::Link>,
+}
+
+impl Badge {
+    /// A badge that leads nowhere (yet: `linked` adds the page).
+    pub fn new(says: impl Into<String>, level: Level) -> Badge {
+        Badge {
+            says: says.into(),
+            level,
+            link: None,
+        }
+    }
+
+    /// This badge, leading to `kind`'s page for `id`.
+    pub fn linked(mut self, kind: crate::links::Kind, id: &str) -> Badge {
+        self.link = Some(crate::links::Link::to(kind, id));
+        self
+    }
 }
 
 /// True for the error of a host where no refresh has run yet, which the tab says and a project's
@@ -1265,6 +1279,11 @@ pub fn channels(runner: &dyn Runner, project: &str) -> Result<Vec<Release>, Stri
     }
 }
 
+/// A project's [`badge`], leading to its releases (`Kind::ProjectReleases`).
+pub fn project_badge(rows: &[Release], project: &str) -> Option<Badge> {
+    badge(rows).map(|b| b.linked(crate::links::Kind::ProjectReleases, project))
+}
+
 /// The badge for a project's [`channels`], the same words as its row on the tab; None when it
 /// has none.
 pub fn badge(rows: &[Release]) -> Option<Badge> {
@@ -1277,10 +1296,10 @@ pub fn badge(rows: &[Release]) -> Option<Badge> {
             } else {
                 format!("{}, ", a.live_text)
             };
-            Badge {
-                says: format!("{live}{}; channels {}", a.status_text, a.channels_text),
-                level: a.level,
-            }
+            Badge::new(
+                format!("{live}{}; channels {}", a.status_text, a.channels_text),
+                a.level,
+            )
         })
 }
 

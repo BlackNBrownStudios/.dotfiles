@@ -145,22 +145,38 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
+      # main's cargo cache is where the rust job saves it: the LAN registry on a pool pod, the
+      # Actions cache elsewhere (.github/actions/cargo-cache), so the action looks it up, not gated.sh.
+      - name: Does main hold the cargo cache
+        id: cargo
+        uses: ./.github/actions/cargo-cache
+        with:
+          mode: lookup
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Did a green pull_request run test this tree
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
-          CARGO_KEY: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          CARGO_HIT: ${{ steps.cargo.outputs.cache-hit }}
+          CARGO_KEY: ${{ steps.cargo.outputs.cache-primary-key }}
           NOTES_KEY: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
         run: |
-          tests/gated.sh "$GITHUB_REPOSITORY" tests.yml "$GITHUB_SHA" "$BEFORE" "$CARGO_KEY" "$NOTES_KEY" >>"$GITHUB_OUTPUT" 2>"$RUNNER_TEMP/why"
+          if [ "$CARGO_HIT" = true ]; then
+            tests/gated.sh "$GITHUB_REPOSITORY" tests.yml "$GITHUB_SHA" "$BEFORE" "$NOTES_KEY" >>"$GITHUB_OUTPUT" 2>"$RUNNER_TEMP/why"
+          else
+            echo skip=false >>"$GITHUB_OUTPUT"
+            echo "gated: full run: main holds no cargo cache $CARGO_KEY, which only a full main run saves" >"$RUNNER_TEMP/why"
+          fi
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
 
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest full main run's
   # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
-  # share of a picked run: unit/fleet_dispatch*.bats, 40% of unit, is ten files for that. With
+  # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
   # one file of 450-750 s (run_floors, run_harness, reap: about 300 s of wall each), so those
   # three were split in half (ar-3036). The shard counts are sized so a full run fits the budget
@@ -704,17 +720,16 @@ jobs:
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
       # code. Only main saves it; a pull request restores main's. The notes job restores the same
       # key (tests/unit/ci_gate.bats). A change to the prune means one cold main run, about 5 min.
+      # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
         id: cargo
         if: steps.pick.outputs.run == 'true'
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            .cargo-ci/registry
-            .cargo-ci/git
-            .local/src/*/target
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
       # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS).
       - name: Rust gate
@@ -758,13 +773,13 @@ jobs:
         run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save cargo
         if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            .cargo-ci/registry
-            .cargo-ci/git
-            .local/src/*/target
+          mode: save
           key: ${{ steps.cargo.outputs.cache-primary-key }}
+          restore-keys: ${{ steps.cargo.outputs.restore-keys }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The bats cases that need a built notes: the fast tier has none, so they would only skip there.
   # Its own job, because they need only the restored notes-cli build and not the Rust gate's output:
@@ -818,14 +833,12 @@ jobs:
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            .cargo-ci/registry
-            .cargo-ci/git
-            .local/src/*/target
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - if: steps.pick.outputs.run == 'true'
         uses: ./.github/actions/bats-vendor
       # The build and every run in the image; NOTES_BIN is the binary's path in there (/work).
@@ -843,7 +856,7 @@ jobs:
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
         if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
@@ -854,7 +867,7 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
         if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"

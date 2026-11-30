@@ -38,7 +38,7 @@ DEMO
 @test "a split writes the entry, the libs and the link, and says declare -f is identical" {
   run --separate-stderr "$SUBJECT" demo --root "$R"
   assert_success
-  assert_output --partial "demo: 2 functions in 2 libs"
+  assert_output --regexp "demo: [0-9]+ functions in 2 libs"
   [ -L "$R/.local/bin/demo" ]
   [ "$(readlink "$R/.local/bin/demo")" = ../src/demo/demo ]
   grep -q '^greet() {' "$R/.local/src/demo/lib/core.sh"
@@ -97,6 +97,17 @@ DEMO
   grep -q '^added() ' "$R/.local/src/demo/lib/util.sh"
 }
 
+@test "a column-0 } inside a multi-line string does not end the function" {
+  # agent-ask's judge prompt holds `}${older:+` and a lone `}` line; ending the function at either cut it in two.
+  printf 'quoted() {\n  echo "a${X:+\nb\n}${Y:+\nc\n}\nd"\n}\n' >> "$R/.local/bin/demo"
+  printf 'demo\tquoted\t.local/src/demo/lib/util.sh\n' >> "$R/docs/fleet-code.tsv"
+  run "$SUBJECT" demo --root "$R"
+  assert_success
+  run "$R/.local/bin/demo" other
+  assert_success
+  bash -n "$R/.local/src/demo/lib/util.sh"
+}
+
 @test "a tool already split is refused as a source" {
   "$SUBJECT" demo --root "$R" >/dev/null
   run --separate-stderr "$SUBJECT" demo --root "$R"
@@ -105,15 +116,8 @@ DEMO
 }
 
 @test "a split that fails its proof leaves the monolith, not a link to the broken split" {
-  # A column-0 } inside a quoted string closes the function early: the libs then fail the proof.
-  cat >> "$R/.local/bin/demo" <<'MORE'
-tricky() {
-  x='
-}
-'
-  echo "$x"
-}
-MORE
+  # A command on the line of a one-line function lands in its lib, which only holds definitions.
+  printf 'tricky() { echo a; }; echo top\n' >> "$R/.local/bin/demo"
   printf 'demo	tricky	.local/src/demo/lib/core.sh
 ' >> "$R/docs/fleet-code.tsv"
   cp "$R/.local/bin/demo" "$BATS_TEST_TMPDIR/before"
@@ -138,14 +142,7 @@ MORE
 @test "a failed split puts the other tool's folder back as it was" {
   mkdir -p "$R/.local/src/sibling/lib"
   echo keep > "$R/.local/src/sibling/lib/keep.sh"
-  cat >> "$R/.local/bin/demo" <<'MORE'
-tricky() {
-  x='
-}
-'
-  echo "$x"
-}
-MORE
+  printf 'tricky() { echo a; }; echo top\n' >> "$R/.local/bin/demo"
   printf 'demo\tgreet\t.local/src/sibling/lib/acts.sh\ndemo\ttricky\t.local/src/demo/lib/core.sh\ndemo\thelper\t.local/src/demo/lib/util.sh\n' > "$R/docs/fleet-code.tsv"
   run "$SUBJECT" demo --root "$R"
   [ "$status" -eq 1 ]

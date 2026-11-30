@@ -191,7 +191,7 @@ function. This is the one duplication the library deliberately keeps.
 key="$(trap 'exit 0' WINCH; read -rsn1 -t "$SECS" k && printf '%s' "$k")"
 ```
 
-A board that redraws on a timer waits for a key like this, so a resize (a popup opening over it) redraws at once. A trap in the main shell does not do it: bash 5.3 runs the trap during `read -t` and then keeps reading until the timeout, so `trap ':' WINCH` around a plain `read` silently waits the whole tick. Measure the width after the wait, where stdout is the terminal. Tested in `tests/unit/fleet_sessions.bats` (wait_key).
+A board that redraws on a timer waits for a key like this, so a resize (a popup opening over it) redraws at once. A trap in the main shell does not do it: bash 5.3 runs the trap during `read -t` and then keeps reading until the timeout, so `trap ':' WINCH` around a plain `read` silently waits the whole tick. Measure the width after the wait, where stdout is the terminal. Tested in `tests/unit/fleet_sessions/fleet_sessions.bats` (wait_key).
 
 ## Geometry lives in `.tmux.conf`
 

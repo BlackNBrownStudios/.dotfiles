@@ -19,7 +19,7 @@ agent-queue	since_day	.local/src/agent-queue/lib/core.sh
 agent-queue	header_del	.local/src/agent-queue/lib/core.sh
 agent-queue	project_resolve	.local/src/agent-queue/lib/core.sh
 agent-queue	project_of_cwd	.local/src/agent-queue/lib/core.sh
-agent-queue	project_board	.local/src/agent-queue/lib/core.sh
+agent-queue	aq_project_board	.local/src/agent-queue/lib/core.sh
 agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
@@ -384,7 +384,6 @@ agent-ask	cmd_count	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_card	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_decision	.local/src/agent-ask/lib/view.sh
 agent-ask	decision_line	.local/src/agent-ask/lib/view.sh
-agent-ask	live_sessions	.local/src/agent-ask/lib/view.sh
 agent-ask	answer_route	.local/src/agent-ask/lib/view.sh
 agent-ask	render_story	.local/src/agent-ask/lib/view.sh
 agent-ask	story_line	.local/src/agent-ask/lib/view.sh
@@ -591,7 +590,6 @@ claude-acct	cmd_move	.local/src/claude-acct/lib/park.sh
 claude-acct	window_ledgers	.local/src/claude-acct/lib/park.sh
 claude-acct	cmd_unpark	.local/src/claude-acct/lib/park.sh
 fleet-dispatch	dispatch_conf_load	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	say	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	logline	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	stage_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatchable	.local/src/fleet-dispatch/lib/core.sh
@@ -602,6 +600,7 @@ fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	load_kinds	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	load_tier3_policy	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind_set	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	workers	.local/src/fleet-dispatch/lib/core.sh
@@ -758,6 +757,7 @@ fleet-dispatch	start_record	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	cmd_start	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	ask_decisions	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	cause_line	.local/src/fleet-dispatch/lib/start.sh
+fleet-dispatch	measure_item	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	item_brief	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	plan_stage	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	handoff_line	.local/src/fleet-dispatch/lib/start.sh
@@ -1714,6 +1714,20 @@ fleet-sessions	validate_hold	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	head_covers	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	pr_wait	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	collect	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_sources	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_fields	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_waits	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_asks	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_item	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_git	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_plan	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_plan_items	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_main	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_activity	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_wait	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_bucket	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_fact	.local/src/fleet-sessions/lib/collect.sh
+fleet-sessions	collect_emit	.local/src/fleet-sessions/lib/collect.sh
 fleet-sessions	nightly_item_owners	.local/src/fleet-sessions/lib/collect.sh
 fleet-sessions	main_rows	.local/src/fleet-sessions/lib/collect.sh
 fleet-sessions	nightly_row	.local/src/fleet-sessions/lib/collect.sh
@@ -1742,7 +1756,6 @@ fleet-sessions	pass	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	end_pass	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	tick	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	explain	.local/src/fleet-sessions/lib/state.sh
-fleet-sessions	state_stale_secs	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_view	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_self	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_report	.local/src/fleet-sessions/lib/state.sh

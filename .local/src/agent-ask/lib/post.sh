@@ -1,0 +1,446 @@
+# shellcheck shell=bash
+# agent-ask lib/post.sh: The post verb: form and term checks, human work approval, blockers that join one ask, the gh login ask and its settle, and waiting for the answer.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# human_work_approval <file>: make a filed ask that could take the human's work off the queue an
+# approval. Its options must hold drop or cancel, the only answers cancel_guard takes: none, or the
+# approve|hold an approval or gate gets by default, become drop|keep (its recommend and notes kept in
+# place); other options refuse the post, since no answer of the human's could then be acted on. The
+# queue reads the ask by its id, so post runs this on the file, before any reader is told of it.
+human_work_approval() {
+  local floor opts
+  floor="$(human_cancel "$1")" || return 0
+  opts="$(field "$1" options)"
+  if ! grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts"; then
+    case "$opts" in
+      '' | 'approve|hold')
+        FM_LOCKED=1 fm_set "$1" options "drop|keep"
+        case "$(field "$1" recommend)" in approve) FM_LOCKED=1 fm_set "$1" recommend drop ;; hold) FM_LOCKED=1 fm_set "$1" recommend keep ;; esac ;;
+      *)
+        rm -f -- "$1"
+        # gate: aa-human-work
+        echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
+        return 2 ;;
+    esac
+  fi
+  [ "$(field "$1" kind)" != approval ] || return 0
+  FM_LOCKED=1 fm_set "$1" kind approval
+  # gate: aa-human-work
+  echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, so it is an approval for the human" >&2
+}
+
+# undefined_terms <context> <text...>: the session-jargon terms in the text that the context never
+# names, one per line. A term is a name for a machine: camelCase, a dotted name or file
+# (scale.net.botsPredicted, scaling-net.md), snake_case, a --flag, a row or item id (ucp-526,
+# agent-26) or a `backticked` span. Double-quoted text is left out: quoting the human is not
+# jargon. A term counts as named only as a whole word, so ucp-5260 does not name ucp-526.
+undefined_terms() {
+  local ctx="$1" t; shift
+  printf '%s\n' "$@" | sed -E 's/"[^"]*"//g' | {
+    grep -oE -e '`[^`]+`' \
+             -e '\b[a-z][a-z0-9]+[A-Z][a-z][A-Za-z0-9]*\b' \
+             -e '\b[A-Za-z_][A-Za-z0-9_-]+(\.[A-Za-z_][A-Za-z0-9_-]+)+' \
+             -e '\b[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)+\b' \
+             -e '(^|[^A-Za-z0-9-])--[a-z][a-z0-9-]*' \
+             -e '\b[a-z]{2,5}-[0-9]{2,}\b'
+  } | sed -E 's/^[^-`]*--/--/; s/^`(.*)`$/\1/' | awk '!seen[$0]++' | while IFS= read -r t; do
+    grep -qFw -e "$t" <<<"$ctx" || printf '%s\n' "$t"
+  done
+}
+
+# question_form_ok <question>: the one-line, ends-in-? form; says why and returns 1 when it is not.
+question_form_ok() {
+  local question="$1"
+  # gate: aa-question-form
+  if [ "${question: -1}" != "?" ] || [ "${#question}" -gt "$AGENT_ASK_QUESTION_MAX" ]; then
+    echo "agent-ask post: the question is one line ending in '?', at most $AGENT_ASK_QUESTION_MAX characters (this one is ${#question}). Put the background in --context \"...\", what each option does in --options 'slug=meaning|slug=meaning', and why you recommend one in --why \"...\"." >&2
+    return 1
+  fi
+}
+
+# resume_form_ok <resume>: a `--resume` is a prompt for the ask-resume agent or `run: <command>`. One that
+# opens with a fleet command (fleet-*, agent-*, ask-*: a sibling of this script) and no `run:` would reach the model as a
+# prompt and never run the command (ar-6089, ask VmlrxU: `fleet-dispatch start --item ar-5588`).
+resume_form_ok() {
+  local first="${1%%[[:space:]]*}"
+  [[ "$1" == run:* || -z "$first" || "$first" == */* ]] && return 0
+  [[ "$first" =~ ^(fleet|agent|ask)- ]] && [ -f "$ASK_BIN/$first" ] || return 0
+  echo "agent-ask post: --resume '$1' is a command, so ask-resume would hand it to a model as a prompt. Write it 'run: $1' to run it as one. A queue item that waits on this ask restarts when it is answered, with no resume; a 'start --item <slug>' of a requeued item is pointed at the live item of its row when it runs." >&2
+  return 1
+}
+
+# cmd_post: a queue item's session asks for its item, so `task:` is $AGENT_QUEUE_ITEM unless --task names one:
+# requeue_waiting and ask-resume (the resume item takes that item's row) find it without the session. The
+# floor check reads only the poster's own words, never that default.
+cmd_post() {
+  local project="" profile="" session="" agent="" task="" kind="question" \
+        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) project="$2"; shift 2 ;;
+      --profile) profile="$2"; shift 2 ;;
+      --session) session="$2"; shift 2 ;;
+      --agent)   agent="$2"; shift 2 ;;
+      --task)    task="$2"; shift 2 ;;
+      --kind)    kind="$2"; shift 2 ;;
+      --options) options="$2"; shift 2 ;;
+      --recommend) recommend="$2"; shift 2 ;;
+      --why)     why="$2"; shift 2 ;;
+      --resume)  resume="$2"; shift 2 ;;
+      --context) context="$2"; shift 2 ;;
+      --audit-of) audit_of="$2"; shift 2 ;;
+      --blocker) blocker="$(blocker_key "${2:-}")"; shift 2
+                 [[ "$blocker" == ?*/?*:?* ]] || { echo "agent-ask post: --blocker is <owner/repo>:<cause>, e.g. kblack0610/.dotfiles-private:billing" >&2; return 2; } ;;
+      --preview) [ $# -ge 2 ] && [ -f "$2" ] && [[ "$2" != *[$'|\t\n']* ]] || { echo "agent-ask post: no preview file ${2:-} (or its path has a |, tab or newline)" >&2; return 2; }
+                 previews+="${previews:+|}$(realpath "$2")"; shift 2 ;;
+      --wait)    wait=1; shift ;;
+      --) shift; question="$*"; break ;;
+      -*) echo "agent-ask post: unknown flag $1" >&2; return 2 ;;
+      *)  question="$*"; break ;;
+    esac
+  done
+  [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
+  question="$(oneline "$question")"
+  { question_form_ok "$question" && resume_form_ok "$resume"; } || return 2
+  # `slug=meaning` options: the slugs alone stay in `options:`, the meanings go pipe-aligned
+  # into `option_notes:`.
+  local option_notes="" o bare=""
+  if [ -n "$options" ]; then
+    local parts=()
+    IFS='|' read -r -a parts <<< "$options"
+    options=""
+    for o in "${parts[@]}"; do
+      local slug="${o%%=*}" note=""
+      [ "$slug" != "$o" ] && note="${o#*=}"
+      slug="$(oneline "$slug")"; note="$(oneline "$note")"
+      options+="${options:+|}$slug"; option_notes+="${option_notes:+|}$note"
+      [ -n "$note" ] || bare+="${bare:+, }$slug"
+    done
+    # Every option carries its meaning: a bare label is what the judge defers on (unclear-ask)
+    # and what the human cannot weigh from a board.
+    if [ -n "$bare" ]; then
+      echo "agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: $bare)." >&2
+      return 2
+    fi
+  fi
+  # A term the human reads before the context (the question, each option's meaning, the why)
+  # that --context never names is a warning, not a refusal (the human released that gate,
+  # 2026-11-22: it refused 318 posts). 2026-11-09: YVyqvq led with scale.net.botsPredicted, its
+  # context with "ucp-526 phase 3", and the human could only reply "whats happening here?".
+  local undefined
+  undefined="$(undefined_terms "$context" "$question" "${option_notes//|/ }" "$why" | paste -sd, - | sed 's/,/, /g')"
+  if [ -n "$undefined" ]; then
+    echo "agent-ask post: warning: the human reads this ask cold, and its session terms ($undefined) are not defined: open --context with one plain-words line naming each and saying what it is and why it matters to them, or say it in plain words instead." >&2
+  fi
+  if [ -n "$project" ]; then
+    # An explicit --project must be the canonical name, or the ask files where no reader looks
+    # for it. The resolver's own answer (no --project) is canonical by construction.
+    project_known "$project"
+    [ $? = 1 ] && { echo "agent-ask post: '$project' is not a canonical project (project-map.json)" >&2; return 2; }
+  else
+    project="$(resolve_project)"
+  fi
+  # A supervised runner names itself, so its pass can be scored BLOCKED: agent-proof.sh's
+  # proof_blocked matches a pending ask on this field, which is how "waiting on the human"
+  # stops reading as WORKED or NOOP.
+  [ -n "$agent" ] || agent="${AGENTCTL_NAME:-}"
+  # An ask from inside tmux names its tmux session unless told otherwise; that name is a
+  # label for people. Ownership is the asking Claude session's id, recorded always: agents pass
+  # their own tmux name as --session, and the tmux name is shared by every window in it and by
+  # every later session that reuses it, so matching on it held unrelated sessions open.
+  local owner="${CLAUDE_CODE_SESSION_ID:-}"
+  if [ -z "$session" ] && [ -n "${TMUX:-}" ]; then
+    session="$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{session_name}' 2>/dev/null)"
+  fi
+  # One open question per session: the board is then one row per session, and a session with
+  # several decisions asks them as one. 2026-11-05: 22 sessions had posted bursts of 2 to 6 asks
+  # minutes apart (54 extra rows), one trader session 6 in the same second.
+  if [ -n "$owner" ]; then
+    local f mine
+    while IFS= read -r f; do
+      [ "$(field "$f" status)" = pending ] || continue
+      mine="$(basename "$f" .md)"
+      # An ask a queue item holds is handed over: the item waits on it, the session does not.
+      ! queue_waits "$mine" || continue
+      # A blocker ask is shared by every session it stops, not this session's own question: it leaves
+      # room for one question of the session's own, and the same blocker attaches below. A second,
+      # different blocker is a second question.
+      local b; b="$(field "$f" blocker)"
+      [ -z "$b" ] || { [ -n "$blocker" ] && [ "$b" != "$blocker" ]; } || continue
+      echo "agent-ask post: this session already has pending ask $mine: \"$(field "$f" question)\"" >&2
+      echo "One open question per session. Fold this decision into that one: agent-ask cancel $mine superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If $mine is moot, cancel it and post this one." >&2
+      return 2
+    done < <(grep -lx "claude_session: $owner" "$ASKS_ROOT"/*/*.md 2>/dev/null)
+  fi
+  case "$kind" in question|gate|approval) ;; *) kind="question" ;; esac
+  local floor
+  if [ "$kind" != approval ] && floor="$(human_floor "$task $question $context $options $option_notes $why")"; then
+    kind=approval
+    echo "agent-ask post: the ask $floor, so it is an approval for the human" >&2
+  fi
+  # a gate with no explicit options defaults to a yes/hold decision
+  [ "$kind" != question ] && [ -z "$options" ] && options="approve|hold"
+  # A recommendation that is not one of the offered options is a bug in the caller, and a
+  # silent one: the picker would mark nothing and the human would never know it was meant to
+  # advise. Refuse rather than drop it.
+  if [ -n "$recommend" ]; then
+    case "|$options|" in
+      *"|$recommend|"*) ;;
+      *) echo "agent-ask post: --recommend '$recommend' is not one of '$options'" >&2; return 2 ;;
+    esac
+  fi
+  [ -z "$why" ] || [ -n "$recommend" ] ||
+    { echo "agent-ask post: --why says why the --recommend option is the one; give --recommend too" >&2; return 2; }
+  # An ask that says gh is signed out is checked against the live login first (see "THE GH LOGIN").
+  # An approval is the human's by rule, and an audit quotes another ask's question.
+  local gh_login=""
+  if [ "$kind" != approval ] && [ -z "$audit_of" ] && gh_login_ask "$question" "$blocker"; then
+    if gh_clean_on "$FLEET_HOST"; then
+      echo "agent-ask post: gh auth status is clean on $FLEET_HOST, so gh is signed in and this ask would wait on nothing. Rerun the step that failed; if it still fails, the cause is something else, so find it and ask about that." >&2
+      return 2
+    fi
+    gh_login=1
+  fi
+
+  # One blocker, one ask: a pending ask on the same blocker takes this session as another
+  # `claude_session:` line and post prints its id, so the answer reaches every session waiting on
+  # it. 2026-11-16: GitHub billing on .dotfiles-private drew 9 pending asks, one per session. A post
+  # with its own --resume stays apart: that command is its poster's. The blocker lock spans the
+  # lookup and the new file, so sessions that hit the blocker at once file one ask between them.
+  local blk=""
+  if [ -n "$blocker" ] && [ -z "$resume" ]; then
+    mkdir -p "$ASKS_ROOT" 2>/dev/null
+    exec {blk}>"$ASKS_ROOT/.blocker.lock"
+    command -v flock >/dev/null 2>&1 && flock "$blk"
+    local shared; shared="$(blocker_ask "$blocker")"
+    if [ -n "$shared" ] && join_blocker "$shared" "$owner" "$context"; then
+      exec {blk}>&-
+      joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
+      return
+    fi
+  fi
+
+  local dir="$ASKS_ROOT/$project"
+  mkdir -p "$dir" 2>/dev/null || { echo "agent-ask: cannot mkdir $dir" >&2; return 1; }
+
+  # mktemp gives an atomic, collision-free id; strip dir + .md for the bare id.
+  local file id
+  file="$(mktemp "$dir/XXXXXX.md")" || { echo "agent-ask: mktemp failed" >&2; return 1; }
+  id="$(basename "$file" .md)"
+
+  {
+    printf 'id: %s\n'         "$id"
+    printf 'project: %s\n'    "$project"
+    printf 'profile: %s\n'    "$(oneline "$profile")"
+    printf 'session: %s\n'    "$(oneline "$session")"
+    printf 'claude_session: %s\n' "$(oneline "$owner")"
+    printf 'agent: %s\n'      "$(oneline "$agent")"
+    printf 'task: %s\n'       "$(oneline "${task:-${AGENT_QUEUE_ITEM:-}}")"
+    printf 'kind: %s\n'       "$kind"
+    printf 'created: %s\n'    "$(now_iso)"
+    printf 'status: pending\n'
+    printf 'question: %s\n'   "$(oneline "$question")"
+    printf 'options: %s\n'    "$(oneline "$options")"
+    printf 'option_notes: %s\n' "$option_notes"
+    printf 'context: %s\n'    "$(oneline "$context")"
+    # Which option the ASKING agent would pick, and why it is a separate field rather than a
+    # sentence in the question: a recommendation buried in 900 characters of prose is a
+    # recommendation the human reads only if they open the ask. As a field the picker can
+    # mark it, the way any decent approval UI does.
+    printf 'recommend: %s\n'  "$(oneline "$recommend")"
+    printf 'recommend_why: %s\n' "$(oneline "$why")"
+    printf 'answer: \n'
+    printf 'answered_at: \n'
+    printf 'answered_by: \n'
+    printf 'resume: %s\n'     "$(oneline "$resume")"
+    # empty until somebody actually RUNS `resume`. An ask that is answered but not
+    # resumed is a decision the system has not acted on yet - see the header.
+    printf 'resumed_at: \n'
+    [ -z "$audit_of" ] || printf 'audit_of: %s\n' "$(oneline "$audit_of")"
+    [ -z "$previews" ] || printf 'previews: %s\n' "$(oneline "$previews")"
+    [ -z "$blocker" ] || printf 'blocker: %s\n' "$blocker"
+    [ -z "$gh_login" ] || printf 'login: gh\nhost: %s\n' "$FLEET_HOST"
+  } > "$file"
+  [ -z "$blk" ] || exec {blk}>&-
+  human_work_approval "$file" || return; queue_changed
+
+  # The judge runs before the asker is told anything: a type it answers live comes back as the
+  # answer, and the asker goes on. The timeout is a guard on an external model call (a stuck one
+  # leaves the pending ask an error verdict, which the next assume-due pass judges once more), not
+  # a wait for an event.
+  if [ -z "${AGENT_ASK_NO_JUDGE:-}" ]; then
+    judge_guarded "$file" "$(timed_out_reason)"
+    # A same-question ask or a knowledge route settles it before any answer of the judge's own.
+    local rc=0
+    post_settle "$file" "$kind" "$blocker$audit_of$resume" "$wait" || rc=$?
+    [ "$rc" -eq 10 ] || return "$rc"
+    if answer_live "$file"; then
+      if [ "$wait" -eq 1 ]; then field "$file" answer; else printf '%s\n' "$id"; fi
+      return 0
+    fi
+  fi
+
+  # A session the human is attached to asks in the conversation AND here: the file is what every
+  # board and the shepherd read, and the session shows the same text, rendered from the file, in
+  # its own pane. No page per ask: the pane already has it, and `hub needs --page` pages asks new
+  # above the bar, grouped and capped by channels.toml [pager.needs]. A page per ask was 53 a day.
+  if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
+    { render_ask "$file"
+      echo "End your turn on this question and its numbered options as written above, never on 'filed as ask $id'."
+    } >&2
+  fi
+
+  # SECONDARY path: block until answered, then print the answer to stdout.
+  # Producers that are headless must NOT use this.
+  [ "$wait" -eq 0 ] || { wait_answer "$file"; return; }
+
+  # async default: just print the id (the producer records it, then exits)
+  printf '%s\n' "$id"
+}
+
+# wait_answer <file>: post --wait's poll until the ask is answered (print the answer) or cancelled.
+wait_answer() {
+  local st
+  while :; do
+    st="$(field "$1" status)"
+    [ "$st" = answered ] && { field "$1" answer; return 0; }
+    if [ "$st" = cancelled ]; then
+      # A sweep that joined it to an older ask on the same question: that one's answer is this one's.
+      local why to; why="$(field "$1" closed_reason)"
+      if [[ "$why" == "joined "* ]] && to="$(find_ask "$(sed -E 's/^joined ([^:]+):.*/\1/' <<<"$why")")" && [ -n "$to" ]; then
+        set -- "$to"; continue
+      fi
+      echo "agent-ask: $(field "$1" id) cancelled" >&2; return 1
+    fi
+    sleep 5
+  done
+}
+
+# blocker_key <text>: the key as stored: lowercase, no github URL or git@ prefix, no .git or trailing
+# slash on the repo, spaces as dashes.
+blocker_key() {
+  oneline "$1" | tr '[:upper:] ' '[:lower:]-' |
+    sed -E 's#^((https?://)?(www\.)?github\.com/|git@github\.com:)##; s#/*:#:#; s#\.git:#:#'
+}
+
+# blocker_ask <key>: the oldest pending ask on that blocker that can take another session: one with
+# no resume of its own command.
+blocker_ask() {
+  local f
+  while IFS= read -r f; do
+    load_ask "$f"
+    [ "${ASK[status]:-}" = pending ] || continue
+    [ -z "${ASK[resume]:-}" ] || [ "${ASK[resume]}" = "$REOPEN_RESUME" ] || continue
+    printf '%s\t%s\n' "${ASK[created]:-}" "$f"
+  done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
+}
+
+# ask_sessions <file>: every session waiting on the ask, the asker first, one per line.
+ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
+
+# attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
+# the ask was answered or cancelled since it was found.
+attach_session() {
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    [ "$(field "$1" status)" = pending ] || exit 1
+    grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
+  ) 9>"$(dirname "$1")/.lock" || return 1
+  queue_changed
+}
+
+# joined_reply <ask file> <attended subject> <headless subject> <wait>: a post that joined an
+# existing ask (a shared blocker, or the same question) says so, then prints that ask's id or,
+# with --wait, its answer.
+joined_reply() {
+  local id; id="$(basename "$1" .md)"
+  if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
+    { render_ask "$1"
+      echo "$2 is already ask $id; this session waits on it too, and its answer comes here. End your turn on this question and its numbered options as written above."
+    } >&2
+  else
+    echo "agent-ask post: $3 is already ask $id; this session waits on it too" >&2
+  fi
+  if [ "$4" -eq 1 ]; then wait_answer "$1"; else printf '%s\n' "$id"; fi
+}
+
+# add_context <file> <text>: a post that joined a blocker ask adds its context to that ask's, so one
+# ask lists every case its blocker holds (agent-land's gate-change ask lists each held PR on one card
+# instead of an ask per PR; 28 of those by 2026-11-29, ar-6743). The context is entries split by
+# "; ", each keyed by its text before ": " (agent-land's "<owner/repo>#<n>: <what to do>"): a new
+# entry replaces the one with its key, so a PR is listed once with its latest instruction.
+add_context() {
+  local text; text="$(oneline "$2")"
+  [ -n "$text" ] || return 0
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    local cur e out='' key="${text%%: *}"
+    cur="$(field "$1" context)"
+    while IFS= read -r e; do
+      [ -z "$e" ] || [ "${e%%: *}" = "$key" ] || out+="${out:+; }$e"
+    done < <(printf '%s\n' "${cur//; /$'\n'}")
+    out+="${out:+; }$text"
+    [ "$out" = "$cur" ] || FM_LOCKED=1 fm_set "$1" context "$out"
+  ) 9>"$(dirname "$1")/.lock"
+  queue_changed
+}
+
+# join_blocker <file> <sid> <context>: a post on a blocker joins its pending ask: the session waits on
+# it (none to attach when empty) and its context joins the card's. Fails only as attach_session does.
+join_blocker() {
+  { [ -z "$2" ] || attach_session "$1" "$2"; } || return 1
+  add_context "$1" "$3" || true # the card's list is best-effort: a failed write never files a second ask
+}
+
+# detach_session <file> <sid>: the session no longer waits on the ask; when it was the asker, the
+# next session becomes it.
+detach_session() {
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    local tmp had; tmp="$(mktemp)"; had="$(grep -c '^reopen: ' "$1")"
+    grep -vxF -e "claude_session: $2" -e "reopen: $2" "$1" > "$tmp" && mv "$tmp" "$1"
+    # The last session that asked to be reopened left: nothing is left to reopen, and a resume still
+    # set would read as an ask from before the reopen: lines and reopen whichever session is first.
+    if [ "$had" -gt 0 ] && ! grep -q '^reopen: ' "$1" && [ "$(field "$1" resume)" = "$REOPEN_RESUME" ]; then
+      FM_LOCKED=1 fm_set "$1" resume ""
+    fi
+  ) 9>"$(dirname "$1")/.lock"
+  queue_changed
+}
+
+# gh_login_ask <question> <blocker>: whether the ask says gh is signed out: a `<host>/gh:auth` blocker,
+# or a question asking you to run `gh auth login` or saying gh or GitHub is signed or logged out or
+# lost its login. Quoted text is someone else's words, so it is left out.
+gh_login_ask() {
+  [[ "$2" == */gh:auth ]] && return 0
+  tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's/"[^"]*"//g' | grep -Eq \
+    'you (please )?run gh auth login|(^|[^a-z])(gh|github)([^a-z][^.?]{0,40})?((signed|logged) out|lost (its|the) login)|(signed|logged) out of (gh|github)'
+}
+
+gh_clean_on() {
+  if [ -z "${GH_CLEAN[$1]:-}" ]; then
+    local cmd=(timeout 10 gh auth status --hostname github.com --active) rc
+    if [ "$1" = "$FLEET_HOST" ]; then "${cmd[@]}" >/dev/null 2>&1
+    else fleet_host_run "$1" "${cmd[@]}" >/dev/null 2>&1 < /dev/null
+    fi
+    rc=$?; GH_CLEAN[$1]=$rc
+  fi
+  [ "${GH_CLEAN[$1]}" = 0 ]
+}
+
+# gh_login_settle <file>: answer a pending gh-login ask as the judge when gh auth status is clean on
+# its host, a parked one too, since what it waits on is done. Left to the human, as live_answer
+# leaves them: an approval, an audit, one a queue item holds. The verdict
+# replaces the post-time judge's whole cell, so an override of this answer counts against no type.
+gh_login_settle() {
+  local f="$1" host ans
+  [ "$(field "$f" status)" = pending ] && [ "$(field "$f" login)" = gh ] || return 1
+  [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] || return 1
+  host="$(field "$f" host)"
+  [ -n "$host" ] && ! queue_waits "$(field "$f" id)" && gh_clean_on "$host" || return 1
+  ans="gh is signed in again on $host (gh auth status clean at $(date +%H:%M)). Rerun the step that needed it."
+  # shellcheck disable=SC2086 # a word list
+  drop_field "$f" $VERDICT_FIELDS
+  judge_record "$f" "answer:$ans" gh-login "gh auth status is clean on $host" ""
+  cmd_answer --by judge "$(field "$f" id)" "$ans"
+}

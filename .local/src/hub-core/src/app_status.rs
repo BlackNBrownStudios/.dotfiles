@@ -668,7 +668,14 @@ pub fn verdicts(
                 })
                 .collect();
             let (says, level) = banner(&checks, Some(n), now);
-            Some((app.clone(), Badge { says, level }))
+            Some((
+                app.clone(),
+                Badge {
+                    says,
+                    level,
+                    link: None,
+                },
+            ))
         })
         .collect()
 }

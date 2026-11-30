@@ -13,8 +13,7 @@
 #   shard.sh --junit <tier> <dir>...
 #                                   a weights table, seconds<TAB><tier>/<basename>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
-#                                   bats names a suite by basename and seven exist in both tiers, and a file in a tool folder
-#                                   (<tier>/<tool>/x.bats) is x.bats, so basenames stay unique per tier
+#                                   bats names a suite by basename and seven exist in both tiers, and a file in a tool folder (<tier>/<tool>/x.bats) is x.bats, so basenames stay unique per tier
 #                                   (editors: the paths tests/editors.txt gives those basenames)
 #   shard.sh --merge <table>...
 #                                   one table from several, oldest first: a later table's seconds
@@ -129,7 +128,7 @@ weigh() {
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
     awk -F'\t' -v tier="$p" -v med="$med" '
-      # The table is keyed <tier>/<basename>, as bats names a suite by its basename; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The keys of the editors tier are paths.
+      # The table is keyed <tier>/<basename>, as bats names a suite by its basename; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
       function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
       FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
@@ -252,7 +251,6 @@ else
     files=$(tier_files editors "$(cat -- "$EDITORS")")
   else
     files=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
-    [ -n "$files" ] || die "tier $tier has no .bats files"
     files=$(tier_files "$tier" "$files")
   fi
   [ -n "$files" ] || die "tier $tier has no .bats files"

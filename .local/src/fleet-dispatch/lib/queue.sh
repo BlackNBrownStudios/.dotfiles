@@ -1,0 +1,540 @@
+# shellcheck shell=bash
+# fleet-dispatch lib/queue.sh: Picks which queue items a pass starts, in order, including preemption of runner sessions and the per-item start.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
+runs_now() {
+  jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
+}
+
+# pass_order <item json lines> -> the order a pass tries them in: the reds the red floor has slots for
+# (red_floor_slots, a tripped watch's first, as red_items), then the human's urgent items and fresh asks
+# that are not red (runs_now), then the short items (short_item), then the rest in agent-queue's order.
+# agent-queue lists every red first, so reds past the floor and cleanup took a pass's start cap before
+# a class under its min_live (ar-4890: 1 unity of its 6 live, the pass stopped on load after reds and a
+# cleanup row). A red is urgent at add, so only a non-red runs_now item keeps its place ahead of them.
+# Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
+pass_order() {
+  [ -n "$1" ] || return 0
+  jq -sc --argjson n "$(red_floor_slots)" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+    def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
+    ([.[] | select(has("red"))] | sort_by(has("watch") | not) | .[:$n]) as $reds
+    | ($reds | map(.slug)) as $floor
+    | [.[] | select(.slug as $s | $floor | index([$s]) | not)] as $rest
+    | [$rest[] | select((has("red") | not) and runs_now($now; $h))] as $human
+    | ($human | map(.slug)) as $first
+    | [$rest[] | select(.slug as $s | $first | index([$s]) | not)] as $rest
+    | ($reds + $human + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
+    || { say "pass_order: jq could not read the queue items, so they start in queue order"; printf '%s\n' "$1"; }
+}
+
+# runs_now_label <item json> -> "urgent" or "ask", the word the run log names it by.
+runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgent; else echo ask; fi; }
+
+lane_cached() {
+  awk -F'\t' -v d="$(date +%F)" -v s="$1" '$1 == d && $2 == s { print $3; exit }' "$LANE_CACHE" 2>/dev/null |
+    jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
+}
+
+lane_cache() {
+  local d; d=$(date +%F); mkdir -p "$DIR"
+  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c '.cached_at = (now | floor)' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
+    mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
+}
+
+# run_queue <item json lines> <room> -- start up to <room> queued items nothing holds. The machine-wide
+# gates are asked once: presence is none of them, and a board-filled item starts under them as the
+# human's own items do. A finding
+# holds only the items it is about (pick_item), so a starved unity pool never stops a dotfiles item.
+# A runnable item left waiting is BLOCKED, not NOOP: on 11-03 a gate held every pass for 7.5h and
+# each one published NOOP, which every dashboard showed green. A dispatch hold is BLOCKED the same way.
+run_queue() {
+  local items="$1" head why
+  head=$(head -n 1 <<<"$items")
+  why=$(gate)
+  if [ -n "$why" ]; then
+    RUN_GATED=1
+    # A red the machine gates hold may still start on the red floor; then no other red starts this pass,
+    # a tripped watch's first, so the floor slot its item adds is not taken by another red.
+    # Its start goes past those gates without proving them open, so the hold stands (start_item).
+    # Else the human's urgent items go past the weekly pace alone. Then, with the room left, a class
+    # under its min_live fills its gap past the weekly pace alone; the rest of the queue stays held.
+    local reds='' frc before=${STARTED:-0} sf=${START_FAILED:-}; is_red "$head" && reds=$(red_items "$items")
+    if red_floor_due "$reds"; then
+      # A floor that started nothing has settled its own verdict (a full fleet is NOOP), so it ends the pass,
+      # unless all it did was fail one launch (launch_failed_only).
+      red_floor_start "$reds" "$2" "$why"; frc=$?
+      [ "$frc" = 0 ] && { [ "${STARTED:-0}" -gt "$before" ] || launch_failed_only "$before" "$sf"; } || return "$frc"
+    else
+      human_floor_start "$items" "$2" "$why"; frc=$?
+      [ "$frc" = "$FLOOR_SHUT" ] || { [ "$frc" = 0 ] && launch_failed_only "$before" "$sf"; } || return "$frc"
+    fi
+    short_floor_start "$items" $(( $2 - ${STARTED:-0} + before )) "$why"; frc=$?
+    [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
+    [ "${STARTED:-0}" -eq "$before" ] || return 0
+    settle BLOCKED "$why, queue item $(jq -r .slug <<<"$head") waits"
+    [ "$DRY" = 1 ] || return 0
+  fi
+  start_items "$(pass_order "$items")" "$2"
+}
+
+# start_items <item json lines> <room> -- past the pass's gate: start up to <room> items in
+# queue order, each the first no finding holds. Every start after the first reads the gate again, so
+# one pass cannot stack Unity runs past the load pace. Only a stop before anything started
+# is settled; a later one is said, so a pass that started a session still publishes WORKED.
+# A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
+# rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
+# makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
+# none started between end the pass, rc 1, so a fault every start hits tries three items, not the queue. rc 3 (usage unreadable) alone ends the pass: no item
+# behind it could be routed either. Why: from 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red
+# item tmux would not take ("command too long") and started nothing, with 21 of 26 runnable, which held the
+# queued age p90 at 667m (watch queue-age, ar-4554); a second failed start still ended the pass (ar-6687).
+start_items() {
+  local items="$1" room="$2" n=0 taken=0 why rc fails=0
+  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+  while [ "$n" -lt "$room" ] && [ -n "$items" ]; do
+    if [ "$n" -gt 0 ]; then
+      why=$(gate)
+      [ -z "$why" ] || { say "$why, the pass stops after $n started"; return 0; }
+    fi
+    # The chain floor's items only: a runner parked for an unrelated urgent item is no chain start.
+    if ! pick_item "$items" && { [ "${CHAIN_PASS:-0}" = 1 ] || ! preempt_pick; }; then
+      # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
+      if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
+      elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
+      # A full project share holds by design: cmd_run goes on to the board for another project's
+      # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
+      elif [ "${PICK_WHY#project share full}" != "$PICK_WHY" ]; then
+        if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
+      # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
+      elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ] && [ "${FIRING+set}" = set ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
+      else settle BLOCKED "$PICK_WHY"; fi
+      return 0
+    fi
+    start_item "$PICKED"; rc=$?
+    case "$rc" in
+      0 | 4 | 5) ;;
+      3) return 0 ;;
+      *) START_FAILED="${START_FAILED:+$START_FAILED }$(jq -r .slug <<<"$PICKED")"; rc=1; fails=$((fails + 1))
+        # A launch fault every item would hit (tmux down, no disk) must not run cmd_start on the whole queue:
+        # this many failures in a row, none started between, end the pass (the FAILED settle stands).
+        [ "$fails" -lt "${DISPATCH_LAUNCH_FAIL_RUN:-3}" ] || return 1
+        # Something started earlier in this process: the pass is WORKED, the failure said.
+        [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY" ;;
+    esac
+    [ "$rc" -ne 0 ] || fails=0
+    items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
+    [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
+    [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
+    [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
+    [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
+    [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
+    # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
+    [ "$rc" -eq 0 ] && jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 && PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
+    if [ "$rc" -eq 0 ] && [ "${HUMAN_PASS:-0}" = 1 ]; then
+      local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
+      [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
+    fi
+    if [ "$rc" -eq 0 ] && [ -n "$PLACE_HOST" ]; then HOST_FREE[$PLACE_HOST]=$(( HOST_FREE[$PLACE_HOST] - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
+    elif [ "$rc" -eq 0 ]; then
+      UNITS_FREE=$(( UNITS_FREE - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
+      LOCAL_FREE=$(( ${LOCAL_FREE:-$TARGET} - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
+    fi
+    [ "$rc" -eq 4 ] && taken=$((taken + 1)) || n=$((n + 1))
+  done
+  # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "${#NO_ROUTE[@]}" -gt 0 ] && [ "${SPRINT_PASS:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 0000 ]; then
+    why=$(printf '%s, ' "${NO_ROUTE[@]:0:3}")
+    [ "${#NO_ROUTE[@]}" -le 3 ] || why="$why$(( ${#NO_ROUTE[@]} - 3 )) more, "
+    settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: ${why%, }"
+    return 0
+  fi
+  # Every item this pass picked was started by someone else: the work moved, nothing failed.
+  [ "$n" -gt 0 ] || [ "$taken" -eq 0 ] || [ "${SPRINT_PASS:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" != 0000 ] || settle NOOP "another start took the $taken queue item(s) this pass picked"
+  [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
+  # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
+  # Not on a floor past a full fleet: the pace target already holds the rest, by design.
+  [ "${FLOOR_QUIET:-0}" = 0 ] || return 0
+  # A kick at its cap stops by design, and kick_start names the cap: no gate read for an under-used line.
+  [ "${KICK_AT_CAP:-0}" = 0 ] || return 0
+  why=$(gate)
+  [ -z "$why" ] || return 0
+  local limit="the $TARGET_WHEN pace target $TARGET"; [ "$PER_PASS" -gt 0 ] && [ "${PASS_AT_CAP:-0}" = 1 ] && limit=DISPATCH_PER_PASS
+  settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"
+  [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
+  return 0
+}
+
+# launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing
+# but fail one or more launches: its caller goes on as if it had found nothing to start.
+launch_failed_only() { [ "${STARTED:-0}" -eq "$1" ] && [ "${START_FAILED:-}" != "$2" ]; }
+
+# start_failed_end <rc> -- the rc a pass or kick ends with: one that went on past failed launches
+# (start_items) and started nothing publishes that FAILED again, unless it is still the outcome, and ends 1.
+start_failed_end() {
+  [ "$1" = 0 ] && [ -n "${START_FAILED:-}" ] && [ "${STARTED:-0}" = 0 ] || return "$1"
+  [ "${SETTLED:-}" = FAILED ] || settle FAILED "$START_FAILED_WHY"
+  return 1
+}
+
+# pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
+# holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
+# preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held, or the findings cannot be read.
+# PICK_NOTE names the items ahead of PICKED that the project share cap held (share_why), so the start's
+# activity.log line shows the hold firing, or that the cap let PICKED go (its share_door reads let-go). The cap never lets go onto
+# this machine's units while an item it does not hold waits on them (uheld).
+# The place is the host with the most free room (room_share) among this machine, while the item fits in
+# UNITS_FREE and, when there are fleet workers to go to, its own pace is open (machine_why), and every
+# worker that takes it (place_host): a tie stays here, and a worker gets a start while this machine
+# still has room, once it has more. With this machine held or full, the roomiest worker that takes it;
+# the worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first names its class ahead of
+# this machine (place_host first): the dispatcher keeps its own units for the human and plain work.
+# PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
+# floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
+# 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
+# project while the other 40 waited on account pace, which the message never named.
+pick_item() {
+  local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
+  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare=''
+  share_state   # in this shell, so every share_why reads one count
+  if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
+  elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
+  elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
+  PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED='' PICK_NOTE='' PICK_PPASS=''
+  load_findings || { PICK_WHY="fleet-bench findings unreadable"; PICK_FULL=0; return 1; }
+  free=${UNITS_FREE:-$TARGET}
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
+    host='' why='' uwait=0
+    # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
+    # so a trainee start reads it here either way.
+    if host=$(place_host "$it" first); then :
+    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
+      # Here has room: a worker takes the start only when it has more (place_host's third word).
+      host=''
+      if [ ${#HOST_PROBE[@]} -gt 0 ]; then
+        [ -n "$lshare" ] || lshare=$(local_share)
+        host=$(place_host "$it" '' "$lshare") || host=''
+      fi
+    elif host=$(place_host "$it"); then :
+    elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
+      ! cluster_login_item "$it" || why+=", and it needs the cluster login (needs:cluster), so no fleet worker takes it"
+    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; PICK_FULL=0 mhit=1
+    else why="$mwhy, and no fleet worker takes it"; PICK_FULL=0 mhit=1
+    fi
+    ppass=''
+    # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable, read once a pick; nothing else does.
+    if [ -z "$why" ] && cluster_item "$it"; then
+      [ "$cread" = 1 ] || { cwords=$(fleet-shepherd infra 2>/dev/null); cread=1; }
+      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; PICK_FULL=0 chit=1; }
+    fi
+    if [ -z "$why" ]; then
+      why=$(held_by "$it" "$FIRING")
+      if pool_pass "$it" "$why"; then ppass=$why why=''; fi
+      [ -z "$why" ] || { PICK_FULL=0; fhit=1; }
+    fi
+    if [ -z "$why" ]; then
+      why=$(share_why "$it")
+      [ -z "$why" ] || { PICK_FULL=0; shold=$(( shold + 1 )); [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
+    fi
+    # The first urgent item or fresh ask (runs_now) that waits only on units, and could fit them all,
+    # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
+    if [ -n "$reserved" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it"; then
+      why="the $free free run units wait for $(runs_now_label "$PICK_RESERVED") $reserved"
+    elif [ -n "$kept" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it" && ! short_item "$it"; then
+      why="the $free free run units wait for $kept, its class under min_live"
+    elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && runs_now "$it" && [ -z "$(finding_hold "$it")" ]; then
+      reserved=$(jq -r .slug <<<"$it") PICK_RESERVED=$it
+    elif [ -z "$kept" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && short_item "$it" && [ -z "$(finding_hold "$it")" ] && [ -z "$(share_why "$it")" ]; then
+      kept=$(jq -r .slug <<<"$it")
+    fi
+    # The first item the share does not hold that waits only on run units it could fit: the share's
+    # let-go leaves those units to it. Without this a light capped item took the one free unit each pass
+    # while heavy Unity items waited for two: 86 of 124 fleet Claude starts in 24h to 2026-11-23 went
+    # out on the let-go, all 77 local ones with other projects' heavy items queued (ar-4499).
+    if [ "${SHARE_LET_GO:-0}" = 1 ] && [ -z "$uheld" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && [ -z "$(finding_hold "$it")" ] && [ -z "$(share_why "$it")" ]; then
+      uheld=$(jq -r .slug <<<"$it") uneed=$need
+    fi
+    if [ -z "$why" ]; then
+      PICKED=$it PLACE_HOST=$host
+      [ "$shold" = 0 ] || PICK_NOTE="; passed $shold item$([ "$shold" = 1 ] || echo s) held by $swhy"
+      [ -z "$ppass" ] || { PICK_PPASS=1; PICK_NOTE+="; urgent, it went past the finding $ppass (one a pass)"; }
+      return 0
+    fi
+    [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
+    held+=("$(jq -r .slug <<<"$it") ($why)")
+  done <<<"$items"
+  # The project share cap lets go when nothing else can start: the first item it held takes the place
+  # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a
+  # fleet worker's place it takes either way. Only the start after the fill (SHARE_LET_GO) lets go:
+  # the queue pass first tops the board up with other projects' rows, and a floor's list is filtered, so a hold there is no proof.
+  if [ -n "$sfirst" ] && [ "${SHARE_LET_GO:-0}" = 1 ]; then
+    if [ -z "$reserved$uheld" ] || [ -n "$shost" ]; then
+      PICKED=$sfirst PLACE_HOST=$shost PICK_NOTE="; the project share cap let it go, as nothing else could start ($swhy)"
+      return 0
+    fi
+    # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding or
+    # load holding another item the ladder below names that instead (ar-4450).
+    if [ -n "$uheld" ] && [ "$fhit$mhit" = 00 ]; then
+      PICK_FULL=1 PICK_WHY="run units: $uheld needs $uneed, $free free, so the project share cap does not let $(jq -r .slug <<<"$sfirst") go to them; $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+      return 1
+    fi
+  fi
+  if [ "$PICK_FULL" = 1 ]; then PICK_WHY="run units: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+  elif [ "$fhit" = 1 ]; then PICK_WHY="finding firing: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+  elif [ "$chit" = 1 ] && [ "$shold$mhit" = 00 ]; then PICK_WHY="cluster: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+  # The share names the pass only when load held none of the rest: a pass read "project share full" and
+  # settled NOOP while load held 22 other items (2026-11-21, ar-4450).
+  elif [ "$shold" -gt 0 ] && [ "$mhit" = 0 ]; then PICK_WHY="project share full: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+  else PICK_WHY="machine pace: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"; fi
+  return 1
+}
+
+# preempt_victims <units> -> "<slug> <server> <session>" for each runner session (`by` dispatch, a
+# Claude on this machine, neither urgent nor a fresh ask): those whose weight alone covers <units> run units first, then
+# the rest (a heavy urgent item among light sessions takes one a pass, the reserve keeping what each
+# frees); within each, lowest priority first, then the newest start. A hand or restored session is
+# never one, nor a fleet worker's (park is local), nor another harness's (park exits a Claude), nor
+# one preempted in the last DISPATCH_PREEMPT_REST minutes (preempted_lately, in preempt_for).
+preempt_victims() {
+  agent-queue list --json --state active 2>/dev/null | jq -sr --argjson u "$1" \
+    --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+    map(select(.state != "queued" and .by == "dispatch" and (.host // "") == ""
+        and (.agent // "claude") == "claude" and (runs_now($now; $h) | not)
+        and ((.session // "") | index(":")) != null))
+    | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u,
+               ({"high": 1, "normal": 2, "low": 3}[.priority // "high"] // 1), (.started // "")]) | reverse
+    | .[] | (.session | index(":")) as $i | "\(.slug) \(.session[:$i]) \(.session[$i + 1:])"' 2>/dev/null
+  return 0
+}
+
+# preempted_lately <slug> -- preempt_for parked <slug> in the last DISPATCH_PREEMPT_REST minutes: the
+# mtime of its $DIR/preempted/<slug> marker, written at the park. The run log's wording or a rotate of
+# it cannot reset the rest window (ar-3470); reap prunes a marker past the window.
+preempted_lately() {
+  [ "${DISPATCH_PREEMPT_REST:-0}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
+  [ -n "$(find "$DIR/preempted/$1" -mmin -"$DISPATCH_PREEMPT_REST" 2>/dev/null)" ]
+}
+
+# preempt_for <item json> -- park one runner session (preempt_victims) so the urgent item or fresh ask fits
+# this machine's run units (UNITS_FREE). claude-acct park refuses a session mid-turn, so a busy one
+# waits for the next pass and the next one in line is tried now; it never kills a turn. One park a
+# pass (PREEMPTED). A dry run names the victim it would park and parks nothing. Rc 0 once one is parked.
+preempt_for() {
+  [ "$DISPATCH_PREEMPT" = 1 ] && [ "${PREEMPTED:-0}" = 0 ] || return 1
+  local slug need free v server sess out tried=0 kind
+  slug=$(jq -r .slug <<<"$1") kind=$(runs_now_label "$1")
+  need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  free=${UNITS_FREE:-0}; [ "$free" -ge 0 ] || free=0
+  [ "$need" -gt "$free" ] || return 1
+  while read -r v server sess; do
+    [ -n "$sess" ] || continue
+    ! parked "$sess" && session_live "$sess" "$server" || continue
+    if preempted_lately "$v"; then say "preempt spares $v: preempted under ${DISPATCH_PREEMPT_REST}m ago"; continue; fi
+    tried=1
+    if [ "$DRY" = 1 ]; then say "would preempt $v ($server/$sess) for $kind $slug"; return 1; fi
+    if out=$(claude-acct park "$server/$sess" --why preempt --for "$slug" 2>&1); then
+      PREEMPTED=1
+      { mkdir -p "$DIR/preempted" && : > "$DIR/preempted/$v"; } 2>/dev/null \
+        || logline "preempt marker for $v not written: $v gets no ${DISPATCH_PREEMPT_REST}m rest"
+      say "preempted $v ($server/$sess) for $kind $slug"
+      logline "preempted $v ($server/$sess) for $kind $slug"
+      return 0
+    fi
+    out=$(tail -n 1 <<<"$out" | sed 's/^claude-acct: park [^ ]*: //')
+    say "preempt waits: $v: $out"
+    logline "preempt waits: $v: $out"
+  done < <(preempt_victims $(( need - free )))
+  [ "$DRY" = 1 ] || [ "$tried" = 1 ] || say "preempt: no runner session to park for $kind $slug"
+  return 1
+}
+
+# preempt_pick -- pick_item left the first urgent item or fresh ask waiting only on run units (PICK_RESERVED):
+# park a victim for it (preempt_for), re-read the units, and pick that item alone, so the units the
+# park freed go to it and to no item ahead of it. Rc 1, with pick_item's PICK_WHY kept, when nothing parks.
+preempt_pick() {
+  # Past a full Claude target (OTHER_PASS) claude is refused, so a park would free units no start can use.
+  # A park frees units here, so while this machine's own pace holds (the gate let the pass on for an
+  # open worker) it would interrupt a session for a start that cannot run here.
+  [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
+  PREEMPT_PARKED=1
+  UNITS_FREE=$(( TARGET - $(live_units) )) LOCAL_FREE=$UNITS_FREE
+  pick_item "$PICK_RESERVED"
+}
+
+# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) no finding holds and TARGET run units
+# can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
+# stopping there. Rc 1 when the findings cannot be read: it cannot tell.
+preempt_items() {
+  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
+  load_findings || return 1
+  local it
+  while IFS= read -r it; do
+    [ -n "$it" ] && [ -z "$(finding_hold "$it")" ] && printf '%s\n' "$it"
+  done < <(next_items --points | jq -c --argjson max "$TARGET" \
+    --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null)
+  return 0
+}
+
+# parked_by <why> -> "<parked epoch>\t<ledger path>" for each park ledger of that owner, oldest park first.
+parked_by() {
+  local f
+  for f in "$PARKED_DIR"/*; do
+    [ -f "$f" ] && [ "$(sed -n '/^why=/{s///p;q;}' "$f")" = "$1" ] || continue
+    printf '%s\t%s\n' "$(sed -n '/^parked=/{s///p;q;}' "$f")" "$f"
+  done | sort -n
+}
+
+# unpark_preempted -- resume the sessions preempt_for parked (ledger why=preempt), oldest park first,
+# while their run units fit beside the ones the first urgent item or fresh ask that waits to preempt
+# (preempt_items, which must read) needs. An ask the gate (account room, github) or this machine's own
+# pace (machine_why) holds keeps none, since the pass would not start it or preempt for it (cmd_run,
+# preempt_pick): any runnable ask used to hold every victim, up to DISPATCH_ASK_FRESH_H (ar-3467). A
+# budget (why=budget), agent (why=park) or human (why=human) park is never this pass's to resume, and a PR
+# wait (why=pr) is unpark_pr_waits'. It runs before a pass picks, so a victim gets
+# its units back ahead of any new start; a dispatch hold holds it too.
+unpark_preempted() {
+  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
+  local ledgers f free key sess server w units out items urgent keep=0 held first
+  ledgers=$(parked_by preempt)
+  [ -n "$ledgers" ] || return 0
+  agent-hold check dispatch >/dev/null 2>&1 || return 0
+  urgent=$(preempt_items) || return 0
+  if [ -n "$urgent" ]; then
+    first=$(head -n 1 <<<"$urgent")
+    # Hosts are probed later (pass_room), so gate cannot drop this machine's pace for an open worker;
+    # machine_why is read as preempt_pick reads it. An unreadable source is no hold here: a failed read
+    # keeps the units, as a gate keeps a start.
+    held=$(gate); [ -n "$held" ] || held=$(machine_why)
+    case $held in *unreadable*) held='' ;; esac
+    if [ -z "$held" ]; then keep=$(weight_units "$(jq -r '.weight // "light"' <<<"$first")")
+    else
+      held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
+      say "$held"; [ "$DRY" = 1 ] || logline "$held"
+    fi
+  fi
+  free=$(( TARGET - $(live_units) - keep ))
+  items=$(item_sessions)
+  while IFS=$'\t' read -r _ f; do
+    key=${f##*/}
+    sess=$(sed -n '/^session=/{s///p;q;}' "$f"); server=$(sed -n '/^server=/{s///p;q;}' "$f")
+    w=$(awk -F'\x1f' -v v="$server" -v s="$sess" '$2 == v && $3 == s { print $8; exit }' <<<"$items")
+    units=$(weight_units "${w:-light}")
+    [ "$units" -le "$free" ] || break
+    if [ "$DRY" = 1 ]; then say "would unpark $key"; free=$(( free - units )); continue; fi
+    # A bulk wake: each takes one from the shared budget (wake-pace.sh), the rest wait for a later pass.
+    wake_take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
+    if out=$(claude-acct unpark "$key" 2>&1); then
+      say "unparked $key"; logline "unparked $key"
+    else
+      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; logline "unpark $key failed: $out"; continue
+    fi
+    free=$(( free - units ))
+  done <<<"$ledgers"
+  return 0
+}
+
+# start_run <cmd_start args> -- cmd_start with its stderr kept: replayed when it returns (not live: a start is seconds), and its last three lines (the wrapper's and what a child printed before it) in START_CAUSE, so a pass that could not start an item names the cause in its FAILED reason (activity.log, the outcome) and not only in a journal line a silent return never wrote (ar-3995). Empty when it said nothing.
+start_run() {
+  local errf rc
+  START_CAUSE=''
+  errf=$(mktemp "${TMPDIR:-/tmp}/fleet-dispatch-start.XXXXXX") || { START_CAUSE="no temp file for cmd_start's stderr"; say "start: $START_CAUSE"; return 1; }
+  cmd_start "$@" 2>"$errf"; rc=$?
+  cat "$errf" >&2
+  START_CAUSE=$(grep -v '^[[:space:]]*$' "$errf" | tail -n 3 | sed 's/^fleet-dispatch: //' | paste -sd'|' | sed 's/|/ | /g' | cut -c1-400)
+  rm -f "$errf"
+  return "$rc"
+}
+
+# start_item <item json> -- past the gates: route it (route) and start it, and publish what happened.
+# rc 3 when usage cannot be read, which ends the pass: the next item could not be routed either. rc 4
+# when another start (a hand start, say) took the item first: that is not a failed launch, and the
+# pass goes on. rc 5 when no candidate it may run on has room (an Opus item while only lazer-reserve has room,
+# a pinned harness whose source is spent): the pass goes on to the next item, which may.
+start_item() {
+  local it="$1" slug rc verdict='' cached floor='' harness=claude
+  local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
+  slug=$(jq -r .slug <<<"$it")
+  # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
+  # catches an item queued before that guard or written by hand (ar-6083).
+  local project; project=$(jq -r '.project // ""' <<<"$it")
+  [ -z "$project" ] || project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+  if [ -n "$project" ] && ! PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_visible "$project"; then
+    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; return 5
+  fi
+  if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
+  ! short_item "$it" || SHORT_PASS=1
+  # Asked again here, as launch does: the gate's answer may be minutes old. ACCT_WHY names the
+  # closest account and why its verdict refuses, as in gate. ACCT_ROWS is local, so a later gate
+  # asks afresh after this start.
+  acct_room || ACCT_RC=$?
+  # A trainee floor start spends no account: an account it cannot read holds it only when claude-acct
+  # gave no answer at all, as then no source's room can be read either.
+  if [ "$ACCT_RC" = 2 ] && { [ "${TRAINEE_PASS:-0}" = 0 ] || [ -z "$ACCT_ROWS" ]; }; then
+    settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; return 3
+  fi
+  # Today's verdict for an item no source could take skips it without asking model-lane again; a
+  # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
+  cached=$(lane_cached "$slug")
+  if [ -n "$cached" ] && ! route "$it" "$cached"; then :
+  else
+    item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
+    # A broken router is not a fact about the item: the next pass asks again.
+    route "$it" "$verdict" || { [ -z "$verdict" ] || lane_cache "$slug" "$verdict"; }
+  fi
+  if [ -z "$ROUTE_HARNESS" ]; then
+    say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
+    NO_ROUTE+=("$slug ($ROUTE_WHY)"); [ "$ACCT_RC" = 0 ] || NO_ROOM=$ACCT_WHY
+    return 5
+  fi
+  harness=$ROUTE_HARNESS
+  local START_SHARE_DOOR; share_state; START_SHARE_DOOR=$(share_door_of "$it")
+  local plan_past; plan_past=$(plan_load_past)
+  [ -z "$plan_past" ] || plan_past=", past $plan_past on the plan load floor (DISPATCH_PLAN_LOAD_FLOOR=$DISPATCH_PLAN_LOAD_FLOOR)"
+  if [ "$harness" = claude ]; then
+    if [ "${BATCH_PASS:-0}" = 1 ]; then
+      floor=" on the trainee floor: a batch review of the waiting trainee diffs"
+      [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ] || floor=" on the trainee floor: the $(jq -r .pr_owner <<<"$it") session of a trainee's PR"
+    elif red_floor_open; then floor=" on the red floor (DISPATCH_RED_FLOOR=$DISPATCH_RED_FLOOR)"
+    elif chain_floor_open; then floor=" on the chain floor, past the pace target: an urgent or high plan phase or validate item (DISPATCH_CHAIN_FLOOR=$DISPATCH_CHAIN_FLOOR)"
+    elif [ "${SPRINT_PASS:-0}" = 1 ]; then floor=" on the sprint floor, past the pace target: an urgent row of the open sprint (DISPATCH_SPRINT_FLOOR=$DISPATCH_SPRINT_FLOOR)"
+    elif human_floor_open; then
+      floor=" on the human floor, past the weekly pace: $([ "$(runs_now_label "$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
+      [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || floor=" on the human floor, past the weekly pace: a ready phase of a plan the human approved"
+      [ -z "$plan_past" ] || floor="$floor$plan_past"
+    elif short_floor_open && [ "$ACCT_PAST_PACE" = 1 ]; then
+      floor=" on the class floor, past the weekly pace: its class is under its classes.json min_live"
+    elif floor_open; then
+      floor=" on the run floor (DISPATCH_RUN_FLOOR=$DISPATCH_RUN_FLOOR)"
+    fi
+    START_ORIGIN=run START_SHARE_DOOR=$START_SHARE_DOOR START_VERDICT=$verdict RUN_ACCOUNT=$ACCT_DIR start_run --item "$slug" ${PLACE_HOST:+--host "$PLACE_HOST"}
+  else
+    if item_pinned "$it"; then floor=" on $harness ($ROUTE_MODEL), the harness it is pinned to"
+    elif [ -n "$(harness_sandbox "$harness")" ] && direct_why "$it" "$harness" "$ROUTE_MODEL" "$verdict" >/dev/null; then floor=" on $harness ($ROUTE_MODEL), a direct run (model-lane promoted it for the class) it lands on CI with no review"
+    elif [ -n "$(harness_sandbox "$harness")" ]; then floor=" on $harness ($ROUTE_MODEL), a trainee run (lanes.yaml trainee:) a batch review lands or sends back"
+    else floor=" on $harness ($ROUTE_MODEL), routed by model-lane"; fi
+    [ "$ACCT_RC" = 0 ] || floor="$floor while $ACCT_WHY"
+    if [ "${TRAINEE_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor (lanes.yaml trainee:, a free slot)"; fi
+    if [ "${BATCH_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor: a batch review of the waiting trainee diffs"; fi
+    [ -z "$plan_past" ] || floor="$floor$plan_past"
+    START_ORIGIN=run START_SHARE_DOOR=$START_SHARE_DOOR START_VERDICT=$verdict start_run --item "$slug" --harness "$harness" --model "$ROUTE_MODEL" ${PLACE_HOST:+--host "$PLACE_HOST"}
+  fi
+  rc=$?; exec 7>&-
+  if [ "$rc" -eq 0 ]; then
+    # The route is recorded beside the `agent:` cmd_start set, so a requeued item routes again.
+    [ "$harness" = claude ] || item_pinned "$it" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
+      say "could not record routed=$harness on queue item $slug"
+    # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
+    PASS_STARTED=1 PASS_FLOOR=0
+    { [ "$harness" = claude ] && [ -n "$floor" ]; } || [ "${TRAINEE_PASS:-0}" = 1 ] || [ "${BATCH_PASS:-0}" = 1 ] && PASS_FLOOR=1
+    settle WORKED "started queue item $slug${PLACE_HOST:+ on $PLACE_HOST}$floor${PICK_NOTE:-}"
+  elif [ "$(item_state "$slug")" != queued ]; then
+    say "queue item $slug was started by another start"; return 4
+  else
+    PASS_GATE="a start failed"
+    START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"
+    settle FAILED "$START_FAILED_WHY"; return 1
+  fi
+}

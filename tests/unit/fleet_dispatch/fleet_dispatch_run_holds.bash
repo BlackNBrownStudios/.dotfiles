@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch_run_holds.bats and fleet_dispatch_run_holds_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_holds.bats and fleet_dispatch_run_holds_part2.bats both load, so CI shards can spread the two halves.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 # landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
 # carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.

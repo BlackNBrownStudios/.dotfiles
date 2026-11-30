@@ -134,38 +134,35 @@ launches_unlisted() {
   return "${PIPESTATUS[1]}"   # awk's word: an empty scan exits 1 from its grep -v, and that is no fault
 }
 
-# board_reading -> "<open> <backlog> <days>" for the active profile's agent boards (BENCH_BOARD_CMD
+# board_reading -> "<open> <days>" for the active profile's agent boards (BENCH_BOARD_CMD
 # feeds every profile; BENCH_PROFILE overrides the profile `notes config` names). One profile is the
 # unit dispatch pulls from, so a second profile's boards do not add to it, and a project with
-# automation off is left out. open counts the open and started agent-lane rows on the board; a row
-# still carrying the retired backlog token (`.backlog`, which the sweep strips) is off the board and
-# counts in backlog. days is the board's weight over the weight its agent rows closed with a PR
+# automation off is left out. open counts the open and started agent-lane rows on the board. days is the board's weight over the weight its agent rows closed with a PR
 # shipped a day across the feed's done window (BOARD_SHIP_DAYS), one decimal: the days the fleet
 # takes to clear the board at its current rate. The rate is floored at one weight a day, so a board
 # that shipped nothing in the window reads its whole weight in days and trips, not a quiet ?. ? for
 # a field that cannot be read.
 board_reading() {
-  bench_profile || { echo '? ? ?'; return; }
+  bench_profile || { echo '? ?'; return; }
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -er --arg p "$BENCH_PROFILE" --argjson days "$BOARD_SHIP_DAYS" "$JQ_LIB"'
     (.done // []) as $done
     | .rows | if type == "array" then . else error("no rows") end
-    | map(select(agent_row($p) and (.state == "open" or .state == "doing"))) as $r
-    | ($r | map(select(on_board($p)))) as $on
+    | map(select(on_board($p))) as $on
     | ([$on[].weight // 0] | add // 0) as $w
     | ([$done[] | select(agent_row($p) and ((.prs // []) | length > 0)) | .weight // 0] | add // 0) as $s
-    | "\($on | length) \(($r | length) - ($on | length)) \($w / ([$s / $days, 1] | max) | round1)"' \
-    2>/dev/null || echo '? ? ?'
+    | "\($on | length) \($w / ([$s / $days, 1] | max) | round1)"' \
+    2>/dev/null || echo '? ?'
 }
 
 # intake_room -> one line, board_days against board_days_max in KPI_THRESHOLDS, then the board's row
-# and backlog counts; 1 when board_days is past it. Information only: nothing holds a filer on it.
+# count; 1 when board_days is past it. Information only: nothing holds a filer on it.
 # The board is all planned work, so no threshold is set and no threshold is no limit; dispatch not
 # pulling is the queue-starved and sprint-stalled watches' alert.
 intake_room() {
-  local n b d max rows
-  read -r n b d < <(board_reading)
+  local n d max rows
+  read -r n d < <(board_reading)
   [ "$n" = '?' ] && { echo "room: board_days ?, the board feed is unreadable"; return 0; }
-  rows="board_open $n (backlog $b)"
+  rows="board_open $n"
   max=$(sed -n 's/^board_days_max=//p' "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
   if [ -z "$max" ]; then echo "room: board_days $d, $rows, no board_days_max"; return 0; fi
   if awk -v n="$d" -v m="$max" 'BEGIN { exit !(n > m) }'; then
@@ -248,8 +245,8 @@ ledger_asks() {
 
 # ledger_board -> board_open and board_days
 ledger_board() {
-  local board_open board_backlog board_days
-  read -r board_open board_backlog board_days < <(board_reading)
+  local board_open board_days
+  read -r board_open board_days < <(board_reading)
   echo "board_open=$board_open"
   echo "board_days=$board_days"
 }

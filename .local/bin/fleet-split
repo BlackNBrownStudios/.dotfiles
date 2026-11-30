@@ -79,7 +79,7 @@ def find_functions(lines):
     """The monolith's functions: [{name, a, b}] with a..b the line range, comments above included.
 
     A function starts at a column-0 `name() {` (or `name()` with `{` on the next line) and ends at the
-    next column-0 `}` outside a heredoc; a one-line function is one that bash -n accepts as it stands.
+    next column-0 `}` outside a heredoc whose text up to there parses (a `}` line inside a multi-line string, as in `${x:+ ... }` of a prompt, is no end); a one-line function is one that bash -n accepts as it stands.
     """
     funcs = []
     i, n = 0, len(lines)
@@ -123,7 +123,7 @@ def find_functions(lines):
                         doc.pop(0)
                     j += 1
                     continue
-                if lines[j].startswith(closer):
+                if lines[j].startswith(closer) and bash_ok("\n".join(lines[start:j + 1]) + "\n"):
                     end = j
                     break
                 heredoc_ends(lines[j], doc)

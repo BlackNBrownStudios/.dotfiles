@@ -21,7 +21,7 @@ setup() {
 @test "a pull request runs the files its change can affect plus the broad set" {
   PICK_CHANGED=.local/bin/fleet-dispatch run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch.bats
   assert_line unit/smoke.bats
   refute_line unit/shard.bats
   [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
@@ -54,7 +54,7 @@ setup() {
   chmod +x "$BATS_TEST_TMPDIR/bin/git"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/fleet_dispatch.bats
+  assert_line unit/fleet_dispatch/fleet_dispatch.bats
   run grep -c -- ' diff --no-renames --name-only HEAD HEAD$' "$BATS_TEST_TMPDIR/git_args"
   assert_output 1
 }
@@ -67,15 +67,15 @@ setup() {
     assert_line "unit/$f.bats"
   done
   # A lib a lib sources: agent-queue sources session-outcomes.sh, which sources origin-repo.sh,
-  # and agent_queue_admission.bats names agent-queue only.
-  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue_admission.bats"
+  # and agent_queue/agent_queue_admission.bats names agent-queue only.
+  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue/agent_queue_admission.bats"
   assert_output 0
   PICK_CHANGED=.local/lib/origin-repo.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/agent_queue_admission.bats
+  assert_line unit/agent_queue/agent_queue_admission.bats
   # A test that names neither the lib nor a script that sources it stays out.
   PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
-  refute_line unit/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch.bats
   # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
   # names that directory and no store script.
   refute_line unit/fleet_lease.bats
@@ -149,7 +149,8 @@ setup() {
 @test "rust: a change to the rust gate runs every crate" {
   local c all
   all=$(cd "$BATS_TEST_DIRNAME/../.." && tests/rust-crates.sh)
-  for c in tests/rust.sh tests/rust-crates.sh tests/rust-inputs.txt tests/rust-toolchain tests/pick.sh tests/Makefile .github/workflows/tests.yml; do
+  for c in tests/rust.sh tests/rust-crates.sh tests/rust-inputs.txt tests/rust-toolchain tests/pick.sh tests/Makefile .github/workflows/tests.yml \
+    .github/actions/cargo-cache/action.yml .github/actions/cargo-cache/cargo-cache.sh; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" rust HEAD
     assert_success
     [ "$output" = "$all" ]

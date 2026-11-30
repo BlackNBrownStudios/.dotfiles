@@ -1,6 +1,6 @@
-//! The "Ranked sessions" fold at the bottom of Sessions: the week's sessions worst first, and a
-//! session's card when its row is opened. Both go through `hub_core::outcomes`, which the hub
-//! TUI reads too, so the list and the card read the same on both surfaces.
+//! Log's Ranked inner tab: the week's sessions worst first, and a session's card when its row is
+//! opened. Both go through `hub_core::outcomes`, which the hub TUI reads too, so the list and the
+//! card read the same on both surfaces.
 
 use axum::extract::Query;
 use axum::http::StatusCode;

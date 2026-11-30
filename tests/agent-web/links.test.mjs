@@ -1,14 +1,14 @@
 // One link builder (docs/dashboards.md rule 8 and the Link pattern): a record's link comes from
 // `hub_core::links`, served as `Link::href`, never a `"#<tab>/..."` string built in static/*.js.
 // This sweep counts the string literals that start one, per file, against the allowlist below.
-// The agent-web one-reader chain (board row ar-3369) sends the rest through hub_core::links in
-// its P7, and an earlier phase may delete sites sooner; an entry whose count is off in either
-// direction fails here, so the list only shrinks and ends at the `keeps:` entries. Forms the
-// pattern does not see (a `#` joined to a tab name at run time) are caught in review. Same
-// pattern as heads.test.mjs, run from tests/unit/agent_web_queue.bats.
+// A page builds an address with ui.js `hrefTo(kind, id)`, whose LINK_KINDS is hub_core::links
+// written out (agent-web's `the_mirrored_declarations_are_what_hub_core_writes`), or draws a
+// served `Link`. Forms the pattern does not see (a `#` joined to a tab name at run time) are
+// caught in review. Same pattern as heads.test.mjs, run from tests/unit/agent_web_queue.bats.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import vm from "node:vm";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
@@ -18,35 +18,19 @@ const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 const TABS = "home|daily|reports|log|queue|sessions|projects|releases|alerts|infra|schedules|costs|stack|waiting|asks|watch|shepherd|fleet|jobs|ci|machines|today|history|actions|outbox|focus|numbers|board";
 const LINK = new RegExp(`["'\`]#(?:${TABS})(?:[/?]|["'\`])`, "g");
 
-// file -> {n: lines building a link, by: the phase that removes them, or "keeps: <why>"}.
-// Every site below is the plan's P7 unless an earlier phase deletes it first.
+// file -> {n: lines building a link, by: why they stay}. P7 of the one-reader chain (board row
+// ar-3369) sent every other site through hub_core::links, so only the markdown renderer is left:
+// a note's own wikilinks and #p: tags are text the note holds, not a record link. A new entry
+// needs the same reason; an entry whose count is off in either direction fails here.
 const ALLOW = {
-  "alerts.js": { n: 1, by: "P7" },
-  "app.js": { n: 1, by: "P7" },
-  "board.js": { n: 1, by: "P7" },
-  "ci.js": { n: 1, by: "P7" },
-  "costs.js": { n: 5, by: "P7" },
-  "fleet.js": { n: 7, by: "P7" },
-  "flow.js": { n: 1, by: "P7" },
-  "focus.js": { n: 2, by: "P7" },
-  "home.js": { n: 1, by: "P7" },
-  "infra.js": { n: 4, by: "P7" },
-  "jobs.js": { n: 2, by: "P7" },
-  "log.js": { n: 1, by: "P7" },
   "md.js": { n: 2, by: "keeps: a note's own wikilinks and #p: tags are text the note holds, not a record link" },
-  "outbox.js": { n: 1, by: "P7" },
-  "projects.js": { n: 4, by: "P7" },
-  "releases.js": { n: 2, by: "P7" },
-  "sessions.js": { n: 1, by: "P7" },
-  "stack.js": { n: 4, by: "P7" },
-  "work.js": { n: 1, by: "P7" },
 };
 
 // Each `#<tab>` string literal in code, not in a comment, as its line number (twice on a line
 // that holds two).
 export function sites(text) {
   return text.split("\n").flatMap((l, i) =>
-    /^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) ? [] : Array.from(l.matchAll(LINK), () => i + 1));
+    /^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) || l.startsWith("const LINK_KINDS = ") ? [] : Array.from(l.matchAll(LINK), () => i + 1));
 }
 
 const files = () => readdirSync(dir).filter((f) => f.endsWith(".js"));
@@ -60,8 +44,9 @@ test("the sweep sees a built record link, and skips comments, selectors and tag 
     "const c = (t) => \"#\" + t;",
     "const d = `#costs?by=model`;",
     "const e = `<a href=\"#queue\">Q</a><a href=\"#log/actions\">L</a>`;",
+    "const LINK_KINDS = { \"tab\": \"#{}\", \"project\": \"#projects/{}\" };",
   ].join("\n");
-  assert.deepEqual(sites(src), [1, 3, 6, 7, 7]);
+  assert.deepEqual(sites(src), [1, 3, 6, 7, 7], "the generated LINK_KINDS mirror is not a built link");
 });
 
 test("static/*.js builds no record link by hand: hub_core::links serves it", () => {
@@ -79,5 +64,27 @@ test("static/*.js builds no record link by hand: hub_core::links serves it", () 
   }
   for (const f of Object.keys(ALLOW)) if (!(f in got)) bad.push(`${f}: no hand-built link left: delete its entry`);
   assert.deepEqual(bad, [], "a record link is a hub_core::links Kind served as Link::href; do not build a `#tab/id` string in JS");
-  assert.ok(Object.values(ALLOW).every((a) => /^(P\d|keeps: )/.test(a.by)), "every entry names its phase or why it stays");
+  assert.ok(Object.values(ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
+});
+
+// ui.js `hrefTo` and `withQuery` as the page runs them: the LINK_KINDS declaration (hub_core::links
+// written out) through the end of withQuery, evaluated alone.
+const ui = readFileSync(new URL("ui.js", dir), "utf8");
+const run = (code) => vm.runInNewContext(`${ui.slice(ui.indexOf("const LINK_KINDS"), ui.indexOf("};", ui.indexOf("const withQuery")) + 2)}\n${code}`);
+
+test("hrefTo draws the address hub_core::links does, one segment per id and a path per slash", () => {
+  assert.equal(run('hrefTo("runner", "inbox-triage")'), "#sessions/runners/inbox-triage");
+  assert.equal(run('hrefTo("project", "bnb/demo")'), "#projects/bnb%2Fdemo", "a slash in a project key stays in its segment");
+  assert.equal(run('hrefTo("section", "infra/runs")'), "#infra/runs", "a section is a path");
+  assert.equal(run('hrefTo("note", "kb/a b")'), "#daily/kb/a%20b");
+  assert.equal(run('hrefTo("skill_cost", "one shot")'), "#costs?by=skill&q=one%20shot");
+  assert.equal(run('hrefTo("source_rules", "a:b")'), "#stack/rules?rs=mechanisms&rq=source%3A%3Da%3Ab");
+  assert.throws(() => run('hrefTo("nope", "x")'), /no link kind nope/);
+});
+
+test("withQuery adds a view with ? or &, and nothing for an empty one", () => {
+  assert.equal(run('withQuery("#infra/runs", "bs=red")'), "#infra/runs?bs=red");
+  assert.equal(run('withQuery("#costs?by=tool", "w=7d")'), "#costs?by=tool&w=7d");
+  assert.equal(run('withQuery("#sessions/runners", "")'), "#sessions/runners");
+  assert.equal(run('withQuery("#sessions/runners", undefined)'), "#sessions/runners");
 });
