@@ -55,10 +55,25 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     '{"a":{"result":"success"},"b":{"result":"skipped"}}:1' \
     '{"a":{"result":"failure"}}:1' \
     '{"a":{"result":"cancelled"}}:1' \
-    '{}:1'; do
+    '{}:1' \
+    '{"gated":{"result":"skipped"},"a":{"result":"success"}}:0' \
+    '{"gated":{"result":"failure"},"a":{"result":"success"}}:0' \
+    '{"gated":{"result":"success"}}:1'; do
     NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
+  # A main push gated said skip=true for: green only when every other job skipped.
+  for case in '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"skipped"}}:0' \
+    '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"success"}}:1' \
+    '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"failure"}}:1' \
+    '{"gated":{"result":"success"},"a":{"result":"cancelled"}}:1' \
+    '{"gated":{"result":"success"}}:1'; do
+    SKIP=true NEEDS=${case%:*} run bash -c "$check"
+    [ "$status" -eq "${case##*:}" ] || fail "SKIP=true NEEDS=${case%:*}: exit $status, want ${case##*:}"
+  done
+  # The gate reads skip only from a gated job that succeeded.
+  run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *SKIP: *//p}' "$WF"
+  assert_output "\${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}"
 }
 
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
@@ -73,6 +88,21 @@ cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run cargo_keys "$BATS_TEST_TMPDIR/drift.yml"
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
+}
+
+# key_of <wf> <job> <prefix>: the cache key with <prefix> as the job writes it, in a restore's key: or an env
+key_of() { sed -n "/^  $2:\$/,/^  [a-z][a-z-]*:\$/p" "$1" | sed -nE "s/^ +(key|[A-Z_]+_KEY): ($3-.*)\$/\2/p"; }
+
+@test "the gated job looks up the very cache keys the rust and notes jobs restore and main saves" {
+  local k
+  for k in "rust cargo-target" "notes notes-bin"; do
+    set -- $k
+    [ -n "$(key_of "$WF" "$1" "$2")" ] || fail "no $2 key read from the $1 job"
+    [ "$(key_of "$WF" gated "$2")" = "$(key_of "$WF" "$1" "$2" | head -n 1)" ] || fail "gated's $2 key is not the $1 job's: $(key_of "$WF" gated "$2")"
+  done
+  # Negative control: a notes key that changed its inputs without gated's is named.
+  sed '/^  notes:$/,$ s/hashFiles(.tests\/rust-toolchain., .tests\/Dockerfile.)/hashFiles('"'"'tests\/Dockerfile'"'"')/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
+  [ "$(key_of "$BATS_TEST_TMPDIR/drift.yml" gated notes-bin)" != "$(key_of "$BATS_TEST_TMPDIR/drift.yml" notes notes-bin | head -n 1)" ] || fail "the drifted notes key read the same"
 }
 
 # rust_job <wf>: the whole rust job's text, to the next job

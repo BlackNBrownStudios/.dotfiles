@@ -576,7 +576,8 @@ cmd_archive() {
   cutoff=$(date -d "-$days days" +%F)
 
   # Coverage: a lesson "nobody picked in N days" means something only once the log is N days
-  # old. Before that a real run moves nothing and says when it will start.
+  # old. Before that a real run moves nothing and says when it will start. The prune below keeps the
+  # newest month before the window for this reason.
   local first
   for first in "$deliv"/20[0-9][0-9]-[01][0-9].tsv; do
     [ -f "$first" ] && since=$(head -1 "$first" | cut -f1)
@@ -623,12 +624,13 @@ cmd_archive() {
     rm -f "$tmp/keep" "$tmp/arch"
   done
   [ "$dry" = 1 ] && return 0
-  # Months wholly before the window are no longer read.
-  local m cutm=${cutoff:0:7}
+  # Months wholly before the window are no longer read, but the newest of them stays: its first line
+  # is what shows the log covers the window, and with it gone the next run would move nothing.
+  local m cutm=${cutoff:0:7} before=()
   for m in "$deliv"/20[0-9][0-9]-[01][0-9].tsv; do
-    [ -f "$m" ] || continue
-    [[ "$(basename "$m" .tsv)" < "$cutm" ]] && rm -f "$m"
+    [ -f "$m" ] && [[ "$(basename "$m" .tsv)" < "$cutm" ]] && before+=("$m")
   done
+  [ "${#before[@]}" -lt 2 ] || rm -f "${before[@]:0:${#before[@]}-1}"
   echo "lessons archive: moved $total lesson(s) not picked or repeated since $cutoff"
 }
 

@@ -4,8 +4,8 @@ name: shell tests
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
 #          PATH (tests/Dockerfile). On a pull request only the files the change can
-#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); on main,
-#          the schedule and a manual run, every file.
+#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); on a main
+#          push the gated job does not skip, the schedule and a manual run, every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
@@ -37,6 +37,8 @@ name: shell tests
 #          every pod missed the registry at once when the tag changed (2026-11-25: 34 pods, 20
 #          pushes, the registry host's link full) and the notes job cold-built the rust stage
 #          under its 10-minute guard, so the stage was never pushed (ar-5740).
+#   gated  first, on a push to main only: whether a green pull_request run already tested this
+#          tree (tests/gated.sh). When it did, every job below skips and gate passes on that.
 #   gate   the one required check: red unless every gating job ran and passed.
 #   report the fast and ui tiers' JUnit, drawn on the run's Summary page: a row per file
 #          and every failed test, so a red reads without opening the logs.
@@ -45,7 +47,7 @@ on:
   # a PR branch -- once for the push event, once for the pull_request event -- which doubles
   # the minutes and makes `gh pr checks` list every job twice. Branches get their coverage
   # from the pull_request trigger; this push entry exists so main itself is still verified
-  # after a squash-merge.
+  # after a squash-merge: by the PR run whose tree it equals (the gated job), and in full otherwise.
   push:
     branches: [main]
   pull_request:
@@ -70,9 +72,54 @@ defaults:
 # never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on.
 jobs:
+  # A push to main whose tree a green pull_request run already tested skips the suite: tests/gated.sh
+  # holds the invariant (one squash commit, an up-to-date head with main's tree, a green run on it)
+  # and says why on the Summary page; anything it cannot show, a gh error included, is a full run.
+  # The keys are the caches only a main run saves (the rust and notes restores below; ci_gate.bats
+  # keeps them equal), so a tree whose caches main lacks runs in full and saves them. The sparse list
+  # is every file those keys hash. Why: agent-land lands an up-to-date head once its run is green,
+  # and the main push re-ran all of it on the same tree, waits on the GitHub-hosted pool included
+  # (ar-5168, ar-5964). The schedule, a manual run and a pull request skip this job, so every job
+  # after it names the results it needs: GitHub skips a job one of whose ancestors was skipped.
+  gated:
+    name: main tree already gated
+    if: ${{ github.event_name == 'push' }}
+    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      # A step that wrote skip=true and then failed is a full run, as the gate reads it.
+      skip: ${{ steps.check.outcome == 'success' && steps.check.outputs.skip || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tests/gated.sh
+            /tests/rust-toolchain
+            /tests/cargo-prune.sh
+            /tests/Dockerfile
+            /.local/src/*/Cargo.lock
+            /.local/src/notes-cli/
+            /.local/src/project-map/
+      - name: Did a green pull_request run test this tree
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          CARGO_KEY: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          NOTES_KEY: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
+        run: |
+          tests/gated.sh "$GITHUB_REPOSITORY" tests.yml "$GITHUB_SHA" "$BEFORE" "$CARGO_KEY" "$NOTES_KEY" >>"$GITHUB_OUTPUT" 2>"$RUNNER_TEMP/why"
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
-  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest green main run's
+  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest green main run that has
   # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
@@ -121,7 +168,9 @@ jobs:
   # A pick that fails fails this job, and fast, which needs it, skips, so the gate reads red.
   weights:
     name: shard weights
-    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.skip != 'true' }}
+    runs-on: *pool
     timeout-minutes: 3
     permissions:
       contents: read
@@ -155,6 +204,9 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
+      # A main push the gated job skipped has no JUnit, so the table comes from the newest green main
+      # run that has the first unit shard's artifact: a full push, a manual run, else the newest
+      # schedule run, which is always full. Not the repo's artifact list, which PR runs flood.
       - name: Weights from the newest green main run
         id: junit
         env:
@@ -162,9 +214,14 @@ jobs:
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
-          d=$RUNNER_TEMP/junit table=
-          id=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e push -s success -L 1 \
-            --json databaseId --jq '.[0].databaseId // empty') || id=
+          d=$RUNNER_TEMP/junit table= id=
+          main="repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?branch=main&status=success"
+          runs=$({ gh api "$main&per_page=30" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' &&
+            gh api "$main&event=schedule&per_page=1" --jq '.workflow_runs[].id'; }) || runs=
+          for r in $runs; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/artifacts?name=junit-unit-0" --jq '[.artifacts[] | select(.expired | not)] | length') || n=0
+            [ "$n" = 0 ] || { id=$r; break; }
+          done
           if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -D "$d" &&
             table=$(tests/shard.sh --junit unit "$d"/junit-unit-* && tests/shard.sh --junit integ "$d"/junit-integ-*); then
             echo "Shard weights: $(grep -vc '^#' <<<"$table") files from main run $id" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -202,6 +259,8 @@ jobs:
   # a &pool runner.
   image:
     name: test image in the registry
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.skip != 'true' }}
     runs-on: *pool
     timeout-minutes: 25
     outputs:
@@ -287,6 +346,7 @@ jobs:
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image]
+    if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' }}
     runs-on: &job-pod ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
     # An empty image runs the job on the runner itself.
     container: &job-image
@@ -365,6 +425,7 @@ jobs:
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: *pool
     timeout-minutes: 25
     env:
@@ -429,9 +490,11 @@ jobs:
   # its pick, and report only draws, so neither is in needs. tests/unit/ci_gate.bats keeps `needs`
   # complete: a new job either joins it or is named there as not a gate. always(), not
   # !cancelled(): a skipped required check counts as passed, so a cancelled run must read red.
+  # gated is no gate (a pull request skips it); on a main push whose gated job said skip=true the
+  # rest must all have skipped, and the PR run named on the Summary page is the test run.
   gate:
     name: gate
-    needs: [image, fast, ui, rust, notes, skills, lint]
+    needs: [gated, image, fast, ui, rust, notes, skills, lint]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 2
@@ -439,9 +502,10 @@ jobs:
       - name: Every gating job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SKIP: ${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
+          jq -e --arg skip "${SKIP-}" 'del(.gated) | length > 0 and all(.[]; .result == (if $skip == "true" then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
 
   # Draws only: the tier jobs are the gate, and fail-on-error: false keeps a failed test from
   # failing this job too. The reporter writes the job summary (use-actions-summary, its
@@ -449,7 +513,7 @@ jobs:
   report:
     name: test report
     needs: [fast, ui]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.fast.result != 'skipped' || needs.ui.result != 'skipped') }}
     runs-on: *pool
     timeout-minutes: 5
     permissions:
@@ -481,6 +545,7 @@ jobs:
   rust:
     name: rust crates (test + fmt + clippy)
     needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: *pool
     timeout-minutes: 20
     env:
@@ -596,6 +661,7 @@ jobs:
   notes:
     name: notes bats (real notes binary)
     needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: *pool
     timeout-minutes: 10
     env:
@@ -678,6 +744,8 @@ jobs:
 
   skills:
     name: skill lint (frontmatter + house rules)
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.skip != 'true' }}
     uses: ./.github/workflows/skill-lint.yml
     with:
       runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
@@ -685,6 +753,7 @@ jobs:
   lint:
     name: shellcheck + house rules
     needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: *job-pod
     container: *job-image
     timeout-minutes: 15

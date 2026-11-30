@@ -257,6 +257,26 @@ EOF
   assert_success
 }
 
+# ar-6686: pick.sh ui ran 8h41m in uncomment's per-character awk on a built binary a test names.
+@test "picker: the one-level hop skips a binary or an oversized file a test names" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local repo="$BATS_TEST_TMPDIR/repo" t='run "$REPO_ROOT/target/tool"'
+  mkdir -p "$repo/target"
+  # A binary that names the changed path, and a text file over the cap that does: neither is read.
+  printf 'x\0 .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
+  _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  assert_failure
+  # Positive controls: the same text without the NUL is read, and so is one with a Latin-1 byte.
+  printf 'x .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
+  _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  assert_success
+  printf '\xe9 .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
+  _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  assert_success
+  _TEST_PICK_HOP_MAX=10 _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  assert_failure
+}
+
 # A miss main paid for (ar-4674): agent_web_queue.bats runs node tests from tests/agent-web, and
 # readers.test.mjs reads .local/src/agent-web/src/, so #3200's change there was not picked.
 @test "picker: a node test the bats file runs from a sibling test directory counts for its directories" {
