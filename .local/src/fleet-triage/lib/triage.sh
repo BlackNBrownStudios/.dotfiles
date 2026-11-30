@@ -161,9 +161,10 @@ upsert_report() {
 
 # triage_reset_gone <dry> -> each failed user unit with nothing left to fix that it ran reset-failed
 # on, or would on a dry run, one a line: one whose unit file is gone (LoadState not-found: retired
-# while failed), or a hand `systemd-run` service left failed (auto-named run-u<N> or run-p<pid>-i<id>:
-# every fleet caller passes --collect or a --unit name, so only a one-off command typed by a session
-# or the human gets that name and keeps its failed state). A failed scope is filed: one fails
+# while failed), or a hand `systemd-run` service left failed (Transient=yes, auto-named run-u<N> or
+# named with --unit like hd-proof-ucp-3449: every fleet caller of a systemd-run service passes
+# --collect, so only a one-off job a session or the human started keeps its failed state, and its
+# red is that job's caller's, ar-6975). A failed scope is filed: one fails
 # 'resources' when a stop kills its systemd-run before the manager attaches it, and the callers whose
 # work a later run repeats (store-sync, worker_pull_live) pass --collect for that (ar-6516), so a failed
 # scope is a start nothing repeats (ask-resume, fleet-shepherd). A detached hand job's failure
@@ -172,9 +173,9 @@ upsert_report() {
 # rather than filing a row; a reset that fails is not printed, so triage_rows files it, with
 # unit_reset_why as its suffix. Each reset is said with its Result and why.
 triage_reset_gone() {
-  local u res load why
-  failed_units | while IFS=$'\t' read -r u res load; do
-    why=$(unit_reset_why "$u" "$load") || continue
+  local u res load trans why
+  failed_units | while IFS=$'\t' read -r u res load trans; do
+    why=$(unit_reset_why "$u" "$load" "$trans") || continue
     if [ "$1" = 1 ] || $TRIAGE_SYSTEMCTL --user reset-failed "$u" >/dev/null 2>&1; then
       say "reset: $u failed: ${res:-unknown}, $why$([ "$1" = 1 ] && echo '; dry run, not reset')"
       printf '%s\n' "$u"
