@@ -236,14 +236,18 @@ ACTIVE="queued running waiting review"
 # The one closer, beside this script (TMUX_CLOSE when the script runs from a copy, as in tests).
 TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 
-# take_lock [-s]: every taker passes through .gate and closes it once in, all within one
-# LOCK_WAIT (10s by default) deadline. A waiting writer holds the gate, so a new read queues behind it and the writer waits
-# only for the reads already in. Why: flock lets a shared taker in while an exclusive one waits, so
-# overlapping lists (agent-web, hub, panel, dispatch, about 16 at once under load) held .lock
-# shared without a gap and every write timed out (2026-11-12). As with any writer-first lock, a
-# holder must not wait on a child that takes the lock again. A reader holds .lock only while it lists
-# and reads the active files (snap_json), never done/'s 10k, since a writer's wait is the longest read
-# already in.
+# take_lock [-s]: every taker passes through .gate and closes it once in. A waiting writer holds the
+# gate, so a new read queues behind it and the writer waits only for the reads already in. Why: flock
+# lets a shared taker in while an exclusive one waits, so overlapping lists (agent-web, hub, panel,
+# dispatch, about 16 at once under load) held .lock shared without a gap and every write timed out
+# (2026-11-12). Each wait, the gate and then .lock, gets its own LOCK_WAIT (10s by default), so a taker
+# waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
+# for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
+# files (snap_json, item_json), never done/ and never a hold it derives, so that wait is short. A shared
+# lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
+# As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
+# child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
+# 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
 LOCK_BUSY=75

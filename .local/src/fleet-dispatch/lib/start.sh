@@ -105,12 +105,13 @@ start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
 # under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
 # one wait on the queue lock, as long as a start waits for the start lock, so a start never holds that lock past
-# what the next one waits.
+# what the next one waits. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then .lock,
+# agent-queue take_lock), so each gets half of what is left.
 start_record() {
   local item=$1 server=$2 session=$3 host=$4 end=$((SECONDS + DISPATCH_START_WAIT))
   shift 4
-  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 1 ? DISPATCH_START_WAIT : 1)) agent-queue set "$item" "$@" >/dev/null &&
-    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 1 ? end - SECONDS : 1)) agent-queue move "$item" running >/dev/null && return 0
+  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 3 ? DISPATCH_START_WAIT / 2 : 1)) agent-queue set "$item" "$@" >/dev/null &&
+    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 3 ? (end - SECONDS) / 2 : 1)) agent-queue move "$item" running >/dev/null && return 0
   if on_host "$host" tmux-close -L "$server" session "$session" >/dev/null 2>&1; then
     say "started $session, but could not mark queue item $item running; closed $session, so $item stays queued with no session on it (wt gc reaps its empty worktree)"
   else
@@ -454,8 +455,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; return ;;
-  land) land_brief "$it" "$harness"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -535,11 +536,23 @@ plan_stage() {
   echo
 }
 
+# awaiting_line <item json> -- handoff_line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
+# a plain handoff's note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
+awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || handoff_line "$1"; }
+
 # handoff_line <item json> -- an earlier run of the item handed it to this fresh session to keep its context
 # small (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
+# An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496) has `awaiting:`
+# its PR: the session that starts on that PR's checks finishing is a lander or a fix-ci session, and the note holds
+# the landing command to re-run.
 handoff_line() {
-  local note; note=$(jq -r '.handoff // empty' <<<"$1")
+  local note aw; note=$(jq -r '.handoff // empty' <<<"$1")
   [ -n "$note" ] || return 0
+  aw=$(jq -r '.awaiting // empty' <<<"$1")
+  if [ -n "$aw" ]; then
+    echo "An earlier run of this item ended its wait on the checks of $aw before the prompt cache lapsed (agent-queue handoff --await): read $note first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red."
+    return 0
+  fi
   echo "An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read $note first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan."
 }
 
