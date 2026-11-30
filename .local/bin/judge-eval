@@ -358,7 +358,8 @@ JQ_EVAL="$JQ_EPOCH"'
          assumed: ($r | map(select(.assumed == true)) | length),
          assumed_overridden: ($r | map(select(.assumed == true and .outcome == "fp")) | length),
          deferred: ($r | map(select(.kind == "defer")) | length),
-         # A miss of a review lane: a fix the reviewer never flagged, its false negative and no verdict of its own.
+         # A miss of a review lane: a fix the reviewer never flagged, its false negative and no verdict of its own,
+         # so no false defer either.
          missed: ($r | map(select(.kind == "miss")) | length),
          pending: ($r | map(select(.outcome == "pending")) | length),
          unscorable: ($r | map(select(.outcome == "unscorable")) | length),
@@ -369,7 +370,7 @@ JQ_EVAL="$JQ_EPOCH"'
       | . + {scored: (.tp + .fp + .fn + .tn), coverage: pct(.answered; .verdicts - .errors - .missed),
              unscorable_pct: pct(.unscorable; .verdicts - .errors - .missed),
              live_pct: pct(.live_answered; .verdicts - .errors), precision: pct(.tp; .tp + .fp), recall: pct(.tp; .tp + .fn),
-             false_defer_pct: (if .deferred == 0 then null else pct(.fn; .fn + .tn) end), kappa: kappa}
+             false_defer_pct: pct(.fn - .missed; .fn - .missed + .tn), kappa: kappa}
       | . + (wilson(.tp; .tp + .fp) | {precision_lo: .[0], precision_hi: .[1]})
       # Each verdict carries its share of its call: one dispatch call judges many rows.
       | . + ([$r[] | select($call[.judge_call] != null)] as $j | [$j[] | $call[.judge_call].duration_ms | numbers] as $d

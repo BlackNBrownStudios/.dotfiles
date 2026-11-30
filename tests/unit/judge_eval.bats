@@ -1008,6 +1008,78 @@ PY
   run -2 "$REPO_ROOT/.local/bin/review-findings" label --now
 }
 
+@test "review-fixed: Fixes and Fixed subjects are fixes, and a PR the review named that the store lacks says so" {
+  run -0 timeout 20 python3 - "$REPO_ROOT/.local/bin/review-findings" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
+loader.exec_module(m)
+for s in ("fix: a", "fix(x): a", "Fixes #12", "fixed the thing", 'Revert "x"', "revert: x", "reverts a"):
+    assert m.FIX_SUBJECT.search(s), s
+for s in ("fixture: a", "prefix: a", "feat: fix a", "reverting soon"):
+    assert not m.FIX_SUBJECT.search(s), s
+PY
+  review_fixture
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  git -C "$R" checkout -q p3
+  (cd "$R" && printf '[{"file":"c.sh","line":10}]' | "$REPO_ROOT/.local/bin/review-findings" record --pr 99)
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(( $(date +%s) + 30 * 86400 ))"
+  run -0 jq -c 'map(.unscorable)' <<<"$output"
+  assert_output '["PR #99 not in the PR store"]'
+}
+
+@test "review-fixed: a review head the clone lacks leaves the review's misses unread, never every merged line a miss" {
+  review_fixture
+  jq -c --arg z "$(printf '%040d' 0)" 'if .pr == 3 then .head = $z else . end' "$REVIEW_FINDINGS" > "$HOME/f.tmp"
+  mv "$HOME/f.tmp" "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
+  run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
+  assert_output '[["unscorable","misses unread: review head not in the clone"]]'
+}
+
+@test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {
+  review_fixture
+  # PR 6 adds a 6 and a brace under it; its finding is fixed, then a fix deletes only the brace.
+  git -C "$R" checkout -qb p6 main; sed -i 's/^a 6$/a 6 new\n}/' "$R/a.sh"; rc 24 "feat: a 6"
+  flag 6 a.sh 6; merge 6 23
+  sed -i 's/^a 6 new$/a 6 ok/' "$R/a.sh"; rc 22 "fix: a 6"
+  sed -i '/^}$/d' "$R/a.sh"; rc 21 "fix: a 6 brace"
+  # PR 7 is reviewed with 8 lines above its change not yet committed: the finding's line 13 is
+  # f 5 new, line 5 at the head. Its neighbourhood holds f 7 new, so the f 7 fix is no miss.
+  seq 1 20 | sed 's/^/f /' > "$R/f.sh"; rc 20 "chore: f"
+  git -C "$R" checkout -qb p7 main; sed -i 's/^f 5$/f 5 new/; s/^f 7$/f 7 new/' "$R/f.sh"; rc 19 "feat: f"
+  { seq 1 8 | sed 's/^/head /'; cat "$R/f.sh"; } > "$HOME/f.tmp" && mv "$HOME/f.tmp" "$R/f.sh"
+  flag 7 f.sh 13; rc 19 "feat: f header"; merge 7 18
+  sed -i 's/^f 5 new$/f 5 ok/' "$R/f.sh"; rc 17 "fix: f 5"
+  sed -i 's/^f 7 new$/f 7 ok/' "$R/f.sh"; rc 16 "fix: f 7, in the flagged lines"
+  git -C "$R" update-ref refs/remotes/origin/main main
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
+  run -0 jq -c '[.[] | select(.id | test("#[67] ")) | [(.id | sub(" .*"; "")), .outcome]] | sort' <<<"$output"
+  assert_output '[["o/r#6","tp"],["o/r#7","tp"]]'
+}
+
+@test "review-fixed: label keeps a merged PR's verdicts once its window closed, and reads it again for a new review" {
+  review_fixture
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert [ -s "$HOME/.cache/review-findings/label.json" ]
+  # git now fails on every read: PRs 1 to 3 come from the cache, PR 5 (in its window) is read again.
+  broke='
+def broke(cmd, *a, **k):
+    if k.get("strict"):
+        raise m.Unknown("git broke")
+    return None
+m.bounded = broke'
+  run -0 rf_label "$broke"
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","git broke"]]'
+  # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  run -0 rf_label "$broke"
+  assert_output --partial '["o/r#1","tp",null]'
+  assert_output --partial '["o/r#3","unscorable","git broke"]'
+  refute_output --partial '"fn"'
+}
+
 @test "review-fixed: judge-eval scores each reviewer as a lane, precision next to recall" {
   review_fixture
   run -0 "$JUDGE_EVAL" code-review --json
