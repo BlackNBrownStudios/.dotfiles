@@ -78,19 +78,22 @@ LIB="$HERE/../lib"
 . "$LIB/chain-event.sh"
 # shellcheck source=../lib/door-allowance.sh
 . "$LIB/door-allowance.sh"   # door_load, door_room: the rows this door may file a day, by its ship rate
-# shellcheck source=../src/inbox-triage/held.sh
-. "$HERE/../src/inbox-triage/held.sh"   # hold, cap_load, cap_full, door_held, record_seen: a daily quota holds a line
+# shellcheck source=../src/inbox-triage/lib/held.sh
+. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, door_held, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh
 . "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
-TRIAGE_SRC="$HERE/../src/inbox-triage"
-for _part in ask route backlog sizelink; do
-  # shellcheck source=/dev/null
-  . "$TRIAGE_SRC/$_part.sh" || exit 2
-done
-unset _part
+TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
+# shellcheck source=../src/inbox-triage/lib/ask.sh
+. "$TRIAGE_LIB/ask.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/route.sh
+. "$TRIAGE_LIB/route.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/backlog.sh
+. "$TRIAGE_LIB/backlog.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/sizelink.sh
+. "$TRIAGE_LIB/sizelink.sh" || exit 2
 
 # Each call's instructions: a template its agent's conf names as PROMPT (judges.md), found beside
 # this script in its repo (the conf's path resolves to the same file once stowed). The rubrics the
@@ -125,7 +128,7 @@ ANSWER_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
      (if .plan == true then "1" else "" end), (.why | s), (.epic | s), (.own | s),
      ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(","))] | join("\u001f")'
 
-# The exit file_line returns for the intake gate (see file_line in .local/src/inbox-triage/ask.sh).
+# The exit file_line returns for the intake gate (see file_line in .local/src/inbox-triage/lib/ask.sh).
 GATE_RC=6
 
 # An outbox line that answers an open row: `<id>: <words>`.
@@ -146,8 +149,8 @@ BACKLOG_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.action | s), (.id | s), (.project | s), (.row | s), (.why | s), (.epic | s), (.priority | s)] | join("\u001f")'
 
-# shellcheck source=../src/inbox-triage/priority.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
+# shellcheck source=../src/inbox-triage/lib/priority.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
 
 # The --size rubric, in SIZE_PROMPT: what each point count means, the one rubric the --size pass
 # scores by and a session filing a row reads (notes-cli README, "points"). The scale and its s/m/l
@@ -199,7 +202,7 @@ pass() {
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
   cap_load
-  local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_SRC"/{ask,route,backlog,sizelink}.sh)"
+  local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink}.sh)"
   seen="$(jq -c .seen <<<"$rec")" near="$(jq -c .near <<<"$rec")"
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
