@@ -398,71 +398,76 @@ repose_ask() {
 
 # reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
 # approved plan first; a plan whose open phases would pass that is left for another day, whole, and a smaller one
-# behind it may still fit. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
+# behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
 # 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0
+  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day
   local max=$DISPATCH_PLAN_RECONCILE_DAY
+  day=$(date +%F)
   [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; return 0; }
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  start=$(plans_filed_today)
+  start=$(plans_filed_today "$day")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    used=$(plans_filed_today)
+    used=$(plans_filed_today "$day")
     loose=$(jq -c '.loose[]?' <<<"$c")
     if [ -n "$loose" ]; then
+      # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
       n=$(grep -c . <<<"$loose")
-      if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)); continue; fi
-      plan_file_loose "$plan" "$project" "$loose"; continue
+      if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+      plan_file_loose "$plan" "$project" "$loose" "$day"; continue
     fi
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
     n=$(awk -F, '{ print NF }' <<<"$open")
-    if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)); continue; fi
+    if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-      plan_filed_mark "$plan" "$open" "$n"
+      plan_filed_mark "$plan" "$open" "$n" "$day"
       logline "filed $(basename "$plan") to run its open phases ($open): nothing carries them"
     elif [ "$rc" -eq "$AQ_EX_FINISHED" ]; then
       # every open phase already landed on an item that left its box unticked: nothing to carry, so it is
       # recorded like a filing and not retried each pass; a phase opened later is filed (ar-6523)
-      plan_filed_mark "$plan" "$open" 0
+      plan_filed_mark "$plan" "$open" 0 "$day"
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
     elif plan_fix_row "$plan" "$project" "$out"; then
-      plan_filed_mark "$plan" "$open" 1
+      # a fix(plan) row queues no phase, so it spends nothing of the day
+      plan_filed_mark "$plan" "$open" 0 "$day"
     else
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
-  # Said on the pass that spent the budget, not on each pass after it, which would say the same every 12 minutes.
-  used=$(plans_filed_today)
-  [ "$left" -eq 0 ] || [ "$used" -eq "$start" ] ||
-    logline "plans left for another day: $left ($leftn phases); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
+  # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
+  # which would say the same every 12 minutes.
+  used=$(plans_filed_today "$day")
+  [ "$left" -eq 0 ] && return 0
+  [ "$used" -ne "$start" ] || ! grep -q "^- $day [0-9:]* plans left for another day: " "$LOG" 2>/dev/null || return 0
+  logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
 }
 
-# plan_filed_mark <plan> <open phases> <phases filed> -- add reconcile_plans' filing record (PLANS_FILED):
-# "<plan><TAB><n,n><TAB><phases filed><TAB><YYYY-MM-DD>", the phases open then and what this filing spent of the day.
+# plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
+# "<plan><TAB><n,n><TAB><phases filed><TAB><day>", the phases open then and what this filing spent of that day.
 plan_filed_mark() {
-  mkdir -p "$DIR" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(date +%F)" >> "$PLANS_FILED"
+  mkdir -p "$DIR" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$PLANS_FILED"
 }
 
-# plans_filed_today -> the phases reconcile_plans filed this local day, summed from the PLANS_FILED records; one
-# written before ar-7060 has no day and counts nothing.
+# plans_filed_today <YYYY-MM-DD> -> the phases reconcile_plans filed that local day (one pass reads one day, so a
+# pass across midnight does not mix two), summed from the PLANS_FILED records; one from before ar-7060 has no day.
 plans_filed_today() {
   [ -s "$PLANS_FILED" ] || { echo 0; return 0; }
-  awk -F'\t' -v d="$(date +%F)" '$4 == d { n += $3 } END { print n + 0 }' "$PLANS_FILED"
+  awk -F'\t' -v d="$1" '$4 == d { n += $3 } END { print n + 0 }' "$PLANS_FILED"
 }
 
-# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> <day> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
@@ -478,7 +483,7 @@ plan_file_loose() {
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-    plan_filed_mark "$plan" "$open" "${#rows[@]}"
+    plan_filed_mark "$plan" "$open" "${#rows[@]}" "$4"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"

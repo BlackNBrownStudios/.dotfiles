@@ -167,7 +167,7 @@ real_epic_board() {
   run reconcile_plans
   assert_success
   grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"1"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"0"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
   rm "$FLEET_DISPATCH_DIR/plans-filed"
   # with a board, agent-queue files each phase as its row (agent_queue.bats) and exits 5: filed once, then never again
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
@@ -353,7 +353,7 @@ esac; exit 0'
   grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
   run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
   assert_output 0
-  grep -q 'plans left for another day: 1 (2 phases); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_DIR/log.md"
   # the same day, the next pass: the budget is spent, nothing filed and nothing said again
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 2
@@ -366,11 +366,15 @@ esac; exit 0'
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
 }
 
-@test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count (ar-7060)" {
+@test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count, and says so once a day (ar-7060)" {
   plan_reconcile_fixture
   DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
   assert_success
   assert_equal "$(adds)" 0
+  # a pass that files nothing still says so, once a day, naming the plan no whole day fits
+  grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_DIR/log.md"
+  DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
+  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
   DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
   assert_success
   assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
