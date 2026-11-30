@@ -2433,6 +2433,8 @@ playtest_blame() {
 
 # shellcheck source=../src/fleet-bench/board-links.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
+# shellcheck source=../src/fleet-bench/alert-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -3674,15 +3676,14 @@ pool_kpi() {
 # KPI_DEFS: the windowed KPIs as jq, shared by kpi, its --trend and effect. win($t; $d) is every
 # ratio over the human sessions whose last update fell in the $d days up to $t, with $o the outcome
 # rows, $c the CI rows and $k the canary score rows (slurped). The token KPIs are sums over the
-# nightly token-usage snapshots ($tk) of the whole days in the window, all sessions (start_context_median
-# is the median of those days' first-turn context medians), so a token lever gets the same kpi, improve
-# and effect verdicts as a process one. Older lines have no runner field;
-# _runner is where headless runs are filed. A canary session is an eval, not work: it leaves the
-# human KPIs and makes the canary_ ones, scored by the oracle and costed from its outcome row.
-# The rework KPIs are shares of merged PRs (session-outcomes.sh "rework") that a fix rewrote within
-# 7 days (candidate) or rewrote within 30 days and named (verified). Each reads the cohort that has
-# had its whole window: sessions that ended 7 or 30 days (rework_kpi .lag) before the window, counting only PRs observed
-# that long after their merge. A candidate is a lead, not a defect.
+# nightly token-usage snapshots ($tk) of the whole days in the window, all sessions (start_context_median is the
+# median of those days' first-turn context medians, a hand_*_to_compact KPI one median over every session they list),
+# so a token lever gets the same kpi, improve and effect verdicts as a process one. Older lines have no runner field;
+# _runner is where headless runs are filed. A canary session is an eval, not work: it leaves the human KPIs and makes
+# the canary_ ones, scored by the oracle and costed from its outcome row. The rework KPIs are shares of merged PRs
+# (session-outcomes.sh "rework") that a fix rewrote within 7 days (candidate) or rewrote within 30 days and named
+# (verified). Each reads the cohort that has had its whole window: sessions that ended 7 or 30 days (rework_kpi .lag)
+# before the window, counting only PRs observed that long after their merge. A candidate is a lead, not a defect.
 KPI_DEFS="$JQ_LIB"'
   def bots: ($o | map(select(.runner == true or .project == "_runner") | .session_id))
     + ($k | map(.session_id // empty)) | INDEX(.);
@@ -3724,6 +3725,7 @@ KPI_DEFS="$JQ_LIB"'
        start_share: ratio(($ts | total(.context_split.start)); $ts | total(.totals.context)),
        start_context_median: ($tw | map(.start_context_median | numbers) | median),
        compactions_per_session: ratio(($tw | total(.compactions)); $tw | total(.sessions)),
+       hand_prompts_to_compact: ([$tw[].hand_to_compact.prompts[]?] | median), hand_responses_to_compact: ([$tw[].hand_to_compact.responses[]?] | median),
        rework_candidate_7d: reworked($bot; $t; $d; "rework_candidate_7d"),
        rework_verified_30d: reworked($bot; $t; $d; "rework_verified_30d")};
   # which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality)
@@ -3732,7 +3734,7 @@ KPI_DEFS="$JQ_LIB"'
                canary_cost_per_task: -1, canary_min_per_task: -1, canary_turns_per_task: -1,
                responses_per_merged_pr: -1, context_per_merged_pr: -1, tool_chars_per_call: -1,
                locate_read_share: -1, reread_share: -1, cache_write_share: -1, start_share: -1, start_context_median: -1,
-               compactions_per_session: -1, rework_candidate_7d: -1, rework_verified_30d: -1};'
+               compactions_per_session: -1, hand_prompts_to_compact: 1, hand_responses_to_compact: 0, rework_candidate_7d: -1, rework_verified_30d: -1};'
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
@@ -3741,7 +3743,7 @@ kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 kpi_tokens() {
   local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
   [ -e "${f[0]}" ] || return 0
-  jq -c '{date, merged_prs, compactions, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
+  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
@@ -5580,21 +5582,6 @@ triage_reset_gone() {
   done
 }
 
-# triage_alerts -> "<alertname> TAB <id>" for each alert the aggregate watch (TRIAGE_ALERT_WATCH) lists
-# in its evidence, one probe line each: the alert name, then its host or other label, then an optional
-# kind (joined to the id with "/"). Nothing unless the watch is TRIP and its evidence names an alert.
-# The id is cut to a token a board title can carry.
-triage_alerts() {
-  local o="$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.out" name id rest
-  [ "$(cat "$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.state" 2>/dev/null)" = TRIP ] && [ -r "$o" ] || return 0
-  # the first line is the verdict, the "fleet=fix firing:" line the probe's own summary
-  sed '1d; /^fleet=fix firing: /,$d' "$o" | while read -r name id rest; do
-    [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "$id" ]] || continue
-    id=${id}${rest:+/${rest// //}}
-    printf '%s\t%s\n' "$name" "${id//[^A-Za-z0-9._\/-]/_}"
-  done | sort -u
-}
-
 # triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
 # watch lists, so each firing alert (name and host) has a row, a cause and
 # a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
@@ -6045,6 +6032,12 @@ triage_promote() {
       fi
     fi
     trip=$(watch_trip "$key")
+    # an alert counts its tries from its firing; with no firing start it gets no item, since counting over
+    # the window spends it on earlier firings' fixes and asks the human (alert_trip)
+    if [[ "$key" == 'check(alert): '* ]]; then
+      trip=$(alert_trip "$key")
+      [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
+    fi
     # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_tries), so
     # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
     # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
@@ -7018,9 +7011,9 @@ finding_rows() {
       ( select($p[0] != null) | $p[0] as $a | $required[] | select($a[.] == null)
         | row("blind"; "prom:\(.)"; "report"; {}; "now"; "prometheus"; "\(.) is missing, so the rules that read it are off"; "") ),
       ( select($p[0] != null) | $p[0] as $a | $p[1] as $b | $p[2] as $c
-        # The fleet slots: every pool, as cc:pool_slots and cc:pool_busy count them.
+        # The fleet slots: the pools cc:pool_slots lists; pool="gates" has a busy row and no slots (ar-1836).
         | ($a["cc:pool_slots"] // {}) as $ps
-        | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
+        | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | del(.gates) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
         | ( ($a["cc:pool_oldest_wait_seconds"] // {}) | to_entries[] | .key as $pool | .value as $w
             | (($a["cc:pool_waiting"][$pool]) // 0) as $n
             | select($w >= $l.finding_pool_wait_s and $n > 0)

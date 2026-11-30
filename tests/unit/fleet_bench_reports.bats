@@ -1484,6 +1484,23 @@ live_samples() {
   assert_output --partial 'blind prom:cc:pool_slots'
 }
 
+@test "findings: the local gates pool (busy row, no slots) adds no taken slots to the fleet total" {
+  use_fixture
+  # ar-1836: cc:pool_busy{pool="gates"} counts running gates, which hold no pool slot. Summed in, 5/6 read 9/6.
+  { cat "$FX/prom.tsv"; printf 'cc:pool_busy\tgates\t%s\t4\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # The matching-slots wording prints the fleet total too: 5 of 6, never the gates' 4 on top.
+  { cat "$SANDBOX/prom.tsv"
+    printf 'cc:pool_match_slots\tunity\t%s\t2\ncc:pool_match_busy\tunity\t%s\t2\ncc:pool_match_runners\tunity\t%s\t2\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/match.tsv"
+  BENCH_PROM_TSV="$SANDBOX/match.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.fleet_taken)/\(.evidence.numbers.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "5/6"
+}
+
 @test "findings: a starved pool says what binds it; pool other is always labels" {
   use_fixture
   eval_at 09:30
@@ -3245,6 +3262,20 @@ epics_fixture() {
   # The system groups epics on the project page; a roadmap from before it was carried reads empty.
   run jq -c '.projects[0].epics | INDEX(.id) | [.["gm-1"].system, .["gm-9"].system]' <<<"$(BENCH_NOW=$((T0 + 600)) "$SUBJECT" epics --json)"
   assert_output '["ui",""]'
+}
+
+@test "epics: a plan whose epic: line is removed is no longer joined to its epic (negative control for the join)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[1,1]'
+  sed -i '/^epic: /d' "$SANDBOX/plans/p.md"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[0,0]'
 }
 
 @test "epics gives an open epic an ETA from its queued rows plus its unqueued work, and none to an epic with nothing filed" {
@@ -5400,8 +5431,10 @@ alert_setup() {
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
-  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row
-  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' \
+  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row, nor its
+  # `since:` lines (each row's firing start, alert_trip)
+  local t=$((T0 - 25200))
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsince: %s ConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift razer-laptop\nsince: %s HomelabCronJobFailed nas/bark-archive\nsince: %s TraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' "$t" "$t" "$t" "$t" \
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
 }
 
@@ -5445,6 +5478,44 @@ alert_setup() {
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
   refute_line --regexp '^check\(alert\): .*system'
+}
+
+# 2026-11-30: ConvergenceDrift fired on five hosts at 05:05Z from a merge an hour old; its tries were
+# counted over the 7-day window, so earlier firings' fixes spent it, and triage asked the human two hours in.
+@test "triage: an alert's tries count from its firing's since line, so a fresh firing gets an owner, not an ask" {
+  alert_setup
+  local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause before this
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift deskslim-1\nfleet=fix firing: x\n' "$((T0 - 3600))" > "$o"
+  cause=$("$SUBJECT" triage --causes | awk -F'\t' '/ConvergenceDrift deskslim-1/ { sub(/.*cause:/, "", $1); print $1 }')
+  [ -n "$cause" ]
+  before=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); this=$(date -u -d "@$((T0 - 1800))" +%FT%TZ)
+  for s in ar-1 ar-2 ar-3; do
+    jq -cn --arg t "red alert cause:$cause" --arg s "$s" --arg q "$before" \
+      '{slug: $s, tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  done
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  refute_output --partial 'for the human'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause --raw "
+  # a try this firing is the retry's, not the earlier firings'
+  : > "$PLOG"
+  jq -cn --arg t "red alert cause:$cause" --arg q "$this" \
+    '{slug: "ar-4", tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause retry:ar-4 --raw "
+  # NEGATIVE CONTROL: no since line, so no firing start: no item, and no ask that the earlier firings'
+  # tries would have spent it into
+  : > "$PLOG"; sed -i '/^since: /d' "$o"
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial 'has no firing start in alertmanager-fleet'
+  refute_output --partial 'queued as red fixes'
+  refute_output --partial 'for the human'
+  [ ! -s "$PLOG" ]
 }
 
 @test "triage: an alert row files at the trip's level, not the watch's fixed severity" {

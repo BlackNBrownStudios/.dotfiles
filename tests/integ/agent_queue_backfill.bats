@@ -96,13 +96,19 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   assert_output 'PASS  briefs: every agent row holds the brief its item has'
 }
 
-@test "backfill-briefs: an open item with no row gets a story row with its brief; a canary item does not" {
+@test "backfill-briefs: an open item with no row gets a story row with its brief; a canary, auto:epics verify or ask item does not" {
   item queued menu-art - 'feat(menu): new art' 'feat(menu): new art' 'Paint the menu.' 'Use the house palette.'
+  printf '%s\n' 'slug: verify-ep-3' 'project: game' 'mode: oneshot' 'priority: low' 'title: verify epic three' 'from: auto:epics' 'queued: 2026-11-10T00:00:00Z' --- 'verify body' \
+    >"$AGENT_QUEUE_DIR/queued/20261110-000001-verify-ep-3.md"
+  printf '%s\n' 'slug: docs-pass' 'project: game' 'mode: oneshot' 'priority: low' 'title: docs pass' 'from: auto:docs-cleanup' 'queued: 2026-11-10T00:00:00Z' --- 'docs body' \
+    >"$AGENT_QUEUE_DIR/queued/20261110-000003-docs-pass.md"
+  printf '%s\n' 'slug: ask-abc' 'project: game' 'mode: oneshot' 'priority: low' 'title: resume ask abc' 'from: ask:abc' 'queued: 2026-11-10T00:00:00Z' --- 'ask body' \
+    >"$AGENT_QUEUE_DIR/queued/20261110-000002-ask-abc.md"
   printf '%s\n' 'slug: probe' 'project: game' 'mode: oneshot' 'priority: low' 'title: canary probe' 'from: canary' 'queued: 2026-11-10T00:00:00Z' --- 'probe body' \
     >"$AGENT_QUEUE_DIR/queued/20261110-000000-probe.md"
   run "$AQ" backfill-briefs
   assert_success
-  assert_output --partial 'filed 1 rows for items with none'
+  assert_output --partial 'filed 2 rows for items with none'
   row="$(sed -n 's/^row: //p' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md")"
   [ -n "$row" ] || fail "the item was not linked to a row"
   id="${row#game:}"
@@ -111,6 +117,11 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.')"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-probe.md" || fail "a canary item got a row"
   ! grep -qF 'canary probe' "$dir/agent/README.md" || fail "a canary item got a row"
+  grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000003-docs-pass.md" || fail "an auto:docs-cleanup item got no row"
+  ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000001-verify-ep-3.md" || fail "a verify item got a row"
+  ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000002-ask-abc.md" || fail "an ask item got a row"
+  ! grep -qF 'verify epic three' "$dir/agent/README.md" || fail "a verify item got a row"
+  ! grep -qF 'resume ask abc' "$dir/agent/README.md" || fail "an ask item got a row"
 }
 
 @test "backfill-briefs: an item that copies its row and was: lines is no brief, and a line already on the row is not written twice" {
