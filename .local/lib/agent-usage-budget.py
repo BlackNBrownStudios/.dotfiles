@@ -21,8 +21,8 @@ usd_month is `-` on a metered line (its system holds the cap) and `?` on a bill 
 A reader that fails makes its line `unread`, and an unknown price makes it `unpriced`: both leave the
 total partial and are never counted as $0. Subscription fees count whole in the month they are paid.
 
-Options after the price: ref= (above), paid_by= (someone else pays this bill: it is shown, and left out
-of our totals, the split and `check`), project= and lane= (where a metered bill's cash goes in the split;
+Options after the price: ref= (above), paid_by= (someone else pays this bill: `show` lists it, and it is left out
+of our totals, the split, `check` and the hub's Budget tab; the hub shows the Lazer pool in Limits), project= and lane= (where a metered bill's cash goes in the split;
 by default project `unattributed` and lane the kind; github splits by repo, through the project-map name index).
 
 The split: each subscription's fee goes to projects and lanes by its account's share of this month's
