@@ -3,25 +3,29 @@
 # computes for every CI surface (the hub Infra tab and the agent-web infra page draw the same
 # struct), so the bar cannot count slots one way while the board counts them another.
 #
-# Bar: jobs running and jobs queued behind their labels, `CI r:4 q:3`, nothing else, plain like the
-# queue chip. A runner or machine down is the health chip's (cc:domain_status{domain="ci"} goes down
-# on a runners-online watch), so this bar neither counts runners nor turns red; its class is ok
-# unless the read itself fails.
+# Bar: jobs running, runs waiting and when the queue drains, `CI run 41 wait 32 (~1h50m)` (jobs waiting
+# with no run totals read, no ETA with no pace), nothing else, plain like the queue chip. A runner or
+# machine down is the health chip's (cc:domain_status{domain="ci"} goes down on a runners-online watch),
+# so this bar neither counts runners nor turns red; its class is ok unless the read itself fails.
 # A job no online runner can take (hub ci's red lines) is the hover's first line under the parts.
-# Hover: the title with each CI node's cells (BAR of them, the fuller of its taken CPU and memory
+# Hover: the title with each CI node's cells (BAR of them, the fuller of its booked CPU and memory
 # shares, a part cell as an eighth block on the dim colour, the rest dim), then the board's head
-# line less its runner count (jobs running, queued, the units taken of the CI pool, done
-# in 1h and 5h once reported, done in 24h, pass rate painted red under 70% and amber under 90%),
-# the ci domain's parts and why
-# runner rows may be short (or that the cluster pods are unread), then jobs by kind (running,
-# waiting, oldest, done, usual, pass), one row per machine right under them (the CI POOL and
-# TAKEN BY breakdown is the hub CI tab's and agent-web's, not this hover's): TAKEN (the CPU and memory pods take of its allocatable, then its cells like the
-# title's, `-` on no CI node), RUNNING (each job by kind and repo: a pod's scale set or
-# ScaledJob, a Unity slot's pool) and NEXT (the oldest waiting job that fits it, how long it has
-# waited). A machine's name and booking are red when its load per core is past HOT_RATIO (the
-# load chip's own line). Then the job pods no node has
-# room for, the runners that are down, the jobs running long, WAITING (the first waiting jobs,
-# where each fits and about when it starts) and where every runner is listed.
+# line less its runner count (jobs running in runs, runs and jobs waiting, when the queue drains, the
+# CPU the CI nodes use, the units booked of the CI pool, done in 1h and 5h once reported, each with its
+# pass rate, done in 24h, every pass rate painted red under 70% and amber under 90%), the ci domain's
+# parts and why runner rows may be short (or that the cluster pods are unread), the jobs no online
+# runner can take in red, the Unity pool (each set's jobs running of its most), the Forgejo pods idle
+# (booked, waiting for a job), GitHub's own runners by repo, then RUNS WAITING (one row per run:
+# its PR or branch, jobs waiting, jobs of the PR running, how long it waited), jobs by kind (running,
+# waiting, oldest, done, usual, pass), one row per machine right under them (the CI POOL and TAKEN BY
+# breakdown is the hub CI tab's and agent-web's, not this hover's): TAKEN (the CPU and memory pods take
+# of its allocatable, then its cells like the title's, `-` on no CI node) and NEXT (the oldest waiting
+# job that fits it, how long it has waited), and under it one line per run there
+# (hub_core::ci::Work: repo and PR or branch, job, a matrix's shards as `n of N`, its time and usual,
+# its scale set or kind). A machine's name and booking are red when its load per core is past HOT_RATIO
+# (the load chip's own line). Then the job pods no node has room for, the runners that are down, the
+# jobs running long, WAITING (the first waiting jobs, where each fits and about when it starts) and
+# where every runner is listed.
 # A failed read shows `CI: prom down`, never the last numbers.
 
 set -u
@@ -80,6 +84,8 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     end;
   # The cells a CI node'"'"'s booking takes in the hover.
   def BAR: 4;
+  # The longest a waiting run'"'"'s PR and title read in the hover.
+  def RUNW: 40;
   # When a waiting job starts: now, in about its fitting slot'"'"'s usual time left, or - (no usual).
   def starts: if . == null then "-" elif . == 0 then "now" else "in \(dur)" end;
   # 6.4 (one decimal) and 16, as the board formats cores; - with no reading.
@@ -97,15 +103,32 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   def share: [(if .cpu_alloc > 0 then .cpu / .cpu_alloc else 0 end), (if .mem_alloc > 0 then .mem / .mem_alloc else 0 end)] | max;
   def bbar: if .booked == null then "" else ubar(.booked | share * BAR; BAR) end;
   # hub_core::jobpods::Pending::line, the cores as jobpods::cpu_text: `arc-org-light x3 (1.69 cpu 1.2G each)`.
+  # hub_core::ci::Work: `.dotfiles #3592 fast tier: 16 of 24 unit shards, 6m (usual 6m) on arc-repo-dotfiles`,
+  # `starting: x2 on arc-org-light` for pods whose runner reports no job yet.
+  def wline: . as $w | [(if (.repo // "") == "" then empty
+               elif (.pr // "") != "" then "\(.repo) #\(.pr)"
+               elif (.branch // "") != "" then "\(.repo) \(.branch | if length > 24 then .[:23] + "~" else . end)"
+               else .repo end), (.job // "")] | map(select(. != "")) | join(" ")
+    | . + (if $w.of != null then ": \($w.n) of \($w.of)" + (if ($w.unit // "") == "" then "" else " \($w.unit)" end) + " shards"
+           elif $w.n > 1 then ": x\($w.n)" else "" end)
+    + (if $w.ran == null then "" else ", \($w.ran | dur)" + (if $w.usual == null then "" else " (usual \($w.usual | dur))" end) end)
+    + (if ($w.set // "") == "" then "" else " on \($w.set)" end);
+  # A window'"'"'s pass rate beside its count: ` (83% passed)`, nothing with no rate.
+  def wpass: if . == null then "" else . as $p | " (" + ($p | pass_paint(($p | pct) + " passed")) + ")" end;
   def ptext: "\(.kind)\(if .n > 1 then " x\(.n)" else "" end) (\(.cpu * 100 | round / 100 | tostring) cpu \(.mem | bytes)\(if .n > 1 then " each" else "" end))";
   [$grn, $yel, $red] as $colour
   | (.red // []) as $nobody
   | .glance as $g
-  | ("\($g.busy) running, \($g.queued) queued"
+  | ((if $g.runs == null then "\($g.busy) running, \($g.queued) queued"
+      else "\($g.busy) jobs running in \($g.runs.running) runs, \($g.runs.waiting) runs (\($g.queued) jobs) waiting" end)
      + (if $g.queued > 0 and $g.oldest != null then " (oldest \($g.oldest | dur))" else "" end)
+     + (if $g.drain == null then ""
+        elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h"
+        else ", drain - (\($g.drain.why // "no pace"))" end)
+     + (if $g.cpu == null then "" else ", CPU used \($g.cpu.used | round)/\($g.cpu.cores | round) cores (\($g.cpu.used / $g.cpu.cores * 100 | round)%)" end)
      + (if $g.units == null then "" else ", \($g.units.brief)" end)
-     + (if $g.done_1h == null then "" else ", \($g.done_1h) done 1h" end)
-     + (if $g.done_5h == null then "" else ", \($g.done_5h) done 5h" end)
+     + (if $g.done_1h == null then "" else ", \($g.done_1h) done 1h" + ($g.pass_1h | wpass) end)
+     + (if $g.done_5h == null then "" else ", \($g.done_5h) done 5h" + ($g.pass_5h | wpass) end)
      + (if $g.done > 0 then ", \($g.done) done 24h"
           + (if $g.pass == null then "" else ", " + ($g.pass | pass_paint(($g.pass | pct) + " passed")) end)
         else "" end)) as $head
@@ -122,14 +145,13 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | ([$g.machines[].host | length] + [7] | max) as $mw
   | ($g.machines | map(.bcell = (.booked | bcell))) as $ms
   | ([$ms[].bcell | length] + [6] | max) as $uw
-  | ([$ms[] | .runlist = (if (.running | length) == 0 then "-" else .running | join(", ") end)
-            | .nextline = (if .next == null then "-"
+  | ([$ms[] | .nextline = (if .next == null then "-"
                 else .next.job + (if .next.repo == "" then "" else " (\(.next.repo))" end) + " " + (.next.wait | dur) end)]) as $ms
-  | ([$ms[].runlist | length] + [7] | max) as $rw
   | ([$ms[] | ((.load // 0) >= $hot) as $hotrow
       | ((.host | pad($mw) | esc) + " " + (.bcell | lpad($uw))
          | if $hotrow then paint($red) else . end)
-      + "  " + bbar + (" " * (if .booked == null then BAR else 0 end)) + "  " + (.runlist | pad($rw) | esc) + "  " + (.nextline | esc)]) as $machines
+      + "  " + bbar + (" " * (if .booked == null then BAR else 0 end)) + "  " + (.nextline | esc),
+      (.work // [] | .[] | "  " + (wline | esc))]) as $machines
   # WAITING: job (repo), how many, how long the oldest waited, where it fits (with the runner state
   # when that is no idle or busy runner), and when it starts.
   | ([$g.next[] | . as $q
@@ -145,9 +167,20 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | ((("WAITING" | pad($jw)) + "  N WAITED  " + ("WHERE" | pad($ww)) + "  STARTS")) as $nhead
   | ([$nx[] | (.what | pad($jw) | esc) + " " + (.n | tostring | lpad(2)) + " " + (.wait | lpad(6)) + "  "
       + (.where | pad($ww) | esc) + "  " + .when]) as $next
+  # RUNS WAITING: one row per run with jobs waiting, oldest first (hub_core::ci::WaitRun): the PR and its
+  # title, or the branch, cut to RUNW, then its jobs waiting, the jobs of its PR running, how long it waited.
+  | ($g.waiting // [] | map(. + {what: ((if .pr != "" then "\(.repo) #\(.pr)" + ((.title | if type == "object" then .text else . end // "") as $t | if $t != "" then " \($t)" else "" end)
+                                          else "\(.repo) \(.branch)" end)
+                                         | if length > RUNW then .[:RUNW - 1] + "~" else . end)})) as $wr
+  | ([$wr[].what | length] + [9] | max) as $rw
+  | (if ($wr | length) == 0 then []
+     else [("RUNS WAITING" | pad($rw)) + "  JOBS RUNNING WAITED"]
+       + [$wr[] | (.what | pad($rw) | esc) + " " + (.jobs | lpad(5)) + " " + (.running | lpad(7)) + " " + (.wait | dur | lpad(6))]
+       + (if ($g.waiting_more // 0) > 0 then ["+\($g.waiting_more) more runs"] else [] end)
+       + [""] end) as $runs
   | (("KIND" | pad($kw)) + " RUNNING WAITING OLDEST  DONE USUAL  PASS") as $khead
-  | (("MACHINE" | pad($mw)) + " " + ("TAKEN" | lpad($uw)) + "  " + ("" | pad(BAR)) + "  " + ("RUNNING" | pad($rw)) + "  NEXT") as $mhead
-  | ([$khead] + (if ($kinds | length) > 0 then $kinds else ["no job kind reports"] end)
+  | (("MACHINE" | pad($mw)) + " " + ("TAKEN" | lpad($uw)) + "  " + ("" | pad(BAR)) + "  NEXT") as $mhead
+  | ($runs + [$khead] + (if ($kinds | length) > 0 then $kinds else ["no job kind reports"] end)
      + [""] + [$mhead] + (if ($machines | length) > 0 then $machines else ["no machine reports"] end)
      + (if ($g.pending | length) > 0 then ["waiting for room: " + ([$g.pending[] | ptext] | join(", ")) | esc | paint($yel)] else [] end)
      + (if ($g.down | length) > 0 then ["", "DOWN:"] + [$g.down[] | "  \(.host | esc)  \(.n) \(.state | esc)"] else [] end)
@@ -157,9 +190,18 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     ) as $body
   | ([$ms[] | bbar | select(. != "")] | join(" ")) as $cells
   | {
-      text: (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc)) + "\($g.queued)"),
+      text: (("CI run " | paint($lc)) + "\($g.busy) " + ("wait " | paint($lc))
+             + "\(if $g.runs != null then $g.runs.waiting else $g.queued end)"
+             + (if $g.drain != null and $g.drain.secs != null then " (~\($g.drain.secs | dur))" else "" end)),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
         + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
+        + (if ($g.idle // 0) == 0 then ""
+           else "Forgejo \($g.idle) idle, waiting for a job\n" end)
+        + (if $g.unity == null then ""
+           else "Unity \($g.unity.running) running of \($g.unity.max) max ("
+             + ($g.unity.sets | map("\(.name) \(.running)/\(.max)") | join(", ") | esc) + ")\n" end)
+        + (if ($g.hosted // []) == [] then ""
+           else "github-hosted: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),
       class: "ok"
     }

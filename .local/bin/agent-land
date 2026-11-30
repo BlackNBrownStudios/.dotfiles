@@ -14,7 +14,7 @@
 #
 # Steps, stopping at the first failure: head (HEAD must be the PR's head commit, before the body is
 # touched; else the merge would be refused as "Head branch was modified": run from the PR's own
-# checkout; a HEAD that is origin's tip of the PR branch is a fresh push, waited on until the PR reads it), fetch (a head behind origin/<base> is merged up to it, unless its own checks are already pending or green (head_checks_live), each clean submodule checkout on its old pin moved to the merged one (submodule_follow), and pushed, before the checks and again after them if the base moved on during them; a head pushed after them waits on its own checks before it merges, and on a GitHub base without strict checks a second move, or on any base a first that can affect no test the head's run ran (moved_misses_pick), lands that green head behind it unless the base's new commits change a file the head changes (base_touches_head); before the checks, a GitHub base without strict checks gets no catch-up push for a move that misses the pick the same way, catch_up), item-line
+# checkout; a HEAD that is origin's tip of the PR branch is a fresh push, waited on until the PR reads it), fetch (a head behind origin/<base> is merged up to it, unless its own checks are already pending or green (head_checks_live), each clean submodule checkout on its old pin moved to the merged one (submodule_follow), and pushed, before the checks and again after them if the base moved on during them; a head pushed after them waits on its own checks before it merges, and on a GitHub base without strict checks a second move, or on any base a first that can affect no test the head's run ran (moved_misses_pick), lands that green head behind it unless the base's new commits change a file the head changes, within HUNK_NEAR lines of its own hunks (base_touches_head); before the checks, a GitHub base without strict checks gets no catch-up push for a move that misses the pick the same way, catch_up), item-line
 # (before the checks, the PR body gets the line "Item: <slug>" unless it has it, so a reader holding
 # only the PR finds its work item; a stale "Item:" line is rewritten, except on a merged PR where another queue item's line stays), review (a tier-3 item's body has a
 # "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function over 150 lines gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while a check the base requires is not listed on the head yet, a push's runs open one by one (required_unlisted), and while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level, a PR with gate-guard's label and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` commit status on this head, validate_gate; that agent posts it with --verdict from its validate item's session, review_verdict), merge (--squash, or with --merge-commit a merge commit,
@@ -153,8 +153,9 @@ CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}"
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail:
 # it reads again, up to CHECKS_NET_TRIES times in one wait. It hit binks #1531 three times on
 # 2026-11-13. Only the last line is classified, and on GitHub only when no check reads as failed,
-# since a check's name may hold any of these words. A rate limit is not here: retrying it spends
-# the budget it ran out of. A status read the proxy in front of Forgejo still refuses after
+# since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits
+# it out under agent-land (a GH_RESERVE_CALLERS program, ar-6683), so one that reaches here is past
+# its cap. A status read the proxy in front of Forgejo still refuses after
 # so_forgejo_get's own tries (a plain-text 403; home-config #950 failed twice on 2026-11-14) has seen
 # no check fail either.
 CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}"
@@ -551,7 +552,8 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  wt=$(git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$head_ref" '/^worktree /{p = substr($0, 10)} $0 == b { print p; exit }')
+  # awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line
+  wt=$(git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$head_ref" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }')
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
@@ -648,10 +650,33 @@ moved_misses_pick() {
 }
 
 # base_touches_head says which files both what <base> gained since the head last had it (HEAD...<base>)
-# and the head's own changes since then touch ("it changes files the head changes (a, b)"), and fails
-# when there are none. A diff git cannot read counts as shared, the side that re-checks instead of landing behind.
+# and the head's own changes since then touch, near each other ("it changes files the head changes (a,
+# b)"), and fails when there are none. A diff git cannot read counts as shared, the side that re-checks
+# instead of landing behind. Near: a file only counts when a hunk of the base and a hunk of the head sit
+# within HUNK_NEAR lines of each other (hunks_near), since a hot file (fleet-dispatch, agent-queue) that
+# every PR edits somewhere put each head in the re-check loop for a move far from its own lines
+# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups).
+HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-40}
+case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
+# hunks_near <mb> <file>: a hunk of <file> in the base's move and one in the head's own changes lie
+# within HUNK_NEAR lines of each other, both read in the merge base's line numbers (git diff -U0).
+# Succeeds when either side has no readable hunk (a binary, a mode change, a failed diff).
+hunks_near() {
+  local mb=$1 f=$2 side
+  for side in h b; do
+    { git diff -U0 --no-renames "$mb" "$([ "$side" = h ] && echo HEAD || echo "$remote/$base")" -- "$f" 2>/dev/null || true; } |
+      sed -n "s/^@@ -\([0-9][0-9]*\)\(,\([0-9][0-9]*\)\)\{0,1\} .*/$side \1 \3/p"
+  done | awk -v p="$HUNK_NEAR" '
+    { s = $2; e = ($3 == "" ? s : ($3 == 0 ? s : s + $3 - 1))
+      if ($1 == "h") { hs[++nh] = s; he[nh] = e } else { bs[++nb] = s; be[nb] = e } }
+    END {
+      if (nh == 0 || nb == 0) exit 0
+      for (i = 1; i <= nh; i++) for (j = 1; j <= nb; j++) if (hs[i] <= be[j] + p && bs[j] <= he[i] + p) exit 0
+      exit 1
+    }' || return $?
+}
 base_touches_head() {
-  local mb moved own shared
+  local mb moved own shared f near=''
   if ! mb=$(git merge-base HEAD "$remote/$base" 2>/dev/null) ||
     ! moved=$(git diff --name-only --no-renames "HEAD...$remote/$base" 2>/dev/null) ||
     ! own=$(git diff --name-only --no-renames "$mb" HEAD 2>/dev/null); then
@@ -659,7 +684,11 @@ base_touches_head() {
     return 0
   fi
   shared=$(grep -xFf <(printf '%s\n' "$own") <<<"$moved" | grep .) || return 1
-  echo "it changes files the head changes ($(paste -sd, - <<<"$shared" | sed 's/,/, /g'))"
+  while IFS= read -r f; do
+    ! hunks_near "$mb" "$f" || near+="$f"$'\n'
+  done <<<"$shared"
+  [ -n "$near" ] || return 1
+  echo "it changes files the head changes ($(paste -sd, - <<<"${near%$'\n'}" | sed 's/,/, /g'))"
 }
 
 # head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
@@ -707,10 +736,11 @@ head_checks_live() {
 # picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
 # (ar-6492). Before that bound, a head whose base's new files can
 # affect no test its own run picked (moved_misses_pick) lands behind it at once, with no re-run. Neither
-# lands behind a base whose new commits change a file the head changes (base_touches_head): that base is
+# lands behind a base whose new commits change a file the head changes near its own hunks (base_touches_head): that base is
 # merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
-# main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file.
+# main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file; but a
+# hunk HUNK_NEAR lines or more from every hunk of the head's is code the head's run saw as it will be (ar-6682).
 # That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files
 # exits 3 instead of landing behind it, so a hot file cannot hold the session forever. A strict base has no bound, since it refuses a head
 # that is behind (2026-11-05: unity-core-playground #1837 was refused twice). A conflict is aborted
@@ -1970,7 +2000,8 @@ settle_prior() {
 # so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
 # recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
 # naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). GitHub search only:
-# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet.
+# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
+# GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
 split_gate() {
   [ "$partial" -eq 0 ] && [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
   local hits open ref
