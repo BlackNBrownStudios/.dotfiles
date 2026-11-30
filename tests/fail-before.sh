@@ -17,12 +17,12 @@
 # ~/.local/src/docs/ci.md); borrowed from the Agentless reproduction-test filter (ar-6674).
 set -euo pipefail
 
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+TESTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 usage() { echo "usage: fail-before.sh [--files] <base rev>" >&2; exit 2; }
 list=
 [ "${1-}" != --files ] || { list=1; shift; }
 [ $# -eq 1 ] && [ -n "$1" ] || usage
-ROOT=$(git -C "$DIR" rev-parse --show-toplevel) || exit 2
+ROOT=$(git -C "$TESTS" rev-parse --show-toplevel) || exit 2
 mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base of $1 and HEAD" >&2; exit 2; }
 short=$(git -C "$ROOT" rev-parse --short "$mb")
 files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
@@ -31,10 +31,10 @@ if [ -n "$list" ]; then
   exit 0
 fi
 [ -n "$files" ] || { echo "fail-before: no new or changed test file under tests/unit or tests/integ"; exit 0; }
-PATTERNS="$DIR/fail-before.patterns"
+PATTERNS="$TESTS/fail-before.patterns"
 grep -qvE '^(#|$)' "$PATTERNS" || { echo "fail-before: no pattern read from $PATTERNS" >&2; exit 2; }
-BATS="$DIR/vendor/bats-core/bin/bats"
-[ -x "$BATS" ] || "$DIR/bootstrap.sh" >&2
+BATS="$TESTS/vendor/bats-core/bin/bats"
+[ -x "$BATS" ] || "$TESTS/bootstrap.sh" >&2
 
 # cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches; every
 # block when the diff touches none. A hunk that only deletes lines touches the block it deleted from.
@@ -54,9 +54,9 @@ cases() {
     <(git -C "$ROOT" show "HEAD:$1")
 }
 
-# verdicts <cases file> <tap file>: "<verdict><TAB><name>[<TAB><line>]" for each case, verdict real,
+# case_verdicts <cases file> <tap file>: "<verdict><TAB><name>[<TAB><line>]" for each case, verdict real,
 # structural (with the line that matched), passed, skipped or absent (no result in the run)
-verdicts() {
+case_verdicts() {
   awk -F'\t' -v pats="$PATTERNS" '
     BEGIN { while ((getline p <pats) > 0) if (p !~ /^(#|$)/) pat[++np] = p }
     FILENAME == ARGV[1] { want[$2]; order[++nw] = $2; next }
@@ -73,7 +73,7 @@ tree=$(mktemp -d)
 trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -rf "$tree"; git -C "$ROOT" worktree prune' EXIT
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
-[ -e "$tree/base/tests/vendor" ] || [ ! -d "$DIR/vendor" ] || ln -s "$DIR/vendor" "$tree/base/tests/vendor"
+[ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
 
 total=0 real=0
 while read -r f; do
@@ -96,7 +96,7 @@ while read -r f; do
       *) say="did not run on base" ;;
     esac
     echo "fail-before: $f: \"$name\": $say"
-  done < <(verdicts "$tree/names" "$tree/tap")
+  done < <(case_verdicts "$tree/names" "$tree/tap")
 done <<<"$files"
 
 if [ "$real" -gt 0 ]; then
