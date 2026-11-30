@@ -685,12 +685,32 @@ bucket_facts() {
       if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else echo "STALLED PR #$pr closed without merging"; fi ;;
     *)
-      if [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
+      local cs; cs="$(canary_unscored "$item")"
+      if [ "$dirty" -gt 0 ] && [ -n "$cs" ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
+      elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
       elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$item" "$cron" "$carried"; fi ;;
   esac
 }
+
+# canary_unscored <item> -> the slug of a canary item still running for this session (own:, or moved: while it
+# runs under another name, as a worker's does), else nothing. A canary's dirty tree is its run's diff: the score
+# lays its oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge,
+# which the canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
+canary_unscored() {
+  local s
+  case "$1" in
+    own:*) s="${1#own:}" ;;
+    moved:*"(running in "*) s="${1#moved:}" ;;
+    *) return 0 ;;
+  esac
+  [[ ",${s%% *}," =~ ,(canary-[^,]+), ]] && echo "${BASH_REMATCH[1]}"
+  return 0
+}
+
+# canary_step <slug> -> what an unscored canary does next: its brief's steps 3 and 4.
+canary_step() { echo "canary $1 not scored: fleet-bench canary score, then fleet-dispatch canary-close $1 (its brief's steps 3 and 4; a canary opens no PR)"; }
 
 # validate_failed_bucket <pr> <validate slug> <item> <dirty> <in_pr> -> the bucket of an open PR whose head a second
 # agent failed (validate_hold): agent-land sent its item back to the queue with the findings, so nothing here is
@@ -811,7 +831,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged"
+        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -838,7 +858,9 @@ work_blockers() {
           else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm, no PR")
+      cs="$(canary_unscored "${20:--}")"
+      if [ "$dirty" -gt 0 ] && [ -n "$cs" ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
+      elif [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, no PR"); fi
       [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR") ;;
   esac
   # A failed validation sent the item and its phase back to the queue (validate_failed_bucket): no phase is left here.
