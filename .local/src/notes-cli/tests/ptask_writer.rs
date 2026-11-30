@@ -1210,6 +1210,55 @@ fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
 }
 
 #[test]
+fn a_direct_filers_non_fault_low_row_goes_to_the_outbox_to_be_judged() {
+    let h = Home::new("judged-low");
+    let run = |name: &str, flags: &[&str], text: &str| {
+        add_as(&h, &[("AGENTCTL_NAME", name)], flags, text)
+    };
+    // A `#low` upkeep row from a runner on agent_direct_filers waits for inbox-triage.
+    let o = run(
+        "fleet-bench",
+        &["--why", "upkeep"],
+        "chore(lessons): fold two lessons #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    let ob = outbox(&h);
+    assert!(
+        ob.contains("#from/fleet-bench chore(lessons): fold two lessons") && ob.contains("#low"),
+        "{ob}"
+    );
+    // NEGATIVE CONTROLS: a fault at #low, a row above low, the human's want, and triage's own
+    // filing all write the row now.
+    ok(&run(
+        "fleet-bench",
+        &["--why", "minor-fault"],
+        "fix(ci): a flake in a non-required job #size/s",
+    ));
+    ok(&run(
+        "fleet-bench",
+        &["--why", "fault"],
+        "fix(ci): a fault with a named benefit #size/s",
+    ));
+    ok(&run(
+        "ask-sweep",
+        &["--want", "ask", "--why", "upkeep"],
+        "chore(ask): the person asked for this tidy-up #size/s",
+    ));
+    ok(&run(
+        "inbox-triage",
+        &["--why", "upkeep"],
+        "chore(cfg): a row triage already judged #size/s",
+    ));
+    assert_eq!(ids(&h.board()).len(), 4, "{}", h.board());
+}
+
+#[test]
 fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
     let h = Home::new("human-lane");
     let sess = ("AGENT_QUEUE_ITEM", "abcdef01");

@@ -486,7 +486,7 @@ pub(crate) fn add_via(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes();
+    let inbox = writer.inboxes() || writer.judged(lane, text, want.is_some());
     if !inbox {
         refuse_epic_on_board(lane, &[text])?;
     }

@@ -57,6 +57,12 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
 
+/// The inbox-plan runner: its split rows come from the human's own plan.
+const INBOX_PLAN: &str = "inbox-plan";
+
+/// The `#low` reason that is a fault, which a direct filer files as it is ([`Writer::judged`]).
+const FAULT_LOW: &str = "minor-fault";
+
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
 /// checks it against the board and files it, joins it to a twin or drops it). The class is the
 /// environment's, never a flag's:
@@ -198,6 +204,25 @@ impl Writer {
     /// An unattended writer that is no direct filer: its row goes to the outbox.
     pub(super) fn inboxes(&self) -> bool {
         self.automated && !self.hand && !self.direct()
+    }
+
+    /// A direct filer's `#low` agent row that names no fault: it is a proposal like a session's
+    /// follow-up, so it goes to the outbox for inbox-triage to judge by the rubric (`low` is real
+    /// work with a named benefit; anything less is an `improvement`). Not a row the person asked
+    /// for (`--want`), a plan's phase or a story row, which are committed work, or one of
+    /// triage's and inbox-plan's own filings, which are already judged. A `#low` that names
+    /// `minor-fault` is a fault and files now; one with another reason, or none, waits to be judged
+    /// (plan what-do-we-do-lucky-pinwheel P5).
+    pub(super) fn judged(&self, lane: Lane, text: &str, want: bool) -> bool {
+        let Some(name) = self.name.as_deref() else {
+            return false;
+        };
+        self.direct()
+            && lane == Lane::Agent
+            && !want
+            && ![ORIGIN_PLAN, crate::ingest::ORIGIN_STORY, TRIAGE, INBOX_PLAN].contains(&name)
+            && crate::md::task_priority(text).is_some_and(|t| t.eq_ignore_ascii_case("#low"))
+            && crate::reasons::slug_of(text).as_deref() != Some(FAULT_LOW)
     }
 
     /// A hand session that is no direct filer: it runs [`self_check`] before it writes.

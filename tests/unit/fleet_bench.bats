@@ -3161,6 +3161,24 @@ fix_item() {
   refute_output --partial FAILED
 }
 
+# Plan what-do-we-do-lucky-pinwheel P5: notes sends a direct filer's non-fault #low row to the outbox (exit 4), so
+# inbox-triage judges it by the rubric; that is no row yet, and no failed write.
+@test "triage: a row notes sends to the outbox for triage to judge is said, not a failed write" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 4\nexec notes "$@"\n' > "$SANDBOX/bin/notes-judged"
+  chmod +x "$SANDBOX/bin/notes-judged"
+  BENCH_NOTES_CMD=notes-judged run "$SUBJECT" triage
+  assert_output --partial "check(watch): links tripped since: no fault at #low, so inbox-triage judges it from the outbox"
+  assert_output --partial '1 queued as red fixes'
+  # the exit 1 test above is the control: any other exit is still a failed add
+  refute_output --partial 'add failed for check(watch): links'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3)
 # leaves this red with no row and no item: a failed write, never counted filed.
 @test "triage: a check row the board takes for another row's near twin is a failed write, not filed" {
