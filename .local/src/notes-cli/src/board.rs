@@ -375,6 +375,8 @@ fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
 
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
+/// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
+/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let today = Local::now().date_naive().format("%Y-%m-%d");
     let (id, title, blurb) = match lane {
@@ -396,8 +398,6 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
              a task on its agent sheet, never here._",
         ),
     };
-    // `generated: true`: every host regenerates the feed, so store-sync's `derived` driver keeps one
-    // side's copy whole instead of stopping the sync on a text conflict (ar-6890).
     let mut s = format!(
         "---\nid: {id}\ngenerated: true\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
     );
