@@ -577,10 +577,9 @@ const OFF: &str = "off";
 /// The exporter's bucket for a job no kind's label names (`cc:pool_*{pool="other"}`).
 const OTHER_POOL: &str = "other";
 
-/// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
-/// that run them; the longest queue first.
-fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
+/// The pools the slots, waiting and done series name.
+fn pool_names(cc: &HashMap<String, f64>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     for rule in ["cc:pool_slots", "cc:pool_waiting", "cc:pool_done_24h"] {
         let pre = format!("{rule}/");
         names.extend(
@@ -588,6 +587,13 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                 .filter_map(|k| k.strip_prefix(&pre).map(String::from)),
         );
     }
+    names
+}
+
+/// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
+/// that run them; the longest queue first.
+fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
+    let mut names = pool_names(cc);
     // A kind with a job running is a row, named by the series or not (`other`).
     let running = running_by_kind(infra);
     names.extend(running.keys().cloned());
