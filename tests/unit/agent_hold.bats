@@ -312,8 +312,15 @@ STUB
   "$HOLD" set unity-tests --by c "hot"
   "$HOLD" release unity-tests
   run cat "$NOTIFY_LOG"
-  assert_line --index 0 --partial '-p low -t hold: unity-tests'
-  assert_line --index 1 --partial '-p low -t go: unity-tests'
+  assert_line --index 0 --partial '-p low -i hold:unity-tests -t hold: unity-tests'
+  assert_line --index 2 --partial '-p low -t go: unity-tests'
+}
+
+@test "release clears the hold's card before it pages the release (ar-5038)" {
+  "$HOLD" set unity-tests --by c "hot"
+  "$HOLD" release unity-tests
+  run cat "$NOTIFY_LOG"
+  assert_line --index 1 'clear -i hold:unity-tests'
 }
 
 @test "release of a resource that is not held fails" {

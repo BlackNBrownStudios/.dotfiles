@@ -408,7 +408,13 @@ fn needs(args: Vec<String>) -> i32 {
     }
     let paths = hub_core::pager::Paths::from_env();
     let now = chrono::Utc::now().timestamp();
-    match hub_core::pager::run(&home.needs, now, &paths, &hub_core::session_actions::System) {
+    match hub_core::pager::run(
+        &home.needs,
+        home.errors.is_empty(),
+        now,
+        &paths,
+        &hub_core::session_actions::System,
+    ) {
         Ok(Some(p)) => {
             println!("paged ({}): {}", p.priority, p.text);
             0
