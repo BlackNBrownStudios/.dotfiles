@@ -21,6 +21,10 @@ metadata:
       mode: deny
       unless: '#\s*(?:own|stuck):\s*[A-Za-z0-9#]'
       why: "the #2526 session cancelled 19 other PRs' runs in two rounds on 2026-11-18 (#2530 twice), their landers re-pushed and the pool churned (ar-3299)"
+    - match: '(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:(?:pr|issue)\s+(?:edit|create)\s[^;&|\n]*(?:--add-label|--remove-label|--label|-l)[\s=]+[^;&|\n]*ci-front|label\s+(?:create|edit|delete)\s[^;&|\n]*ci-front|api\s[^;&|\n]*labels[^;&|\n]*ci-front)'
+      use: "the `ci-front` PR label is agent-queue's projection of an urgent item (`front_sync`): raise the item's priority with `agent-queue bump <slug> urgent`, lower it the same way, and the label follows. Never write the label by hand"
+      mode: deny
+      why: "a hand label sends a PR's whole run to GitHub-hosted runners and every PR would soon carry it, so the lane fills and urgent work waits again (ci-front P1, ar-6744)"
 ---
 
 # gh-workflows

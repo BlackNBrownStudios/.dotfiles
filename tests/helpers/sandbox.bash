@@ -7,7 +7,7 @@
 # any unquoted expansion in the subject fails loudly here instead of on someone's laptop.
 
 # tests/{unit,integ,ui}/x.bats -> repo root is two levels up from the test dir.
-REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TESTS_DIR="$REPO_ROOT/tests"
 export REPO_ROOT TESTS_DIR
 
@@ -275,8 +275,9 @@ sandbox_stubs() {
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
   ln -sfn "$REPO_ROOT/.local/lib" "$SANDBOX/lib"
-  # And the panel palette, at ../src/tmux.
+  # And the panel palette, at ../src/tmux, and agent-queue's own lib, at ../src/agent-queue.
   mkdir -p "$SANDBOX/src" && ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
+  ln -sfn "$REPO_ROOT/.local/src/agent-queue" "$SANDBOX/src/agent-queue"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.

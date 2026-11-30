@@ -30,7 +30,9 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # whitespace-delimited, so a session directory containing a space cannot be expressed there"),
 # and the first draft of this file reintroduced it. The test sandbox's path contains a space by
 # design, which is what caught it.
-IFS=: read -r -a ROOTS <<< "${SESSIONIZER_ROOTS:-$HOME/dev:$HOME/bin:$HOME/src:$HOME/.dotfiles:$HOME/.dotfiles-private:$HOME/.notes}"
+# shellcheck source=../../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/dotfiles-repos.sh"
+IFS=: read -r -a ROOTS <<< "${SESSIONIZER_ROOTS:-$HOME/dev:$HOME/bin:$HOME/src:$PUB:$PRIV:$HOME/.notes}"
 # `vendor` and `.claude` are here for the same reason `node_modules` is: they hold real git
 # checkouts that are somebody else's code or an agent's scratch, and nesting is now allowed
 # (see repo_roots), so the walk has to be told about them rather than being saved by accident.

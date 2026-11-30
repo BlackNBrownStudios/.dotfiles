@@ -8,7 +8,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../pick.sh"
-  ALL_UNIT=$(cd "$BATS_TEST_DIRNAME/.." && printf '%s\n' unit/*.bats)
+  ALL_UNIT=$(cd "$BATS_TEST_DIRNAME/.." && shopt -s nullglob && printf '%s\n' unit/*.bats unit/*/*.bats)
 }
 
 @test "no base (main, the schedule, a manual run) runs the whole tier" {
@@ -96,6 +96,19 @@ setup() {
   assert_success
   assert_line integ/tmx_hop.bats
   refute_line integ/sessionizer.bats
+}
+
+# A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, so main runs it and a
+# change that names it picks it.
+@test "a test file in a tool folder is in the tier and is picked by what it names" {
+  run --separate-stderr "$SUBJECT" unit
+  assert_success
+  assert_line unit/agent_land/agent_land.bats
+  PICK_CHANGED=.local/lib/chain-event.sh run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  assert_line unit/agent_land/agent_land.bats
+  # The folder's own helper is not a test file.
+  refute_line unit/agent_land/common.bash
 }
 
 @test "rust: main runs every crate; a pull request runs the crates it touches and their path dependents" {
@@ -218,13 +231,13 @@ setup() {
   # run (CI run 45759647694 took unit/prepush_hook.bats for this one).
   PICK_CHANGED=.local/src/hub-tui/src/main.rs run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  refute_line unit/agent_land.bats
+  refute_line unit/agent_land/agent_land.bats
   [[ "$stderr" != *"(full:"* ]]
 }
 
 @test "notes: a script the job tests picks its file, not the rest" {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  assert_line unit/agent_land.bats
+  assert_line unit/agent_land/agent_land.bats
   refute_line integ/inbox_triage.bats
 }

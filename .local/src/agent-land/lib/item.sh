@@ -1,0 +1,565 @@
+# shellcheck shell=bash
+# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# once_done -> how a done item takes this PR: "rerun" when it owns row closure (the first PR
+# on older items without closing_pr, a re-run after a failed board step), "again" when it is a later one, "more" when the item carries none in this
+# repo yet. A second PR in one repo is refused: that is a second task, so it gets its own item.
+once_done() {
+  local refs ref i closing_pr
+  read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
+  # A bare ref (a PR whose URL did not parse, or an old item) matches on its number alone.
+  for i in "${!refs[@]}"; do
+    [ "${refs[i]}" = "$pr_ref" ] || { [[ "${refs[i]}" != */*#* || "$pr_ref" != */*#* ]] && [ "${refs[i]##*#}" = "$pr" ]; } ||
+      continue
+    closing_pr=$(jq -r '.closing_pr // ""' <<<"$it")
+    if [ "$closing_pr" = "$pr_ref" ] || { [ -z "$closing_pr" ] && [ "$i" -eq 0 ]; }; then
+      echo rerun
+    else
+      echo again
+    fi
+    return 0
+  done
+  [[ "$pr_ref" == */*#* ]] || die "queue item $item is done, and #$pr names no repo to add it under"
+  # An open item can still say it carries more PRs; a done one cannot.
+  local out="" state=done
+  if [ "$(jq -r .state <<<"$it")" != done ]; then
+    state=open out="; if both are this item's work, agent-queue set $item partial=yes and re-run"
+  fi
+  for ref in "${refs[@]}"; do
+    [[ "$ref" == */*#* ]] || die "queue item $item is $state and already carries a bare pr:$ref, which names no repo to tell #$pr apart from"
+    [[ "$ref" != "${pr_ref%#*}#"* ]] ||
+      die "queue item $item is $state and already carries $ref, and an item carries one PR per repo: give #$pr its own item (agent-queue add --running), then --item <that slug>$out"
+  done
+  echo more
+}
+
+# item_pr_gate: enforce the one-PR-per-repo rule on done items and on open items without --partial.
+# gate: al-item-pr-gate
+item_pr_gate() {
+  if [ "$(jq -r .state <<<"$it")" = done ]; then
+    once_done || return $?
+  elif [ -n "$it_pr" ] && [ "$partial" -eq 0 ] && [ "$(jq -r '.partial // ""' <<<"$it")" != yes ]; then
+    # An open item takes the same one-PR-per-repo rule, unless a --partial landing (this one, or an
+    # earlier one that left partial: yes) says it carries more PRs: a brief that asks for two PRs in one
+    # repo lands both on its one item. Why: release-windows-only had to file ucp-1987 for #2397 (2026-11-12).
+    once_done >/dev/null || return $?
+  fi
+}
+
+# The notes argv that closes the item's row (`row`, "<project>:<key>", agent-queue's one
+# definition), one word a line, as fleet-dispatch reads it; empty for an item with no row.
+set_row() {
+  row=$(jq -r 'select((.row // "") != "") | (.row | split(":")) as $r
+    | (if (.profile // "") != "" then ["--profile", .profile] else [] end) + ["ptask", $r[0]]
+      + (if (.lane // "agent") == "agent" then ["--agent"] else [] end)
+      + ["done", ($r[1:] | join(":")), "--proof"] | .[]' <<<"$it")
+}
+
+# body_norm: stdin's text without CRs, "Item:" lines (item-line adds or rewrites one) or trailing blanks.
+body_norm() { tr -d '\r' | sed -e '/^Item: /d' -e 's/[[:space:]]*$//'; }
+
+drop_body_scratch() {
+  local want f
+  want=$(printf '%s\n' "$1" | body_norm)
+  [ "${#want}" -ge "$SCRATCH_BODY_MIN" ] || return 0
+  while IFS= read -r -d '' f; do
+    if [ "$(body_norm <"$f")" = "$want" ] && rm -f -- "$f"; then echo "scratch: deleted $f, a copy of the merged body"; fi
+  done < <(find "$HOME/.cache" -maxdepth 1 -type f \( -name '*.md' -o -name '*.txt' \) -size -64k -print0 2>/dev/null)
+}
+
+# score_body: the merged body's score against comms-standard (channel pr-body), after drop_body_scratch.
+# A score, never a gate: the PR is already merged, and the line tells its author what to fix in the next one.
+score_body() {
+  local body out rc=0
+  body=$(pr_view body .body 2>&1) || { echo "body: not scored ($api pr view: $(lastline "$body"))"; return 0; }
+  drop_body_scratch "$body"
+  command -v comms-lint >/dev/null 2>&1 || { echo "body: not scored (no comms-lint on PATH)"; return 0; }
+  out=$(printf '%s\n' "$body" | comms-lint --channel pr-body - 2>&1) || rc=$?
+  case "$rc" in
+  0) echo "body: passes comms-lint --channel pr-body" ;;
+  1) echo "body: $(lastline "$out") First: $(printf '%s\n' "$out" | sed -n '1s/^ *//p')" ;;
+  *) echo "body: not scored ($(lastline "$out"))" ;;
+  esac
+}
+
+# own_repo: git, the merge proof and autopull all read this checkout, so a PR in another repo is
+# refused here, before anything is touched: from the wrong checkout its merge proof would test the
+# wrong graph, or pass on an unrelated PR that shares the number.
+own_repo() {
+  local here want=${pr_ref%#*}
+  if [ -n "$fj" ]; then here=$fj_repo; else here=$(origin_repo .) || here=""; fi
+  [ -n "$here" ] || { echo "repo: not checked, this checkout has no origin"; return 0; }
+  [[ "$pr_ref" == */*#* && "${here,,}" != "${want,,}" ]] || return 0
+  fail repo "#$pr is $pr_ref (${repo_from:-the repo gh picks here}), but this checkout's $remote is $here: run from a checkout of ${pr_ref%#*}${repo_from:+, or pass --repo $here for $here#$pr}"
+}
+
+# own_item: an item this run did not name is only the session's guess ($AGENT_QUEUE_ITEM, or agent-queue
+# mine), so before anything is touched it takes only a PR that is its work. First the repo: a session
+# lands side PRs in other repos, and one outside the item project's repo (its tracker `repo`, else the
+# project) would close the item and its row with a PR that is not their work (2026-11-07:
+# dotfiles-private#652, a store-console skill fix, closed shape-city-steam-console and row ucp-1207).
+# Then the PR itself: a session lands side fixes in its item's repo too, and parallel subagents of one
+# coordinator share its Claude session id, so `agent-queue mine` can return a sibling's item. Such an
+# item takes only a PR it records (pr:, open_pr:) or whose body names it on an "Item: <slug>" line; any
+# other PR is refused, a body naming another queue item with that item in the message, so stamp_item
+# only adds the line for an item --item named or one that records the PR. Not the branch: `branch:` is
+# the last push the Stop hook saw, and a run that re-cuts its branch lands from the new one in the same
+# turn. Why: home-config #1195 got a sibling subagent's "Item:" line on 2026-11-18 (ar-3047), and
+# unity-core-playground#2985, an iOS side fix with no "Item:" line, closed its session's overnight
+# release watch on 2026-11-20 (ar-3970). --item claims either.
+# gate: al-own-item
+own_item() {
+  [ -n "$implied" ] || return 0
+  local ref refs named rc=1 project want got name=${pr_ref%#*}
+  if [[ "$pr_ref" == */*#* ]] && [ -f "$PROJECT_MAP_FILE" ]; then
+    name=${name#*/}
+    project=$(jq -r '.project // ""' <<<"$it")
+    if [ -n "$project" ]; then
+      want=$(project_repo_name "$project")
+      got=$(project_of_repos_json "$name" | jq -r --arg n "$name" '.[$n] // ""')
+      # gate: al-own-item
+      [ "${got,,}" = "${want,,}" ] ||
+        die "#$pr is in ${pr_ref%#*} ($got), and $item, taken from $implied, is a $project item in $want: a PR outside the item's repo names its item. Pass --item $item if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project $got \"<type(area): title>\") and pass --item <that slug>"
+    fi
+  fi
+  [ -z "$sup_ref" ] || return 0
+  read -ra refs <<<"$it_pr"
+  for ref in "${refs[@]}" $(jq -r '.open_pr // ""' <<<"$it"); do
+    [ "$ref" = "$pr_ref" ] || { [[ "$ref" != */*#* || "$pr_ref" != */*#* ]] && [ "${ref##*#}" = "$pr" ]; } || continue
+    return 0
+  done
+  body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
+  [ "$named" != "$item" ] || return 0
+  # A placeholder ("Item: <slug>", "Item: n/a") names no item, as no line does.
+  if [ -n "$named" ]; then
+    rc=0
+    aq_retry show "$named" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne "$QUEUE_BUSY" ] || die "the queue is locked by another writer: nothing touched, re-run"
+  fi
+  [ "$rc" -eq 0 ] &&
+    die "#$pr ($pr_ref) is not $item's work, taken from $implied: its body names its item, $named. Pass --item $named for the item #$pr is the work of, or --item $item if it is this item's"
+  die "#$pr ($pr_ref) may be a side fix, not $item's work, taken from $implied: its body has no \"Item: $item\" line and $item does not record it. If it is $item's work, add that line to the body or pass --item $item; else give it its own item (agent-queue add --running --project <p> \"<type(area): title>\") and pass --item <that slug>"
+}
+
+# own_merged: a MERGED PR skips own_head, which is what ties an open PR to this checkout. So it must
+# be the item's some other way: the item records it (a re-run, or a --pr-only item; a bare ref by its
+# number, as once_done reads it), its body has "Item: <slug>" (one-shot writes it, and this script
+# stamps it before any merge), or its head commit is in this checkout's HEAD. Not the branch name:
+# recycled worktrees reuse agent-N names across tasks.
+own_merged() {
+  local ref refs
+  read -ra refs <<<"$it_pr"
+  for ref in "${refs[@]}"; do
+    [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
+  done
+  body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  ! tr -d '\r' <<<"$body" | grep -qxF "Item: $item" || return 0
+  ! git merge-base --is-ancestor "$head_oid" HEAD 2>/dev/null || return 0
+  [ -z "$sup_ref" ] || return 0
+  fail match "#$pr ($pr_ref, from $head_ref) is merged, and nothing ties it to $item: its body has no \"Item: $item\" line, its head ${head_oid:0:8} is not in this checkout's HEAD, and the item records ${it_pr:-no PR}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #$pr replaced $item's own PR and you closed that one: --supersedes <its number>"
+}
+
+# supersedes_mine: --supersedes <n> says merged #pr replaced the item's own PR #n, closed unmerged, so #pr
+# lands the item though its body names its own session's item and its head is not in this checkout. #n
+# must be in #pr's repo (a bare number, read there), CLOSED, opened before #pr merged (an older merged PR
+# replaced nothing), and the item's by own_merged's ties (its body's "Item: <slug>", its head in this
+# checkout's HEAD, or the item's pr: or open_pr:). Sets sup_ref, and takes a recorded #n off the item read
+# here (drop_sup), since settle_prior refuses a closed one and once_done a second in the same repo; the
+# queue keeps it until the record step writes the lists, so a refusal before then leaves the item as it was.
+# Why: 2026-11-11 unity-core-playground agent-17 closed #2271 for agent-5's merged #2276, and nothing tied
+# #2276 to its item, so the item stayed open and the session read closed without merging (bk-3).
+supersedes_mine() {
+  local out st sh opened merged_at ref refs
+  [ "$state" = MERGED ] || die "--supersedes takes a merged PR, and #$pr is $state: let the session that made it land it, then re-run"
+  ref="${pr_ref%#*}#$sup"; [[ "$pr_ref" == */*#* ]] || ref=$sup
+  out=$(pr=$sup; pr_view state,headRefOid,body,createdAt '{state, headRefOid, body, createdAt} | tojson' 2>&1) ||
+    die "--supersedes $sup: $api pr view $sup in ${pr_ref%#*}: $(lastline "$out")"
+  read -r st sh opened < <(jq -r '"\(.state) \(.headRefOid) \(.createdAt)"' <<<"$out")
+  case "$st" in
+  CLOSED) ;;
+  MERGED) die "--supersedes $sup: #$sup merged, so nothing replaced it: land it with agent-land $sup" ;;
+  *) die "--supersedes $sup: #$sup in ${pr_ref%#*} is ${st:-unreadable}, not closed: close it first (gh pr close $sup --comment \"superseded by #$pr\"), then re-run" ;;
+  esac
+  merged_at=$(pr_view mergedAt .mergedAt 2>&1) || die "--supersedes $sup: $api pr view $pr: $(lastline "$merged_at")"
+  opened=$(date -d "$opened" +%s 2>/dev/null) && merged_at=$(date -d "$merged_at" +%s 2>/dev/null) ||
+    die "--supersedes $sup: cannot read when #$sup opened or #$pr merged"
+  [ "$merged_at" -ge "$opened" ] || die "--supersedes $sup: #$pr merged before #$sup was opened, so it did not replace it"
+  read -ra refs <<<"$it_pr"
+  # Here-strings, not pipes into grep -q: under pipefail a writer cut off by grep's early exit reads as no match.
+  if ! grep -qxF "Item: $item" <<<"$(jq -r '.body // ""' <<<"$out" | tr -d '\r')" &&
+    ! git merge-base --is-ancestor "$sh" HEAD 2>/dev/null &&
+    ! grep -qxF -e "$ref" -e "$sup" <<<"$(printf '%s\n' "${refs[@]}" $(jq -r '.open_pr // ""' <<<"$it"))"; then
+    die "--supersedes $sup: nothing ties #$sup to $item: its body has no \"Item: $item\" line, its head ${sh:0:8} is not in this checkout's HEAD, and the item does not record it"
+  fi
+  sup_ref=$ref
+  echo "supersedes: #$sup closed, replaced by #$pr"
+  it=$(drop_sup <<<"$it")
+  it_pr=$(jq -r '.pr // ""' <<<"$it")
+}
+
+# drop_sup: stdin's item JSON without the superseded PR in pr:, and its merge commit out of merged: at the same
+# place. Lists out of step (a merged: neither empty nor as long as pr:) are left as they are, for settle_prior
+# to refuse.
+drop_sup() {
+  jq -c --arg a "$sup_ref" --arg b "$sup" '
+    (.pr // "" | split(" ") | map(select(. != ""))) as $p | (.merged // "" | split(" ") | map(select(. != ""))) as $m
+    | if ($p | any(. == $a or . == $b) | not) or (($m | length) != 0 and ($m | length) != ($p | length)) then .
+      else [range($p | length) | select($p[.] != $a and $p[.] != $b)] as $k
+        | .pr = ([$k[] | $p[.]] | join(" ")) | .merged = ([$k[] | $m[.] // empty] | join(" ")) end'
+}
+
+# landed_by: sets lb to the set argument that adds "<this session>=<pr_ref>" to the item's landed_by:
+# pairs, read from $it, or to nothing with no session id or no repo in pr_ref. The nightly outcomes pass credits each session
+# with the PRs it landed from these pairs (queue_index); sessions: alone cannot say which one did (ar-2779).
+landed_by() {
+  local sid="${CLAUDE_CODE_SESSION_ID:-}" cur
+  lb=()
+  # A pr_ref that fell back to the bare argument names no repo, which agent-queue set refuses after the merge.
+  [ -n "$sid" ] && [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || return 0
+  cur=$(jq -r '.landed_by // ""' <<<"$it")
+  [[ " $cur " == *" $sid=$pr_ref "* ]] || cur="${cur:+$cur }$sid=$pr_ref"
+  lb=("landed_by=$cur")
+}
+
+# other_session: exit 0 when another session owns this queue item (its session: names another
+# tmux session, or it has none and sessions: lists only other Claude sessions), so a --partial landing does not
+# claim it and tie this session to it while it is still running (tilecast 2026-11-18, ar-3368).
+other_session() {
+  local sid="${CLAUDE_CODE_SESSION_ID:-}" cur tsess n
+  [ -n "$sid" ] || return 1
+  [ -z "${AGENT_QUEUE_ITEM:-}" ] || [ "$item" != "$AGENT_QUEUE_ITEM" ] || return 1
+  [ -z "$implied" ] || return 1
+  cur=$(jq -r '.sessions // ""' <<<"$it")
+  [[ " $cur " != *" $sid "* ]] || return 1
+  # session: is <server>:<session>, the form agent-queue's own_session records. Its own tmux
+  # session is this one (a resumed session has a new id), and one this landing cannot name
+  # (no tmux) is not known to be another's, so it claims as before.
+  tsess=$(jq -r '.session // ""' <<<"$it")
+  [ -n "$tsess" ] || { [ -n "$cur" ]; return; }
+  [ -n "${TMUX:-}" ] && n=$(tmux display-message -p '#{session_name}' 2>/dev/null) && [ -n "$n" ] || return 1
+  [ "$tsess" != "$(basename "${TMUX%%,*}"):$n" ]
+}
+
+# stamp_item: the PR body names its work item on one "Item: <slug>" line. A body that already has it
+# is left alone; any other "Item:" line is replaced, else the line is appended. Before the checks,
+# so a CI job that reads the body runs on the stamped one. On a MERGED PR an "Item:" line naming another
+# queue item is that item's link (landing a duplicate item on the PR that did its work must not cut it),
+# so it stays; a placeholder or an unknown slug is rewritten as on an open PR (ar-4252).
+stamp_item() {
+  local new out named
+  [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  if tr -d '\r' <<<"$body" | grep -qxF "Item: $item"; then
+    echo "item-line: present"
+    return 0
+  fi
+  if [ "$state" = MERGED ]; then
+    named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
+    if [ -n "$named" ] && aq_retry show "$named" >/dev/null 2>&1; then
+      echo "item-line: merged body names another item ($named), left as is"
+      return 0
+    fi
+  fi
+  if grep -q '^Item: ' <<<"$body"; then
+    new=$(I="Item: $item" awk '/^Item: / { $0 = ENVIRON["I"] } { print }' <<<"$body")
+  else
+    new=$(printf '%s\n\nItem: %s' "$body" "$item")
+  fi
+  out=$(printf '%s\n' "$new" | pr_edit_body 2>&1) || fail item-line "$api pr edit: $(lastline "$out")"
+  body=$new
+  echo "item-line: added \"Item: $item\" to the body"
+}
+
+# link_task_row: an item with no row links the row its PR body's "Task: <id>" line names, when that id
+# is one open row on the boards (as close_rows reads them), so the row closes on landing (ar-4231).
+# A Task: id that is no open row (closed, mistyped, a text key) links nothing and says so. An item
+# already done (done_as more or again) links nothing: its board step leaves the row to its closing PR.
+link_task_row() {
+  local task_id feed hit prof proj lane out
+  [ -z "$row" ] && [ -z "$done_as" ] || return 0
+  task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
+  [ -n "$task_id" ] || return 0
+  feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
+  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile, .project, .lane] | @tsv else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  [ -n "$hit" ] || { echo "item-row: Task: $task_id is not one open row on any board, left unlinked"; return 0; }
+  IFS=$'\t' read -r prof proj lane <<<"$hit"
+  out=$(aq_retry set "$item" "row=$proj:$task_id" "lane=$lane" "profile=$prof" 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
+  it=$(land_item_json) || exit 1
+  set_row
+  echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# deploy_steps: each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for
+# once its change is live (a migration of the live store, a restart, a re-seed). Each is added as its
+# own item on the landed item's project, so the step has an owner: #3249 left `notes projects --migrate
+# unity-core-playground` in a sentence, nobody ran it, and from 09:06 to 13:30 on 2026-11-23 no board
+# view or dispatch pass read a unity sprint (ar-4887). A line in a code fence or a quote, and a
+# placeholder (`<command>`, none, n/a), is no step. The slug names the PR, a hash of the step and the
+# repo, so a re-run of this landing adds none twice, even after the body was edited. The add is
+# from the landed item but not run as it (AGENT_QUEUE_ITEM empty), so that item's own after: never
+# gates it. It goes into the queue as agent-land's own pull (AGENT_QUEUE_PULL=land, never held by the
+# cap): a board-only add from a dispatched session goes to the outbox, where triage kept it in
+# improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
+# the merge stands, and a step not added is said with the add to run by hand.
+deploy_steps() {
+  local text step slug project out rc steps=() repo=${pr_ref%#*}
+  text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
+  mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
+    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+    fence || !sub(/^After deploy:[[:space:]]*/, "") { next }
+    { sub(/[[:space:]]+$/, "") }
+    $0 != "" && $0 !~ /^</ && tolower($0) !~ /^(none|n\/a|nothing|-)\.?$/')
+  [ "${#steps[@]}" -gt 0 ] || return 0
+  project=$(jq -r '.project // empty' <<<"$it")
+  for step in "${steps[@]}"; do
+    rc=0
+    # the repo last: agent-queue cuts a slug at 40 characters
+    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
+    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
+      "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
+    case "$rc" in
+      0) echo "deploy: added $slug: $step" ;;
+      5) echo "deploy: $slug filed on the $project board, the queue takes it from there: $step" ;;
+      4) echo "deploy: $slug already ran: $step" ;;
+      *) if [[ "$out" == *"already in the queue"* ]]; then echo "deploy: $slug already queued: $step"
+         else echo "deploy: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(deploy): $step (left by $pr_ref)'" >&2; fi ;;
+    esac
+  done
+}
+
+# after_merge_steps: the steps a repo leaves for every merge that changes some of its paths, read from
+# AFTER_MERGE_FILE on the base: one "<path>[,<path>...] <step>" a line, a path ending in / a directory,
+# a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
+# project. A step with an item still queued is not added again: that item reads the base when it
+# starts, so it carries this merge too; one already started may have read an older base, so a new one
+# is added. Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
+# host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
+# them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (AGENT_QUEUE_PULL=land), as
+# deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
+# ConvergenceDrift fired on 8 hosts (ar-5865). Never fails the landing.
+# A step with {role} names what to apply (after_merge_roles): the item's task carries a "Roles:" line,
+# and a queued item carries this merge only when its Roles cover every role it changed; otherwise a
+# new item names the roles not yet covered. Why: an item naming no role left its session to work out
+# which hosts a merge reaches, and a queued one for role A swallowed a later merge of role B (ar-5918).
+after_merge_steps() {
+  local text files line paths step p f hit slug project out rc queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}'
+  text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
+  [ -n "$text" ] || return 0
+  files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
+  project=$(project_canonical "${repo##*/}")
+  # this project's queued items only: another repo's item for the same step text does not carry this merge.
+  # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
+  queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
+    'select(.project == $p and (.slug // "") != "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
+    || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    read -r paths step <<<"$line"
+    [ -n "$step" ] || { echo "after-merge: $AFTER_MERGE_FILE line '$line' names no step, skipped" >&2; continue; }
+    hit=''
+    IFS=, read -ra ps <<<"$paths"
+    for p in "${ps[@]}"; do
+      while IFS= read -r f; do
+        { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
+      done <<<"$files"
+    done
+    [ -n "$hit" ] || continue
+    sha=$(printf '%s' "$step" | sha1sum | cut -c1-7)
+    roles=''; left=''
+    if [[ "$step" == *"$ph"* ]]; then
+      roles=$(after_merge_roles "$files" "${ps[@]}" || true); [ -n "$roles" ] || roles=all
+      # the roles no queued item of this step covers; an item covering "all" covers every one
+      left=" $roles " by=''
+      while IFS=$'\t' read -r q have; do
+        [[ "$q" =~ ^after-merge-$sha-[0-9]+- ]] || continue
+        [ "$have" = all ] && { left=' ' by=$q; break; }
+        [ "$roles" = all ] && continue
+        for r in $have; do [[ "$left" == *" $r "* ]] && { left=${left/" $r "/ }; [[ " $by " == *" $q "* ]] || by+=" $q"; }; done
+      done <<<"$queued"
+      read -ra words <<<"$left"; left=${words[*]}
+      [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
+      roles=$left
+    else
+      # the repo last: agent-queue cuts a slug at 40 characters
+      slug=$(cut -f1 <<<"$queued" | grep -m1 -E "^after-merge-$sha-[0-9]+-") && { echo "after-merge: $slug is still queued and carries #$pr too: $step"; continue; }
+    fi
+    step=${step//"$ph"/"$roles"}
+    slug="after-merge-$sha-$pr-${repo##*/}"
+    task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths: $step"
+    [ -z "$roles" ] || task+=$'\n'"Roles: $roles"
+    rc=0
+    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
+      "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
+    case "$rc" in
+      0) echo "after-merge: added $slug: $step" ;;
+      5) echo "after-merge: $slug filed on the $project board, the queue takes it from there: $step" ;;
+      4) echo "after-merge: $slug already ran: $step" ;;
+      *) if [[ "$out" == *"already in the queue"* ]]; then echo "after-merge: $slug already queued: $step"
+         else echo "after-merge: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(after-merge): $step (left by $pr_ref)'" >&2; fi ;;
+    esac
+  done <<<"$text"
+}
+
+# after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
+# (the name after a path that ends in roles/) the merge changed, or "all" when it changed a file of
+# the line's other paths (an inventory, group_vars: they can reach any role's hosts) or one directly
+# under roles/. A path naming one role's directory (roles/<role>/) gives that role.
+after_merge_roles() {
+  local files=$1 p f rest out=''; shift
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    for p in "$@"; do
+      [[ "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
+      if [[ "$p" == roles/ || "$p" == */roles/ ]]; then
+        rest=${f#"$p"}
+        [[ "$rest" == */* ]] || { echo all; return; }
+        out+="${rest%%/*}"$'\n'
+        continue 2
+      fi
+      # a line naming one role's directory: that role
+      [[ "$p" =~ (^|/)roles/([^/]+)/$ ]] && { out+="${BASH_REMATCH[2]}"$'\n'; continue 2; }
+      { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { echo all; return; }
+    done
+  done <<<"$files"
+  sort -u <<<"$out" | grep . | paste -sd' ' -
+}
+
+# credit -> ", <what agent-queue attribute recorded>" for the item line: the PR's changed files
+# credit the item to the registry project whose `path` owns most of them (a game inside the
+# playground). It never fails the landing: the PR is merged, and the item keeps the project it
+# was added under, so the line says why it was not credited.
+credit() {
+  local files out
+  [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
+  # validate_gate read them already on a merge this run made (PR_FILES), the same files squashed.
+  files=${PR_FILES-$(pr_files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
+  out=$(printf '%s\n' "$files" | agent-queue attribute "$item" 2>&1) || { echo ", not credited ($(lastline "$out"))"; return 0; }
+  [ -z "$out" ] || echo ", $out"
+}
+
+# board_cmd -> the notes argv that closes the item's row, one word a line; none for an item with no row.
+# Its proof is the PR, by repo when the URL names one (pr:<owner>/<repo>#N, so the graph joins it
+# with no project lookup), and, once proven, the merge commit: something checkable, not a claim.
+board_cmd() { [ -z "$row" ] || printf '%s\n' "$row" "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}"; }
+
+# row_at <id> <feed> -> "<profile>US<project>US<lane>" (US the \x1f unit separator, so an empty field keeps
+# its place) of the one open or started row with this id on any board of a `notes board --json` feed;
+# nothing when no row or two carry it, or the feed is not JSON.
+row_at() {
+  jq -r --arg id "$1" '[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))]
+    | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$2" 2>/dev/null
+}
+
+locate_row() {
+  local rec hit p b l w
+  rec=$(jq -r '[.row // "", .profile // "", .lane // "agent"] | join("\u001f")' <<<"$it")
+  IFS=$'\x1f' read -r row_key row_prof row_lane <<<"$rec"
+  [ -n "$row_key" ] || return 0
+  row_board=${row_key%%:*} row_key=${row_key#*:}
+  [[ "$row_key" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || return 0
+  hit=$(row_at "$row_key" "$(notes board --json 2>/dev/null)") && [ -n "$hit" ] || return 0
+  IFS=$'\x1f' read -r p b l <<<"$hit"
+  [ -n "$b" ] && { [ "$l" = agent ] || [ "$l" = human ]; } || return 0
+  [ "$b" = "$row_board" ] && [ "$l" = "$row_lane" ] && { [ -z "$row_prof" ] || [ "$p" = "$row_prof" ]; } && return 0
+  row_moved="$row_board, $row_lane lane${row_prof:+, profile $row_prof}"
+  row_prof=$p row_board=$b row_lane=$l
+  w=(); [ -z "$p" ] || w=(--profile "$p")
+  w+=(ptask "$b"); [ "$l" != agent ] || w+=(--agent)
+  row=$(printf '%s\n' "${w[@]}" done "$row_key" --proof)
+}
+
+read_open() { [ -n "$queue_read" ] || { queue_items=$(aq_retry list --json 2>/dev/null) && queue_read=1; }; }
+
+# row_worker <board>:<id> -> the slug of another open item (read_open) that names that row, else nothing.
+# A row two items name closes with the last of them to land, never under the other: agent-queue's
+# link_row and repoint_row keep the same rule (ar-1793).
+row_worker() {
+  jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select((.row // "" | ascii_downcase) == $r and .slug != $s) | .slug) // empty' <<<"$queue_items"
+}
+
+# row_closed <project> <id>: rc 0 when the boards' done feed lists that row on that project as done,
+# not dropped, so a done that matched no open row met one already ticked (by hand, or by another
+# landing), not a missing or dropped row (ar-4189). notes-cli's ptask done prints the "no open task
+# matches" line both read. 3650 days reaches every close the feed keeps, the version notes included.
+row_closed() {
+  notes board --json --done-days 3650 2>/dev/null | jq -e --arg p "$1" --arg id "$2" \
+    'any(.done[]?; .project == $p and .id == $id and ((.marker // "") | test("(^| )(dropped|dup):") | not))' >/dev/null 2>&1
+}
+
+# close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
+# does, unless another open item works it. The PR is merged by now, so a row it cannot close is a line
+# with the command, never a failed landing.
+close_rows() {
+  local ids feed id hit prof proj lane out flag other
+  ids=$(printf '%s\n' "$@")
+  feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
+  read_open || { echo "rows: agent-queue list failed, so no row is known free of another open item; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
+  while IFS= read -r id; do
+    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile, .project, .lane] | @tsv else empty end' <<<"$feed" 2>/dev/null) ||
+      { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
+    if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
+    IFS=$'\t' read -r prof proj lane <<<"$hit"
+    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    other=$(row_worker "$proj:$id")
+    if [ -n "$other" ]; then
+      echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
+      continue
+    fi
+    if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
+      echo "rows: closed $id on $proj"
+    else
+      echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
+    fi
+  done <<<"$ids"
+}
+
+# close_plan_rows: once --plan has no open phase left, each row on its `rows:` line (plan_rows) closes.
+close_plan_rows() {
+  local ids
+  [ "$partial" -eq 0 ] || return 0
+  ids=$(plan_rows "$plan")
+  [ -n "$ids" ] || return 0
+  [ "$(plan_left "$plan")" = 0 ] || return 0
+  if plan_superseded "$plan"; then echo "rows: left open, the plan is superseded: $(paste -sd' ' <<<"$ids")"; return 0; fi
+  if plan_phase_list "$plan" | jq -e 'any(.[]; .state == "deferred")' >/dev/null; then echo "rows: left open, the plan deferred a phase: $(paste -sd' ' <<<"$ids")"; return 0; fi
+  # shellcheck disable=SC2086  # one id a word
+  close_rows $ids
+}
+
+# phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
+phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
+
+settle_prior() {
+  local refs oids i out rc
+  read -ra refs <<<"$it_pr"
+  read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
+  # Space-split lists lose an empty slot, so a shorter merged: cannot say which PR lacks its merge.
+  [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -ge "${#refs[@]}" ] ||
+    die "queue item $item records pr:${refs[*]} with merged:${oids[*]}, out of step: set both lists (agent-queue set $item pr=... merged=...), then re-run"
+  for i in "${!refs[@]}"; do
+    [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] && [ -z "${oids[i]:-}" ] || continue
+    [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
+    out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
+      { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
+    case "$out" in
+    MERGED) die "queue item $item records ${refs[i]}, which its forge reads MERGED with no merge commit: record it (agent-queue set $item merged=<sha>), then re-run" ;;
+    CLOSED) die "queue item $item records ${refs[i]}, closed unmerged or not found: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
+    esac
+    [ "$partial" -eq 0 ] || [ "$out" != OPEN ] || continue
+    [[ "$out" =~ ^[0-9a-f]{40}$ ]] ||
+      die "queue item $item records ${refs[i]}, which is $out: land it first (agent-land ${refs[i]##*#} --repo ${refs[i]%#*} --item $item --partial), then #$pr"
+    prior_oid[${refs[i]}]=$out
+  done
+}
+
+# mark_partial: the --partial marker follows the merge, never the attempt. Set before it, a merge that
+# failed left partial: yes on an item with nothing merged, and reap requeued it as "merged as a partial"
+# (ar-2904). Called once the PR is known merged (already MERGED, or gh/the API accepted the merge), ahead
+# of the state read, the proof and the record steps, so one that fails after the merge still leaves it.
+mark_partial() {
+  [ "$partial" -eq 1 ] || return 0
+  local out
+  out=$(aq_retry set "$item" partial=yes 2>&1) || fail item "$(lastline "$out")"
+}

@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
 
 bats_require_minimum_version 1.5.0
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   LAND="$REPO_ROOT/.local/bin/agent-land"
   LOG="$NOTES_FIXTURE/calls.log"
@@ -207,8 +207,9 @@ diff) case "$*" in *' -U0 '*)
   esac ;;
 # no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
 ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
-# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it)
-grep) [ -f "$NOTES_FIXTURE/ci.shape" ] ;;
+# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
+# ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
+grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
 esac
 EOF
   # comms-lint: keeps what it was given in linted.txt, prints lint.out and exits lint.rc (0 by default)

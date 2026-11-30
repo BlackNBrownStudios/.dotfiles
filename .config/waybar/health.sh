@@ -32,14 +32,10 @@ DOT=$'\u25cf'
 WORD=(up warn DOWN)
 
 title="<b>System</b>"
-unknown() {
-  emit "$(paint "$C_YEL" "$ICON ?")" "$title"$'\n'"$1" warn
-  exit 0
-}
 
 q='{__name__=~"cc:(overall_status|domain_status|watch_state|component_status)"}'
 q+=' or ({__name__=~"mqtt_figures_health_domains_(down|warn|up)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)'
-raw="$(prom_q "$q")" || unknown "cannot read $PROM_URL"
+raw="$(prom_q "$q")" || waybar_unknown "$ICON" "$title" "cannot read $PROM_URL"
 
 # level<TAB>domain<TAB>w or c<TAB>names: a system's tripped watches (`_` words, joined by US), else
 # its failing components on one comma line. Worst first then by name.
@@ -51,7 +47,7 @@ rows="$(jq -r '
   | (if $items == [] then ["c", ([$s[] | select(.__name__ == "cc:component_status" and .domain == $d.domain and .v > 0) | .component] | map(gsub("_"; " ")) | join(", "))]
      else ["w", ($items | join("\u001f"))] end) as $why
   | [$d.v, $d.domain, $why[0], $why[1]] | @tsv' <<< "$raw")"
-[ -n "$rows" ] || unknown "no cc:domain_status rows on $PROM_URL"
+[ -n "$rows" ] || waybar_unknown "$ICON" "$title" "no cc:domain_status rows on $PROM_URL"
 overall="$(jq -r 'first(.data.result[] | select(.metric.__name__ == "cc:overall_status") | .value[1] | tonumber | floor) // 1' <<< "$raw")"
 
 # down, warn, up as published, each - when no live topic sends it. Only the lease holder sends

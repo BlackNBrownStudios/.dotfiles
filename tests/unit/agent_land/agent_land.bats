@@ -3,9 +3,9 @@
 # stale head or closes a board row for a PR that never merged, so each stop gets a case.
 # gh, git and notes are stubbed; every call lands in calls.log in order.
 # One of two files, split so CI shards can spread them (the other is agent_land_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in agent_land/common.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in common.bash beside it.
 
-load 'agent_land/common'
+load 'common'
 
 @test "run from a checkout that is not the PR's head: stops before the body or anything else, names the PR's worktree" {
   printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
@@ -865,7 +865,7 @@ git fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
 git fetch -q origin
 git rev-list --count HEAD..origin/main
-git grep -qF shape-grow HEAD -- .github/workflows
+git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
 gh pr checks 42 --watch --fail-fast -i 30
@@ -1289,6 +1289,15 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
 
 @test "shape: a repo whose CI runs shape-grow leaves it to the checks and does not run it" {
   : >"$NOTES_FIXTURE/ci.shape"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
+  run grep -c '^shape-grow' "$LOG"
+  assert_output 0
+}
+
+@test "shape: a Forgejo repo whose checks run shape-grow (home-config) leaves it to the checks too" {
+  echo .forgejo/workflows >"$NOTES_FIXTURE/ci.shape.dir"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'

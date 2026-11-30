@@ -1,0 +1,15 @@
+# The fast-tier files whose tests run bun or nvim, one tests/-relative path a line. CI runs them in
+# their own shards (tests/shard.sh, the `editors` tier) in the image's editors stage, which has both;
+# every other fast shard loads the lean stage, which has neither, so a file that runs one of them and
+# is not listed here skips (nvim) or fails (bun) there. unit/ci_gate.bats fails on that file.
+unit/hunk_agent_request.bats
+unit/hunk_task_tag.bats
+integ/agent_request.bats
+integ/markdown_tasks.bats
+integ/notes_datetag.bats
+integ/notes_find.bats
+integ/notes_harpoon.bats
+integ/notes_save_sweep.bats
+integ/notes_sheet_save.bats
+integ/notes_tag_source.bats
+integ/notes_wikilink.bats

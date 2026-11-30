@@ -15,6 +15,8 @@ set -uo pipefail
 
 # shellcheck source=../lib/store-apps.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
+# shellcheck source=../lib/fmt.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/prom-textfile.sh
@@ -80,7 +82,6 @@ row() {
   else jq -c '. + {error: "review answer could not be counted"}' <<<"$1"; fi
 }
 http_why() { local d; d="$(store_api_error "$2")"; printf 'HTTP %s%s' "$1" "${d:+: $d}"; }
-uri() { jq -rn --arg v "$1" '$v | @uri'; }
 # createdDate carries an offset ("2026-11-14T09:30:00-08:00"), which fromdateiso8601 does not take.
 ASC_EPOCH_JQ='def epoch: capture("^(?<t>[0-9-]+T[0-9:]+)(\\.[0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
   | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end);'
@@ -92,7 +93,7 @@ steam() {
     n=$((n + 1))
     [ "$n" -le "$PAGES" ] || { row "$a" "more than $PAGES pages of reviews in the window"; return; }
     f="$TMP/steam.$2.$n"
-    code="$(store_fetch "$STEAM_REVIEWS/$app?json=1&filter=recent&language=all&purchase_type=all&review_type=all&num_per_page=$STEAM_PAGE&cursor=$(uri "$cur")" "" "$f")" \
+    code="$(store_fetch "$STEAM_REVIEWS/$app?json=1&filter=recent&language=all&purchase_type=all&review_type=all&num_per_page=$STEAM_PAGE&cursor=$(uri_enc "$cur")" "" "$f")" \
       || { row "$a" "review request failed"; return; }
     case "$code" in
       200) ;;
@@ -122,7 +123,7 @@ play() {
     n=$((n + 1))
     [ "$n" -le "$PAGES" ] || { row "$a" "more than $PAGES pages of reviews in the window"; return; }
     f="$TMP/play.$2.$n"
-    code="$(store_fetch "$PLAY_API/applications/$app/reviews?maxResults=$PLAY_PAGE${tok:+&token=$(uri "$tok")}" "$PLAY_TOKEN" "$f")" \
+    code="$(store_fetch "$PLAY_API/applications/$app/reviews?maxResults=$PLAY_PAGE${tok:+&token=$(uri_enc "$tok")}" "$PLAY_TOKEN" "$f")" \
       || { row "$a" "review request failed"; return; }
     [ "$code" = 200 ] || { row "$a" "$(http_why "$code" "$f")"; return; }
     tok="$(jq -r '.tokenPagination.nextPageToken // empty' "$f" 2>/dev/null)" || { row "$a" "review answer is not JSON"; return; }

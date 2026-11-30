@@ -55,7 +55,9 @@ for arg in "$@"; do
   esac
 done
 
-say()  { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
+SAY_QUIET=$QUIET
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"
 loud() { printf '%s\n' "$*"; }
 
 mkdir -p "$SKILLS"
