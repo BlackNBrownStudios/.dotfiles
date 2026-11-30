@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-DOTFILES_ROOT="${DOTFILES_ROOT:-$HOME/.dotfiles}"
+DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
 # rulesync source lives in the private overlay (~/.dotfiles-private), deployed at
 # ~/.config/rulesync-global. Absent on public-only machines (handled below).
 RULESYNC_ROOT="${RULESYNC_ROOT:-$HOME/.config/rulesync-global}"
@@ -398,4 +398,4 @@ fi
 
 # Mirror Claude agents + commands into OpenCode (skills/rules are read natively
 # by OpenCode from ~/.claude; agents/commands have no compat path).
-"$DOTFILES_ROOT/.config/codex/sync-opencode-claude-assets.sh"
+"$DOTFILES/.config/codex/sync-opencode-claude-assets.sh"

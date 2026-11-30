@@ -38,6 +38,8 @@ READY_DIR="$STORE/lease-ready"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$here/../lib/dotfiles-repos.sh"
 dotfiles=$(cd "$here/../.." && pwd)
 # The accounts file claude-acct itself reads (its CONF), so the two cannot name different accounts.
 accounts="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
@@ -68,7 +70,7 @@ codex_runs_here() {
 missing() {
   unsigned_accounts
   [ -s "${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml" ] || echo "sign in to GitHub: gh auth login"
-  [ -d "$HOME/.dotfiles-private/.git" ] ||
+  is_repo_root "$PRIV" ||
     echo "clone the private overlay: gh repo clone Kblack0610/.dotfiles-private ~/.dotfiles-private, then ~/.dotfiles-private/.local/bin/restore-private-state"
   ! codex_runs_here || [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] || echo "sign in to codex: codex login"
   return 0
@@ -78,7 +80,7 @@ missing() {
 # reads the last one). dotfiles-drift owns the comparison, including the grace a merge gets while
 # its pull is in flight.
 behind() {
-  local pub="${DOTFILES_DIR:-$HOME/.dotfiles}" priv="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}" repo
+  local pub="$PUB" priv="$PRIV" repo
   for repo in "$pub" "$priv"; do
     [ ! -e "$repo/.git" ] || timeout 30 git -C "$repo" fetch -q origin main >/dev/null 2>&1 || true
   done
@@ -100,7 +102,7 @@ behind() {
 # a merge base past it reads as missing.
 clone_shape() {
   local repo q specs
-  for repo in "${DOTFILES_DIR:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
+  for repo in "$PUB" "$PRIV"; do
     # Not a checkout of its own (missing, or a parent repo's), or no origin to fetch from: what it lacks
     # is another check's line.
     [ -e "$repo/.git" ] && [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$repo" && pwd -P)" ] &&

@@ -15,7 +15,7 @@ setup() {
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/rbw" && chmod +x "$SANDBOX/bin/rbw"
-  export DOTFILES_DIR="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0
+  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
@@ -29,7 +29,8 @@ sign_in_all() {
     case "$name" in '' | '#'*) continue ;; esac
     printf 'sk-ant-oat01-%s' "$name" >"$CLAUDE_ACCT_TOKEN_DIR/$name"
   done <"$CLAUDE_ACCT_CONFIG"
-  mkdir -p "$HOME/.config/gh" "$HOME/.dotfiles-private/.git" "$HOME/.codex"
+  mkdir -p "$HOME/.config/gh" "$HOME/.codex"
+  git init -q "$HOME/.dotfiles-private" # a real repo: is_repo_root reads an empty .git directory as none
   echo 'github.com: {}' >"$HOME/.config/gh/hosts.yml"
   echo '{}' >"$HOME/.codex/auth.json"
 }
@@ -171,15 +172,15 @@ EOF
   git clone -q "$SANDBOX/dot.git" "$SANDBOX/work" 2>/dev/null
   git -C "$SANDBOX/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
   git -C "$SANDBOX/work" push -q origin HEAD:main
-  git clone -q -b main "$SANDBOX/dot.git" "$DOTFILES_DIR"
+  git clone -q -b main "$SANDBOX/dot.git" "$DOTFILES"
   GIT_COMMITTER_DATE='2026-01-01T00:00:00' git -C "$SANDBOX/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m two
   git -C "$SANDBOX/work" push -q origin HEAD:main
   run "$FLEET_NODE" ready
   assert_failure 1
   # ready fetched first, so the commit pushed after the clone counts.
-  assert_output --partial "$DOTFILES_DIR is behind origin/main (1 commit(s)"
-  assert_output --partial "dotfiles-autopull --now $DOTFILES_DIR"
-  git -C "$DOTFILES_DIR" merge -q --ff-only origin/main
+  assert_output --partial "$DOTFILES is behind origin/main (1 commit(s)"
+  assert_output --partial "dotfiles-autopull --now $DOTFILES"
+  git -C "$DOTFILES" merge -q --ff-only origin/main
   run "$FLEET_NODE" ready
   assert_success
 }
@@ -199,15 +200,15 @@ dot_origin() {
   # remote-tracking ref and the shepherd's takeover read it as unpushed.
   lease_ready_all
   dot_origin
-  git clone -q --depth 1 -b main "file://$SANDBOX/dot.git" "$DOTFILES_DIR"
+  git clone -q --depth 1 -b main "file://$SANDBOX/dot.git" "$DOTFILES"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_line --partial "$DOTFILES_DIR fetches only some branches, so a pushed agent branch reads as unpushed: "
-  assert_line --partial "$DOTFILES_DIR is a shallow clone, so history stops at its graft: "
+  assert_line --partial "$DOTFILES fetches only some branches, so a pushed agent branch reads as unpushed: "
+  assert_line --partial "$DOTFILES is a shallow clone, so history stops at its graft: "
   assert_equal "${#lines[@]}" 2
   local line
   for line in "${lines[@]}"; do bash -c "${line#*: }"; done
-  run git -C "$DOTFILES_DIR" branch -r --contains origin/agent-1
+  run git -C "$DOTFILES" branch -r --contains origin/agent-1
   assert_output --partial 'origin/agent-1'
   run "$FLEET_NODE" ready
   assert_success
@@ -217,12 +218,12 @@ dot_origin() {
 @test "a full clone that fetches only main names the fetch, not a shallow history" {
   lease_ready_all
   dot_origin
-  git clone -q --single-branch -b main "$SANDBOX/dot.git" "$DOTFILES_DIR"
+  git clone -q --single-branch -b main "$SANDBOX/dot.git" "$DOTFILES"
   local q
-  q=$(printf %q "$DOTFILES_DIR") # the sandbox path has a space, so the printed commands quote it
+  q=$(printf %q "$DOTFILES") # the sandbox path has a space, so the printed commands quote it
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "$DOTFILES_DIR fetches only some branches, so a pushed agent branch reads as unpushed: git -C $q remote set-branches --add origin '*' && git -C $q fetch origin"
+  assert_output "$DOTFILES fetches only some branches, so a pushed agent branch reads as unpushed: git -C $q remote set-branches --add origin '*' && git -C $q fetch origin"
 }
 
 @test "a store remote it cannot reach is not ready, the other still counts" {

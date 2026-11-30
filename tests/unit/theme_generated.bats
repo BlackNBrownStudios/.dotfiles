@@ -230,7 +230,7 @@ hypr_read_keys() {
   [ -n "$theme" ]
   root="$BATS_TEST_TMPDIR/dotfiles"
   mkdir -p "$root/.termux"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" "$theme" --only termux
+  DOTFILES="$root" run "$THEME_SWITCH" "$theme" --only termux
   assert_success
   run diff "$committed" "$root/.termux/colors.properties"
   assert_success
@@ -242,15 +242,15 @@ hypr_read_keys() {
   local root="$BATS_TEST_TMPDIR/dotfiles"
   mkdir -p "$root" "$HOME/.config/swaync" "$HOME/.config/noctalia"
   ln -s "$root" "$HOME/.dotfiles"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" batman --only swaync,noctalia
+  DOTFILES="$root" run "$THEME_SWITCH" batman --only swaync,noctalia
   assert_success
   # The relative link stow writes, resolving to the render.
   case "$(readlink "$HOME/.config/swaync/style.css")" in /*) false ;; esac
   assert_equal "$(readlink -f "$HOME/.config/swaync/style.css")" "$(readlink -f "$root/.config/swaync/style.css")"
   assert_equal "$(readlink -f "$HOME/.config/noctalia/palettes/dotfiles.json")" "$(readlink -f "$root/.config/noctalia/palettes/dotfiles.json")"
-  # Negative control: a worktree render (DOTFILES_ROOT is not ~/.dotfiles) links nothing.
+  # Negative control: a worktree render (DOTFILES is not ~/.dotfiles) links nothing.
   rm "$HOME/.config/swaync/style.css"
-  DOTFILES_ROOT="$BATS_TEST_TMPDIR/worktree" run "$THEME_SWITCH" batman --only swaync
+  DOTFILES="$BATS_TEST_TMPDIR/worktree" run "$THEME_SWITCH" batman --only swaync
   assert_success
   [ ! -e "$HOME/.config/swaync/style.css" ] && [ ! -L "$HOME/.config/swaync/style.css" ]
 }
@@ -261,7 +261,7 @@ hypr_read_keys() {
   ln -s "$root" "$HOME/.dotfiles"
   # The copy an unfold moved out of the checkout: a plain file, last switch's colours.
   echo stale > "$HOME/.config/swaync/style.css"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" batman --only swaync
+  DOTFILES="$root" run "$THEME_SWITCH" batman --only swaync
   assert_success
   assert [ -L "$HOME/.config/swaync/style.css" ]
   assert_equal "$(readlink -f "$HOME/.config/swaync/style.css")" "$(readlink -f "$root/.config/swaync/style.css")"
@@ -269,7 +269,7 @@ hypr_read_keys() {
   # Folded: ~/.config/noctalia is the repo dir itself, so the render is already in place.
   mkdir -p "$root/.config/noctalia"
   ln -s "$root/.config/noctalia" "$HOME/.config/noctalia"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" batman --only noctalia
+  DOTFILES="$root" run "$THEME_SWITCH" batman --only noctalia
   assert_success
   assert [ -f "$root/.config/noctalia/palettes/dotfiles.json" ] && assert [ ! -L "$root/.config/noctalia/palettes/dotfiles.json" ]
 }
@@ -278,7 +278,7 @@ hypr_read_keys() {
   local root="$BATS_TEST_TMPDIR/dotfiles"
   mkdir -p "$root"
   ln -s "$root" "$HOME/.dotfiles"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" batman --only swaync
+  DOTFILES="$root" run "$THEME_SWITCH" batman --only swaync
   assert_success
   [ ! -e "$HOME/.config/swaync" ]
 }
@@ -286,7 +286,7 @@ hypr_read_keys() {
 @test "the noctalia palette is JSON whose every colour is a hex value from the theme" {
   local root="$BATS_TEST_TMPDIR/dotfiles" out
   mkdir -p "$root"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" batman --only noctalia
+  DOTFILES="$root" run "$THEME_SWITCH" batman --only noctalia
   assert_success
   out="$root/.config/noctalia/palettes/dotfiles.json"
   # 16 dark roles, 6 terminal keys and 16 ANSI colours, each "#rrggbb": an unset palette
@@ -302,12 +302,12 @@ hypr_read_keys() {
   # --dry-run: a real full switch would signal the live kitty, dunst and hyprland.
   local root="$BATS_TEST_TMPDIR/dotfiles"
   mkdir -p "$root/.termux"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" arthur --dry-run
+  DOTFILES="$root" run "$THEME_SWITCH" arthur --dry-run
   assert_success
   assert_output --partial "termux: tracked render left as is"
   refute_output --partial "termux: would regenerate"
   # Negative control: naming it writes it.
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" arthur --only termux
+  DOTFILES="$root" run "$THEME_SWITCH" arthur --only termux
   assert_success
   run grep -c 'palettes/arthur.sh' "$root/.termux/colors.properties"
   assert_output 1
@@ -316,7 +316,7 @@ hypr_read_keys() {
 @test "nvim, starship and lazygit render only ignored files, the templates with the palette's colours" {
   local root="$BATS_TEST_TMPDIR/dotfiles" rel tpl="$REPO_ROOT/.local/src/theme/templates"
   mkdir -p "$root"
-  DOTFILES_ROOT="$root" run "$THEME_SWITCH" arthur --only nvim,starship,lazygit
+  DOTFILES="$root" run "$THEME_SWITCH" arthur --only nvim,starship,lazygit
   assert_success
   # Every file the run wrote is one git ignores, so the main checkout stays clean.
   while IFS= read -r rel; do

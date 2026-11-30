@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Runs before the clone and the stow, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # bootstrap.sh — Lazer-style one-liner entry point for Linux / macOS / WSL.
 #
 # Designed to be piped from a fetch tool (no clone required up-front):
@@ -12,7 +13,7 @@
 #
 # What this does:
 #   1. Installs git via the system package manager if missing.
-#   2. Clones the dotfiles to $DOTFILES_DIR (default: ~/.dotfiles), or pulls if present.
+#   2. Clones the dotfiles to $DOTFILES (default: ~/.dotfiles), or pulls if present.
 #   3. exec's install.sh with stdin reattached to /dev/tty so its prompts work.
 #
 # Idempotent: re-running re-pulls and re-runs the installer.
@@ -20,7 +21,7 @@
 set -euo pipefail
 
 DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/Kblack0610/.dotfiles.git}"
-DOTFILES_DIR="${DOTFILES_DIR:-$HOME/.dotfiles}"
+DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
 
 step() { printf '\033[0;34m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!!  %s\033[0m\n' "$*" >&2; }
@@ -38,17 +39,17 @@ if ! command -v git &>/dev/null; then
 fi
 
 # 2. Clone or fast-forward the repo.
-if [[ ! -d "$DOTFILES_DIR" ]]; then
-    step "Cloning $DOTFILES_REPO -> $DOTFILES_DIR"
-    git clone "$DOTFILES_REPO" "$DOTFILES_DIR"
+if [[ ! -d "$DOTFILES" ]]; then
+    step "Cloning $DOTFILES_REPO -> $DOTFILES"
+    git clone "$DOTFILES_REPO" "$DOTFILES"
 else
-    step "Dotfiles already at $DOTFILES_DIR — pulling latest"
-    git -C "$DOTFILES_DIR" pull --ff-only || warn "git pull --ff-only failed (local divergence?); continuing with on-disk version"
+    step "Dotfiles already at $DOTFILES — pulling latest"
+    git -C "$DOTFILES" pull --ff-only || warn "git pull --ff-only failed (local divergence?); continuing with on-disk version"
 fi
 
 # 3. Hand off. Reattach stdin to /dev/tty so install.sh's interactive prompts
 #    work even when bootstrap was piped in (stdin was the script bytes).
-INSTALLER="$DOTFILES_DIR/.local/src/installation_scripts/install.sh"
+INSTALLER="$DOTFILES/.local/src/installation_scripts/install.sh"
 [[ -f "$INSTALLER" ]] || die "Installer not found at $INSTALLER — bad clone?"
 
 # Args passed to bootstrap.sh (e.g. --no-sudo) are forwarded to install.sh.
