@@ -89,12 +89,13 @@ setup() {
   PICK_CHANGED=.local/src/agent-run/lib/role.sh run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   assert_line integ/agent_run_stdin.bats
-  # tmx links to .local/src/tmux/servers.sh, which sources tmux-pane.sh; sessionizer.bats names tmx only.
-  run grep -c 'servers\.sh\|tmux-pane' "$BATS_TEST_DIRNAME/../integ/sessionizer.bats"
-  assert_output 0
+  # tmx links to .local/src/tmux/servers.sh, which sources tmux-pane.sh; tmx_hop.bats runs it. The
+  # picker reading a bare `tmx` as that entry point is in test_pick.bats; sessionizer.bats only
+  # asserts calls the recording tmx stub logged, so it is not picked (ci-pr-shard-demand).
   PICK_CHANGED=.local/lib/tmux-pane.sh run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
-  assert_line integ/sessionizer.bats
+  assert_line integ/tmx_hop.bats
+  refute_line integ/sessionizer.bats
 }
 
 @test "rust: main runs every crate; a pull request runs the crates it touches and their path dependents" {
