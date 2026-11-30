@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# skill-drift part: path, command, knob and line-reference checks over a doc.
+# Functions only, sourced by .local/bin/skill-drift, which owns the globals they read and the modes
+# that call them. No top-level side effect, so the sourcing order does not matter.
+
+# expand_home <path> -> HOME_PATH, with a leading ~/ or $HOME/ resolved (no subshell: it runs per path).
+expand_home() { HOME_PATH="${1/#\~\//$HOME/}"; HOME_PATH="${HOME_PATH/#\$HOME\//$HOME/}"; }
+
+# A path with a space is one path only inside a backtick span; bare prose cuts at the
+# space. The token regex stops at the space, so when the cut token is missing, try the
+# span that starts with it, whole and then one trailing word shorter at a time
+# (`~/Library/Application Support/x --flag`).
+spaced_path_exists() {
+  local span cand c
+  while IFS= read -r span; do
+    span="${span#\`}"; span="${span%\`}"
+    case "$span" in "$2 "*) ;; *) continue ;; esac
+    cand="$span"
+    while :; do
+      c="${cand/#\~\//$HOME/}"; c="${c/#\$HOME\//$HOME/}"; c="${c%/}"
+      [ -e "$c" ] && return 0
+      case "$cand" in *' '*) cand="${cand% *}" ;; *) break ;; esac
+    done
+  done < <(grep -v 'skill-drift: ignore' "$1" | grep -oE '`(~|\$HOME)/[^`]* [^`]*`')
+  return 1
+}
+
+# Pull every ~/... or $HOME/... token out of the prose and test it. A path is
+# only CHECKABLE if it is concrete: placeholders (<repo>, {project}, *.md, ...)
+# describe a shape, not a file, and testing them would produce pure noise.
+#
+# The token keeps its < > { } * ? so the placeholder test below can see them:
+# `~/.cache/x/p<N>/` cut at the < read as a missing `~/.cache/x/p`; now it is
+# checked as `~/.cache/x`.
+#
+# A trailing - or . means the regex stopped mid-template (`.../briefs/YYYY-MM-DD-`,
+# `.../2026-04-30-<slug>`), not that a file is missing. Capitalised sanitisation
+# stand-ins (AcmeCorp, YYYY) are the same story as *.example.internal.
+check_paths() {
+  local skill="$1" f="$2" p orig
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    orig="$p"
+    case "$p" in
+      *'...'*) continue ;;
+      # ~/Library is the macOS home tree: on any other host it names the agent machine's files.
+      '~/Library'|'$HOME/Library'|'~/Library/'*|'$HOME/Library/'*) [ "$(uname -s)" = Darwin ] || continue ;;
+      # A placeholder or brace list: only the concrete directory before it is
+      # checkable (`~/.openclaw/{a,b}` names a dead ~/.openclaw).
+      *'<'*|*'>'*|*'{'*|*'}'*|*'*'*|*'?'*)
+        p="${p%%[\<\>\{\}\*\?]*}"; p="${p%/*}"
+        case "$p" in '~'|'$HOME'|'') continue ;; esac ;;
+      *'example.internal'*|*AcmeCorp*|*YYYY*|*vX.Y.Z*) continue ;;
+      *-|*.) continue ;;
+      *'$'*) case "$p" in '$HOME/'*) : ;; *) continue ;; esac ;;
+    esac
+    expand_home "$p"; p="$HOME_PATH"
+    p="${p%/}"
+    [ -e "$p" ] || spaced_path_exists "$f" "$orig" || add DEADPATH "$skill" "${p/#$HOME/\~}" "path does not exist$(at_line "$f" "$orig")"
+  done < <(
+    # An scp-style `host:~/x` (a lowercase hostname right before the colon) is another
+    # host's file, so it is dropped first; `PATH=$HOME/a:~/b` keeps both paths.
+    grep -v 'skill-drift: ignore' "$f" \
+      | sed -E 's/(^|[[:space:]`(])[a-z0-9][a-z0-9.@-]*:~\/[A-Za-z0-9._~\/<>{}*?@-]*/\1/g' \
+      | grep -oE '(~|\$HOME)/[A-Za-z0-9._~/<>{}*?@-]*[A-Za-z0-9._>}*?@-]' \
+      | sort -u
+  )
+  return 0
+}
+
+# In --docs mode a finding carries the doc's first line naming it, since a doc
+# has no SKILL.md-sized scope and the fixer needs to land on it. Off for skills:
+# the detail string is part of the baseline key, so adding it would mark every
+# baselined skill finding NEW.
+at_line() {
+  [ "$MODE" = docs ] || return 0
+  local n
+  n=$(grep -m1 -nF -- "$2" "$1" | cut -d: -f1)
+  [ -n "$n" ] && printf ' (line %s)' "$n"
+  return 0
+}
+
+# The first token of a COMMAND line inside a ```bash fence. Two filters keep this
+# from reading prose as shell, which is the whole difficulty: a continuation line
+# (previous line ended in \ | && ||) has no command in first position, and a line
+# with no flag, path, assignment, pipe or quote in it is English, not a command.
+# Without those, `bump the version` reports a missing tool called "bump".
+check_cmds() {
+  local skill="$1" f="$2" c defined
+  # A shell function a shell fence of the doc defines (`mem0() {`, `function mem0 {`) is
+  # called by the steps after it, not looked up on PATH.
+  defined=$(awk '
+      /^[[:space:]]*```(bash|sh|shell|console)[[:space:]]*$/ { inblock=1; next }
+      /^[[:space:]]*```/ { inblock=0; next }
+      inblock && match($0, /^[[:space:]]*(function[[:space:]]+[a-z][a-z0-9_-]*|[a-z][a-z0-9_-]*[[:space:]]*\(\))/) {
+        d = substr($0, RSTART, RLENGTH); sub(/^[[:space:]]*(function[[:space:]]+)?/, "", d); sub(/[[:space:]]*\(\)$/, "", d); print d
+      }' "$f")
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    is_common "$c" && continue
+    grep -qxF -- "$c" <<<"$defined" && continue
+    command -v "$c" >/dev/null 2>&1 && continue
+    add NOCMD "$skill" "$c" "command not found on PATH$(at_line "$f" "$c")"
+  done < <(
+    awk '
+      /^[[:space:]]*```(bash|sh|shell|console)[[:space:]]*$/ { inblock=1; cont=0; inq=0; hd=""; next }
+      /^[[:space:]]*```/ { inblock=0; next }
+      !inblock || /skill-drift: ignore/ { next }
+      {
+        line = $0
+        sub(/^[[:space:]]+/, "", line)
+        # Data, not commands: a heredoc body, and the lines of a single-quoted
+        # string that spans lines (a GraphQL or jq program). Their first words
+        # ("number", "from") are not tools.
+        if (hd != "") { if (line == hd) hd = ""; next }
+        # Count the quotes that are not inside "..." or a trailing # comment, so
+        # an apostrophe in a "..." string or a trailing comment opens no string.
+        tmp = line; gsub(/"[^"]*"/, "", tmp); sub(/(^|[[:space:]])#.*$/, "", tmp)
+        nq = gsub(/\047/, "", tmp)
+        if (inq) { if (nq % 2) inq = 0; next }
+        if (line ~ /^#/) next                   # a comment, not a root prompt
+        if (nq % 2) inq = 1
+        if (match(tmp, /<<-?[[:space:]]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) {
+          hd = substr(tmp, RSTART, RLENGTH); sub(/^<<-?[[:space:]]*["\047]?/, "", hd)
+        }
+        sub(/^[$][[:space:]]+/, "", line)
+        was_cont = cont
+        cont = (line ~ /(\\|\||&&|\|\|)[[:space:]]*$/)
+        if (was_cont) next                      # continuation: no command here
+        # A command line carries a flag, a path, a pipe/redirect, or is a bare
+        # invocation. Prose ("bump the version", "crash-free rate > 99.5%")
+        # carries none of those. Precision over recall: a noisy report is an
+        # ignored report, and DEADPATH already does the heavy lifting.
+        if (line ~ /(^| )--?[A-Za-z]/)      { print line; next }   # flag
+        if (line ~ /(^| )[~\/]|[a-z]\//)    { print line; next }   # path
+        if (line ~ /\||>|\$\(/)             { print line; next }   # pipe/subshell
+        if (line ~ /^[a-z][a-z0-9_-]*$/)    { print line; next }   # bare invocation
+      }
+    ' "$f" \
+      | awk '{print $1}' \
+      | grep -xE '[a-z][a-z0-9_-]*' \
+      | sort -u
+  )
+  return 0
+}
+
+# knob_pairs [each]: "NAME N" per line, and "NAME" alone for a name with two values; with
+# `each`, every setting counts, so two confs at one number are two values.
+knob_pairs() {
+  sed -E 's/^[^A-Z]*([A-Z][A-Z0-9_]*)[^0-9]*([0-9]+).*/\1 \2/' \
+    | awk -v each="${1:-}" '{ n[$1] += (each != "" || !seen[$0]++); v[$1] = $2 }
+        END { for (k in n) print k, (n[k] == 1 ? v[k] : "") }'
+}
+
+load_knobs() {
+  [ "$KNOBS_LOADED" = 1 ] && return 0
+  KNOBS_LOADED=1
+  local k v
+  while read -r k v; do KNOB_DEF[$k]="$v"; done \
+    < <(grep -rhoE '^[[:space:]]*: "\$\{[A-Z][A-Z0-9_]*:=[0-9]+\}"' "$(dirname "$(readlink -f "$0")")" | knob_pairs)
+  while read -r k v; do KNOB_CONF[$k]="$v"; done \
+    < <(find -L "$AGENTCTL_DIR" -name '*.conf' -type f -exec grep -hoE '^[[:space:]]*(export[[:space:]]+)?[A-Z][A-Z0-9_]*=[0-9]+([[:space:]#]|$)' {} + 2>/dev/null | knob_pairs each)
+}
+
+check_knob() {
+  local hit frag k v m e msg at
+  grep -qE "$KNOB_RE" "$2" || return 0
+  load_knobs
+  while IFS= read -r hit; do
+    frag="${hit#*:}"; k="${frag%%[^A-Z0-9_]*}"
+    e="${KNOB_CONF[$k]-${KNOB_DEF[$k]-}}"
+    [ -n "$e" ] && [[ "$frag" =~ ^$KNOB_RE ]] || continue
+    v="${BASH_REMATCH[4]}" m="${BASH_REMATCH[6]}"
+    if [ -n "$m" ]; then
+      [ "$v" = "${KNOB_DEF[$k]-}" ] && [ "$m" = "$e" ] && continue
+    else
+      [ "$v" = "$e" ] && continue
+    fi
+    msg="states $v"; [ -z "$m" ] || msg="states $v with the conf at $m"
+    at=""; [ "$MODE" != docs ] || at=" (line ${hit%%:*})"
+    add KNOB "$1" "$k" "$msg, the effective value is $e (default ${KNOB_DEF[$k]:-none})$at"
+  # An ignored line is blanked, not dropped, so grep -n numbers the doc's own lines.
+  done < <(sed 's/.*skill-drift: ignore.*//' "$2" \
+    | grep -noE "(^|[^A-Za-z0-9_])$KNOB_RE(\.([^0-9A-Za-z]|\$)|[^0-9A-Za-z.:/-]|\$)" \
+    | sed -E 's/^([0-9]+):[^A-Z]?/\1:/')
+  return 0
+}
+
+check_lineref() {
+  local tok p n hi file top="" ln
+  grep -qE "$LINEREF_RE" "$2" || return 0
+  while IFS= read -r tok; do
+    p="${tok%:*}" n="${tok##*:}" hi="${n#*-}"
+    case "$p" in
+      '~/'*|'$HOME/'*) expand_home "$p"; file="$HOME_PATH" ;;
+      *) [ -n "$top" ] || top=$(git -C "$(dirname "$(readlink -f "$2")")" rev-parse --show-toplevel 2>/dev/null) || top=/nonexistent
+         file="$top/$p" ;;
+    esac
+    [ -f "$file" ] || continue
+    # grep -I counts a binary file as 0 lines, so it is skipped with an empty one.
+    [ -n "${LINE_COUNT[$file]+x}" ] || LINE_COUNT[$file]=$(grep -Ic '' "$file")
+    ln="${LINE_COUNT[$file]}"
+    [ "$ln" -gt 0 ] || continue
+    [ "$hi" -le "$ln" ] || add LINEREF "$1" "$tok" "line $hi is past the end of ${p##*/} ($ln lines)$(at_line "$2" "$tok")"
+  done < <(grep -v 'skill-drift: ignore' "$2" \
+    | grep -oE "(^|[[:space:]\`(])$LINEREF_RE" \
+    | sed -E 's/^[[:space:]`(]//' | sort -u)
+  return 0
+}
