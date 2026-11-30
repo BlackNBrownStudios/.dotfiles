@@ -2,8 +2,9 @@
 """PreToolUse(Bash) guard: no agent session cuts a release.
 
 The human, 2026-11-19 (epic ucp-2709, plan pure-dreaming-kernighan): a release must be impossible
-for an agent to cut. The system cuts it (the playground's `cut.yml`, started by the `release-cut`
-lane when the sprint's window says so; bnb-game-servers' `registry.yaml` on each merge to main). An agent fixes and improves the release pipeline, and may re-send a cut
+for an agent to cut. The system cuts it (the playground's `cut.yml`, started by the
+`release-cut` lane when the sprint's window says so; bnb-game-servers' `registry.yaml` on each
+merge to main). An agent fixes and improves the release pipeline, and may re-send a cut
 that already exists. Until then a coordinator answered "no release until X" with an advisory hold
 that nothing read, and the `release` skill told a session to tag and dispatch.
 
