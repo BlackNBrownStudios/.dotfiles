@@ -485,6 +485,30 @@ const settings = {
   ],
 };
 
+// Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
+const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+
+// Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
+const settingsLive = {
+  holds: {
+    error: null, hours: [1, 4, 12, 24], dispatch_held: true,
+    rows: [
+      { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
+      { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
+    ],
+  },
+  pause: { error: null, paused: true, since: "Mon 30 Nov 07:00", reason: shown("note", "rebooting the workstation"), level: "warn" },
+  mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "human", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
+  watches: {
+    error: null, tripped: 1, paused: 1,
+    rows: [
+      { name: "disk-pressure", state: "TRIP", level: "bad", severity: "high", system: "fleet", what: shown("note", "The workstation disk is past 90 percent used"), paused: false },
+      { name: "gateway-latency", state: "OK", level: "ok", severity: "medium", system: "llm", what: shown("note", "The gateway answers within its p95 budget"), paused: false },
+      { name: "store-sync-lag", state: "OK", level: "neutral", severity: "low", system: "notes", what: shown("note", "The notes store syncs within ten minutes"), paused: true },
+    ],
+  },
+};
+
 // Releases: agent-web's releases::Shown, one row per hub_core::releases::App whose cells are
 // worded from its channels (hub_core::releases), each channel keyed `project|id` uniquely.
 const REL_STATUS = [["ok", "ok"], ["drift", "bad"], ["released", "warn"]];
@@ -631,7 +655,7 @@ export const FIXTURES = {
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/history": logHistory, "/api/actions": actions,
-  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
+  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };
