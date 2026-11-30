@@ -374,7 +374,7 @@ def read_record():
     return [r for r in rows if isinstance(r, dict)]
 
 
-def runs(text, n):
+def line_runs(text, n):
     """Every run of n consecutive lines in text, first to last."""
     if text is None or n < 1:
         return []
@@ -386,7 +386,7 @@ def runs(text, n):
 
 def windows(text, n):
     """The hash of every run of n consecutive lines in text, as ctx_hash reads a neighbourhood."""
-    return {ctx_hash(r) for r in runs(text, n)}
+    return {ctx_hash(r) for r in line_runs(text, n)}
 
 
 class Repo:
@@ -554,7 +554,7 @@ def flagged_text(repo, f, final):
     elif repo.has(final):
         tries.append((final, f["file"]))
     for sha, path in tries:
-        for rows in runs(repo.show(sha, path), f["ctx_n"]):
+        for rows in line_runs(repo.show(sha, path), f["ctx_n"]):
             if ctx_hash(rows) == f["ctx"]:
                 return {s.strip() for s in rows if len(s.strip()) >= MIN_CODE}
     return set()
@@ -654,6 +654,41 @@ def write_cache(version, units):
         pass
 
 
+def merged(p):
+    """Whether a PR store row is a merged PR with its merge commit."""
+    return p is not None and p.get("state") == "MERGED" and bool(p.get("merge_sha"))
+
+
+def unit_key(x, pr_of):
+    """The cache key of a review or finding line: its clone and its PR's merge, or None."""
+    p = pr_of.get(x.get("rid"))
+    return f"{x.get('root') or ''}\t{p['merge_sha']}" if merged(p) else None
+
+
+def reviews_by_unit(reviews, pr_of):
+    """({key: {rid}}, {key: PR}) of every review of a merged PR: a key whose reviews changed since
+    it was kept is read again."""
+    rids_of, p_of = {}, {}
+    for r in reviews:
+        k = unit_key(r, pr_of)
+        if k:
+            rids_of.setdefault(k, set()).add(str(r.get("rid")))
+            p_of[k] = pr_of.get(r.get("rid"))
+    return rids_of, p_of
+
+
+def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now):
+    """The cache to keep: every key whose window closed with every read good and no row pending, as
+    {rids, rows}. A kept key this run could not reach (its store unread) stays; one whose reviews
+    changed is replaced or dropped."""
+    keep = {k: v for k, v in kept.items() if k not in rids_of or k in reuse}
+    for k, idx in rows_of.items():
+        closed = (at_epoch(p_of[k].get("merged_at")) or now) + REVIEW_WINDOW_D * 86400 <= now
+        if closed and k not in transient and all(labelled[i]["outcome"] != "pending" for i in idx):
+            keep[k] = {"rids": sorted(rids_of[k]), "rows": [labelled[i] for i in idx]}
+    return keep
+
+
 def label(now, cache=True):
     """Every finding's verdict and every miss in the record, as judge-eval's verdict rows. The run
     has LABEL_S of its own, from its start; a read past it is unscorable. With `cache`, a merged PR
@@ -681,21 +716,10 @@ def label(now, cache=True):
             units[key] = {"commits": repos[root].after(p["merge_sha"], until), "fixed": {}, "missed": set()}
         return units[key]
 
-    def merged(p):
-        return p is not None and p.get("state") == "MERGED" and bool(p.get("merge_sha"))
-
     def ukey(x):
-        """The cache key of a review or finding line: its clone and its PR's merge, or None."""
-        p = pr_of.get(x.get("rid"))
-        return f"{x.get('root') or ''}\t{p['merge_sha']}" if merged(p) else None
+        return unit_key(x, pr_of)
 
-    # Every review of a merged PR, by key: a key whose reviews changed since it was kept is read again.
-    rids_of, p_of = {}, {}
-    for r in reviews:
-        k = ukey(r)
-        if k:
-            rids_of.setdefault(k, set()).add(str(r.get("rid")))
-            p_of[k] = pr_of.get(r.get("rid"))
+    rids_of, p_of = reviews_by_unit(reviews, pr_of)
     version = script_hash() if cache else ""
     kept = read_cache(version) if cache else {}
     reuse = {k: v for k, v in kept.items() if k in rids_of and set(v["rids"]) == rids_of[k]}
@@ -761,12 +785,7 @@ def label(now, cache=True):
                 if labelled[i]["outcome"] in ("tp", "fp"):
                     labelled[i].update(outcome="unscorable", human="", answered_at=None, unscorable=f"misses unread: {e}")
     if cache:
-        # A key this run could not reach (its store unread) stays kept; one whose reviews changed is replaced.
-        keep = {k: v for k, v in kept.items() if k not in rids_of or k in reuse}
-        for k, idx in rows_of.items():
-            closed = (at_epoch(p_of[k].get("merged_at")) or now) + REVIEW_WINDOW_D * 86400 <= now
-            if closed and k not in transient and all(labelled[i]["outcome"] != "pending" for i in idx):
-                keep[k] = {"rids": sorted(rids_of[k]), "rows": [labelled[i] for i in idx]}
+        keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now)
         if keep != kept:
             write_cache(version, keep)
     for v in reuse.values():
