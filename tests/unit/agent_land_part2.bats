@@ -1209,6 +1209,21 @@ EOS
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
 }
 
+@test "a warning agent-queue show prints on stderr stays out of the item JSON: the landing still closes the item" {
+  item tidy-loader
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+[ "\$1" = show ] && echo "agent-queue: tidy-loader: a phase line it was filed for is gone from plan.md" >&2
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run "$LAND" 42 --item tidy-loader
+  assert_success
+  refute_output --partial 'parse error'
+  assert_output --partial 'item: tidy-loader done with pr:o/r#42'
+}
+
 @test "a lock that stays busy past every try fails the item step, naming the lock" {
   item tidy-loader
   lock_busy set 9
