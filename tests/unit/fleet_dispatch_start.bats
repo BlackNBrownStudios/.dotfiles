@@ -2414,6 +2414,10 @@ EOF
   assert_output --partial 'This PR is on Forgejo (git.example/o/game), not GitHub'
   assert_output --partial 'git fetch <remote> pull/12/head && git checkout --detach FETCH_HEAD'
   assert_output --partial 'https://git.example/api/v1/repos/o/game/pulls/12'
+  # The token reaches curl on its stdin, never its argv, where ps shows it.
+  assert_output --partial '| curl -s -K - https://git.example/'
+  refute_output --partial 'curl -s -H'
+  assert_output --partial 'base: .base.ref'
   refute_output --partial 'gh pr '
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   # NEGATIVE CONTROL: a GitHub PR keeps the gh steps.
