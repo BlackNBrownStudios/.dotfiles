@@ -118,7 +118,9 @@ is conditional on the ETag in the store's sync.json (a 304 when no PR changed), 
 page; a Forgejo pull mirror, whose PRs are off, is synced with none. A Forgejo PR the store holds OPEN
 that the read missed and the open list lacks is read alone, and a 404 (deleted on the forge) is CLOSED. A store's last sync and
 error per repo are in that sync.json; a pass that read the list drops the entry of a repo no longer on it
-(retired, archived), which a reader would otherwise report as stale forever. No reader stores a PR fact of its own:
+(retired, archived), which a reader would otherwise report as stale forever. A sync that sees a PR it held OPEN read
+MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAIL, wakes a fleet-dispatch kick once
+(dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
@@ -1062,12 +1064,42 @@ def newest_prs(name, rows, last):
     return list(out.values())
 
 
-def sync_prs(forge, repo, host, t, wait=True):
+WAKE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "dispatch-wake.sh")
+
+
+def dispatch_wake(why):
+    """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
+    ~/.agent/dispatch/.wake). Never fails: a wake not written is read by the next timed pass."""
+    try:
+        subprocess.run(["bash", "-c", '. "$1" && dispatch_wake "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def pr_events(forge, repo, rows, was, last, finished):
+    """The PR events a sync saw, for the wake: each PR `was` (number -> state before the write) held OPEN
+    that a row of this read has MERGED or CLOSED, and each open PR of `last` (the store after the write)
+    whose head a run that finished this pass (`finished`, its shas) left FAIL (pr_checks). A PR the store
+    did not hold yet (a cold read) is no event."""
+    out = [f"#{r['number']} {r['state'].lower()}" for r in rows
+           if r.get("state") in ("MERGED", "CLOSED") and was.get(r["number"]) == "OPEN"]
+    heads = [dict(r) for r in last.values() if r.get("state") == "OPEN" and r.get("head_sha") in finished] if finished else []
+    if heads:
+        pr_checks(forge, repo, heads)
+        out += [f"#{r['number']} red" for r in heads if r.get("ci") == "FAIL"]
+    return out
+
+
+def sync_prs(forge, repo, host, t, wait=True, finished=()):
     """Refresh one repo's PR store and its entry in the store's sync.json, under the store's lock
     (a pass and agent-land's `sync-prs` may run at once). -> the error, or None. With wait False a held lock is that error at once:
     agent-land never stalls behind a pass's cold read. A deferred read (GhDeferred) is None too, with
-    the entry keeping it: the reserve never defers agent-land, the one verb caller that needs the answer."""
+    the entry keeping it: the reserve never defers agent-land, the one verb caller that needs the answer.
+    A stored OPEN PR that now reads MERGED or CLOSED, or an open PR's head that a run in `finished` (the
+    shas of the runs this pass saw finish) left red, wakes a fleet-dispatch kick once (dispatch_wake), which
+    resumes a session parked on that PR (fleet-dispatch unpark_pr_waits)."""
     name = pr_name(forge, repo, host)
+    events = []
     os.makedirs(PRS_DIR, exist_ok=True)
     with open(os.path.join(PRS_DIR, ".lock"), "w") as lock:
         try:
@@ -1090,7 +1122,9 @@ def sync_prs(forge, repo, host, t, wait=True):
             else:
                 rows = [gh_pr_row(name, p) for p in got or [] if "number" in p]
             rows = newest_prs(name, rows, last)
+            was = {k: r.get("state") for k, r in last.items()}
             write_ledger(last, n, torn, rows, t, pr_file(name), pr_key, None, rewrite=bool(stale))
+            events = pr_events(forge, repo, rows, was, last, finished)
             if stale:
                 print(f"schedules-sync: PRs of {name}: " + ", ".join(f"#{k}" for k in sorted(set(stale)))
                       + ": an older row after the newest (a store-sync merge): rewritten", file=sys.stderr)
@@ -1103,6 +1137,8 @@ def sync_prs(forge, repo, host, t, wait=True):
             err = None if isinstance(e, GhDeferred) else entry["error"]
         state[name] = entry
         write_json(PRS_SYNC, {"generated_at": iso(t), "repos": state})
+    if events:  # once a sync, outside the lock
+        dispatch_wake(f"pr-event {name} " + ", ".join(events))
     return err
 
 
@@ -2136,11 +2172,15 @@ def main(argv):
                 kept["error"] = str(e)
                 out.append(kept)
         sync[key] = entry
+        # The heads of the runs seen running before that finished this pass, for the PR store's red-head wake (sync_prs).
+        # A run the ledger did not hold yet (a cold or rebuilt ledger) finished before this pass saw it: no wake.
+        finished = {r.get("sha") for r in rows if r.get("status") == "completed"
+                    and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
         n, torn = write_ledger(last, n, torn, rows, t), False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
-        if has_prs(forge, repo) and sync_prs(forge, repo, host, t):
+        if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
             bad += 1
     write_json(STATE, {"generated_at": iso(t), "repos": out})
     quarantine_pass(repos, last, t)

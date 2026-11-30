@@ -68,11 +68,13 @@
 #                        # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
 #                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
 #                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
-#                        # pr=<ref> goes in the ledger, and the PR event resumes it, never unpark --all
-#   claude-acct unpark <target>|--all
+#                        # pr=<ref> goes in the ledger, and fleet-dispatch resumes it on that PR's merge,
+#                        # close or red (unpark_pr_waits), never unpark --all
+#   claude-acct unpark <target> [--event merged|closed|red]|--all
 #                        # resume a parked session in its pane, on the account pick returns now;
-#                        # --all leaves preempt parks to fleet-dispatch and budget parks to an
-#                        # unpark by name
+#                        # --all leaves preempt and pr parks to fleet-dispatch (unpark_preempted,
+#                        # unpark_pr_waits) and budget parks to an unpark by name. --event names what
+#                        # woke a pr park, so its resume prompt says the next step
 #                        # <target> is [server/]session[:window] or a pane id (%N). A session
 #                        # holds one claude; a window or pane picks one claude in a shared
 #                        # session (hub/dotfiles:2). The ledger <key> is the session, or
@@ -2283,7 +2285,11 @@ resume_prompt() {
         [[ "$1" == human ]] && cause="by the human (the hub's Park)"
         [[ "$1" == pr ]] && cause="waiting on ${5:-its PR}: its claude exited while that PR's checks or merge were pending"
         p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree."
-        if [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
+        # The event that woke it (unpark --event, fleet-dispatch unpark_pr_waits) is its next step.
+        if [[ "$1" == pr && "${6:-}" == merged ]]; then p+=" Your PR${5:+ $5} merged: settle what the landing leaves (its record, the plan's Results) and wind down."
+        elif [[ "$1" == pr && "${6:-}" == red ]]; then p+=" Your PR${5:+ $5} is red: fix-ci on it."
+        elif [[ "$1" == pr && "${6:-}" == closed ]]; then p+=" Your PR${5:+ $5} was closed without a merge: find out why before you carry on."
+        elif [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
         else p+=" Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."; fi
         [[ "$4" == shell ]] && p+=" Parking stopped your background waits: check what they watched directly instead of restarting them."
     fi
@@ -2623,7 +2629,7 @@ unpark_ledger() {
     scope=""; [[ "$what" == *:* ]] && scope="$pane"
     [[ -z "$(find_claude "$server" "$session" "" "$scope")" ]] ||
         { refuse "a claude is already live in ${scope:-its panes}; delete $file if it is this session"; return; }
-    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr")" "$item")
+    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr" "${UNPARK_EVENT:-}")" "$item")
 
     cmd_link
     if [[ "$direct" == 1 ]]; then
@@ -2676,6 +2682,7 @@ window_ledgers() {
 # pane is in now), or a pane id, which matches the ledger that holds that pane
 cmd_unpark() {
     local verb=unpark session="" what="" f rc=0 n=0 srv win pane_t
+    UNPARK_EVENT=""   # only --event sets it, never the caller's environment
     case "${1:-}" in
         "") echo "claude-acct: unpark: name the tmux session, or --all" >&2; return 2 ;;
         --all)
@@ -2683,8 +2690,9 @@ cmd_unpark() {
             drop_legacy_ledgers
             # A bulk wake, so it takes each from the shared budget (wake-pace.sh); the rest stay parked.
             # A park's why is its owner, and --all owns only why=park: fleet-dispatch resumes its
-            # preempts once their run units fit (unpark_preempted), and any other owner (budget: a choice
-            # to spend more) waits for an unpark by name.
+            # preempts once their run units fit (unpark_preempted) and its PR waits on the PR's merge,
+            # close or red (unpark_pr_waits), and any other owner (budget: a choice to spend more) waits
+            # for an unpark by name.
             local left=0 owned=() k why
             for f in "$PARKED"/*; do
                 [[ -f "$f" ]] || continue
@@ -2692,7 +2700,7 @@ cmd_unpark() {
                 case "${why:-park}" in
                     park) ;;
                     preempt) owned+=("$k (preempt: fleet-dispatch resumes it)"); continue ;;
-                    pr) owned+=("$k (pr $(ledger_get "$f" pr): resumes on its merge or red)"); continue ;;
+                    pr) owned+=("$k (pr $(ledger_get "$f" pr): fleet-dispatch resumes it on its merge or red)"); continue ;;
                     *) owned+=("$k ($why: claude-acct unpark $k)"); continue ;;
                 esac
                 # wake_take refuses every later call once it refuses one: skip the lock wait for those.
@@ -2709,6 +2717,12 @@ cmd_unpark() {
             return "$rc" ;;
         -*) echo "claude-acct: unpark: unknown flag '$1'" >&2; return 2 ;;
     esac
+    # --event is fleet-dispatch's (unpark_pr_waits): what woke a why=pr park, which its resume prompt names.
+    if [[ "${2:-}" == --event ]]; then
+        case "${3:-}" in merged|closed|red) UNPARK_EVENT=$3 ;;
+            *) echo "claude-acct: unpark: --event is merged, closed or red" >&2; return 2 ;; esac
+        set -- "$1"
+    fi
     (($# == 1)) || { echo "claude-acct: unpark: one session at a time" >&2; return 2; }
     drop_legacy_ledgers
     srv=$(split_target "$1") ||
