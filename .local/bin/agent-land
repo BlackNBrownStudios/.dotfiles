@@ -1537,9 +1537,8 @@ covers() {
 }
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
-# repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: the lint job, under
-# gate; home-config: the copies job of checks) gets its
-# verdict from the checks wait_checks reads, so it does not run here; elsewhere it runs here, from
+# repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
+# copies) gets its verdict from the checks wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
 # this script reads the boards: each such row must be open on a lab sheet and name every name on its
