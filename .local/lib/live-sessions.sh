@@ -10,7 +10,7 @@
 # this one rule; the Owners row in fleet-states.md fails a second loop over the registry.
 #
 # Each file is read alone and in bash, so one half-written file hides no other. Safe under a caller's set -e. A caller sources this from its
-# own real path. LIVE_SESSIONS_PROC is the /proc a test points at a fake one.
+# own real path. Under systemd SIGPIPE is ignored, so a reader that closes early would make printf log a write error into the runner's stderr; the rows loop stops instead. LIVE_SESSIONS_PROC is the /proc a test points at a fake one.
 
 # live_pid_alive <pid> [procStart] -- exit 0 when the process runs and is not a zombie; with procStart, also
 # when /proc/<pid>/stat field 22 equals it.
@@ -48,7 +48,7 @@ live_session_rows() {
       [[ "$body" =~ $start_re ]] && start="${BASH_REMATCH[1]}"
       [[ "$body" =~ $sid_re ]] && sid="${BASH_REMATCH[1]}"
       live_pid_alive "$pid" "$start" || continue
-      printf '%s\t%s\t%s\n' "$f" "$pid" "$sid"
+      printf '%s\t%s\t%s\n' "$f" "$pid" "$sid" 2>/dev/null || return 0   # the reader closed the pipe (live_session_alive stops at its first match): stop, quietly
     done
   done
   return 0

@@ -84,6 +84,21 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   assert_output "aaaa-1111"
 }
 
+@test "live_session_rows stops quietly when its reader has closed the pipe: no write error reaches stderr under SIGPIPE ignored, as systemd runs it (ar-6991)" {
+  reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
+  reg .claude-personal "$LIVE2" "{\"pid\":$LIVE2,\"sessionId\":\"bbbb-2222\"}"
+  coproc GONE { :; }
+  exec 7>&"${GONE[1]}"   # a write end kept after the reader exited: every write to it is EPIPE
+  wait "$GONE_PID"
+  trap '' PIPE
+  live_session_rows >&7 2>"$BATS_TEST_TMPDIR/err"
+  local rc=$?
+  trap - PIPE
+  exec 7>&-
+  assert_equal "$rc" 0
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/err")" ""
+}
+
 @test "live_session_alive reads the pid the file records, not its name" {
   reg .claude 1 "{\"pid\":$LIVE,\"sessionId\":\"s-pid-in-file\"}"
   run live_session_alive s-pid-in-file
