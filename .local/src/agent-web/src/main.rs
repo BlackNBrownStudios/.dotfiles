@@ -32,7 +32,6 @@ mod infra;
 mod jobs;
 mod outbox;
 mod outcomes;
-mod pace;
 mod phone;
 mod pipelines;
 mod projects;
@@ -45,6 +44,7 @@ mod reports;
 mod reqlog;
 mod schedules;
 mod sessions;
+mod settings;
 mod setup;
 mod shepherd;
 mod signin;
@@ -327,8 +327,7 @@ fn router(state: Shared) -> Router {
         .route("/api/queue", get(queue::list).post(queue::add))
         .route("/api/queue/cancel", post(queue::cancel))
         .route("/api/queue/bump", post(queue::bump))
-        .route("/api/pace/set", post(pace::set))
-        .route("/api/pace/end", post(pace::end))
+        .merge(settings::routes())
         .route("/api/queue/projects", get(queue::projects))
         .route("/api/queue/stats", get(queue::stats))
         .route("/api/queue/candidates", get(queue::candidates))

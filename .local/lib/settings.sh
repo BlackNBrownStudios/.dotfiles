@@ -12,8 +12,12 @@
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$HOME/.agent/settings/overrides}"
 SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
-# a conf path in the registry is relative to this repo's root
-SETTINGS_REPO="$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")"
+# a conf path in the registry is relative to this repo's root (settings promote cuts its PR from it)
+SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
+# a standing override older than this many days is stale: it has outlived the reason it was set, and
+# is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
+# it. The one home of the number: `settings --json` carries it, so the hub reads it, never restates it.
+SETTINGS_STALE_DAYS=14
 
 # settings_now -> epoch seconds; SETTINGS_NOW is a test's clock
 settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
@@ -212,6 +216,17 @@ settings_source() {
     settings_has "$1" || return 0
     row=$(_settings_in_force "$1") || return 0
     if [[ -z "$row" ]]; then echo default; else echo "${row#*$'\t'}"; fi
+}
+
+# settings_stale [NOW] -> one key|value|since|days line for each standing override older than
+# SETTINGS_STALE_DAYS (days is whole days old), from the overrides file; nothing when none, or when the
+# file is not there. A window is never stale: it ends by itself.
+settings_stale() {
+    [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
+    awk -F'|' -v now="${1:-$(settings_now)}" -v max="$SETTINGS_STALE_DAYS" '
+        NF && $4 == "" && $3 ~ /^[0-9]+$/ && now - $3 > max * 86400 {
+            printf "%s|%s|%s|%d\n", $1, $2, $3, (now - $3) / 86400
+        }' "$SETTINGS_OVERRIDES"
 }
 
 # settings_override KEY -> the value of the override or window in force for KEY, nothing when it runs
