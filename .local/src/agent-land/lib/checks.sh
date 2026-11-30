@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base.
+# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, fj_wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # newer_runs <checks json>: how many runs on HEAD of a check's workflow have not completed, the newer
@@ -11,7 +11,7 @@
 # cancels fails its aggregate check, so it predates that red (train #3108, 2026-11-21 22:25 local, 06:25Z, ar-2940).
 newer_runs() {
   local runs
-  runs=$(gh run list "${R[@]}" --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion,workflowName,event,createdAt,startedAt 2>&1) || { printf '%s' "$runs"; return 1; }
+  runs=$(pr_runs) || { printf '%s' "$runs"; return 1; }
   jq -r --argjson c "$1" 'def run_id: ((.link // "") | capture("/actions/runs/(?<id>[0-9]+)") | .id | tonumber) // 0;
     [.[] | select(.status != "completed" and (.conclusion // "") == "") | . as $r
     | select($c | any(.workflow == $r.workflowName and (.bucket != "fail" or
@@ -32,7 +32,7 @@ newer_runs() {
 # CHECKS_WAIT_TIMEOUT cap bounds the waits.
 rerun_pending() {
   local runs open
-  gh_read runs run list "${R[@]}" --commit "$(git rev-parse HEAD)" --limit 100 --json status,conclusion,workflowName,attempt || {
+  pr_runs_read runs --commit "$(git rev-parse HEAD)" --limit 100 --json status,conclusion,workflowName,attempt || {
     net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
     net_retry "$gh_err"
     return 0
@@ -63,7 +63,7 @@ required_unlisted() {
 # 2 when none is reported (sets out). Any other red, or a verdict it cannot read, stops at checks.
 checks_by_conclusion() {
   local rollup red queued
-  until gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; do
+  until pr_rollup_read rollup; do
     net_error "$gh_err" || fail checks "reading the checks after the watch timed out: $(lastline "$gh_err")"
     net_retry "$gh_err"
   done
@@ -102,21 +102,20 @@ checks_by_conclusion() {
 }
 
 wait_checks() {
-  [ -z "$fj" ] || { fj_wait_checks; return; }
   local try out rc left failed listed cancelled names queued rollup read_err stale skipping deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   unlisted=0
   for ((try = 1; ; try++)); do
     left=$((deadline - SECONDS))
     [ "$left" -gt 0 ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
     rc=0
-    out=$(timeout "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1) || rc=$?
+    out=$(pr_checks_watch "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))") || rc=$?
     if [ "$rc" -eq 0 ]; then
       # gh counts a cancelled check as neither failed nor pending, so a watch whose only Checks is
       # a cancelled run exits 0 while the newer run on the head has no check yet, and GitHub then
       # refuses the merge (unity-core-playground#2166). An open run of its workflow on HEAD is that
       # newer run: wait on it at the queued cadence. With none, GitHub may not have registered the
       # replacement yet, so it is read CHECKS_TRIES times before the cancelled check is the verdict.
-      gh_read listed pr checks "$pr" "${R[@]}" --json name,bucket,workflow || jq -e 'type == "array"' <<<"$listed" >/dev/null 2>&1 || {
+      pr_checks_read listed --json name,bucket,workflow || jq -e 'type == "array"' <<<"$listed" >/dev/null 2>&1 || {
         net_error "$gh_err" || fail checks "reading the checks after the watch: $(lastline "$gh_err")"
         net_retry "$gh_err"
         continue
@@ -158,7 +157,7 @@ wait_checks() {
       # its template name, stays listed after the newer run went green; pr-ci.sh's reading of the rollup
       # drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a lost
       # connection reads again, and any other failed read leaves the cancelled check as the verdict.
-      if gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; then
+      if pr_rollup_read rollup; then
         if [ "$(jq -r --argjson c "$cancelled" "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
           echo "checks: green (cancelled: $names, a matrix job of an older run of its workflow on the head)"
@@ -188,14 +187,14 @@ wait_checks() {
       # read error, not a red check, so nobody goes to fix CI that is green. A names read that
       # exits non-zero but printed names still has its answer.
       read_err=''
-      gh_read failed pr checks "$pr" "${R[@]}" --json name,bucket -q '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' || [ -n "$failed" ] || read_err=$gh_err
+      pr_checks_read failed --json name,bucket -q '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' || [ -n "$failed" ] || read_err=$gh_err
       if [ -z "$failed" ]; then
         if ! net_error "$out" && ! net_error "$read_err"; then
           [ -z "$read_err" ] || fail checks "reading the failed checks: $(lastline "$read_err")"
           # Only skipping checks is no verdict: the run that reports the real check may not have a
           # check yet (playground #2682, 2026-11-15). Read as none reported, so the queued-runs count
           # below waits on it. A read that exits non-zero but printed its answer still has it.
-          gh_read skipping pr checks "$pr" "${R[@]}" --json bucket -q 'length > 0 and all(.bucket == "skipping")' || [ -n "$skipping" ] || {
+          pr_checks_read skipping --json bucket -q 'length > 0 and all(.bucket == "skipping")' || [ -n "$skipping" ] || {
             net_error "$gh_err" || fail checks "reading the checks: $(lastline "$gh_err")"
             net_retry "$gh_err"
             try=0
@@ -214,7 +213,7 @@ wait_checks() {
         # red (unity-core-playground#2492 lost the landing slot that way, 2026-11-21). Wait on the
         # newer run; a failed or unreadable look leaves the red as the verdict.
         # gh exits non-zero while a check fails, so a read that printed JSON still has its answer.
-        gh_read stale pr checks "$pr" "${R[@]}" --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "fail"))' || true
+        pr_checks_read stale --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "fail"))' || true
         if [ -n "$stale" ] && [ "$stale" != '[]' ]; then
           queued=$(newer_runs "$stale") || {
             net_error "$queued" || fail checks "$failed (reading the runs on the head: $(lastline "$queued"))"
@@ -234,7 +233,7 @@ wait_checks() {
     esac
     # A failed read is not "0 queued": it would reach no_checks and land on the local gate with a run
     # still queued. A count that is not a number is a failed read too.
-    gh_read queued run list "${R[@]}" --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' && [[ $queued =~ ^[0-9]+$ ]] || {
+    pr_runs_read queued --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' && [[ $queued =~ ^[0-9]+$ ]] || {
       [ -n "$gh_err" ] || gh_err="not a count: $queued"
       net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
       net_retry "$gh_err"
@@ -300,7 +299,7 @@ fj_wait_checks() {
   head=$(git rev-parse HEAD)
   for ((try = 1; ; try++)); do
     [ "$SECONDS" -lt "$deadline" ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
-    st=$(so_forgejo_checks "$fj" "$head" 2>&1) || {
+    st=$(pr_head_checks "$head") || {
       net_error "$st" || fail checks "Forgejo status read: $(lastline "$st")"
       net_retry "$st"
       try=0
@@ -377,25 +376,7 @@ checks_policy() {
   local repo="${pr_ref%#*}" out
   strict=yes required=no
   [ "$repo" != "$pr_ref" ] || return 0
-  # Forgejo: the protection rule named <base>. enable_status_check refuses a head without passing
-  # statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
-  if [ -n "$fj" ]; then
-    out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null) || return 0
-    ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
-    jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
-    return 0
-  fi
-  out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
-  ! jq -e 'any(.[]; .type == "required_status_checks" and (.parameters.required_status_checks // [] | length) > 0)' <<<"$out" >/dev/null 2>&1 || required=yes
-  required_names=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]' <<<"$out" 2>/dev/null) || required_names='[]'
-  jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
-  if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
-    ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
-    required_names=$(jq -c --argjson r "$required_names" '$r + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
-    jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
-  else
-    case "$out" in *'(HTTP 404)'*) strict=no ;; esac
-  fi
+  pr_branch_policy "$repo" "$base"
 }
 
 strict_checks() { checks_policy && [ "$strict" = yes ]; }
@@ -452,7 +433,7 @@ base_touches_head() {
 # the side that merges up as before).
 head_checks_red() {
   local red
-  gh_read red pr checks "$pr" "${R[@]}" --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
+  pr_checks_read red --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
   [ "$red" = false ] && return 1
   return 0
 }
@@ -468,7 +449,7 @@ head_checks_live() {
   git fetch -q "$remote" 2>/dev/null || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
+  pr_checks_read live --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   [ "$live" = live ] || { [ -z "$live" ] && net_error "$gh_err"; } || return 1
   # A head that is itself a merge-up of <base> (an earlier run's catch_up) is waiting on the merged-up
   # head's re-check, so catch_up after counts it as one: else every re-run merged the base up once more.
