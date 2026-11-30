@@ -371,18 +371,6 @@ pub(crate) const CUT_FORMAT: &str = "%Y-%m-%dT%H:%M";
 /// The longest sprint `--hours` takes: a month. A longer window is a cut window, not a sprint.
 pub(crate) const MAX_SPRINT_MINUTES: u32 = 30 * 24 * 60;
 
-/// When a row's `#at/` gate opens: `#at/<YYYY-MM-DD>/<HHMM>`, or `#at/<HHMM>` on `today` (the
-/// forms agent-queue's gate reads). None for a token that is not a gate it can read.
-fn at_gate(tag: &str, today: NaiveDate) -> Option<chrono::NaiveDateTime> {
-    let at = tag.strip_prefix("#at/")?;
-    let (day, hhmm) = match at.split_once('/') {
-        Some((d, t)) => (NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?, t),
-        None => (today, at),
-    };
-    let time = chrono::NaiveTime::parse_from_str(hhmm, "%H%M").ok()?;
-    Some(day.and_time(time))
-}
-
 /// The end of day `d`: the first moment of the next.
 fn day_end(d: NaiveDate) -> chrono::NaiveDateTime {
     (d + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN)
@@ -420,7 +408,8 @@ fn waiting(
 ) -> bool {
     let head = line.split("<!--").next().unwrap_or(line);
     head.split_whitespace().any(|w| {
-        (w.starts_with("#at/") && at_gate(w, today).is_none_or(|at| at >= cut))
+        (w.strip_prefix("#at/")
+            .is_some_and(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut)))
             || w.strip_prefix("#after/")
                 .is_some_and(|id| open.contains(id) && !landed.contains(id))
     })

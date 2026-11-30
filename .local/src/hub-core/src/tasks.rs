@@ -98,6 +98,9 @@ pub struct Row {
     /// That prefix's area (`ci`, `gameplay`, ...).
     pub area: Option<String>,
     pub state: String,
+    /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
+    /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
+    pub held_until: Option<String>,
     pub priority: String,
     pub tier: Option<u8>,
     pub worker: Option<String>,
@@ -220,7 +223,7 @@ pub const ACTION_DROP: &str = "drop";
 impl Row {
     /// The actions an open row takes: a closed row is the record and takes none; a playtest
     /// check has no version and no edit, so `notes` takes add, done and drop there; any other
-    /// open row can also be started (when `open`, not yet doing), moved a release, edited,
+    /// open row can also be started (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
@@ -228,7 +231,7 @@ impl Row {
         }
         let mut a = Vec::new();
         let versioned = self.lane != "playtest";
-        if versioned && self.state == "open" {
+        if versioned && self.state == "open" && !self.held() {
             a.push("start");
         }
         a.push(ACTION_DONE);
@@ -259,8 +262,12 @@ impl Row {
                 .chain(prs)
                 .collect()
         } else {
+            let held = self.held_words();
             let at = forecast.map(|f| format!("~{}", short_day(f)));
-            self.queue.clone().into_iter().chain(at).collect()
+            held.into_iter()
+                .chain(self.queue.clone())
+                .chain(at)
+                .collect()
         };
         words.join("  ")
     }
@@ -269,6 +276,22 @@ impl Row {
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
         self.section.as_deref() == Some("epics")
+    }
+
+    /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
+    pub fn held(&self) -> bool {
+        self.state == "open" && self.held_until.is_some()
+    }
+
+    /// `held to 12-01 02:00`: what a board draws for a held row, None for any other.
+    pub fn held_words(&self) -> Option<String> {
+        let at = self.held_until.as_deref().filter(|_| self.held())?;
+        let (day, time) = at.split_once('T').unwrap_or((at, ""));
+        Some(
+            format!("held to {} {time}", crate::text::short_day(day))
+                .trim_end()
+                .to_string(),
+        )
     }
 
     /// Started (`[/]`).
@@ -302,6 +325,7 @@ impl crate::table::Row for Row {
     const STATES: &'static [&'static str] = &[
         "all",
         "in progress",
+        "held",
         "epics",
         "filed today",
         "urgent",
@@ -324,6 +348,7 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "lane" => text(&self.lane),
+            "state" if self.held() => text("held"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
             "version" => some(self.release()),
@@ -346,15 +371,18 @@ impl crate::table::Row for Row {
     }
 
     /// Every chip but `epics` lists tasks: an epic is a deliverable, listed on its own chip with
-    /// what hangs under it. An `id:=` term still finds one on the default chip (`PIN`).
+    /// what hangs under it. A held row is not work that can start, so it lists on `held`. An
+    /// `id:=` term still finds either on the default chip (`PIN`).
     fn in_default(&self) -> bool {
-        !self.is_epic()
+        !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
             "epics" => self.is_epic(),
             "in progress" => self.doing() && !self.is_epic(),
+            // Open rows dispatch holds until their `#at/` date: off the default chip, here.
+            "held" => self.held() && !self.is_epic(),
             "filed today" => self.filed_today && !self.is_epic(),
             // Asks of work still open: a closed row is Done's, not the chip's.
             "urgent" => self.state != "done" && self.priority == "urgent" && !self.is_epic(),
