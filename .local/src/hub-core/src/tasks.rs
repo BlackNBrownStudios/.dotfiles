@@ -496,8 +496,9 @@ pub struct FocusOpen {
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
 /// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
-/// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one. `sprint` is every release window summed, the
-/// tiers line's Sprint and waybar's `S`. No reader counts for itself. `epic_open` and `epic_backlog` are every project's.
+/// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
+/// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
+/// counts for itself. `epic_open` and `epic_backlog` are every project's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
