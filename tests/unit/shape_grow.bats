@@ -443,6 +443,15 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
 }
 
+@test "coupling: a call after \${#x} or a \$((1<<n)) shift counts, a <<\\EOF body does not, and \$HOME/.local/bin/tool is a call" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'n=${#ids[@]}; fleet-dispatch kick' 'echo $((1<<n))' 'fleet-dispatch fill' \
+    '"$HOME/.local/bin/fleet-dispatch" stopped' '"$HOME"/.local/bin/fleet-dispatch stopped' 'cat <<\EOF' 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->4 calls, $EDGE"
+}
+
 @test "coupling: code in the tool's .local/src folder is the tool's; a move there is clean, a call added there is listed" {
   real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
   fn .local/bin/fleet-bench main 'show'; fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped'; b=$(commit)
@@ -468,10 +477,10 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 @test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
   real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
   fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
-    'read -r A B <<<"$x"'; b=$(commit)
+    'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
-  assert_output 'fleet-dispatch upper 0->3 un-local UPPER writes: make each local, or return the value'
+  assert_output 'fleet-dispatch upper 0->5 un-local UPPER writes: make each local, or return the value'
   fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_success

@@ -183,7 +183,7 @@ The layers are stores < actors < read-only observers: `agent-queue` is the store
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.
 - New code for a tool that has a `.local/src/<tool>/` folder goes there; a new `.local/bin/<tool>-*` or `.local/lib/<tool>-*` file for it fails.
-- A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). The counts at 24381e1e9 (`shape-grow --coupling`): 375 in `fleet-dispatch`, 76 in `agent-queue`, 62 in `fleet-bench`, 26 in `agent-ask`, 15 in `fleet-sessions`, 10 in `claude-acct`, 2 in `fleet-shepherd`, 1 in `agent-land`.
+- A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). The counts at 24381e1e9 (`shape-grow --coupling`): 393 in `fleet-dispatch`, 96 in `agent-queue`, 64 in `fleet-bench`, 26 in `agent-ask`, 15 in `fleet-sessions`, 11 in `claude-acct`, 2 in `fleet-shepherd`, 1 in `agent-land`.
 
 The confs are read at the base commit, so a PR cannot loosen its own check. An escape is a `Split: <row> <key>` line in the PR body, the key being the pair (`fleet-bench->fleet-dispatch`), `upper:<tool>`, or a new file's base name. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
 

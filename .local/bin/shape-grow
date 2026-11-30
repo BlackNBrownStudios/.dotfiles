@@ -27,8 +27,10 @@ Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it
 tool's code is `.local/bin/<tool>` plus `.local/src/<tool>/`) that the change touches. A call from one
 tool to another is free when an `allow <from> <to>` line names the pair, and an allow line must point
 down a layer (else the conf is an error); every other pair is ratcheted, printing `<tool> edge <tool>
--> <callee> base->head calls` when the change adds a call site. A call site is the callee's name as a command word in code (comments, quoted
-literals and heredoc bodies left out, but a "$DIR/tool" or ${VAR:-tool ...} default counted). And
+-> <callee> base->head calls` when the change adds a call site. A call site is the callee's name as a word in code, or as the last part of a path
+that starts at a variable ($DIR/tool, "$HOME/.local/bin/tool"); comments, quoted literals and
+heredoc bodies are left out, a ${VAR:-tool ...} default is counted, and so is a bare mention that
+runs nothing (a tmux session name), which a Split: line covers. And
 `<tool> upper base->head un-local UPPER writes` when the change adds a write, in a column-0
 function, to an UPPER_CASE name that function does not declare local: the globals one function
 sets for another (`conf-load` functions, the tool's settings, left out). Two placement rules,
@@ -610,8 +612,9 @@ def copy_hits(files, base, head, cwd, conf_text=None):
 
 COUPLING_CONF = '.config/shape-grow/coupling.conf'
 MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
-HEREDOC = re.compile(r'<<-?[ \t]*([\'"]?)([A-Za-z_]\w*)\1')
-DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\([^()"]*\))/([\w.-]+)"')
+HEREDOC = re.compile(r'<<-?[ \t]*\\?([\'"]?)([A-Za-z_]\w*)\1')
+DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\([^()"]*\))(?:/[\w.-]+)*/([\w.-]+)"')
+COMMENT_AFTER = ' \t\n;&|()'  # a # starts a comment only at the start of a word: ${#x} and x#y are no comment
 DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
 UPPER = r'[A-Z][A-Z0-9_]*'
 SEP = ' \t\n;&|(){}'
@@ -702,11 +705,18 @@ def sh_code(text):
         elif ch == '"':
             out[i] = MASK
             stack.append(['d', i])
-        elif ch == '#' and (i == 0 or text[i - 1] in SEP):
+        elif ch == '#' and (i == 0 or text[i - 1] in COMMENT_AFTER):
             j = text.find('\n', i)
             j = n if j < 0 else j
             out[i:j] = ' ' * (j - i)
             i = j - 1
+        elif text.startswith('((', i):  # arithmetic, $(( )) or (( )): a << there is a shift, no heredoc
+            depth = 0
+            while i < n:
+                depth += (text[i] == '(') - (text[i] == ')')
+                if depth == 0:
+                    break
+                i += 1
         elif ch == '(':
             top[1] += 1
         elif ch == ')':
@@ -753,7 +763,9 @@ def tool_texts(ref, cwd, files):
 def edge_counts(texts, conf):
     """(from, to) -> call sites, for each pair of layered tools no allow line names."""
     tools = list(conf['layer'])
-    word = re.compile(r'(?<![\w./$-])(' + '|'.join(sorted(map(re.escape, tools), key=len, reverse=True)) + r')(?![\w./-])')
+    names = '|'.join(sorted(map(re.escape, tools), key=len, reverse=True))
+    # a command word, or the last part of a path that starts at a variable: $DIR/tool, "$HOME"/.local/bin/tool
+    word = re.compile(r'(?:(?<![\w./$-])|(?:\$\{?\w+\}?|' + MASK + r')(?:/[\w.-]+)*/)(' + names + r')(?![\w./-])')
     out = {}
     for src, items in texts.items():
         for _, code in items:
@@ -780,9 +792,9 @@ def word_end(code, i):
 
 
 ASSIGN = re.compile(r'(?<![\w$-])(' + UPPER + r')(?:\[[^\]\n=]*\])?\+?=(?!=)')
-LEAD = re.compile(r'(?:^|[;&|({}]|\b(?:then|do|else|elif|if|while|until)\b|!)[ \t]*'
+LEAD = re.compile(r'(?:^|[;&|({}]|\b(?:then|do|else|elif|if|while|until|in)\b|!)[ \t]*(?:\(?[^\s();&]+\)[ \t]*)?'
                   r'(?:(local|declare|typeset|readonly|export)((?:[ \t]+-[a-zA-Z]+)*)[ \t]+)?'
-                  r'(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=\S*[ \t]+)*$', re.M)
+                  r'(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=[^\s;&|]*[ \t]+)*$', re.M)
 OTHER_WRITE = [re.compile(p.replace('UP', UPPER), re.M) for p in (
     r'\bprintf[ \t]+-v[ \t]+(UP)\b',
     r'\b(?:mapfile|readarray)\b[^;&|\n]*?[ \t](UP)[ \t]*(?=$|[;&|<)])',
@@ -815,7 +827,7 @@ def body_writes(code):
             declared.add(m.group(1))
         elif not prefix:
             written.append(m.group(1))
-    for m in re.finditer(r'\b(?:local|typeset|declare)((?:\s+-[a-zA-Z]+)*)((?:\s+[A-Za-z_]\w*\b(?!=))+)', code):
+    for m in re.finditer(r'\b(?:local|typeset|declare)((?:[ \t]+-[a-zA-Z]+)*)((?:[ \t]+[A-Za-z_]\w*\b(?!=))+)', code):
         if 'g' not in m.group(1):
             declared.update(m.group(2).split())
     written += [m.group(1) for rx in OTHER_WRITE for m in rx.finditer(code)]
