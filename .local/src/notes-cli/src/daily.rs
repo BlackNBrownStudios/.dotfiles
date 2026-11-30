@@ -831,9 +831,9 @@ struct InboxAsk {
     id: String,
 }
 
-/// Project `n` as a link to its sheet on a lane (`agent` or the human's); as written when it has none.
-fn inbox_name(links: &InboxLinks, n: &str, lane: &str) -> String {
-    match links.get(&(n.to_string(), lane == "agent")) {
+/// Project `n` as a link to its sheet on the agent or the human lane; as written when it has none.
+fn inbox_name(links: &InboxLinks, n: &str, agent: bool) -> String {
+    match links.get(&(n.to_string(), agent)) {
         Some(s) => format!("[[{s}|{n}]]"),
         None => n.to_string(),
     }
@@ -886,7 +886,7 @@ fn tally_intake(day: &mut InboxDay) {
                         ev.text.clone(),
                         (
                             "refused",
-                            ev.why.clone().unwrap_or("no reason given".into()),
+                            ev.why.clone().unwrap_or_else(|| "no reason given".into()),
                         ),
                     );
                 }
@@ -898,7 +898,7 @@ fn tally_intake(day: &mut InboxDay) {
                         ev.text.clone(),
                         (
                             "not filed",
-                            ev.why.clone().unwrap_or("no reason given".into()),
+                            ev.why.clone().unwrap_or_else(|| "no reason given".into()),
                         ),
                     );
                 }
@@ -967,7 +967,7 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
     let mut day = InboxDay {
         captures: inbox_captures(p, &today),
         reports: crate::report::inbox_lines(p, today_date),
-        decisions: decisions(dirs, &|n, lane| inbox_name(&links, n, lane)),
+        decisions: decisions(dirs, &|n, lane| inbox_name(&links, n, lane == "agent")),
         today,
         events,
         filed: 0,
@@ -1006,45 +1006,44 @@ fn inbox_page_in(p: &Profile, dirs: &[(String, PathBuf)], score: Option<&str>) -
     render_inbox(&collect_inbox(p, dirs), score)
 }
 
+/// The Needs you rows from the outbox: each line once, with intake's why when it left it.
+/// A line intake asked about is listed once, as its ask.
+fn outbox_rows(day: &InboxDay) -> Vec<status::Row> {
+    let asked: std::collections::HashSet<&str> = day.asks.iter().map(|a| a.text.as_str()).collect();
+    let waiting = day.waiting.iter().enumerate();
+    waiting
+        .filter(|(_, l)| !asked.contains(l.text.as_str()))
+        .map(|(i, l)| {
+            let (head, detail) = match day.outbox_why.get(l.text.as_str()) {
+                Some((verb, why)) => (
+                    format!("in the outbox, {verb}: {}", l.text),
+                    vec![("why".to_string(), why.to_string())],
+                ),
+                None => (format!("waiting in the outbox: {}", l.text), vec![]),
+            };
+            status::Row {
+                attention: true,
+                sort: (0, format!("o{i:04}")),
+                head,
+                detail,
+            }
+        })
+        .collect()
+}
+
 /// The inbox page for the day [`collect_inbox`] read. It reads nothing itself.
 fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
-    let name = |n: &str, lane: &str| inbox_name(&day.links, n, lane);
     let mut rows: Vec<status::Row> = Vec::new();
     for ask in &day.asks {
+        let from = inbox_name(&day.links, &ask.from, false);
         rows.push(row(
             true,
             ask.i,
-            format!(
-                "{} asked you ({}): {}",
-                ask.at,
-                name(&ask.from, ""),
-                ask.text
-            ),
+            format!("{} asked you ({from}): {}", ask.at, ask.text),
             vec![("answer".into(), format!("agent-ask card {}", ask.id))],
         ));
     }
-    // A line intake asked about is listed once, as the ask above.
-    let asked: std::collections::HashSet<&str> = day.asks.iter().map(|a| a.text.as_str()).collect();
-    for (i, l) in day
-        .waiting
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| !asked.contains(l.text.as_str()))
-    {
-        let (head, detail) = match day.outbox_why.get(l.text.as_str()) {
-            Some((verb, why)) => (
-                format!("in the outbox, {verb}: {}", l.text),
-                vec![("why".to_string(), why.to_string())],
-            ),
-            None => (format!("waiting in the outbox: {}", l.text), vec![]),
-        };
-        rows.push(status::Row {
-            attention: true,
-            sort: (0, format!("o{i:04}")),
-            head,
-            detail,
-        });
-    }
+    rows.extend(outbox_rows(day));
     for (i, head) in day.captures.iter().enumerate() {
         rows.push(status::Row {
             attention: true,
@@ -1076,10 +1075,7 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     let mut inboxes: Vec<String> = day
         .inboxes
         .iter()
-        .map(|(n, agent, count)| {
-            let lane = if *agent { "agent" } else { "" };
-            format!("{}: {count} waiting", name(n, lane))
-        })
+        .map(|(n, agent, count)| format!("{}: {count} waiting", inbox_name(&day.links, n, *agent)))
         .collect();
     inboxes.sort();
     inboxes.dedup();
