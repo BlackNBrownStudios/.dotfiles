@@ -685,8 +685,9 @@ bucket_facts() {
       if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else echo "STALLED PR #$pr closed without merging"; fi ;;
     *)
-      local cs; cs="$(canary_unscored "$item")"
-      if [ "$dirty" -gt 0 ] && [ -n "$cs" ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
+      local cs; cs="$(canary_open "$item")"
+      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
+      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
       elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
       elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
@@ -694,23 +695,25 @@ bucket_facts() {
   esac
 }
 
-# canary_unscored <item> -> the slug of a canary item still running for this session (own:, or moved: while it
-# runs under another name, as a worker's does), else nothing. A canary's dirty tree is its run's diff: the score
-# lays its oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge,
-# which the canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
-canary_unscored() {
+# canary_open <item> -> the slug of a weekly claude-lane canary item still running for this session (own:, or moved:
+# while it runs under another name, as a worker's does), else nothing. Only that lane's slug ends in its ISO week
+# (fleet-triage canary_slug); another lane's adds -<harness>[-<model>] and runs sandboxed, scored and closed by
+# fleet-dispatch's tail, so its session has no such step. A canary's dirty tree is its run's diff: the score lays its
+# oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge, which the
+# canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
+canary_open() {
   local s
   case "$1" in
     own:*) s="${1#own:}" ;;
     moved:*"(running in "*) s="${1#moved:}" ;;
     *) return 0 ;;
   esac
-  [[ ",${s%% *}," =~ ,(canary-[^,]+), ]] && echo "${BASH_REMATCH[1]}"
+  [[ ",${s%% *}," =~ ,(canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}), ]] && echo "${BASH_REMATCH[1]}"
   return 0
 }
 
-# canary_step <slug> -> what an unscored canary does next: its brief's steps 3 and 4.
-canary_step() { echo "canary $1 not scored: fleet-bench canary score, then fleet-dispatch canary-close $1 (its brief's steps 3 and 4; a canary opens no PR)"; }
+# canary_step <slug> -> what an open canary does next, as its brief words it (canary-queue.sh canary_brief).
+canary_step() { echo "canary $1 still open: fleet-bench canary score unless it scored, then fleet-dispatch canary-close $1; a canary opens no PR"; }
 
 # validate_failed_bucket <pr> <validate slug> <item> <dirty> <in_pr> -> the bucket of an open PR whose head a second
 # agent failed (validate_hold): agent-land sent its item back to the queue with the findings, so nothing here is
@@ -858,10 +861,13 @@ work_blockers() {
           else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      cs="$(canary_unscored "${20:--}")"
-      if [ "$dirty" -gt 0 ] && [ -n "$cs" ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
-      elif [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, no PR"); fi
-      [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR") ;;
+      cs="$(canary_open "${20:--}")"
+      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
+      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
+      else
+        [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm, no PR")
+        [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
+      fi ;;
   esac
   # A failed validation sent the item and its phase back to the queue (validate_failed_bucket): no phase is left here.
   [ "$vfail" = 1 ] ||
