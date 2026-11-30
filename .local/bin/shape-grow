@@ -455,16 +455,23 @@ def consts(lang, text):
     return out
 
 
+RUST_VISIBILITY = re.compile(r'^pub(\([a-z]+( [\w:]+)?\))? ')
+
+
 def significant(lang, text):
     """(line number, normalized line) for each line a block copy counts. A Rust file stops at its
     `#[cfg(test)]` module (a `#[cfg(test)]` helper fn does not end it): test cases repeat their setup,
-    and those were the block hits that were no copy over 200 merged PRs."""
+    and those were the block hits that were no copy over 200 merged PRs. A Rust line is read without its
+    leading `pub`, `pub(crate)` or `pub(super)`: widening an item for the module it moved to makes it no
+    other text."""
     out = []
     lines = text.split('\n')
     for i, raw in enumerate(lines, 1):
         if lang == 'rs' and heads_test_module(lines, i - 1):
             break
         s = ' '.join(raw.split())
+        if lang == 'rs':
+            s = RUST_VISIBILITY.sub('', s)
         if not s or s.startswith(COMMENT[lang]) or IMPORT[lang].match(s) or s in TRIVIAL_LINES:
             continue
         if sum(c.isalnum() for c in s) < 3:
@@ -551,9 +558,9 @@ def block_windows(sig, n):
 def block_copies(files, tree, added, base, cwd, conf):
     """A run of `block-lines` significant lines, every one added by the change, that also stands
     anywhere else at <head> (another file, or another place in this one). A run that stands in the
-    files the change touches no more often than at <base> was moved or re-indented there: it is a copy
-    only of a file the change leaves alone, so a file split in two, its own repeated block now in the
-    new file, adds none."""
+    files the change touches no more often than at <base> was moved or re-indented there, so it adds
+    no copy: a file split in two, its own repeated block now in the new file, adds none, and a block
+    that already stood in a file the change leaves alone stood there before too."""
     n = conf['block']
     news = {}  # path -> (significant lines, [(start index, window)] the change adds)
     before, now = {}, {}  # window -> times it stands in the files the change touches, at base and at head
@@ -570,7 +577,6 @@ def block_copies(files, tree, added, base, cwd, conf):
         sig, adds = significant(*tree[path]), added[path]
         news[path] = (sig, [(i, w, now[w] <= before.get(w, 0)) for i, w in block_windows(sig, n)
                             if all(sig[j][0] in adds for j in range(i, i + n))])
-    touched = {path for _, path in files}
     wanted = {w for _, starts in news.values() for _, w, _ in starts}
     if not wanted:
         return []
@@ -586,10 +592,9 @@ def block_copies(files, tree, added, base, cwd, conf):
         run_start = prev = match = None
         for i, w, moved in starts + [(None, None, None)]:
             m = None
-            if i is not None:
+            if i is not None and not moved:
                 first, last = sig[i][0], sig[i + n - 1][0]
-                m = next(((p, a) for p, a, b in sorted(index[w]) if (p != path or b < first or a > last)
-                          and not (moved and p in touched)), None)
+                m = next(((p, a) for p, a, b in sorted(index[w]) if p != path or b < first or a > last), None)
             if m and run_start is not None and i == prev + 1:
                 prev = i
                 continue
