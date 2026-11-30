@@ -624,6 +624,14 @@ pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> R
     on_off(p, log, name, value, "dispatch", &DISPATCHES)
 }
 
+/// A project's front page and its text, for a switch that reads or rewrites one head tag.
+fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
+    let page = front_page(&project_dir(p, name)?);
+    let content =
+        fs::read_to_string(&page).map_err(|e| anyhow::anyhow!("{}: {e}", page.display()))?;
+    Ok((page, content))
+}
+
 /// A switch whose only tag is its `off`: read it, or write one of its two words.
 fn on_off(
     p: &Profile,
@@ -633,10 +641,7 @@ fn on_off(
     field: &str,
     vocab: &[&str; 1],
 ) -> Result<()> {
-    let dir = project_dir(p, name)?;
-    let page = front_page(&dir);
-    let content =
-        fs::read_to_string(&page).map_err(|e| anyhow::anyhow!("{}: {e}", page.display()))?;
+    let (page, content) = read_page(p, name)?;
     let Some(v) = value else {
         println!("{}", off_word(&content, vocab));
         return Ok(());
@@ -681,10 +686,7 @@ pub(super) fn share_word(content: &str) -> Option<u32> {
 /// dispatch starts in its window. `--set 30` tags the head `#dispatch/share/30` (a whole percent, 1
 /// to 100), `none` drops the tag and the cap. Reading prints the percent, empty with no cap.
 pub fn share(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
-    let dir = project_dir(p, name)?;
-    let page = front_page(&dir);
-    let content =
-        fs::read_to_string(&page).map_err(|e| anyhow::anyhow!("{}: {e}", page.display()))?;
+    let (page, content) = read_page(p, name)?;
     let Some(v) = value else {
         println!(
             "{}",
@@ -725,26 +727,33 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32
 /// 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
+    each_indexed(|name, dir| {
+        let (inbox, dispatch, share) = switches_of(dir);
+        if intake_of(dir) == "paused" {
+            println!("{name}\tintake\tpaused");
+        }
+        if inbox == "off" {
+            println!("{name}\tinbox\toff");
+        }
+        if dispatch == "off" {
+            println!("{name}\tdispatch\toff");
+        }
+        if let Some(n) = share {
+            println!("{name}\tshare\t{n}");
+        }
+    })
+}
+
+/// `f(name, dir)` for every indexed project of every profile: the walk the cheap one-line-a-project
+/// reads (`--prios`, `--switches`) share.
+fn each_indexed(mut f: impl FnMut(&str, &Path)) -> Result<()> {
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            let (inbox, dispatch, share) = switches_of(dir);
-            if intake_of(dir) == "paused" {
-                println!("{name}\tintake\tpaused");
-            }
-            if inbox == "off" {
-                println!("{name}\tinbox\toff");
-            }
-            if dispatch == "off" {
-                println!("{name}\tdispatch\toff");
-            }
-            if let Some(n) = share {
-                println!("{name}\tshare\t{n}");
+            if let Some(dir) = summary.parent() {
+                f(&name, dir);
             }
         }
     }
@@ -755,21 +764,12 @@ pub fn switches() -> Result<()> {
 /// `name<TAB>focus`, one a line. The cheap read `fleet-dispatch` takes for its focus line: it
 /// reads only each front page's head, where `--stats` counts every sheet.
 pub fn prios() -> Result<()> {
-    for profile in config::all_profile_names()? {
-        let Ok(p) = config::resolve(Some(&profile)) else {
-            continue;
-        };
-        for (name, summary) in indexed(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            let v = prio_of(dir);
-            if !v.is_empty() {
-                println!("{name}\t{v}");
-            }
+    each_indexed(|name, dir| {
+        let v = prio_of(dir);
+        if !v.is_empty() {
+            println!("{name}\t{v}");
         }
-    }
-    Ok(())
+    })
 }
 
 /// `focus` while the head's focus is live, else empty. A focus whose `Focus until:` has

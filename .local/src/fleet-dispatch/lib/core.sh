@@ -45,10 +45,11 @@ dispatch_switches() {
     exit 78
   }
   out=$(sort <<<"$out")
+  # printf -v, as dispatch_conf_load sets the conf's keys: these are the same settings, from another home.
   [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
-    DISPATCH_OFF_PROJECTS=$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$out")
+    printf -v DISPATCH_OFF_PROJECTS '%s' "$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$out")"
   [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
-    DISPATCH_PROJECT_SHARE=$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$out")
+    printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$out")"
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say

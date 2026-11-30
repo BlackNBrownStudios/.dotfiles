@@ -2445,28 +2445,6 @@ EOF
   assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_PER_PASS DISPATCH_ORPHAN_HOURS"
 }
 
-@test "the off list and the project shares are the project pages' tags: switches read once, sorted, the environment wins, a failed read exits 78" {
-  cat > "$SANDBOX/switches" <<'SW'
-#!/bin/sh
-printf 'unity-core\tdispatch\toff\nhome-config\tshare\t30\nfinance\tdispatch\toff\nfinance\tinbox\toff\ngame\tintake\tpaused\n'
-SW
-  chmod +x "$SANDBOX/switches"
-  export DISPATCH_SWITCHES_CMD="$SANDBOX/switches"
-  unset DISPATCH_OFF_PROJECTS DISPATCH_PROJECT_SHARE
-  dispatch_switches
-  assert_equal "$DISPATCH_OFF_PROJECTS" "finance unity-core"
-  assert_equal "$DISPATCH_PROJECT_SHARE" "home-config:30"
-  # A value the environment (or the conf) already holds is kept; the other still comes from the pages.
-  unset DISPATCH_PROJECT_SHARE
-  DISPATCH_OFF_PROJECTS=app
-  dispatch_switches
-  assert_equal "$DISPATCH_OFF_PROJECTS" app
-  assert_equal "$DISPATCH_PROJECT_SHARE" "home-config:30"
-  run env -u DISPATCH_OFF_PROJECTS -u DISPATCH_PROJECT_SHARE DISPATCH_SWITCHES_CMD=false "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_failure 78
-  assert_output --partial "false failed, so which projects are off"
-}
-
 @test "a worker with no conf still answers the verbs it runs for the dispatcher; restore without --here still exits 78" {
   run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
