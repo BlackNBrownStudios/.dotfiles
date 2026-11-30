@@ -28,7 +28,7 @@
 # #normal or #low, from one Sonnet call per batch (the inbox-priority agent); --retag <word> also re-judges
 # the open rows tagged #<word>. Each answer is a priority and its reason, a slug of
 # .config/inbox-triage/rules/priority-reasons.tsv, written together (`notes ptask tag --why`); --reasons also asks every open row
-# with no #why/, whatever its priority, and a started one too. It only adds the reason: the listing marks each row whose priority it keeps `(keeps #<p>)`, so the model answers a reason of that priority; an answer for another priority than the row's is still said, not written (unless --retag names that priority; a human row is still never lowered). Unmarked, the model saw no tag and answered its own priority, so such a row got nothing written and was asked again every night (ar-6771). A started row is otherwise never asked.
+# with no #why/, whatever its priority, and a started one too. It only adds the reason: the listing marks each row whose priority it keeps `(keeps #<p>)`, and an untagged started row `(started, never below #normal)`, so the model answers what can be written; an answer for another priority than the row's is still said, not written (unless --retag names that priority; a human row is still never lowered). A started row is otherwise never asked.
 # --backlog --link puts each open typed row with no #of/ under an epic, one Sonnet
 # call per batch on the same lane: the model names the row's system and, when one fits, an open
 # feature epic or a new #new one; a row with neither goes under its system's standing epic

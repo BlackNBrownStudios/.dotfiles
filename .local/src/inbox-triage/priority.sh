@@ -22,11 +22,13 @@ priority_batch() {
   mapfile -t cur < <(jq -r '.[] | if .untriaged then "" else .priority end' <<<"$batch")
   mapfile -t curwhy < <(jq -r '.[] | .prio_why // ""' <<<"$batch")
   mapfile -t st < <(jq -r '.[] | .state' <<<"$batch")
-  # A row whose priority --reasons keeps says so ahead of its text, which carries no tags:
-  # the model gives it a reason of that priority, the one answer this pass can write for it.
+  # A row whose priority --reasons keeps says so ahead of its text, which carries no tags, and so
+  # does an untagged started row, which ranks as normal and is never lowered: the model answers
+  # what this pass can write for it.
   listing="$(jq -r --argjson reasons "$REASONS" --arg retag "$RETAG" 'to_entries[]
     | (if .value.untriaged then "" else .value.priority // "" end) as $cur
-    | "\(.key + 1). [\(.value.id)] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur)) " else "" end)
+    | "\(.key + 1). [\(.value.id)] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur)) "
+        elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
       + .value.text' <<<"$batch" | cut -c1-300)"
   ask "$PRIORITY_PROMPT" "${#ids[@]}" "$p ($lane) priority" "$INBOX_PRIORITY_CMD" sized || return
   answered "$p ($lane) priority" || return 1

@@ -2259,9 +2259,9 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
   # the reasoned open row is not asked; the started rows are
   refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.txt"
   grep -qF '[sc-6] (keeps #high) the plan phase in flight' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  # a kept priority is named, so the model answers a reason of it (ar-6771); NEGATIVE CONTROL: an untagged row keeps none
+  # a kept priority is named, so the model answers a reason of it (ar-6771), and an untagged started row its floor
   grep -qF '[sc-4] (keeps #high) the save is slow' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  grep -qF '[sc-8] the logo is off' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
   run tasks
   assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
   # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).

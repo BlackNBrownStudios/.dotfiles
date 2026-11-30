@@ -9611,7 +9611,7 @@ plan_fix_row() {
 }
 
 # reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (fleet-bench's
-# landed_unverified, read the same way, a standing epic left out): its session gathers proof of the outcome and closes the epic
+# landed_unverified, read the same way: a standing epic, or one an open row in another project names its parent, left out): its session gathers proof of the outcome and closes the epic
 # on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
 # landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a slug
 # the queue ever held is never queued again: a verify that failed or found gaps waits for a human or
@@ -9622,9 +9622,15 @@ plan_fix_row() {
 # so it neither holds the epic open nor raises the done count that would key a second verify.
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
-  local landed prof project id done_ title slug out rc it
-  landed=$(notes projects --stats --json 2>/dev/null | jq -r '.[] | select(.automation != false) | . as $p
-    | (.epics // [])[] | select(.open == 0 and .done > 0 and .standing != true)
+  local board landed prof project id done_ title slug out rc it
+  # an open row in another project that names the epic its #of/ parent: the rollup counts only the
+  # epic's own project, so that leaf holds it open here as it does in fleet-bench (ar-6771)
+  board=$(notes board --json 2>/dev/null | jq -ce '.rows | arrays') || return 0
+  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") '
+    ($b[0] | map({p: .project, of: (.tags // [] | .[] | select(startswith("of/")) | ltrimstr("of/"))})
+      | group_by(.of) | map({key: .[0].of, value: map(.p)}) | from_entries) as $kidsof
+    | .[] | select(.automation != false) | . as $p
+    | (.epics // [])[] | select(.open == 0 and .done > 0 and .standing != true and (($kidsof[.id] // []) | all(. == $p.name)))
     | [($p.profile // ""), $p.name, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
