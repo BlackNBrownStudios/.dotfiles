@@ -4783,7 +4783,7 @@ LIB
   } > "$BENCH_INGEST"
   run "$SUBJECT" chain
   assert_success
-  assert_line 'prio_default: 4 open rows with no priority or no #why, by filer: agent-queue 2, human 1, unrecorded 1'
+  assert_line 'prio_default: 4 open rows with no priority or no #why that the last priority pass missed, by filer: agent-queue 2, human 1, unrecorded 1'
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'prio_default 4 (max 0)'
@@ -4810,6 +4810,38 @@ LIB
   refute_line --partial 'kpi="prio_default",subject='
 }
 
+@test "chain: prio_default counts only the rows filed before the last nightly priority pass, the ones it missed" {
+  chain_fixture
+  printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
+  # the last pass tagged from 04:30Z to 04:36Z on the 30th, in the record's own form (nanoseconds, a local
+  # offset); d-2 was added before it, d-3 while it ran (it read the board at the start, so never saw d-3);
+  # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
+  # d-5 on the 30th, d-6 says neither
+  jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
+    {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
+    {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
+    {project: "game", id: "d-6", lane: "agent", state: "open", untriaged: true, tags: []}]' "$BJSON" > "$BJSON.new"
+  mv "$BJSON.new" "$BJSON"
+  {
+    jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+  } > "$BENCH_INGEST"
+  TZ=UTC run "$SUBJECT" prio-defaults
+  assert_success
+  assert_output "$(printf '%s\n' 'prio_default 3' '  unrecorded 2  d-4 d-6' '  agent-queue 1  d-2')"
+  # negative control: with no pass in the record every row counts, as before
+  sed -i '/inbox-priority/d' "$BENCH_INGEST"
+  TZ=UTC run "$SUBJECT" prio-defaults
+  assert_success
+  assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 3  d-4 d-5 d-6' '  agent-queue 2  d-2 d-3')"
+}
+
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$BATS_TEST_DIRNAME/../../.config/inbox-triage/rules/priority-reasons.tsv" key pri why
   source "$SUBJECT"
@@ -4831,6 +4863,57 @@ LIB
   # negative control: a priority triage never writes gets no reason, so the pass judges the row
   run upsert_why 'check(watch): w tripped since' '#urgent'
   assert_output ''
+}
+
+@test "triage: a kept red row with a priority and no reason gets its own priority's reason, refreshed or reopened" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch load TRIP -25200 normal
+  watch spend TRIP -25200 normal
+  watch heat TRIP -25200 normal
+  watch cold TRIP -25200 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: old <!-- id:ar-91 -->'
+  board_row ' ' 'check(watch): load tripped since 2026-11-01, expected: old <!-- id:ar-92 -->'
+  board_row ' ' 'check(watch): heat tripped since 2026-11-01, expected: old <!-- id:ar-93 -->'
+  board_row ' ' 'check(watch): cold tripped since 2026-11-01, expected: old <!-- id:ar-94 -->'
+  # ar-91: a priority a person moved to #high and no reason; ar-92: a reason; ar-93: #urgent and no
+  # reason; ar-94: a reason, refreshed, then current; ar-77: closed at #low with no reason; another
+  # profile's ar-91 shares nothing
+  jq -n '{rows: [
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-91", priority: "high", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-92", priority: "normal", untriaged: false, prio_why: "fault"},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
+    done: [
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
+       text: "check(watch): spend tripped since 2026-11-13, expected: old"},
+      {profile: "bnb", project: "agent-runtime", lane: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
+       text: "other"}]}' > "$SANDBOX/board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
+  chmod +x "$SANDBOX/bin/board-stub"
+  export BENCH_BOARD_CMD=board-stub
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 reopened'
+  # each reason is the row's own priority's, typed in the refresh (ar-6525: a refresh or reopen never gave one)
+  run grep -Ec -- '--agent edit ar-91 --text check\(watch\): drift .* #size/s #why/runtime-fault$' "$NLOG"
+  assert_output 1
+  run grep -Ec -- '--agent edit ar-77 --text check\(watch\): spend .* #size/s #why/minor-fault --detail ' "$NLOG"
+  assert_output 1
+  # negative control: a row with a reason, or an #urgent one triage has no reason for, is refreshed bare
+  run grep -Ec -- '--agent edit ar-9[23] --text .*#why/' "$NLOG"
+  assert_output 0
+  run grep -Ec -- '--agent (add|tag)' "$NLOG"
+  assert_output 0
+  # a row whose text is current but for its reason is not edited again: the reason is no change
+  run grep -c -- '--agent edit ar-94 ' "$NLOG"
+  assert_output 1
+  awk -F'\t' -v OFS='\t' 'index($4, "<!-- id:ar-94 ") { $3 = $3 " #why/fault"; sub(/ <!--/, " #why/fault <!--", $4) } 1' "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
+  : > "$NLOG"
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent edit ar-94 ' "$NLOG"
+  assert_output 0
 }
 
 @test "inflow: every open row has a source, and each source's arrivals say how they ended" {
