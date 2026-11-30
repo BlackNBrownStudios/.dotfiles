@@ -46,9 +46,54 @@ setup() {
   assert_failure
 }
 
+# The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
+# cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
+@test "every runner row names a runner and a conf key of its type," {
+  run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$")) then empty else "not a known runner key" end),
+        (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
+        (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
+      ][] | "\($r.key): \(.)"' "$REG"
+  assert_success
+  assert_output ''
+}
+
+@test "every non-call runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
+  for c in "$dir"/*.conf; do
+    id=$(basename "$c" .conf)
+    grep -q '^KIND=call' "$c" && continue
+    jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
+    if grep -q '^ENABLED=' "$c"; then
+      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
+    else
+      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == "" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
+    fi
+  done
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
+@test "every budget line of a runner conf has its row, and the row's default is that conf line" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id k bad=""
+  for c in "$dir"/*.conf; do
+    id=$(basename "$c" .conf)
+    for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
+      grep -q "^$k=" "$c" || continue
+      jq -e --arg k "runner.$id.$k" '.settings[] | select(.key == $k and .conf == "runner")' "$REG" >/dev/null || bad+="$id.$k has no conf-backed row"$'\n'
+    done
+  done
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
 @test "each row's default is of its type and inside its bounds" {
-  local k why bad=""
+  local k why bad="" runner_confs=1
+  # a runner row's default is its runner's conf line, and those confs are private: without the checkout
+  # the rows are checked for shape only (above)
+  if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents"; else runner_confs=0; fi
   while IFS= read -r k; do
+    [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
   done < <(settings_keys)
   [[ -z "$bad" ]] || fail "$bad"

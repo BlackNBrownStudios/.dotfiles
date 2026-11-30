@@ -349,7 +349,7 @@ load 'fleet_dispatch_run_trainee'
 }
 
 # trainee-steady-queue P3: a harness's slots are its source's room (claude-acct room --source), which counts
-# every item live on the source, canaries too (claude_acct.bats "a source with canaries live gets the smaller cap").
+# every item live on the source, canaries too (claude_acct_sources.bats "a source with canaries live gets the smaller cap").
 @test "trainee floor: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {
   trainee_ready
   local conf='{"candidates":[{"harness":"gotrain","model":"glm"}],"max_waiting":5}'

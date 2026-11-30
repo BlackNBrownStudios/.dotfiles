@@ -601,7 +601,7 @@ fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
 }
 
 #[test]
-fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
+fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
     let run = |name: &str| {
         let filers = vec![name.to_string()];
         Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
@@ -610,8 +610,8 @@ fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
         !Writer::of(None, None, None, None, &[], false, Vec::new()).capped(),
         "a person"
     );
-    // NEGATIVE CONTROLS: the nightly docs pass, another machine filer, a hand session and a
-    // plan's phases all stay under the cap.
+    // NEGATIVE CONTROLS: the nightly docs pass, another machine filer and a hand session file new
+    // work, so they stay under the cap.
     assert!(run("docs-cleanup").capped());
     assert!(run("fleet-bench").capped());
     assert!(Writer::of(None, Some("c1".into()), None, None, &[], false, Vec::new()).capped());
@@ -626,7 +626,10 @@ fn the_daily_cap_holds_every_writer_but_a_person_and_the_story_row() {
         Vec::new(),
     );
     assert_eq!(plan.name.as_deref(), Some(ORIGIN_PLAN));
-    assert!(plan.capped(), "a plan's phases are held like any row");
+    assert!(
+        !plan.capped(),
+        "a plan's phase is work already on the board"
+    );
 }
 
 #[test]
