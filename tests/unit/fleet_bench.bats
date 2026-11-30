@@ -1859,6 +1859,25 @@ tok_fixture() {
   assert_success
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
+@test "triage: a TRIP this host no longer polls files no row and, unknown like ERROR, retires none; a fresh one files (hc-1376)" {
+  triage_setup
+  watch kcert TRIP -25200 high
+  printf 'interval: 6h\n' >> "$TRIAGE_WATCHES/kcert.yaml"
+  printf '%s' $((T0 - 3 * 21600 - 60)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"   # past 3 polls: frozen
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'check(watch): kcert'
+  board_row ' ' 'check(watch): kcert tripped since 2026-11-19, expected: kcert is healthy.'
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): kcert'
+  # negative control: the same trip polled an hour ago is a live red
+  sed -i '/kcert tripped since/d' "$BOARD"
+  printf '%s' $((T0 - 3600)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): kcert tripped since '
+}
 @test "triage: one row per broken runner, failed unit and long trip; a second run only lists" {
   triage_setup
   printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
