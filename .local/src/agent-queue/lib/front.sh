@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# queue-front.sh - agent-queue's ci-front label: the PR of an urgent item runs at the front of CI.
+# front.sh - agent-queue's ci-front label: the PR of an urgent item runs at the front of CI.
 # Sourced by agent-queue, which supplies find_item, fm_get, fm_set, header_del, state_of, forge_canonical and so_pr_dir.
 
 # front_sync <slug> -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
