@@ -1,0 +1,384 @@
+# shellcheck shell=bash
+# worktree lib: repo plumbing: the main checkout, trunk and base refs, branch names, dirty and landed checks, submodules, the editor.
+# Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
+# and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
+
+# wt_main_repo <dir> -- the MAIN checkout of the repo containing <dir>: main_checkout (origin-repo.sh),
+# the one rule, under the name every wt caller and test uses.
+wt_main_repo() { main_checkout "${1:-.}"; }
+
+# wt_repo_name <main-repo> -- the name a worktree of this repo carries.
+#
+# Leading dot stripped (`.dotfiles` -> `dotfiles`), interior dots folded. Same rule as every
+# other session name, and it lives in panel-lib:panel_session_name -- see the note there for
+# why each half matters.
+wt_repo_name() { panel_session_name "$1"; }
+
+# wt_trunk_remote <repo> -- the remote this repo lands on: its Forgejo remote when it is
+# Forgejo-canonical (so_forge_remote, the rule agent-land and fleet-sessions' forge_of use), else
+# origin. home-config's origin is the GitHub mirror, which lags the forge, and razer-laptop's clone
+# has no origin at all: `fetch origin` failed every dispatch start there and cut each session off
+# a local master 414 commits behind forgejo/master (ar-3218, 2026-11-24).
+wt_trunk_remote() {
+  local r rc=0
+  r=$(so_forge_remote "$1" 2>/dev/null) || rc=$?
+  case "$rc" in
+  0) ;;
+  2) panel_warn "$1 is Forgejo-canonical but no remote is on SO_FORGEJO_HOSTS; using origin"; r=origin ;;
+  *) r=origin ;;
+  esac
+  printf '%s\n' "${r%% *}"
+}
+
+# wt_default_branch <main-repo> -- what this repo calls its trunk.
+#
+# `git config wt.trunk <branch>` wins over the trunk remote's default (merge_proof_branch), for a repo whose GitHub default is
+# not where work lands. bnb/platform defaults to `main` (production manifests) but merges
+# into `develop`: cutting from main put every agent on a stale base, and judging reap against
+# main kept any worktree whose work had landed on develop but not been released yet.
+wt_default_branch() {
+  local ref
+  if ref=$(git -C "$1" config --get wt.trunk 2>/dev/null) && [ -n "$ref" ]; then
+    printf '%s\n' "$ref"
+    return 0
+  fi
+  if ref=$(MERGE_PROOF_REMOTE=$(wt_trunk_remote "$1") merge_proof_branch "$1"); then
+    printf '%s\n' "$ref"
+    return 0
+  fi
+  for ref in main master develop; do
+    if git -C "$1" show-ref --verify --quiet "refs/heads/$ref" 2>/dev/null; then
+      printf '%s\n' "$ref"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# wt_base_ref <main-repo> <branch> -- prefer <trunk remote>/<branch>; fall back to the local branch
+# so this still works offline, or in a fixture repo with no remote.
+wt_base_ref() {
+  local remote
+  remote=$(wt_trunk_remote "$1")
+  if git -C "$1" rev-parse --verify --quiet "$remote/$2" >/dev/null 2>&1; then
+    printf '%s/%s\n' "$remote" "$2"
+  elif git -C "$1" rev-parse --verify --quiet "$2" >/dev/null 2>&1; then
+    printf '%s\n' "$2"
+  else
+    return 1
+  fi
+}
+
+# wt_is_linked <path> -- true only for a LINKED worktree (is_linked_checkout, origin-repo.sh). The
+# guard that stops `reap` ever pointing at a main checkout.
+wt_is_linked() { is_linked_checkout "$1"; }
+
+# wt_is_husk <path> -- true when <path> has no .git and holds nothing but what a tool rewrote
+# after the worktree was removed: whole cache dirs (WT_HUSK_CACHES), and a few named files
+# (WT_HUSK_FILES) a Unity editor, Claude Code or pnpm writes into a project it still has open.
+# Such a dir is no worktree, so nothing git-based ever reaped it, and it pinned its agent-N
+# slot for good: 2026-11-03, 15 of them, eight holding a slot number. Anything else in a
+# git-less dir may be someone's only copy of their work, so it stays out.
+WT_HUSK_CACHES=' Library Logs Temp obj UserSettings node_modules '
+WT_HUSK_FILES=' .claude/settings.local.json Packages/manifest.json Packages/packages-lock.json pnpm-lock.yaml '
+wt_is_husk() {
+  local e f
+  [ -d "$1" ] && [ ! -e "$1/.git" ] || return 1
+  for e in "$1"/* "$1"/.[!.]*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    case "$WT_HUSK_CACHES" in *" ${e##*/} "*) continue ;; esac
+    # Only a named file or its parent dir is walked; any other entry, even an empty dir, is kept.
+    case "$WT_HUSK_FILES" in *" ${e##*/} "* | *" ${e##*/}/"*) ;; *) return 1 ;; esac
+    while IFS= read -r -d '' f; do
+      case "$WT_HUSK_FILES" in *" ${f#"$1"/} "*) ;; *) return 1 ;; esac
+    done < <(find "$e" ! -type d -print0 2>/dev/null)
+  done
+}
+
+wt_branch_of() { git -C "$1" branch --show-current 2>/dev/null; }
+
+# wt_branch_name <main-repo> <n> -- the branch a cut of slot <n> starts on:
+# `agent-<n>-<UTC yymmdd-HHMMSS>`, a name no earlier cut used, local or on a remote (a counter
+# follows when one did, as two cuts of a slot in one second do). The slot number is reused; a
+# branch name never is. GitHub keeps a PR's head after the PR merges or closes, so a reused
+# `agent-N` met an old origin/agent-N: the push was rejected non-fast-forward and
+# `gh pr create` opened a PR on the stale head (dotfiles #1546, #1579, #1650, #1661, #1666;
+# ar-1121).
+wt_branch_name() {
+  local stem b i=1 remote
+  remote=$(wt_trunk_remote "$1")
+  stem="agent-$2-$(date -u +%y%m%d-%H%M%S)"
+  b="$stem"
+  while git -C "$1" show-ref --quiet "refs/heads/$b" "refs/remotes/origin/$b" "refs/remotes/$remote/$b"; do
+    i=$((i + 1))
+    b="$stem-$i"
+  done
+  printf '%s\n' "$b"
+}
+
+# wt_dirty_count <path> -- uncommitted changes that are WORK. One shape is not counted: a
+# submodule left on an older commit after its superproject moved (`SC..`: commit changed,
+# nothing modified or untracked inside, nothing staged) whose checkout is already on one of
+# its remotes. That is a stale pointer, not work -- `submodule update` fixes it and loses
+# nothing. Counting it pinned 17 of 29 unity-core-playground slots, every one dirty only
+# because the trunk bumped External/unity-core underneath it, so `new` ratcheted to agent-31.
+#
+# A status that FAILS is not a clean tree: rc 1, printing git's first error line. Counting its
+# empty output as 0 let a razer-laptop slot whose submodule .git a canary run had overwritten
+# with a bare sha read clean and landed, so dispatch picked it to recycle on every pass and
+# `git switch` refused on the files the run left (ar-6220).
+wt_dirty_count() {
+  local n=0 kind xy sub p st
+  # One run, stderr kept: a second run to read the error could pass and leave no reason.
+  # Only entry lines count, so a warning on a status that passed is not work.
+  if ! st=$(git -C "$1" status --porcelain=v2 2>&1); then
+    printf '%s\n' "${st%%$'\n'*}"
+    return 1
+  fi
+  while read -r kind xy sub _ _ _ _ _ p; do
+    case "$kind" in 1 | 2 | u | '?') ;; *) continue ;; esac
+    if [ "$kind $xy $sub" = '1 .M SC..' ] && wt_submodule_pushed "$1/$p"; then
+      continue
+    fi
+    n=$((n + 1))
+  done <<<"$st"
+  printf '%s\n' "$n"
+}
+
+# wt_submodule_pushed <dir> [<rev>] -- true when <rev> (default: the submodule's checked-out
+# commit) is on a remote ref.
+wt_submodule_pushed() {
+  [ -n "$(git -C "$1" for-each-ref --count=1 --contains "${2:-HEAD}" refs/remotes 2>/dev/null)" ]
+}
+
+# wt_landed <path> <base-ref> -- has this worktree's work gone somewhere durable?
+#
+# Two ways to qualify, and either is enough: HEAD is already an ancestor of the trunk
+# (merged), or every commit is on its upstream (pushed, PR open, review pending). A branch
+# that is only ever pushed would never be reapable under the first test alone, and waiting
+# for the merge to land locally would keep worktrees alive for days after they are done.
+#
+# A third: a PR from this branch was MERGED (wt_merged_pr_heads: GitHub, or Forgejo for a
+# Forgejo-canonical repo), and HEAD is that PR's head, or has moved on from it by clean merges
+# of the trunk only (wt_nothing_only_here). A squash merge puts a new commit on the trunk, so
+# HEAD is never its ancestor, and the forge deletes the branch, so there is no upstream left
+# either. Without this every squash-merged worktree was held as "not merged" forever
+# (2026-10-23: unity-core-playground had several of those at 15-20 GB each; 2026-11-18: 4 of
+# 55 home-config trees after the prune, whose PRs are on Forgejo, not the GitHub mirror).
+#
+# A fourth: HEAD is on any remote branch, whatever the local branch tracks. A tree cut with
+# `worktree add -b <b> origin/main` tracks origin/main, and a plain `git push origin <b>` never
+# moves that, so its pushed work read as "unpushed" (2026-11-18: 86 of 132 held trees, every
+# ref live on its server). Trusted only for a repo wt_fetch_pruned fetched with --prune in
+# this run, so a branch deleted on the server is never taken for pushed work; the picker
+# fetches nothing and so never applies it.
+wt_landed() {
+  git -C "$1" merge-base --is-ancestor HEAD "$2" 2>/dev/null && return 0
+  if git -C "$1" rev-parse --verify --quiet '@{upstream}' >/dev/null 2>&1 &&
+    [ -z "$(git -C "$1" rev-list '@{upstream}..HEAD' 2>/dev/null)" ]; then
+    return 0
+  fi
+  local main
+  if main=$(wt_main_repo "$1" 2>/dev/null) && printf '%s\n' "${WT_PRUNED_REPOS-}" | grep -qxF "$main" &&
+    wt_submodule_pushed "$1"; then
+    return 0
+  fi
+  local branch heads
+  branch=$(git -C "$1" symbolic-ref --short -q HEAD) || return 1
+  heads=$(wt_merged_pr_heads "$1" "$branch") && [ -n "$heads" ] || return 1
+  # shellcheck disable=SC2086 # one oid a word, each checked to be hex
+  wt_nothing_only_here "$1" $heads
+}
+
+# wt_nothing_only_here <path> <rev>... -- true when every commit HEAD reaches past the remote
+# refs and the <rev>s is a merge whose combined diff is empty. A clean merge adds nothing; a
+# conflict resolution or an edit made in the merge does, and `--cc` shows it. A <rev> this repo
+# lacks is ignored, which only keeps the tree. With HEAD at a <rev> the walk is empty: landed.
+wt_nothing_only_here() {
+  local dir="$1" out c parents diff
+  shift
+  # --ignore-missing would drop an unborn HEAD too, and an empty walk reads as landed.
+  git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null || return 1
+  out=$(git -C "$dir" rev-list --ignore-missing --parents HEAD --not --remotes "$@" 2>/dev/null) || return 1
+  while read -r c parents; do
+    [ -n "$c" ] || continue
+    [[ "$parents" == *' '* ]] || return 1
+    # A failed diff-tree prints nothing too, so its status is read apart from its output.
+    diff=$(git -C "$dir" diff-tree --no-commit-id --cc "$c" 2>/dev/null) || return 1
+    [ -z "$diff" ] || return 1
+  done <<<"$out"
+  return 0
+}
+
+# wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
+# each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
+# exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
+# stays off the second list, so its trees are judged without the remote-branch rule: offline only
+# ever keeps a tree, and the fetch is not retried for every tree of that repo.
+wt_fetch_pruned() {
+  local main
+  for main in "$@"; do
+    printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
+    WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
+    if timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet >/dev/null 2>&1; then
+      WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
+    else
+      panel_warn "fetch --prune failed in $main; its pushed-branch trees stay held this run"
+    fi
+  done
+  export WT_FETCHED_REPOS WT_PRUNED_REPOS
+}
+
+# wt_work_reason_fetched <path> -- wt_work_reason, asked again after a pruned fetch of its repo when
+# the first answer kept the work (rc 1) and that repo was not tried this run, so only a tree the
+# remote-branch rule could still clear waits on the network. `reap` and `done` judge through this;
+# gc fetches every repo up front, and the picker never fetches.
+wt_work_reason_fetched() {
+  local reason rc main
+  reason=$(wt_work_reason "$1")
+  rc=$?
+  if [ "$rc" -eq 1 ] && main=$(wt_main_repo "$1" 2>/dev/null) &&
+    ! printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main"; then
+    wt_fetch_pruned "$main"
+    reason=$(wt_work_reason "$1")
+    rc=$?
+  fi
+  [ -z "$reason" ] || printf '%s\n' "$reason"
+  return "$rc"
+}
+
+# wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line,
+# read from the forge <dir> lands on (so_forge_remote, the rule agent-land uses): Forgejo through
+# its API, else GitHub through gh. home-config's origin is the GitHub mirror, which has no PRs,
+# so asking gh held its trees merged on Forgejo (2026-11-18). Fails closed: no jq, gh or token,
+# an unlisted host, a network error or an oid that is not hex print nothing, which keeps a tree.
+wt_merged_pr_heads() {
+  local fj rc main def slug
+  panel_have jq || return 1
+  fj=$(so_forge_remote "$1")
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    main=$(wt_main_repo "$1") && def=$(wt_default_branch "$main") || return 1
+    so_forgejo_auth "${fj#* }" || return 1
+    # One PR for the base/head pair, found after its branch is deleted too (a branch with more than one may
+    # read as not merged, which only keeps it). Both are percent-encoded; the branch keeps its slashes, read as the head.
+    # One try: a proxy that refuses with a plain 403 would otherwise sleep ~35 s per tree.
+    SO_FORGEJO_GATE_TRIES=1 so_forgejo_get "${fj#* }" "pulls/$(uri_enc "$def")/$(uri_enc "$2" | sed 's|%2F|/|g')" 2>/dev/null |
+      jq -r 'select(.merged == true) | .head.sha // empty' 2>/dev/null | grep -E '^[0-9a-f]{40,64}$'
+    return 0
+  fi
+  [ "$rc" -eq 1 ] || return 1
+  slug=$(origin_repo "$1" github.com) && panel_have gh || return 1
+  timeout 20 gh pr list -R "$slug" --head "$2" --state merged --json headRefName,headRefOid,state 2>/dev/null |
+    jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .headRefName == $b) | .headRefOid' 2>/dev/null |
+    grep -E '^[0-9a-f]{40,64}$'
+  return 0
+}
+
+# wt_pr_merged_at <dir> <branch> <head> -- true when a MERGED PR on <branch> has <head> as its
+# head, by wt_merged_pr_heads' fail-closed answer.
+wt_pr_merged_at() {
+  wt_merged_pr_heads "$1" "$2" | grep -qxF "$3"
+}
+
+# wt_submodule_list <path> -- `<name><TAB><path>` for each submodule in <path>'s .gitmodules.
+wt_submodule_list() {
+  local key sub
+  git -C "$1" config -z -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null |
+    while IFS=$'\n' read -r -d '' key sub; do
+      key=${key#submodule.}
+      printf '%s\t%s\n' "${key%.path}" "$sub"
+    done
+}
+
+# wt_heal_submodule_urls <path> -- restore from .gitmodules any submodule URL that names a
+# module store under a .git dir. That config is shared by every worktree, a store is one
+# clone's private state and never a remote, and git refuses a local path for a submodule clone,
+# so one such value broke every clone in the repo (2026-11-08, unity-core-playground). Any other
+# URL, a deliberate local mirror included, is left alone.
+wt_heal_submodule_urls() {
+  local name sub url
+  while IFS=$'\t' read -r name sub; do
+    url=$(git -C "$1" config --get "submodule.$name.url") || continue
+    case "$url" in */.git/*modules/*) ;; *) continue ;; esac
+    panel_warn "$sub had the URL $url in the shared git config; restoring the one in .gitmodules"
+    git -C "$1" submodule sync --quiet -- "$sub" >&2 || panel_warn "could not restore the URL of $sub"
+  done < <(wt_submodule_list "$1")
+}
+
+# wt_gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
+wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
+
+# wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
+# have no checkout in <path>. A module with no index was cloned but never checked out: the
+# clone landed and the pinned commit was not in it.
+wt_empty_submodules() {
+  local name sub
+  while IFS=$'\t' read -r name sub; do
+    git -C "$1" config --get "submodule.$name.url" >/dev/null 2>&1 || continue
+    # The .git test first: without one, git -C answers for the enclosing worktree.
+    [ -e "$1/$sub/.git" ] &&
+      [ -e "$(git -C "$1/$sub" rev-parse --path-format=absolute --git-path index 2>/dev/null)" ] ||
+      printf '%s\n' "$sub"
+  done < <(wt_submodule_list "$1")
+}
+
+# wt_submodule_worktrees <path> -- print the first linked worktree of any initialised
+# submodule of <path>; nothing, and rc 1, when there are none. A worktree cut from a
+# submodule (`git -C External/unity-core worktree add ~/.worktrees/unity-core-x`) keeps its
+# git dir INSIDE this worktree's .git/modules, so removing this one orphans that one.
+#
+# One whose dir is gone (git marks it prunable) holds nothing but its HEAD, so it counts only
+# while that commit is on no remote ref. Counting every one kept a tree for good over a scratch
+# worktree deleted with its /tmp dir (2026-11-07: unity-core-playground-unity63b, two pushed).
+# The main worktree is the first record, skipped by position: git names a submodule's by its
+# .git/modules dir.
+wt_submodule_worktrees() {
+  local sub path head prunable
+  while read -r _ sub _; do
+    [ -e "$1/$sub/.git" ] || continue
+    while IFS=$'\t' read -r path head prunable; do
+      if [ "$prunable" != prunable ]; then
+        printf '%s\n' "$path"
+        return 0
+      fi
+      wt_submodule_pushed "$1/$sub" "$head" && continue
+      printf '%s (its dir is gone and %s is on no remote)\n' "$path" "${head:0:12}"
+      return 0
+    done < <(git -C "$1/$sub" worktree list --porcelain 2>/dev/null |
+      awk 'BEGIN { RS = ""; FS = "\n" }
+        NR > 1 {
+          p = ""; h = pr = "-" # a placeholder, as read collapses an empty tab-split field
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^worktree /) p = substr($i, 10)
+            else if ($i ~ /^HEAD /) h = substr($i, 6)
+            else if ($i ~ /^prunable/) pr = "prunable"
+          }
+          print p "\t" h "\t" pr
+        }')
+  done < <(git -C "$1" submodule status 2>/dev/null)
+  return 1
+}
+
+# wt_editor_open <path> -- true when a Unity editor has <path> open. An editor holds no tmux
+# pane, so the session checks miss it, and deleting a project under it loses its scene edits.
+# Hub-launched editors run as unityhub-unity-editor-* with a lowercase -projectpath. An editor's
+# working directory is its project, so one opened through a symlink or a differently spelled
+# path counts too.
+wt_editor_open() {
+  local pid
+  for pid in $(wt_pids_inside "$1"); do
+    case "$(cat "${WT_PROC_ROOT:-/proc}/$pid/comm" 2>/dev/null)" in Unity* | unityhub-unity*) return 0 ;; esac
+  done
+  ps -eo comm=,args= 2>/dev/null |
+    awk -v p="$1" '
+      $1 !~ /^(Unity|unityhub-unity)/ { next }
+      {
+        # By text, not by field: a project path may hold spaces.
+        at = index(tolower($0), " -projectpath ")
+        if (!at) next
+        rest = substr($0, at + 14)
+        if (rest == p || index(rest, p " ") == 1) found = 1
+      }
+      END { exit !found }'
+}
