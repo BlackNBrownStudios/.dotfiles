@@ -36,7 +36,8 @@
 #                                   answered grant after since, naming the resource and each name;
 #                                   the id is kept beside each name on granted_ask:
 #   agent-hold lower <resource> <pid>...   CPUWeight=1 on each pid's tmux pane scope or
-#                                   agentctl unit, recorded on the hold; release restores it
+#                                   agentctl unit and each agent scope under it, recorded on
+#                                   the hold; release restores it
 #   agent-hold release <resource> [--by name] [--force]   ends the hold, restoring what lower
 #                                   slowed, and answers grant each open ask that asked only for a
 #                                   grant under it. A claim in force is released only by its holder
@@ -508,16 +509,45 @@ cmd_lower() {
     # and the caller's own pane would slow the pass that has to lift the hold.
     agent_batch_unit "$unit" || { echo "agent-hold lower: pid $pid runs in $unit, not a tmux pane, agent session or agentctl unit; left alone" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
     [ "$unit" = "$self" ] && { echo "agent-hold lower: pid $pid is in this pane ($unit); left alone" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
-    if in_list "$unit" "$lowered"; then echo "lowered: $unit (pid $pid, already)"; continue; fi
-    # Recorded before it is applied, so no interrupted run leaves a unit lowered that the
-    # release does not know about. Restoring a unit that was never lowered is harmless.
-    lowered="${lowered:+$lowered,}$unit"
-    fm_set "$f" lowered "$lowered" || exit 1
-    systemctl --user set-property --runtime "$unit" "CPUWeight=$LOW_CPU_WEIGHT" ||
-      { echo "agent-hold lower: systemctl could not set CPUWeight on $unit" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
-    echo "lowered: $unit (pid $pid)"
+    if in_list "$unit" "$lowered"; then echo "lowered: $unit (pid $pid, already)"
+    else lower_unit "$unit" "pid $pid" || { [ "$rc" -gt 1 ] || rc=1; }
+    fi
+    # A claude started from a pane's shell runs in its own agent-* scope (claude-acct scope), so
+    # the pane's pid alone left the session and all its work at full weight: on 2026-11-29 the cpu
+    # hold's hand sessions had to be lowered by hand (ar-6765). Each batch unit under the pid goes too.
+    while read -r kid; do
+      unit="$(unit_of "$kid")" || continue
+      { agent_batch_unit "$unit" && [ "$unit" != "$self" ]; } || continue
+      in_list "$unit" "$lowered" && continue
+      lower_unit "$unit" "pid $kid, under $pid" || { [ "$rc" -gt 1 ] || rc=1; }
+    done < <(descendants "$pid")
   done
   return "$rc"
+}
+
+# lower_unit <unit> <what>: record <unit> on cmd_lower's hold file (its f and lowered), then set
+# its CPUWeight. Recorded before it is applied, so no interrupted run leaves a unit lowered that
+# the release does not know about; restoring a unit that was never lowered is harmless. rc 1 when
+# systemctl refuses.
+lower_unit() {
+  lowered="${lowered:+$lowered,}$1"
+  fm_set "$f" lowered "$lowered" || exit 1
+  systemctl --user set-property --runtime "$1" "CPUWeight=$LOW_CPU_WEIGHT" ||
+    { echo "agent-hold lower: systemctl could not set CPUWeight on $1" >&2; return 1; }
+  echo "lowered: $1 ($2)"
+}
+
+# descendants <pid> -> every pid under <pid>, one a line, from the kernel's children lists.
+descendants() {
+  local -a todo=("$1") kids
+  local p
+  while [ ${#todo[@]} -gt 0 ]; do
+    p=${todo[0]}; todo=("${todo[@]:1}")
+    read -ra kids <<<"$(cat "$PROC_ROOT/$p"/task/*/children 2>/dev/null)"
+    [ ${#kids[@]} -gt 0 ] || continue
+    printf '%s\n' "${kids[@]}"
+    todo+=("${kids[@]}")
+  done
 }
 
 # settle_grant_asks <resource>: answer `grant` to each open ask that asked only for a grant under
