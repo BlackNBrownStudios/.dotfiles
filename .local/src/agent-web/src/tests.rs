@@ -2,8 +2,8 @@ use super::*;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{oneshot, Notify};
 
-/// The caches `warm` fills, directly or through a read it makes (Home's cards fill projects,
-/// costs, schedules, alerts and the session table).
+/// The caches `warm` and `warm_sidebar` fill, directly or through a read they make (Home's cards
+/// fill projects, costs, schedules, alerts and the session table).
 const WARMED: [&str; 22] = [
     "actions",
     "agents",
@@ -131,6 +131,24 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
             fleet: fleet::Cache::NEW(events.subscribe()),"#
         .replace("NEW", "new");
     assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
+}
+
+/// The sidebar's first read is waited for before the bind, but only up to its bound: a read that
+/// has not landed (here, none can in the one poll a zero bound gives) lets the listener bind.
+#[tokio::test]
+async fn the_sidebar_warm_gives_up_at_its_bound() {
+    let (events, _) = broadcast::channel(16);
+    let (stop, stopping) = watch::channel(false);
+    std::mem::forget(stop);
+    let state = Arc::new(new_state(
+        auth::OAuth::for_test("http://t"),
+        auth::Sessions::at(std::env::temp_dir().join("agent-web-sidebar-warm-sessions")),
+        phone::Config::new(None, "true"),
+        events,
+        stopping,
+        WatchOff::default(),
+    ));
+    assert!(!warm_sidebar(&state, Duration::ZERO).await);
 }
 
 /// The response headers `path` gets from `app` when the browser takes br.
