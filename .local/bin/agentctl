@@ -89,6 +89,19 @@ skill_resolves() {
     [ -f "$AGENTCTL_SKILLS_DIR/$1/SKILL.md" ] || [ -f "$AGENTCTL_COMMANDS_DIR/${1//://}.md" ]
 }
 
+# resolve_enabled <name> -> sets ENABLED: the conf's line (yes when it has none) under a live override of
+# runner.<name>.ENABLED (settings). A malformed override row, or a value other than yes or no, is an
+# invalid conf, named, rather than a runner that quietly keeps its conf's value.
+resolve_enabled() {
+    local ov
+    ov=$(settings_override "runner.$1.ENABLED" 2>&1) || { printf '%s\n' "$ov" >&2; return 1; }
+    ENABLED=${ov:-${ENABLED:-yes}}
+    case "$ENABLED" in
+        yes|no) ;;
+        *) printf 'invalid ENABLED=%s (yes|no)\n' "$ENABLED" >&2; return 1 ;;
+    esac
+}
+
 # Source a config in a subshell, validate, emit normalized KEY=VALUE lines.
 load_agent() {
     local name="$1"
@@ -147,15 +160,7 @@ load_agent() {
         fi
         : "${SCHEDULE:=}"
         : "${AUTOSTART:=no}"
-        : "${ENABLED:=yes}"
-        # a live override of the conf's line (settings set runner.$NAME.ENABLED); a malformed row of it
-        # makes the conf invalid, named, rather than a runner that quietly keeps its conf's value
-        if ! ov=$(settings_override "runner.$NAME.ENABLED" 2>&1); then printf '%s\n' "$ov" >&2; exit 1; fi
-        [ -z "$ov" ] || ENABLED=$ov
-        case "$ENABLED" in
-            yes|no) ;;
-            *) printf 'invalid ENABLED=%s (yes|no)\n' "$ENABLED" >&2; exit 1 ;;
-        esac
+        resolve_enabled "$NAME" || exit 1
         # CRITICAL=yes starts even while `agentctl pause` is on (agentctl@.service's
         # ExecCondition): infra the machine needs whatever the fleet is doing.
         : "${CRITICAL:=no}"
