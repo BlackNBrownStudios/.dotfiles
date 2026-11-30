@@ -2308,7 +2308,7 @@ ledger_systems() {
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
 # the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row an
 # open row names as its #of/ parent is waiting on that child, not a lost close: `ptask done` refuses a
-# row with open children, so the landing's close was refused by design (ar-6771); the children are the feed's open_of, in any release, as .rows holds only the open one (ar-6521).
+# row with open children, so the landing's close was refused by design (ar-6771); the children are the feed's open_of, in any release, as .rows holds only the open one, and a feed without it is unreadable (ar-6521).
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
@@ -2588,7 +2588,7 @@ chain_links() {
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
-    ($b[0].open_of? // {}) as $parents | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
+    ($b[0].open_of? // null) as $parents | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
     | (if $a == null or $d == null or $c == null then null
        else (($a + $d) | map(prkeys[]) | INDEX(.)) as $refs
          | {total: ($c | length),
@@ -2601,7 +2601,7 @@ chain_links() {
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
-      "merged_open_rows=\(n(if $d == null or $b == null then null
+      "merged_open_rows=\(n(if $d == null or $b == null or ($parents | type) != "object" then null
         else $d | map(select(.merged and .status != "cancelled")
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null

@@ -5199,6 +5199,7 @@ LIB
   open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
+  restore
   # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771).
   # The feed's open_of counts the child in any release, while .rows holds only the open one (ar-6521: ar-5600 in
   # #v0.3.1 held ar-1836 open); a child of another row frees nothing
@@ -5207,6 +5208,12 @@ LIB
   assert_success
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-3": 1}' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
+  # a feed with no open_of (a notes built before it) knows no parent: unreadable, never a guess either way
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
+    {project: "game", lane: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}] | del(.open_of)' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output 'unreadable: merged_open_rows could not be counted'
   restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
