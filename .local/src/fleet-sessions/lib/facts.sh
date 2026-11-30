@@ -171,15 +171,20 @@ main_blame() {
 }
 
 store_landed() {
-  local s t
   [ -n "$1" ] || return 1
-  if [ -z "$STORE_TOPS" ]; then
-    STORE_TOPS=:
-    for s in "$AGENT_STORE" "$NOTES_STORE"; do
-      t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
-    done
-  fi
+  store_tops
   [[ "$STORE_TOPS" == *":$1:"* ]]
+}
+
+# store_tops: read the stores' roots into STORE_TOPS once. collect calls it before its row loop, since
+# store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
+store_tops() {
+  local s t
+  [ -z "$STORE_TOPS" ] || return 0
+  STORE_TOPS=:
+  for s in "$AGENT_STORE" "$NOTES_STORE"; do
+    t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
+  done
 }
 
 # edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
@@ -590,7 +595,7 @@ own_slugs() {
   case "$1" in own:* | here:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
 }
 
-# chain_hold <all items, jsonl> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
+# chain_hold <queue lines: q_row> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
 # that one of the session's live items is `after:` and that is not done, else nothing. agent-land's stack_gate refuses to
 # merge (exit 4) while any `after:` item has not closed ok, before any gate runs: a red Merge gate line is that refusal,
 # not the PR's own red (ar-4314: unity-core-playground #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR

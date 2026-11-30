@@ -332,6 +332,32 @@ fn the_prio_key_cycles_and_writes_through_the_cli_only() {
 }
 
 #[test]
+fn the_intake_key_toggles_and_writes_through_the_cli_only() {
+    assert_eq!(next_intake(""), "paused");
+    assert_eq!(next_intake("open"), "paused");
+    assert_eq!(next_intake("paused"), "open");
+    let r = Argv(Default::default());
+    set_intake(&r, "bnb", "shape-city", "paused").unwrap();
+    assert_eq!(
+        *r.0.borrow(),
+        [
+            "notes",
+            "projects",
+            "--intake",
+            "shape-city",
+            "--profile",
+            "bnb",
+            "--set",
+            "paused"
+        ]
+    );
+    r.0.borrow_mut().clear();
+    assert!(set_intake(&r, "bnb", "--all", "paused").is_err());
+    assert!(set_intake(&r, "bnb", "demo", "stopped").is_err());
+    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
+}
+
+#[test]
 fn the_focus_strip_names_each_focus_and_its_end_and_offers_every_project() {
     let card = |name: &str, prio: &str, until: Option<&str>| Card {
         profile: "bnb".into(),

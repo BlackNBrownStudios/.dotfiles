@@ -669,15 +669,15 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     assert_eq!(
         s[4].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "on", "track", "personal", "alpha", "v0.0.1", "focus", "1", "+120", "0", "0",
-            "3", "2", "3", "2", "3/4", "7d", "1.0", "0", "1", "0", "0", "-"
+            "garden", "on", "track", "personal", "alpha", "v0.0.1", "focus", "-", "1", "+120", "0",
+            "0", "3", "2", "3", "2", "3/4", "7d", "1.0", "0", "1", "0", "0", "-"
         ]
     );
     assert_eq!(
         s[at.unwrap() - 2].split_whitespace().collect::<Vec<_>>(),
         [
-            "demo", "flow", "personal", "alpha", "-", "-", "2", "-", "0", "0", "0", "2", "0", "2",
-            "no", "window", "-", "1.0", "0", "0", "0", "0", "-"
+            "demo", "flow", "personal", "alpha", "-", "-", "-", "2", "-", "0", "0", "0", "2", "0",
+            "2", "no", "window", "-", "1.0", "0", "0", "0", "0", "-"
         ]
     );
     let tail = s.join("\n");

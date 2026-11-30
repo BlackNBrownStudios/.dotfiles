@@ -87,7 +87,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Rows");
     let s = screen(&mut a, 140, 30);
     assert!(
-        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 of 4 rows"),
+        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 row on mine"),
         "a project's rows open on mine, demo's one human task: {s}"
     );
     assert!(!s.contains("water the beds"), "only demo's rows:\n{s}");

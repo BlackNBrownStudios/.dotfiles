@@ -40,6 +40,13 @@ function pFocus(f) {
       `<button class="btn" data-pfset>Focus</button></div>` : "") +
     (pst.pfmsg ? `<div class="cline warn">${esc(pst.pfmsg)}</div>` : "") + `</div>`;
 }
+// An opened card's intake switch: paused, the project's board takes no new agent row (only the
+// person's own words); the rows already on it still run. notes writes `#intake/paused` on its page.
+async function pIntakeSet(key, intake) {
+  const [profile, name] = key.split("/");
+  try { await post("/api/projects/intake", { profile, name, intake }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  refreshProjects();
+}
 async function pFocusSet(key, prio, hours) {
   const [profile, name] = key.split("/");
   try { await post("/api/projects/prio", { profile, name, prio, ...(hours ? { hours: Number(hours) } : {}) }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
@@ -171,15 +178,18 @@ const pArg = () => pst.open + (pst.inner === "overview" ? "" : "/" + pst.inner +
 // summary word for word under it, every number named.
 const pTop = (c, chips) => cardHead(c.name, chips.filter(Boolean)) +
   cardLine([esc(c.profile)].concat(c.prio ? [`prio ${esc(c.prio)}`] : [])) +
+  `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> ` : "intake open "}` +
+  `<button class="btn" data-pintake="${esc(pKey(c))}" data-pto="${c.intake === "paused" ? "open" : "paused"}" title="a paused board takes only your own words; its rows keep running">${c.intake === "paused" ? "Reopen intake" : "Pause intake"}</button>` +
+  (pst.pfmsg ? ` <span class="warn">${esc(pst.pfmsg)}</span>` : "") + `</div>` +
   `<div class="pprog">${c.window_share == null ? "" : `${meter(c.window_share / 100)}<span class="ppct">${esc(c.window_cell)}</span>`}</div>` +
   `<div class="psum">${esc(c.summary)}</div>`;
 
-const P_COLS = { project: ["project"], state: ["state"], profile: ["profile"], stage: ["stage"], version: ["version"], prio: ["prio"], open: ["open", "n"], net7d: ["net7d", "n"], doing: ["doing", "n"], hot: ["hot", "n"], done: ["done", "n"], "7d": ["7d", "n"], pts: ["pts", "n"], pts7d: ["pts7d", "n"], window: ["window", "n"], due: ["due", "n"], pace: ["pace/wk", "n"], run: ["run", "n"], wait: ["wait", "n"], queued: ["queued", "n"], shipped: ["shipped", "n"], oldest: ["oldest", "n"] };
+const P_COLS = { project: ["project"], state: ["state"], profile: ["profile"], stage: ["stage"], version: ["version"], prio: ["prio"], intake: ["intake"], open: ["open", "n"], net7d: ["net7d", "n"], doing: ["doing", "n"], hot: ["hot", "n"], done: ["done", "n"], "7d": ["7d", "n"], pts: ["pts", "n"], pts7d: ["pts7d", "n"], window: ["window", "n"], due: ["due", "n"], pace: ["pace/wk", "n"], run: ["run", "n"], wait: ["wait", "n"], queued: ["queued", "n"], shipped: ["shipped", "n"], oldest: ["oldest", "n"] };
 const pDash = (v) => esc(v == null || v === "" ? "-" : v);
 
 // One line of the list, its name a link; a click or Enter on it opens the project.
 const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c))}"><td>${tblLink(tblLinks(t, i).project, c.name)}</td><td>${statePill(c.state, c.state_level)}</td><td>${esc(c.profile)}</td>` +
-  `<td>${pDash(c.stage)}</td><td>${pDash(c.version)}</td><td>${pDash(c.prio)}</td>` +
+  `<td>${pDash(c.stage)}</td><td>${pDash(c.version)}</td><td>${pDash(c.prio)}</td><td>${pDash(c.intake === "paused" ? "paused" : "")}</td>` +
   `<td class="n">${c.progress.open}</td><td class="n${c.growing ? " warn" : ""}">${esc(c.net7d_cell)}</td><td class="n">${c.doing}</td><td class="n${c.hot ? " warn" : ""}">${c.hot}</td>` +
   `<td class="n">${c.progress.done}</td><td class="n">${c.progress.closed_7d}</td>` +
   `<td class="n">${c.progress.done_weight}</td><td class="n">${c.progress.closed_weight_7d}</td>` +
@@ -551,6 +561,7 @@ $("projects").addEventListener("change", (e) => {
 });
 $("projects").addEventListener("click", (e) => {
   if (e.target.id === "p-back") { e.preventDefault(); pGo(null); return; }
+  if (e.target.dataset.pintake) { pIntakeSet(e.target.dataset.pintake, e.target.dataset.pto); return; }
   if (e.target.dataset.pfclear) { pFocusSet(e.target.dataset.pfclear, "normal"); return; }
   if (e.target.dataset.pfset != null) {
     const box = e.target.closest(".pfocus");
