@@ -291,7 +291,6 @@ set -uo pipefail
 : "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
 : "${BENCH_REVIEW_MAX_DAYS:=7}"      # review: how far back a held cursor reaches, so a PR that never counts drops out
 : "${BENCH_GAP_CAP_MIN:=20}"         # two sampler cadences: a longer gap is a sampler outage, not time spent
-: "${BENCH_PROGRESS_SEAL_BYTES:=4194304}"   # the live progress log seals into progress.d/ past this, so a store sync re-hashes and pushes at most this much of it (ar-6914)
 : "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"
 : "${BENCH_OUTCOMES_DIR:=$HOME/.agent/outcomes}"
 : "${BENCH_TIME_DAYS:=7}"
@@ -472,8 +471,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
-PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sampler appends here
-PROGRESS_SEALED="$DIR/progress.d"   # sealed segments, each named by its first sample's epoch and never written again
+PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
 SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
@@ -494,7 +492,8 @@ NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under it
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 SAY_PREFIX='fleet-bench'; . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # say
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/bench-progress.sh"   # has_progress, progress_cat, seal_progress
+# shellcheck source=../src/fleet-bench/progress.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {
@@ -964,8 +963,7 @@ cmd_sample() {
     report_outcome NOOP "no live session"
     return 0
   fi
-  seal_progress || say "could not seal $PROGRESS into $PROGRESS_SEALED; it keeps growing"
-  printf '%s\n' "$rows" >> "$PROGRESS"
+  progress_append "$rows"
   est=$(new_estimates "$t") || { report_outcome FAILED "estimate step failed"; return 1; }
   [ -n "$est" ] && printf '%s\n' "$est" >> "$ESTIMATES"
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
@@ -7411,9 +7409,6 @@ cmd_forecast() {
         | "    \(.t | hm)  (slow \(.slow | hm))  \(.target | sub("^[^/]*/"; ""))  \(.name | if length > 70 then .[:67] + "..." else . end)")' <<<"$fc"
 }
 
-# progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
-# has the sample before it and the whole history is not slurped.
-progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' <(progress_cat "$(($1 - 3600))"); }
 
 # baseline_pick [label|latest] -> the newest frozen forecast with that label, or the newest of all
 baseline_pick() {
