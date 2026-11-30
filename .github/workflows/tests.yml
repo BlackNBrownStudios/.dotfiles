@@ -97,8 +97,8 @@ jobs:
   # predicate agent-land lands it behind on) and says why on the Summary page; anything it cannot
   # show, a gh error included, is a full run. The keys are the caches only a main run saves (the rust
   # and notes restores below; ci_gate.bats keeps them equal), so a tree whose caches main lacks runs
-  # in full and saves them. The sparse list is every file those keys hash, plus what tests/pick.sh
-  # reads (the bats files, its libs, this file, each crate's manifest). Why: agent-land lands a green
+  # in full and saves them. The sparse list is every file those keys hash; a
+  # head behind main makes the checkout full before the picker reads it. Why: agent-land lands a green
   # head, up to date or behind a main that moved during its checks, and the main push re-ran all of
   # it, waits on the GitHub-hosted pool included (ar-5168, ar-5964, ar-6774). The schedule, a manual run and a pull request skip this job, so every job
   # after it names the results it needs: GitHub skips a job one of whose ancestors was skipped.
@@ -106,7 +106,8 @@ jobs:
     name: main tree already gated
     if: ${{ github.event_name == 'push' }}
     runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    # A head behind main runs the picker up to ten times, about 25 s a tier on the workstation.
+    # A head behind main fills the checkout and runs the picker up to ten times, about 25 s a tier on
+    # the workstation; a timeout is a full run, the safe side.
     timeout-minutes: 6
     permissions:
       contents: read
@@ -121,12 +122,11 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /tests/*
-            !/tests/fixtures/
-            /.local/lib/
-            /.github/workflows/tests.yml
+            /tests/gated.sh
+            /tests/rust-toolchain
+            /tests/cargo-prune.sh
+            /tests/Dockerfile
             /.local/src/*/Cargo.lock
-            /.local/src/**/Cargo.toml
             /.local/src/notes-cli/
             /.local/src/project-map/
       - name: Did a green pull_request run test this tree

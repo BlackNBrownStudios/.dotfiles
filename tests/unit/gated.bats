@@ -94,6 +94,7 @@ behind() {
   fix "repos/$R/commits/$HEAD" "{\"commit\":{\"tree\":{\"sha\":\"$(printf 'e%.0s' {1..40})\"}}}"
   fix "repos/$R/compare/$BEFORE...$HEAD" "{\"behind_by\":2,\"merge_base_commit\":{\"sha\":\"$TREE\"},\"files\":[{\"filename\":\"$2\"}]}"
   fix "repos/$R/compare/$HEAD...$BEFORE" "{\"files\":[{\"filename\":\"$1\"}]}"
+  fix "repos/$R/compare/$BEFORE...$SHA" "{\"files\":[{\"filename\":\"$2\"}]}"
 }
 
 @test "a head behind main lands a squash gated skips when main's new files can affect no test the head's run picked" {
@@ -116,6 +117,13 @@ behind() {
   gated "$KEY"
   assert_output 'skip=false'
   [[ $stderr == *"can affect a test its run picked"* ]] || fail "stderr: $stderr"
+  # A squash that changes a file the head did not is a tree no run saw.
+  setup
+  behind docs/x.md "$OWN"
+  fix "repos/$R/compare/$BEFORE...$SHA" '{"files":[{"filename":"docs/y.md"}]}'
+  gated "$KEY"
+  assert_output 'skip=false'
+  [[ $stderr == *"does not (docs/y.md)"* ]] || fail "stderr: $stderr"
   # A compare at the API's 300-file cap may be cut short.
   setup
   behind docs/x.md "$OWN"

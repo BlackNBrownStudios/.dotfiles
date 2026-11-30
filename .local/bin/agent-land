@@ -81,6 +81,8 @@ usage() {
 . "$(dirname "$(readlink -f "$0")")/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/ask-store.sh"
+# shellcheck source=../lib/moved-misses-pick.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/moved-misses-pick.sh"
 die() {
   printf 'agent-land: %s\n' "$1" >&2
   exit 2
@@ -610,8 +612,6 @@ required_checks() { checks_policy && [ "$required" = yes ]; }
 # moved_misses_pick: what <base> gained since the head last had it (HEAD...<base>) can affect nothing
 # the head's own run ran, so a green run of the head stands for the merge. The predicate and its rules
 # are .local/lib/moved-misses-pick.sh, which tests/gated.sh applies to the squash this lands behind.
-# shellcheck source=../lib/moved-misses-pick.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/moved-misses-pick.sh"
 moved_misses_pick() {
   local top mb moved own
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1

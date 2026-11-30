@@ -11,7 +11,7 @@
 #     base tip that is an ancestor of <before>, so of H, and that merge's tree is H's), or is behind
 #     <before> by commits whose files can affect no test H's run picked: agent-land lands such a head
 #     behind main, and the same predicate (.local/lib/moved-misses-pick.sh, read from the compare API
-#     and run over this checkout) says the squash tree differs from a tested one only where no test looks;
+#     and run over this checkout, made full first) says the squash tree differs from a tested one only where no test looks;
 #   - <workflow> has a successful pull_request run on that head;
 #   - main holds each <cache key> (the caches only a main run saves), since a skipped run saves none.
 # Anything else, a gh error included, is skip=false: the full run is the default, and a skip only
@@ -46,7 +46,7 @@ api_into() {
   printf -v "$1" '%s' "$out"
 }
 
-c='' pr='' ht='' cmp='' run='' n=''
+c='' pr='' ht='' cmp='' run='' n='' out=''
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 api_into c "repos/$repo/commits/$sha" '[.commit.tree.sha, (.parents | length), (.parents[0].sha // "-")] | @tsv'
 read -r tree parents parent <<<"$c"
@@ -83,8 +83,20 @@ if [ "$behind" = 0 ]; then
 else
   api_into cmp "repos/$repo/compare/$head...$before" "(.files // [] | length | tostring), $files"
   { read -r nmoved; moved=$(cat); } <<<"$cmp"
+  # The squash's own change: GitHub's squash is the clean merge of <before> and the head, so it can
+  # change only files the head changed; anything else is a tree no run saw.
+  api_into cmp "repos/$repo/compare/$before...$sha" "(.files // [] | length | tostring), $files"
+  { read -r nsquash; squash=$(cat); } <<<"$cmp"
   # The API lists at most 300 files of a compare, so a list that long may be cut short.
-  [ "${nown:-300}" -lt 300 ] && [ "${nmoved:-300}" -lt 300 ] || no_skip "a compare of PR #$num head $head and $before lists 300 files or more, the API's cap"
+  [ "${nown:-300}" -lt 300 ] && [ "${nmoved:-300}" -lt 300 ] && [ "${nsquash:-300}" -lt 300 ] ||
+    no_skip "a compare of PR #$num head $head, $before and $sha lists 300 files or more, the API's cap"
+  extra=$(grep -vxFf <(printf '%s\n' "$own") <<<"$squash" | grep . | paste -sd, -) || true
+  [ -z "$extra" ] || no_skip "main $sha changes files PR #$num head $head does not ($extra)"
+  # The picker reads the whole working tree (sourced libs, .local/bin links, the scripts a test runs),
+  # and the job's sparse checkout holds only what the cache keys hash.
+  if [ "$(git -C "$ROOT" config --bool core.sparseCheckout 2>/dev/null)" = true ]; then
+    out=$(git -C "$ROOT" sparse-checkout disable 2>&1) || no_skip "git sparse-checkout disable failed: $(tail -n 1 <<<"$out")"
+  fi
   # shellcheck source=../.local/lib/moved-misses-pick.sh
   . "$ROOT/.local/lib/moved-misses-pick.sh"
   moved_misses_pick_files "$ROOT" "$mb" "$moved" "$own" "$sha" ||
