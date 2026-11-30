@@ -284,6 +284,16 @@ J
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
   assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
+  # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
+  agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
+  agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
+  cmd_start --item f2 >/dev/null || fail "start f2"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
+  assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
+  refute_output --partial 'this is its escalation'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
