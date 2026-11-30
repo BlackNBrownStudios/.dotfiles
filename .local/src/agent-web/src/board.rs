@@ -76,9 +76,11 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v
         })
         .collect();
+    let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": f.today,
         "projects": f.projects,
+        "count": count,
         "rows": rows,
         "focus": f.focus,
         "errors": f.errors,

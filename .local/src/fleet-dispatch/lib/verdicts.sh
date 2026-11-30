@@ -605,8 +605,8 @@ candidates_write() {
 # (judged_keys skips errors); with no other, the error shows.
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
-  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
-    | in_force($tries) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
+    | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

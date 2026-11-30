@@ -38,7 +38,7 @@ broker() { cat "$FX"/cards.msg "$FX"/bar.msg 2>/dev/null > "$MQTT_SUB_FIXTURE" |
 # cardfeed [age=<s>] [host=<h>] [level=<lvl>] [pill=<Card>.<Label>=<value>:<lvl>] [nopill=<Card>.<Label>]
 # ['flow=<lvl>|<text>|<do>' ...] [noflow] ['up=<prio>|<project>|<text>|<age>' ...] [noup] [ready=<n>]
 # [err=<text>] [noqueue] [nodone] [add] -> the retained
-# summary/cards message, `hub cards --json --figures` built <age> seconds ago (60 by default) on h1, as
+# summary/cards message, agent-web's `/widget.json?figures=true` built <age> seconds ago (60 by default) on h1, as
 # widget_doc.rs lays it out. The default is a queue that flows: 39 on deck (32 urgent, 7 high), 14
 # running, 6 on a PR, 2 failed in 24h, 21 of 24 sessions, load 27 of 36, and 12 shipped and 9 checks
 # today. A flow= replaces the default "Flowing" row; up= replaces the default two Up next rows (ready=

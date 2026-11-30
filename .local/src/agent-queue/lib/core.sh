@@ -194,6 +194,12 @@ aq_project_board() {
 # bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
 bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
 
+# notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
+# the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
+# through an inherited fd 8 after its holder let go (take_lock, ar-5532). Defined only with notes on PATH, so
+# `command -v notes` still answers for the binary.
+if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
+
 # mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
 # one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).
 # The item is the state and the row its view, so a row the write cannot reach warns and the move stands.

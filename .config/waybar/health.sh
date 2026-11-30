@@ -12,7 +12,7 @@
 # It computes nothing and lists no system: rows and levels come from the cc:* rules (home-config
 # apps/monitoring/prometheus-rules-command-center.yaml), so a new domain shows up by itself and
 # the bar agrees with the Overview. The head's down, warn and up are hub-core's Health card figures
-# (`hub cards --json --figures`, summary/cards on Prometheus, live topics only), the numbers the
+# (agent-web's `/widget.json?figures=true`, summary/cards on Prometheus, live topics only), the numbers the
 # phone's System line prints; with none published the head says so in amber and the rows still
 # show. Prometheus unreadable, or no rows, reads ? in amber.
 
