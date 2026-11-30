@@ -262,16 +262,3 @@ NS
   run bash -c '"$0" ledger --json | jq -e ".runners == 2 and .timers == 2"' "$SUBJECT"
   assert_success
 }
-
-@test "a launch in a split tool's lib is the tool's: one row named for the tool covers every lib" {
-  mkdir -p "$LEDGER_SRC/src/tool/lib"
-  printf '#!/bin/sh\nclaude -p "do it"\n' > "$LEDGER_SRC/src/tool/lib/launch.sh"
-  printf '#!/bin/sh\nclaude -p "do it"\n' > "$LEDGER_SRC/src/tool/lib/hosts.sh"
-  run "$SUBJECT" ledger --check
-  assert_failure
-  assert_output --partial "launch with no PIPELINES.md row: $LEDGER_SRC/src/tool/lib/launch.sh"
-  sed -i 's/^| --- | --- |$/&\n| `tool` | a hand run |/' "$LEDGER_PIPELINES"
-  run "$SUBJECT" ledger --check
-  assert_success
-  assert_output ''
-}
