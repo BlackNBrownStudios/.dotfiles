@@ -362,7 +362,7 @@ function paceForm(a) {
   const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
   const f = cost.paceDraft, max = a.max != null ? ` max="${a.max}"` : "";
   const days = a.window_max_days ? ` A window is at most ${a.window_max_days} days.` : "";
-  return `<div class="panel pace-form"><div class="qadd">` +
+  return `<div class="panel pace-form"><div class="pace-row">` +
     `<input id="pace-value" type="number" min="0"${max} step="1" placeholder="allowance %" value="${esc(f.value)}">` +
     `<label class="muted">from <input id="pace-from" type="datetime-local" value="${esc(f.from)}"></label>` +
     `<label class="muted">until <input id="pace-until" type="datetime-local" value="${esc(f.until)}"></label>` +
