@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse(Bash): the Bash guards, in one process.
 
-forge-guard, checkout-guard, release-guard, scratch-rm-guard, gh-login-guard, shared-state-guard,
+forge-guard, checkout-guard, release-guard, scratch-rm-guard, gh-login-guard, host-power-guard, shared-state-guard,
 block-pip, block-poll, python-write-guard and skip-guard each keep their logic and their own file; this reads
 the payload once and asks each one's decide(data). One Python start per Bash call instead of nine,
 and forge-guard's walker is loaded once and shared. Every guard that refuses is named in the one deny, as when they
@@ -12,7 +12,7 @@ import sys
 
 import hooklib
 
-GUARDS = ("forge-guard", "checkout-guard", "release-guard", "scratch-rm-guard", "gh-login-guard",
+GUARDS = ("forge-guard", "checkout-guard", "release-guard", "scratch-rm-guard", "gh-login-guard", "host-power-guard",
           "shared-state-guard", "block-pip", "block-poll", "python-write-guard", "skip-guard")
 
 

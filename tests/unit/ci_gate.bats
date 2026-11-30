@@ -10,8 +10,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  # weights gates through fast (fast needs its pick); gate is the aggregate.
-  NOT_GATES='gate weights'
+  # gate is the aggregate.
+  NOT_GATES='gate'
 }
 
 # tier_needers <wf>: jobs besides gate whose needs name fast or ui, one a line. Reads the
@@ -105,9 +105,20 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     SKIP=true NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "SKIP=true NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
-  # The gate reads skip only from a gated job that succeeded.
+  # A job the weights job named idle (nothing picked) passes only when it skipped; the rest still
+  # must succeed.
+  for case in '{"a":{"result":"success"},"b":{"result":"skipped"}}:0' \
+    '{"a":{"result":"success"},"b":{"result":"success"}}:1' \
+    '{"a":{"result":"success"},"b":{"result":"failure"}}:1' \
+    '{"a":{"result":"skipped"},"b":{"result":"skipped"}}:1'; do
+    IDLE='["b"]' NEEDS=${case%:*} run bash -c "$check"
+    [ "$status" -eq "${case##*:}" ] || fail "IDLE=[b] NEEDS=${case%:*}: exit $status, want ${case##*:}"
+  done
+  # The gate reads skip only from a gated job that succeeded, and idle only from a weights job that did.
   run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *SKIP: *//p}' "$WF"
   assert_output "\${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}"
+  run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *IDLE: *//p}' "$WF"
+  assert_output "\${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}"
 }
 
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
@@ -145,10 +156,10 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 @test "the Rust gate runs clippy on a pull request: nothing in the rust job sets CLIPPY" {
   run rust_job "$WF"
   assert_success
-  [[ "$output" == *"tests/pick.sh rust"* ]] || fail "the rust job was not found: $output"
+  [[ "$output" == *"needs.weights.outputs.crates"* ]] || fail "the rust job was not found: $output"
   [[ "$output" != *CLIPPY* ]] || fail "the rust job sets CLIPPY, so a pull request skips or forces clippy: $output"
   # Negative control: a pull-request-only CLIPPY=0 is named.
-  sed "s/^          BASE: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          BASE: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
+  sed "s/^          CRATES: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          CRATES: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
   run rust_job "$BATS_TEST_TMPDIR/skip.yml"
   [[ "$output" == *CLIPPY* ]]
 }
@@ -283,18 +294,20 @@ front_faults() {
   assert_output 0
 }
 
-# job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job image, no need
-# on the image job, or a test-image step that also runs inside the image
+# job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
+# the image job's outputs (the *job-image anchor, or an image that is one output, the notes job's
+# rust-image), no need on the image job, or a test-image step that also runs inside that image
 job_pod_faults() {
   awk -v q="'" '
-    function done() { if (jp) { if (!img) print job ": no container *job-image"; if (!waits) print job ": does not need the image job" } }
-    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; img = 0; waits = 0; next }
+    function done() { if (jp) { if (out == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
+    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; out = ""; waits = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { jp = 1 }
-    /^    container: [&*]job-image$/ { img = 1 }
+    /^    container: [&*]job-image$/ { out = "job-image" }
+    /^      image: \$\{\{ needs\.image\.outputs\.[a-z]+-image \}\}$/ { out = $0; sub(/.*outputs\./, "", out); sub(/ .*/, "", out) }
     /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
     /^      - / { cond = "" }
     /^(      - |        )if: / { cond = $0 }
-    jp && /uses: \.\/\.github\/actions\/test-image$/ && !index(cond, "needs.image.outputs.job-image == " q q) { print job ": loads the test image inside it" }
+    jp && /uses: \.\/\.github\/actions\/test-image$/ && out != "" && !index(cond, "needs.image.outputs." out " == " q q) { print job ": loads the test image inside it" }
     END { done() }
   ' "$1"
 }
@@ -302,17 +315,25 @@ job_pod_faults() {
 @test "a job on the job pod runs in the image job's image and loads it only when there is none" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast lint)"
+  assert_output "$(printf '%s\n' fast notes lint)"
   run job_pod_faults "$WF"
   assert_success
   assert_output ''
   # Negative controls: lint without its container, and with a test-image step that always runs.
   sed '/^  lint:$/,/^  [a-z]/{/^    container: \*job-image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
   run job_pod_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
-  assert_output 'lint: no container *job-image'
+  assert_output 'lint: no job container from the image job'
   sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run job_pod_faults "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_output 'lint: loads the test image inside it'
+  # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
+  # a container image that is no output of the image job is no job container.
+  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
+  run job_pod_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
+  assert_output 'notes: loads the test image inside it'
+  sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
+  run job_pod_faults "$BATS_TEST_TMPDIR/foreign.yml"
+  assert_output 'notes: no job container from the image job'
 }
 
 # shard_step <wf>: the Fast tier shard step's run script

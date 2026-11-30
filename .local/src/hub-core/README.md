@@ -1,0 +1,27 @@
+# hub-core
+
+What the hub boards read and the session actions they offer, as one Rust library that agent-web and the hub TUI (`hub-tui`) both call, so the two surfaces cannot disagree. Everything is synchronous and shells out to the tool that owns the data; an async caller wraps it in `spawn_blocking`. The one binary, `hub-cases` (`src/bin/hub-cases.rs`), fills the per-case test ledger and reads its flake scores back.
+
+- Build and test: `cargo test` here, or `make -C tests test-rust` for every crate (CI runs it).
+- The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
+- Where the hub sits in the agent system: `~/.config/agentctl/ARCHITECTURE.md`, the Observability row of its Layers table.
+
+## Module map
+
+Each module's first `//!` line says what it reads and for which part; this map only groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
+
+| Part | Modules |
+|---|---|
+| Home | `home`, `cards`, `vitals`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `briefing` |
+| Daily and Reports | `focus`, `outbox`, `reports`, `proposals` |
+| Log | `actions`, `worklog`, `outcomes`, `audit` |
+| Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline` |
+| Sessions | `session_table`, `session_page`, `session_actions`, `capacity`, `shepherd`, `transcript`, `fleet` |
+| Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
+| Releases | `releases`, `release_page`, `release_graph`, `app_status`, `lanes`, `artifact_store` |
+| Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |
+| Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
+| Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine` |
+| Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `tokens`, `money`, `outbound` |
+| Schedules, Stack, Settings | `schedules`, `stack`, `settings`, `settings_page`, `app_flags` |
+| Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas` |

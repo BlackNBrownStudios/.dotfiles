@@ -17,6 +17,42 @@ Each rule is one line with its why and its check. `repo-layout-check <repo>` run
 
 A stow repo such as dotfiles mirrors `$HOME`, so its table documents that tree. Rule 2 applies to a `scripts/` or `tools/` folder; in a stow repo the same rule is the subsystem folder: `.local/bin` holds what is on PATH, a one-file command or a link to a tool's entry point, and a tool with more than one concern is a folder `.local/src/<tool>/` (rule 3: its entry point, which sources `lib/<concern>.sh` for its own code so every function stays in one process with its locks and globals, and `docs/`), as `.local/src/agent-run/` is, with code two or more tools share in `.local/lib/`. Why: fleet-dispatch grew to 11,016 lines in one flat file while this doc allowed a flat `.local/bin`. Check: `shape-grow` holds each code file under `.local/bin`, `.local/lib` and `.local/src` to its repo's `.config/shape-grow/size.conf` caps (a file or function over its cap does not grow), so a tool grows by a new file in its folder; the fleet tools still flat in `.local/bin` move under epic ar-6688. A table path may be a shell glob (`*.md`), so one row can cover a family of root files. A project that is a folder of a monorepo is not checked on its own: the monorepo's own project entry is.
 
+## Doc files
+
+The docs every repo carries, as one picture. A line ending `[row: ...]` is checked by that `docs` row of `systems.md` (`project-stage-check <name> --systems --system docs`); any other bracket names the one home of its rule. `tests/unit/doc_files_picture.bats` fails when a `docs` row has no line here, or a line names a row that is not there.
+
+```
+<repo>/
+  AGENTS.md            rules for this repo only, read by every CLI; under the
+                       context budget; no restated global rule
+                       [row: Root AGENTS.md and CLAUDE.md are each under]
+                       [no restated rule: context-budget-guard, skill-drift --dups]
+  CLAUDE.md            "@AGENTS.md" plus Claude-only lines; absent when the repo
+                       has nothing repo-specific
+                       [row: A root AGENTS.md comes with]
+  README.md            what it is, build, run, test, troubleshooting
+                       [row: A README with build] [row: A troubleshooting section]
+  .mcp.json            the MCP servers this repo uses          [global CLAUDE.md, Standards]
+  .claude/rules/*.md   optional, path-scoped subtree rules     [tests/unit/claude_rules.bats]
+  docs/
+    README.md          index linking every doc and subdirectory [row: A docs index]
+    architecture.md    system shape plus the ## Layout table
+                       [row: docs/architecture.md] [row: The tracked tree meets layout.md]
+    standards.md       at most 15 rules, one line each with a why,
+                       or one line linking the shared standards.md [row: A standards file]
+    operations/        usage doc for what the human operates, with troubleshooting rows
+                       [row: A troubleshooting section]
+
+per project, outside the repo (homes per the global CLAUDE.md Memory Routing table):
+  ~/.agent/anchors/<p>.md          front door: URLs, decisions   [project-map-doctor]
+  ~/.agent/lessons/<p>.md          corrections                   [global CLAUDE.md, Memory Routing]
+  ~/.agent/plans/<p>/              plans                         [planning.md]
+  ~/.notes/lab/.../<p>/summary.md  status line                   [lab-status]
+  board: epic(docs) row            where a failing docs row files [project-stage-check --file]
+```
+
+The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles repo, read by `context-budget-guard.sh` and by the `docs` rows. A folder of a monorepo is held to the rows that read its own folder; the root-file rows apply at the repo root.
+
 ## The table
 
 ```
