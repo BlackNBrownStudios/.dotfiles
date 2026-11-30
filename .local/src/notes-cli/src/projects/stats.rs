@@ -329,11 +329,13 @@ pub(crate) struct ReleaseDue {
     /// The day of the last cut, `YYYY-MM-DD`. `None` for a project never cut: its history is
     /// rebuilt first (`projects --backfill`), so a cadence cut never folds it into one version.
     pub last_cut: Option<String>,
-    /// `last_cut` plus the cadence; `None` when never cut.
+    /// `last_cut` plus the cadence, or the open version's `Target:` day when that comes first
+    /// ([`crate::window::due_on`]); `None` when never cut.
     pub due_on: Option<String>,
     /// Past `due_on` with at least one closed row in the open version.
     pub due: bool,
-    /// Due and a whole cadence past `due_on`: the open version holds more than one window of
+    /// Due and a whole cadence past the cadence's own day (a target day does not count: a
+    /// promised early cut is one window of work, not a backlog): the open version holds more than one window of
     /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
     /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
     pub backlog: bool,
@@ -394,10 +396,16 @@ pub(super) fn release_due(
     closed: usize,
     ix: &crate::epics::Index,
     cur: Option<V>,
+    target: Option<super::fields::Target>,
     today: chrono::NaiveDate,
 ) -> ReleaseDue {
     let last = last_cut(dir);
-    let due_on = last.map(|d| d + chrono::Duration::days(cadence_days));
+    let by_cadence = last.map(|d| d + chrono::Duration::days(cadence_days));
+    // A project never cut has no due day, target or not: its history is rebuilt first.
+    let due_on = by_cadence.and(match cur {
+        Some(c) => crate::window::due_on(last, cadence_days, c, target),
+        None => by_cadence,
+    });
     let bump = match cur.map(|c| derived_bump(ix, c).0) {
         Some(Bump::Minor) => "minor",
         _ => "patch",
@@ -406,7 +414,7 @@ pub(super) fn release_due(
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
     // the backfill splits by week, so a backlog is more than a week of work.
     let span = cadence_days.max(BACKLOG_FLOOR_DAYS);
-    let backlog = due && due_on.is_some_and(|d| d + chrono::Duration::days(span) <= today);
+    let backlog = due && by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today);
     ReleaseDue {
         cadence_days,
         last_cut: last.map(|d| d.to_string()),
@@ -917,8 +925,8 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let stage = stage_of(dir).unwrap_or_default();
     let progress = project_progress(dir, cur, &ix, today);
     let cadence = cadence_for_dir(dir, &stage);
-    let release = release_due(dir, cadence, progress.done, &ix, cur, today);
     let target = target_of(&content);
+    let release = release_due(dir, cadence, progress.done, &ix, cur, target, today);
     ProjectStats {
         profile: profile.to_string(),
         name: name.to_string(),

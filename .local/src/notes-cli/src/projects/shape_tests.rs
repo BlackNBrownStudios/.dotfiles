@@ -648,7 +648,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
-    let never = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), day("2026-11-09"));
+    let never = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((never.last_cut, never.due), (None, false));
     use chrono::TimeZone;
     let cut = chrono::Local
@@ -660,7 +660,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
         format!("## Tasks\n- [x] a\n<!-- rolled: 1 -->\n<!-- rolled: {cut} -->\n"),
     )
     .unwrap();
-    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), day("2026-11-08"));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-08"));
     assert_eq!(
         r.last_cut.as_deref(),
         Some("2026-11-01"),
@@ -673,7 +673,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     assert!(!r.backlog, "one window behind is a cut");
     // an older note frozen before stamps, rewritten today: its mtime never outranks a stamp
     fs::write(dir.join("versions/v0.1.0.md"), "## Tasks\n- [x] old\n").unwrap();
-    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), day("2026-11-08"));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-08"));
     assert_eq!(
         r.last_cut.as_deref(),
         Some("2026-11-01"),
@@ -682,38 +682,61 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     // NEGATIVE CONTROL: with no stamp anywhere, the newest mtime is the date
     fs::remove_file(dir.join("versions/v0.2.0.md")).unwrap();
     let today = chrono::Local::now().date_naive();
-    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), today);
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, today);
     assert_eq!(r.last_cut, Some(today.format("%Y-%m-%d").to_string()));
     fs::write(
         dir.join("versions/v0.2.0.md"),
         format!("## Tasks\n- [x] a\n<!-- rolled: {cut} -->\n"),
     )
     .unwrap();
-    let late = release_due(&dir, 7, 4, &ix, None, day("2026-11-15"));
+    let late = release_due(&dir, 7, 4, &ix, None, None, day("2026-11-15"));
     assert!(
         late.due && late.backlog,
         "two windows behind waits for the backfill"
     );
-    let day_window = release_due(&dir, 1, 4, &ix, None, day("2026-11-05"));
+    let day_window = release_due(&dir, 1, 4, &ix, None, None, day("2026-11-05"));
     assert!(
         day_window.due && !day_window.backlog,
         "a 1-day window is cut, not backlog, until a week is owed"
     );
     assert!(
-        release_due(&dir, 1, 4, &ix, None, day("2026-11-10")).backlog,
+        release_due(&dir, 1, 4, &ix, None, None, day("2026-11-10")).backlog,
         "a week past due is a backlog at any window length"
     );
     assert!(
-        !release_due(&dir, 7, 4, &ix, None, day("2026-11-07")).due,
+        !release_due(&dir, 7, 4, &ix, None, None, day("2026-11-07")).due,
         "before the cadence"
     );
     assert!(
-        !release_due(&dir, 7, 0, &ix, None, day("2026-11-20")).due,
+        !release_due(&dir, 7, 0, &ix, None, None, day("2026-11-20")).due,
         "nothing closed"
     );
     assert!(
-        !release_due(&dir, 14, 4, &ix, None, day("2026-11-14")).due,
+        !release_due(&dir, 14, 4, &ix, None, None, day("2026-11-14")).due,
         "prod is 14 days"
+    );
+    // A Target day for the open version brings the due day forward; the cadence's day is the
+    // fallback, and another version's target moves nothing.
+    let target = Some(((0, 2, 1), day("2026-11-04")));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), target, day("2026-11-04"));
+    assert_eq!(
+        (r.due_on.as_deref(), r.due, r.backlog),
+        (Some("2026-11-04"), true, false)
+    );
+    assert!(
+        !release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), target, day("2026-11-03")).due,
+        "before the target day"
+    );
+    let other = Some(((0, 2, 2), day("2026-11-04")));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), other, day("2026-11-04"));
+    assert_eq!((r.due_on.as_deref(), r.due), (Some("2026-11-08"), false));
+    let late = Some(((0, 2, 1), day("2026-11-20")));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), late, day("2026-11-08"));
+    assert_eq!((r.due_on.as_deref(), r.due), (Some("2026-11-08"), true));
+    let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), target, day("2026-11-12"));
+    assert!(
+        r.due && !r.backlog,
+        "a week past a target is not a window behind the cadence"
     );
     let _ = fs::remove_dir_all(&s.root);
 }
