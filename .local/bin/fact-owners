@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from rust_tests import is_rust_test_file  # noqa: E402
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 HOME = os.path.expanduser("~")
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
@@ -275,7 +275,7 @@ def in_test_module(path, num):
         return True
     if path not in _TEST_START:
         lines = read(path).splitlines()
-        _TEST_START[path] = next((i + 1 for i, ln in enumerate(lines) if ln.strip() == "#[cfg(test)]"), 1 << 30)
+        _TEST_START[path] = next((i + 1 for i in range(len(lines)) if heads_test_module(lines, i)), 1 << 30)
     return int(num) >= _TEST_START[path]
 
 
@@ -396,8 +396,8 @@ def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks."""
     lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
     if f.endswith(".rs") and not tests:
-        for i, ln in enumerate(lines):
-            if ln.strip() == "#[cfg(test)]":
+        for i in range(len(lines)):
+            if heads_test_module(lines, i):
                 return lines[:i]
     return lines
 

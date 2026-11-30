@@ -86,8 +86,10 @@ defaults:
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
-# shards' overflow: the repo variable CI_POOL_SHARDS (N) sends the shards past the first N of a run
-# to GitHub-hosted (the matrix `runner` field, tests/shard.sh --matrix), and a fork's shards always
+# shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps N shards of a run on the pool, the
+# last ones of the tiers with the most shards, and sends the rest to GitHub-hosted; the split
+# gives a pool shard half a hosted one's load (the matrix `runner` and `pool_shards` fields,
+# tests/shard.sh --matrix), and a fork's shards always
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
 jobs:
@@ -452,12 +454,16 @@ jobs:
       # The list is taken in its own step so a failed split stops the job (bash -e) before any
       # test runs. A tier that picked nothing gets one empty shard, not a failure; every shard
       # puts its predicted seconds beside the actual ones on the Summary page, so a skewed split
-      # shows.
+      # shows. The split loads the tier's pool shards (pool_shards, the last of them) at half a
+      # hosted shard's: a pool shard ran 0.6-1.7 times its predicted seconds and a hosted one
+      # 0.3-0.75 times, in runs 46377873989 and 46386750753 (2026-11-30).
       - name: The shard's files
         id: pick
         env:
           PICKED: ${{ needs.weights.outputs.picked }}
           WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
+          SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}
+          SHARD_HOSTED_SPEED: 2
         run: |
           if [ -n "$WEIGHTS_TABLE" ]; then
             printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"
