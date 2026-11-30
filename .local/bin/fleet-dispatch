@@ -7256,14 +7256,16 @@ short_floor_start() {
 # queue order, each the first no finding holds. Every start after the first reads the gate again, so
 # one pass cannot stack Unity runs past the load pace. Only a stop before anything started
 # is settled; a later one is said, so a pass that started a session still publishes WORKED.
-# A failed launch is that item's own (START_FAILED): it is dropped for the rest of the process and the
-# pass goes on as if it were not queued, rc 0; start_failed_end makes FAILED the outcome again when nothing
-# started. A second failed launch in one process is a fault every start would hit, so it ends the pass. Why: from 00:46 to 03:28 on 2026-11-29
-# every pass and kick ended on one red item tmux would not take ("command too long") and started
-# nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age, ar-4554).
+# A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
+# rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
+# makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
+# none started between end the pass, rc 1, so a fault every start hits tries three items, not the queue. rc 3 (usage unreadable) alone ends the pass: no item
+# behind it could be routed either. Why: from 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red
+# item tmux would not take ("command too long") and started nothing, with 21 of 26 runnable, which held the
+# queued age p90 at 667m (watch queue-age, ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 why rc
-  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug != $s)' <<<"$items")
+  local items="$1" room="$2" n=0 taken=0 why rc fails=0
+  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   while [ "$n" -lt "$room" ] && [ -n "$items" ]; do
     if [ "$n" -gt 0 ]; then
       why=$(gate)
@@ -7287,10 +7289,14 @@ start_items() {
     case "$rc" in
       0 | 4 | 5) ;;
       3) return 0 ;;
-      1) [ -z "${START_FAILED:-}" ] || return 1
-        START_FAILED=$(jq -r .slug <<<"$PICKED") ;;
-      *) return "$rc" ;;
+      *) START_FAILED="${START_FAILED:+$START_FAILED }$(jq -r .slug <<<"$PICKED")"; rc=1; fails=$((fails + 1))
+        # A launch fault every item would hit (tmux down, no disk) must not run cmd_start on the whole queue:
+        # this many failures in a row, none started between, end the pass (the FAILED settle stands).
+        [ "$fails" -lt "${DISPATCH_LAUNCH_FAIL_RUN:-3}" ] || return 1
+        # Something started earlier in this process: the pass is WORKED, the failure said.
+        [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY" ;;
     esac
+    [ "$rc" -ne 0 ] || fails=0
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
@@ -7334,10 +7340,10 @@ start_items() {
 }
 
 # launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing
-# but fail its first launch: its caller goes on as if it had found nothing to start.
+# but fail one or more launches: its caller goes on as if it had found nothing to start.
 launch_failed_only() { [ "${STARTED:-0}" -eq "$1" ] && [ "${START_FAILED:-}" != "$2" ]; }
 
-# start_failed_end <rc> -- the rc a pass or kick ends with: one that went on past its first failed launch
+# start_failed_end <rc> -- the rc a pass or kick ends with: one that went on past failed launches
 # (start_items) and started nothing publishes that FAILED again, unless it is still the outcome, and ends 1.
 start_failed_end() {
   [ "$1" = 0 ] && [ -n "${START_FAILED:-}" ] && [ "${STARTED:-0}" = 0 ] || return "$1"
