@@ -53,14 +53,15 @@ doc_states() {
   assert_success
 }
 
-@test "Admission: every add source the cap never holds is named in the section" {
-  local srcs s body
-  srcs=$(sed -nE 's/^ *case "\$from" in ([a-z: |]+)\) capped=.*/\1/p' "$PUB/.local/src/agent-queue/lib/add.sh" | tr -d ' ' | tr '|' '\n')
+@test "Admission: every add source the cap never holds is a row of admission.json, and the section names that table" {
+  local srcs s row table="$PUB/tests/fixtures/admission/admission.json"
+  srcs=$(sed -nE 's/^ *([a-z:]+)\) ! admission_exempt (aq-cap-[a-z-]+) .*/\1 \2/p' "$PUB/.local/src/agent-queue/lib/add.sh")
   [ -n "$srcs" ]
-  body=$(section Admission)
-  for s in $srcs; do
-    grep -qF "\`$s\`" <<<"$body" || { echo "not in QUEUE.md Admission: \`$s\`"; return 1; }
-  done
+  while read -r s row; do
+    jq -e --arg id "$row" --arg t "add --from $s" 'any(.exemptions[]; .id == $id and .trigger == $t)' "$table" >/dev/null \
+      || { echo "admission.json has no row $row for add --from $s"; return 1; }
+  done <<<"$srcs"
+  grep -qF '`admission.json`' <<<"$(section Admission)" || { echo "QUEUE.md Admission does not name admission.json"; return 1; }
 }
 
 @test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch sets" {

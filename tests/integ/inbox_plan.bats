@@ -69,34 +69,8 @@ record() { cat "$HOME/.local/state/notes/ingest.jsonl" 2>/dev/null; }
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
 }
 
-# door_filed <door> <n> [merged]: n agent rows the door filed today, as the record keeps them (on a
-# project nothing else reads), each closed by a merge when `merged` is given.
-door_filed() {
-  local i ts; ts="$(date +%FT%T%:z)"; mkdir -p "$HOME/.local/state/notes"
-  for ((i = 1; i <= $2; i++)); do
-    printf '{"ts":"%s","action":"added","from":"zz","to":"","lane":"agent","text":"fix(zz): row %s","id":"zz-%s","by":"%s","stage":"backlog"}\n' "$ts" "$i" "$i" "$1"
-    [ "${3:-}" != merged ] || printf '{"ts":"%s","action":"merged","from":"zz","to":"","lane":"","text":"fix(zz): row %s","id":"zz-%s","by":"s1"}\n' "$ts" "$i" "$i"
-  done >>"$HOME/.local/state/notes/ingest.jsonl"
-}
-
-# agent_sheet <task lines>: scratch's agent board, the lane the door's allowance counts.
+# agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
 agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
-
-@test "door allowance: split rows past the door's allowance stay on the plan as held lines and reach no ptask add (ar-6540)" {
-  door_filed inbox-plan 5
-  agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial 'planned 1, split into 1 rows'
-  assert_output --partial '1 split rows held on the plan, inbox-plan allowance 6 a day (0 shipped in 7 days x 150%, floor 6), 5 taken today'
-  run cat "$PROJ/scratch/agent/README.md"
-  assert_output --partial 'docs(brand): the brand guide'
-  assert_output --partial '  held split: feat(brand): the logo set #size/s'
-  [ "$(grep -c 'feat(brand): the logo set' "$PROJ/scratch/agent/README.md")" = 1 ] || fail "the held row was added as a row: $(cat "$PROJ/scratch/agent/README.md")"
-  run record
-  assert_output --partial '1 held by the door allowance'
-}
 
 @test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
   export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
@@ -120,38 +94,6 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
   assert_output --partial '1 held by the daily cap'
-}
-
-@test "door allowance: a door with its day spent holds every split row, and one whose rows shipped has room (negative control)" {
-  door_filed inbox-plan 8
-  agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial '2 split rows held on the plan'
-  run cat "$PROJ/scratch/agent/README.md"
-  assert_output --partial '  held split: docs(brand): the brand guide #size/m'
-  refute_output --regexp '^- \[ \] docs\(brand\)'
-  # The same 8 rows, each shipped: 8 x 1400% / 7 days = 16 a day, so the split goes through.
-  agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  : >"$HOME/.local/state/notes/ingest.jsonl"
-  door_filed inbox-plan 8 merged
-  DOOR_HEADROOM_PCT=1400 run "$PLAN"
-  assert_success
-  assert_output --partial 'split into 2 rows'
-  run cat "$PROJ/scratch/agent/README.md"
-  assert_output --regexp 'docs\(brand\): the brand guide #size/m .*#of/sc-1'
-  refute_output --partial 'held split'
-}
-
-@test "door allowance: a human-lane board is not held by the agent allowance (negative control)" {
-  door_filed inbox-plan 8
-  sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial 'split into 2 rows'
-  refute_output --partial 'held on the plan'
 }
 
 @test "a plan puts its row under an open epic it names, and an epic it invents costs only the tag" {

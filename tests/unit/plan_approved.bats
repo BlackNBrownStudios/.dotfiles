@@ -136,3 +136,16 @@ SH
   run grep -c 'ptask' "$CALLS"
   assert_output 0
 }
+
+@test "a headless run's approval writes no line: no human approved it (ar-6692)" {
+  mkdir -p "$BATS_TEST_TMPDIR/stub"
+  printf '#!/bin/sh\necho "{\\"kind\\":\\"session\\",\\"claude\\":true,\\"headless\\":true}"\n' >"$BATS_TEST_TMPDIR/stub/agent-panel"
+  chmod +x "$BATS_TEST_TMPDIR/stub/agent-panel"
+  PATH="$BATS_TEST_TMPDIR/stub:$PATH" run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  [ ! -e "$LEDGER" ] || fail "ledger written: $(cat "$LEDGER")"
+  printf '#!/bin/sh\necho "{\\"kind\\":\\"human\\",\\"claude\\":true,\\"headless\\":false}"\n' >"$BATS_TEST_TMPDIR/stub/agent-panel"
+  PATH="$BATS_TEST_TMPDIR/stub:$PATH" run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  [ -s "$LEDGER" ] || fail "an interactive approval wrote no line"
+}

@@ -133,6 +133,13 @@ impl Home {
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
             .env(
+                "AGENT_ADMISSION_FILE",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../tests/fixtures/admission/admission.json"
+                ),
+            )
+            .env(
                 "NOTES_PRIORITY_REASONS",
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
