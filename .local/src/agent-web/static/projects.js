@@ -51,7 +51,7 @@ async function pFocusSet(key, prio, hours) {
 // opened project's Deliverables inner tab (`scope`), the element moved there (dMount). Its view
 // keys are d-prefixed (dq, ds, dsort, ddir) because the list and the rows keep the plain ones. On
 // the list a row opens its project's Deliverables at that epic; there it opens the epic's rows.
-const D_COLS = { project: ["project"], epic: ["epic"], sys: ["sys"], done: ["done", "n"], eta: ["eta", "n"], track: ["track"] };
+const D_COLS = { project: ["project"], epic: ["epic"], sys: ["sys"], step: ["step"], brief: ["brief"], plan: ["plan", "n"], done: ["done", "n"], prs: ["prs", "n"], eta: ["eta", "n"], track: ["track"] };
 const dst = tblTab({
   tab: "projects", id: "p-del", el: "p-deliv", pre: "d", api: "/api/deliverables", hint: "search, or sys:ui track:behind -project:x",
   shown: () => dShown(), wait: "Reading fleet-bench epics (about 10s when cold)...",
@@ -68,7 +68,10 @@ const dShown = () => st.tab === "projects" && (pst.open ? pst.inner === "deliver
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
   `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
+  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(r.brief_says)}</td>` +
+  `<td class="n" title="plan phases ticked of all">${pDash(r.plan_says)}</td>` +
   `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
+  `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
 // The rows (or why there are none), then the coverage line.
@@ -581,7 +584,7 @@ function pSys(id) {
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
-    setQuery(tblSet(st.views.projects, { q: "tag:=of/" + epic }));
+    setQuery(tblSet(st.views.projects, { q: "tag:=of/" + epic, s: "all" }));
     pInner("rows");
     refreshBoard();
     return;
