@@ -281,9 +281,9 @@ repo() {
 
 # The pick's row against the real agent-queue and notes, under a locked sprint on a focus project:
 # research-pick files it as itself (a direct filer, not dream, whose rows went to the outbox) and
-# tagged #interrupt, so the sprint keeps it off tier:backlog, which dispatch never starts.
+# tagged #interrupt, so the sprint takes it into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
-# lands in tier:backlog. The CI rust job builds notes and sets NOTES_BIN.
+# waits for the next window. The CI rust job builds notes and sets NOTES_BIN.
 @test "end to end on the real notes: under a locked sprint the pick's row joins it as #interrupt; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
@@ -315,7 +315,6 @@ repo() {
   r="$(row "$id")"
   [[ "$r" == *'research(hot)'* ]] || fail "no research row $id on the board: $(cat "$dir/agent/README.md")"
   [[ "$r" == *'#interrupt'* ]] || fail "no #interrupt: $r"
-  [[ "$r" != *'tier:backlog'* ]] || fail "the research row went to the backlog: $r"
   [[ "$r" != *'#low'* ]] || fail "the research row is #low: $r"
 
   # negative control: the old add, #low and untagged, from the same direct filer
@@ -326,7 +325,6 @@ repo() {
   r="$(row "$id")"
   [ -n "$r" ] || fail "no control row on the board: $output"
   [[ "$r" != *'#interrupt'* && "$r" == *'#v1.0.1'* ]] || fail "the #low control row joined the sprint: $r"
-  [[ "$r" != *'tier:backlog'* ]] || fail "the retired backlog token is back: $r"
 
   # A #low row aimed at the next window is no twin of a pick with its words, so the pick files its
   # own #interrupt row, which the sprint takes.
@@ -337,5 +335,4 @@ repo() {
   [ -n "$id2" ] || fail "no held row: $output"
   r="$(row "$id2")"
   [[ "$r" == *'#interrupt'* ]] || fail "the pick's row took no #interrupt: $r"
-  [[ "$r" != *'tier:backlog'* ]] || fail "the pick's row went to the backlog: $r"
 }

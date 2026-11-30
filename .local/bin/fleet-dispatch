@@ -8990,8 +8990,7 @@ headroom_last() {
 # alternate follow a session asking and being answered, which is reap working (11-10: two questions
 # in an hour), so a reap misreading the panel the same way is not caught here; a start (hand,
 # run, redispatch) sets running, and a session moving itself (to review, say) is not an undo;
-# the agent board's open rows (`notes board --json` totals: board_agent the agent board (Today),
-# board_backlog the agent rows still carrying the retired backlog token, counted in neither), left out when the board
+# the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
@@ -9017,7 +9016,7 @@ cmd_stats() {
   board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
     | def day: strptime("%Y-%m-%d") | mktime;
       (try (.today | day) catch null) as $today
-      | {board_agent: .totals.agent, board_backlog: .totals.backlog}
+      | {board_agent: .totals.agent}
       + (if (.sprints | type) == "array" then
           {sprints: [.sprints[] | select(.queued != true) | . as $s
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),

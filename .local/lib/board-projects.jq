@@ -13,7 +13,7 @@ def board_projects:
   def shipped: if (.prs // [] | length) > 0 then 1 else 0 end;
   .today as $ts
   | if ($ts | type) == "string" and (.rows | type) == "array" then
-      {board_projects: ([(.rows[] | agent | select(.backlog != true)
+      {board_projects: ([(.rows[] | agent
                           | {p, open: 1, filed: ((.filed // .since) == $ts | if . then 1 else 0 end), closed: 0, c7: 0}),
                          ((.done // [])[] | agent
                           | {p, open: 0, filed: ((.filed // .since) == $ts | if . then 1 else 0 end),
