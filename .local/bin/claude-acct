@@ -118,6 +118,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh"   # tmux_servers_all
 # shellcheck source=../lib/wake-pace.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/wake-pace.sh"   # wake_take: unpark --all is a bulk wake
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_branch: cancel-ci's default branch
 
 CONF="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
 SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$CONF")/sources}"
@@ -2402,8 +2404,8 @@ park_cancel_ci() {
     url=$(git -C "$cwd" remote get-url origin 2>/dev/null)
     [[ "$url" =~ github\.com[:/]([^/]+/[^/]+)$ ]] || { echo "claude-acct: cancel-ci $key: origin is not GitHub (${url:-none}); nothing cancelled"; return 0; }
     slug="${BASH_REMATCH[1]%.git}"
-    def=$(git -C "$cwd" symbolic-ref --short -q refs/remotes/origin/HEAD); def="${def#origin/}"
-    if [[ "$branch" == "${def:-main}" || "$branch" == main || "$branch" == master ]]; then
+    def=$(merge_proof_branch "$cwd") || { echo "claude-acct: cancel-ci $key: cannot tell $slug's default branch; nothing cancelled"; return 0; }
+    if [[ "$branch" == "$def" || "$branch" == main || "$branch" == master ]]; then
         echo "claude-acct: cancel-ci $key: $branch is the default branch; its runs are never cancelled"; return 0
     fi
     # Filtered by status on GitHub, so completed runs never crowd a queued one out of the page.

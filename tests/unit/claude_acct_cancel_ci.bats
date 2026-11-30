@@ -15,6 +15,9 @@ setup() {
   WT="$SANDBOX/wt"
   git init -q -b agent-1-x "$WT"
   git -C "$WT" remote add origin git@github.com:acme/widget.git
+  # the default branch is read from the remote's refs (merge_proof_branch), so the clone has one
+  git -C "$WT" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  git -C "$WT" update-ref refs/remotes/origin/main HEAD
   cat > "$SANDBOX/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 # run list --status S -> $GH_FIX/runs for queued, nothing for the rest; api .../runs/<id>/jobs ->
