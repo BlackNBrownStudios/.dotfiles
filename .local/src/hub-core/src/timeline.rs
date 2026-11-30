@@ -36,7 +36,8 @@ pub struct Commit {
 #[serde(default)]
 pub struct Pr {
     pub number: u64,
-    pub title: String,
+    /// Read here only, into the PR's `line`: a prose string no surface draws on its own.
+    title: String,
     /// `open`, `merged` or `closed`, as it stands now.
     pub state: String,
     pub created: Option<i64>,
@@ -87,7 +88,7 @@ pub struct Line {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Timeline {
     /// The fold's head: `7d: 12 commits (1 red on CI), 4 PRs, 30 runs, 2 red, 1 tag`.
-    pub says: String,
+    pub says: crate::display::Shown,
     /// The newest `layout::FOLD_ROWS`, newest first.
     pub lines: Vec<Line>,
     /// How many older lines the cap left out: the `+N older` line.
@@ -231,7 +232,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
         })
         .collect();
     Timeline {
-        says: says(f, ci_red, runs, red, deploys),
+        says: crate::display::Shown::note(&says(f, ci_red, runs, red, deploys)),
         lines,
         older,
         notes: f.notes.clone(),
@@ -464,7 +465,7 @@ mod tests {
             .join("\n");
         assert!(all.contains("Tests red on agent-9/api"), "{all}");
         assert!(all.contains("#12 merged: fix(web)"), "{all}");
-        assert!(t.says.contains("7 runs, 3 red"), "{}", t.says);
+        assert!(t.says.text().contains("7 runs, 3 red"), "{}", t.says);
     }
 
     #[test]

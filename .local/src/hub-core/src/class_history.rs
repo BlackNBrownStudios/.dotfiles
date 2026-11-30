@@ -291,7 +291,7 @@ pub fn window<'a>(
         r.repo == repo
             && r.branch == NIGHT_BRANCH
             && NIGHT_EVENTS.contains(&r.event.as_str())
-            && !r.title.contains(QUARANTINE_ONLY)
+            && !r.title.full().contains(QUARANTINE_ONLY)
     }) {
         match lanes.iter_mut().find(|l| l.1 == r.path) {
             Some(l) => l.2.push(r),

@@ -186,7 +186,7 @@ impl Row for Pipeline {
 pub struct Pipelines {
     pub at: i64,
     /// `52 pipelines in 9 repos, 2 red, 4 held from the night`.
-    pub summary: String,
+    pub summary: crate::display::Shown,
     pub red: usize,
     pub rows: Vec<Pipeline>,
     /// `<source>: <why>` for each source that could not be read.
@@ -214,7 +214,7 @@ pub struct DetailRun {
     pub started: i64,
     pub branch: String,
     pub event: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub state: String,
     pub conclusion: Option<String>,
     pub took: Option<i64>,
@@ -644,10 +644,10 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
     };
     Pipelines {
         at: s.at,
-        summary: format!(
+        summary: crate::display::Shown::sub(&format!(
             "{} pipelines in {repos} repos, {red} red, {held} held from the night",
             rows.len()
-        ),
+        )),
         red,
         rows,
         errors,

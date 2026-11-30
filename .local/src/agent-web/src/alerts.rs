@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn the_body_is_the_tab_with_the_firing_rows_its_view_keeps() {
         let row = |what: &str, state: &str| Alert {
-            what: what.into(),
+            what: hub_core::display::Shown::note(what),
             source: "sentinel".into(),
             state: state.into(),
             ..Default::default()
@@ -148,7 +148,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["what"], "echo");
+        assert_eq!(v["rows"][0]["what"]["text"], "echo");
         assert_eq!(
             v["firing"].as_array().unwrap().len(),
             2,

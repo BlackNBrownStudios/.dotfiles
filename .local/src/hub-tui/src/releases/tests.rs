@@ -200,7 +200,7 @@ fn a_stale_snapshot_is_said_in_amber() {
 #[test]
 fn a_failed_read_names_the_error_and_draws_no_rows() {
     let s = Releases {
-        summary: "not read".into(),
+        summary: hub_core::display::Shown::sub("not read"),
         errors: vec!["release-state show: no snapshot yet".into()],
         ..Default::default()
     };
@@ -260,7 +260,7 @@ fn a_channel_not_read_tints_the_channels_cell_amber_and_drift_the_status_red() {
     // CHECKS not read is amber, never dimmed to look like a blank; `no check` is the blank.
     assert_eq!(cells[4].style, p.warn());
     let mut down = app(&s, "binks").clone();
-    down.checks.says = "no check".into();
+    down.checks.says = hub_core::display::Shown::note("no check");
     assert_eq!(row(&down, p)[4].style, p.dim());
     down.checks = hub_core::releases::Badge::new("Down", Level::Bad);
     assert_eq!(row(&down, p)[4].style, p.bad());

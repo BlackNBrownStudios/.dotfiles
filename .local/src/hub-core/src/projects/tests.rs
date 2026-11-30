@@ -126,7 +126,7 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
     cards[1].waiting = 1;
     cards[2].running = vec![Running {
         slug: "s1".into(),
-        title: "wire it".into(),
+        title: crate::display::Shown::name("wire it"),
         project: "focus".into(),
         started: None,
         target: None,
@@ -204,7 +204,7 @@ fn running_areas_count_by_epic_system_most_first_and_no_epic_last() {
 fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
     let run = |slug: &str| Running {
         slug: slug.into(),
-        title: format!("work {slug}"),
+        title: crate::display::Shown::name(&format!("work {slug}")),
         project: "focus".into(),
         row: Some("ar-1".into()),
         ..Default::default()
@@ -1097,7 +1097,7 @@ fn room_is_what_the_net_rate_closes_by_the_target_less_the_work_aimed_at_it() {
 fn a_version_line_sums_its_feature_epics_and_leaves_standing_ones_out() {
     let e = |id: &str, title: &str, system: &str, version: &str, open: u32, done: u32| EpicRollup {
         id: id.into(),
-        title: title.into(),
+        title: crate::display::Shown::title(title),
         system: system.into(),
         version: version.into(),
         open_weight: open,

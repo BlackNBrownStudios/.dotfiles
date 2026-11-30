@@ -32,7 +32,8 @@ pub struct Note {
     pub path: String,
     /// Vault-relative, no `.md`: the form a `[[wikilink]]` to it takes.
     pub rel: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub exists: bool,
     pub date: Option<String>,
     pub prev: Option<String>,
@@ -72,7 +73,7 @@ pub struct Lane {
 /// the first line below any front matter for the untitled top), `lines` as a lane's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Section {
-    pub title: String,
+    pub title: crate::display::Shown,
     pub line: usize,
     pub lines: Vec<usize>,
     pub markdown: String,
@@ -321,7 +322,7 @@ pub fn build(note: Note) -> View {
         let (markdown, lines) = block(&body);
         if !markdown.is_empty() {
             sections.push(Section {
-                title: title.to_string(),
+                title: crate::display::Shown::name(title),
                 line: head,
                 lines,
                 markdown,
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn the_other_sections_and_the_footer_fold_on_their_own() {
         let v = build(note(NOTE));
-        let titles: Vec<&str> = v.sections.iter().map(|s| s.title.as_str()).collect();
+        let titles: Vec<&str> = v.sections.iter().map(|s| s.title.text()).collect();
         assert_eq!(titles, ["Notes", "Refs", "Links"]);
         assert!(v.sections[2]
             .markdown
@@ -456,7 +457,7 @@ mod tests {
         assert_eq!(
             v.sections[0],
             Section {
-                title: "".into(),
+                title: crate::display::Shown::name(""),
                 line: 0,
                 lines: vec![2],
                 markdown: "One per line.".into()
