@@ -6,8 +6,8 @@
 //! `.config/comms-lint/channels.toml`, the file comms-lint grades `hub ui-text --json` by; no cap
 //! is restated here. When a text is cut, `full` keeps the uncut words for the opened row
 //! (ui.md rule 9). A [`Block`] is a section: its head, and a [`Body`] of facts, steps or rows,
-//! with no variant that holds a sentence list. The guard is the tests below and the ratchet
-//! (`prose_fields_never_grow`), `tests/agent-web/text.test.mjs` for the web side.
+//! with no variant that holds a sentence list. The guard is the tests below
+//! (`no_prose_field_is_a_string`), `tests/agent-web/text.test.mjs` for the web side.
 
 use crate::{plans, text};
 
@@ -193,7 +193,11 @@ impl Shown {
 /// field through a role constructor, which sets the role.
 impl Default for Shown {
     fn default() -> Shown {
-        Shown::plain(Role::Note, "")
+        Shown {
+            role: Role::Note,
+            text: String::new(),
+            full: None,
+        }
     }
 }
 
@@ -212,6 +216,49 @@ impl PartialEq<str> for Shown {
 impl PartialEq<&str> for Shown {
     fn eq(&self, other: &&str) -> bool {
         self.text == *other
+    }
+}
+
+/// A [`Shown`] sent as its whole text, a plain string (`#[serde(serialize_with =
+/// "display::as_text")]`), for a reader outside the hub whose schema holds a string and that has
+/// no second field to open: the Tilecast widget document, the bar the waybar and Home Assistant
+/// read off MQTT.
+pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_str(s.full())
+}
+
+/// A string a record is read from, made a [`Shown`] by its role constructor as it is read
+/// (`#[serde(deserialize_with = "display::read::title")]`), so a record parsed from another
+/// tool's JSON never holds a prose `String`.
+pub mod read {
+    use super::Shown;
+    use serde::{Deserialize, Deserializer};
+
+    fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
+        Ok(f(&String::deserialize(d)?))
+    }
+
+    pub fn title<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::title)
+    }
+
+    pub fn name<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::name)
+    }
+
+    /// A session prompt's first line as a name: a log pasted under it is not its name.
+    pub fn first_line<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        Ok(Shown::name(
+            String::deserialize(d)?.lines().next().unwrap_or(""),
+        ))
+    }
+
+    pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::next)
+    }
+
+    pub fn note<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::note)
     }
 }
 
@@ -335,8 +382,8 @@ impl Block {
 }
 
 /// The page fields that carry words a person reads, and the role each fills: the guard walks
-/// a page's JSON by these names. A struct field of one of these names that is a `String` is
-/// what `prose_fields_never_grow` counts, until it is a [`Shown`].
+/// a page's JSON by these names. A `pub` struct field of one of these names is a [`Shown`], never
+/// a `String` (`no_prose_field_is_a_string`).
 pub const FIELD_ROLES: &[(&str, Role)] = &[
     ("title", Role::Title),
     ("summary", Role::Sub),
@@ -596,20 +643,20 @@ mod tests {
     /// Fakes of the pages agent-web and the TUI draw, built the way the builders build them.
     fn fake_pages() -> Vec<(&'static str, Value)> {
         let briefing = crate::briefing::Briefing {
-            headline: "Two things need you.".into(),
+            headline: Shown::note("Two things need you."),
             needs: vec!["Answer the ask in the dotfiles session".into()],
             decisions: vec!["Take yes on: ship it? (dotfiles, 2h, ask a1)".into()],
             landed: vec!["Merged 4 changes".into()],
             ..Default::default()
         };
         let row = crate::tasks::Row {
-            title: Shown::title(SESSION_PROMPT).text().into(),
-            summary: Shown::sub("Plan P3").text().into(),
+            title: Shown::title(SESSION_PROMPT),
+            summary: Shown::sub("Plan P3"),
             ..Default::default()
         };
         let home = crate::home::Home {
             proposals: vec![crate::proposals::Proposal {
-                title: Shown::title(PHASE_ROW).text().into(),
+                title: Shown::title(PHASE_ROW),
                 ..Default::default()
             }],
             errors: vec!["Could not read the queue. Reload, or check agent-web's log.".into()],
@@ -654,12 +701,11 @@ mod tests {
         }
     }
 
-    /// The `pub <name>: String` fields of hub-core a person reads, per source file: a string
-    /// sent as a sentence. A field that becomes a [`Shown`] leaves the count, and the baseline
-    /// next to this crate is lowered with it; it never rises.
-    fn prose_fields() -> std::collections::BTreeMap<String, usize> {
+    /// The source files of hub-core with a `pub <name>: String` field a person reads, a string
+    /// sent as a sentence, with how many. There are none; a field that needs one is a [`Shown`].
+    fn prose_fields() -> Vec<String> {
         let names: Vec<&str> = FIELD_ROLES.iter().map(|(n, _)| *n).collect();
-        let mut out = std::collections::BTreeMap::new();
+        let mut out = Vec::new();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files: Vec<PathBuf> = Vec::new();
         let mut todo = vec![dir.clone()];
@@ -685,49 +731,16 @@ mod tests {
                 .count();
             if n > 0 {
                 let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
-                out.insert(rel, n);
+                out.push(format!("{rel}: {n} prose String fields: send a display::Shown, or a Count, When or Block"));
             }
         }
+        out.sort();
         out
     }
 
     #[test]
-    fn prose_fields_never_grow() {
-        let base: std::collections::BTreeMap<String, usize> = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("prose-fields.baseline"),
-        )
-        .unwrap()
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(f, n)| (f.to_string(), n.parse().unwrap()))
-        .collect();
-        let now = prose_fields();
-        let total: usize = now.values().sum();
-        println!(
-            "prose String fields in hub-core: {total} (baseline {})",
-            base.values().sum::<usize>()
-        );
-        let mut bad = Vec::new();
-        for (f, n) in &now {
-            let was = base.get(f).copied().unwrap_or(0);
-            if *n > was {
-                bad.push(format!(
-                    "{f}: {n} prose String fields, baseline {was}: send a display::Shown, or a Count, When or Block"
-                ));
-            } else if *n < was {
-                bad.push(format!(
-                    "{f}: {n} now, baseline {was}: lower the baseline to {n}"
-                ));
-            }
-        }
-        for (f, was) in &base {
-            if !now.contains_key(f) {
-                bad.push(format!(
-                    "{f}: none now, baseline {was}: drop it from the baseline"
-                ));
-            }
-        }
+    fn no_prose_field_is_a_string() {
+        let bad = prose_fields();
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

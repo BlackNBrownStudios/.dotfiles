@@ -113,7 +113,9 @@ pub struct BarItem {
     pub priority: String,
     pub kind: String,
     pub area: String,
-    pub title: String,
+    /// Sent as its text: the waybar and Home Assistant read the bar off MQTT as a string.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub title: crate::display::Shown,
     /// Minutes it has been able to start.
     pub ready_min: Option<i64>,
 }
@@ -135,7 +137,8 @@ pub struct BarCandidate {
     pub project: String,
     pub key: String,
     pub priority: String,
-    pub title: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub title: crate::display::Shown,
 }
 
 /// A name and how many sessions it has, one part of a Machines line.
@@ -284,7 +287,7 @@ pub fn build(
                     project: r.project.clone(),
                     key: r.key.clone(),
                     priority: r.priority.clone(),
-                    title: r.title(),
+                    title: crate::display::Shown::name(&r.title()),
                 })
                 .collect()
         }
@@ -429,7 +432,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
                     priority: i.priority.trim().to_string(),
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
-                    title: i.title(),
+                    title: crate::display::Shown::name(&i.title()),
                     ready_min: i.ready_min(at),
                 }
             })

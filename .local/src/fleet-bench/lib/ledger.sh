@@ -18,7 +18,7 @@ ask_rows() {
 # asks_md <rows> -> the digest page, the same text in the terminal and in asks.md
 asks_md() {
   local last="never"
-  [ -s "$PROGRESS" ] && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' "$PROGRESS")
+  has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   jq -r --arg last "$last" '
     def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
     def cell: gsub("\\|"; "\\|") | if length > 140 then .[0:140] + "..." else . end;

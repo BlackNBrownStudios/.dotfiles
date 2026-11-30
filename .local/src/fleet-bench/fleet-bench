@@ -474,7 +474,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
-PROGRESS="$DIR/progress.jsonl"
+PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
 SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
@@ -493,6 +493,8 @@ SHEPHERD_PASSES="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/passes.tsv"   # on
 DREAM_TRIAL="${DREAM_TRIAL_FILE:-$HOME/.agent/dreams/trial.tsv}"   # one counted sweep a row, agentctl-dream the writer
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
+# shellcheck source=../src/fleet-bench/progress.sh
+. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb.

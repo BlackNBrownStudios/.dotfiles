@@ -136,7 +136,7 @@ function runDetail(r, o, folds) {
   const rel = r.release ? `<a href="${esc(r.release.href)}">${esc(r.release.project)} ${esc(r.release.tag)}</a>` : "";
   const read = o.detail && o.detail.key === bldKey(r) ? o.detail : null;
   const d = read && read.d, page = d && d.page;
-  const summary = `<div class="muted">${esc(r.title || r.workflow)}</div>` +
+  const summary = `<div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>` +
     kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
     kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
     kvLine("Release", rel) + (read ? runHeader(read) : "");
@@ -266,7 +266,7 @@ function runHeader(o) {
   if (o.err) return `<div class="cline down">${esc(o.err)}</div>`;
   const d = o.d;
   if (!d) return `<div class="cline">Loading jobs...</div>`;
-  return `<div class="cline"><b>${esc(d.title)}</b></div><div class="cline">${esc(d.header)}</div>`;
+  return `<div class="cline"><b>${esc(shownFull(d.title))}</b></div><div class="cline">${esc(d.header)}</div>`;
 }
 
 // The opened run's Jobs: the stage graph, then every job and its steps (read when
@@ -389,7 +389,7 @@ function pipDetail(r, o) {
   html += kvLine("Purpose", esc(d.purpose || "")) + kvLine("Crons", esc((d.crons || []).join("; "))) + kvLine("Jobs", esc(d.jobs)) +
     kvLine("Night title", esc(d.night_title || ""));
   const run = (x) => `<tr>${labelCell("started", tblLink(x.link, stamp(x.started)), "n")}${labelCell("result", esc(x.conclusion || x.state), lastClass(x.conclusion || ""))}` +
-    `${labelCell("branch", esc(x.branch), "wrap muted")}${labelCell("event", esc(x.event), "muted")}${labelCell("title", esc(x.title), "wrap")}${labelCell("took", secs(x.took), "n")}</tr>`;
+    `${labelCell("branch", esc(x.branch), "wrap muted")}${labelCell("event", esc(x.event), "muted")}${labelCell("title", esc(shownFull(x.title)), "wrap")}${labelCell("took", secs(x.took), "n")}</tr>`;
   const runs = (d.runs || []).length
     ? `<table class="tbl rdjobs"><tr><th data-role="glance">started</th><th data-role="glance">result</th><th>branch</th><th>event</th><th data-role="lead">title</th><th>took</th></tr>${d.runs.map(run).join("")}</table>`
     : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;

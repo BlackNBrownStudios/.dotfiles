@@ -23,7 +23,7 @@ pub struct Work {
     pub project: String,
     /// The title, [`crate::text::clean`]: what the plan, the CI state and the type were
     /// prefixed with stand in their own columns.
-    pub what: String,
+    pub what: crate::display::Shown,
     /// `<plan name> P5` of a plan item (`queue::Item::plan_label`).
     pub plan: Option<String>,
     pub kind: Option<String>,
@@ -81,7 +81,7 @@ impl Row for Work {
             "state" => Val::Text(self.state.to_string()),
             "when" => text(self.when.as_deref()),
             "project" => Val::Text(self.project.clone()),
-            "what" => Val::Text(self.what.clone()),
+            "what" => Val::Text(self.what.full().to_string()),
             "plan" => text(self.plan.as_deref()),
             "kind" => text(self.kind.as_deref()),
             "ci" => text(self.ci.as_deref()),
@@ -249,7 +249,7 @@ where
         state,
         when,
         project: i.project.trim().to_string(),
-        what: i.title(),
+        what: crate::display::Shown::name(&i.title()),
         plan: i.plan_label.clone(),
         // The item's own type, else the one its task led with (`fix(hub): ...`).
         kind: i
@@ -276,11 +276,11 @@ fn pr_row(p: &Pr) -> Work {
         state: if p.open { "open" } else { "done" },
         when: p.at.clone(),
         project: p.project.clone(),
-        what: if what.is_empty() {
-            p.title.trim().to_string()
+        what: crate::display::Shown::name(if what.is_empty() {
+            p.title.trim()
         } else {
-            what
-        },
+            &what
+        }),
         plan: None,
         // The conventional-commit type its title led with, so `kind:fix` finds items and PRs.
         kind,
@@ -685,7 +685,12 @@ mod tests {
                 .find(|r| r.slug.as_deref() == Some(s))
                 .unwrap()
         };
-        let both = |s: &str| (row(s).what.clone(), row(s).plan.clone().unwrap_or_default());
+        let both = |s: &str| {
+            (
+                row(s).what.text().to_string(),
+                row(s).plan.clone().unwrap_or_default(),
+            )
+        };
         let want = |w: &str, p: &str| (w.to_string(), format!("Systems you can see {p}"));
         assert_eq!(both("old-p5"), want("Versions going forward", "P5"));
         assert_eq!(both("new-p4"), want("Fourth thing", "P4+5"));
@@ -695,8 +700,11 @@ mod tests {
             want("P4 Fourth; P5 Fifth", "P4+5"),
             "a leading label names one of an item's two phases, so the place stands"
         );
-        assert_eq!(row("hand").what, "other-plan P2: kept as written");
-        assert_eq!(row("legacy-row").what, "ghost-plan-file P10: P9 live stage");
+        assert_eq!(row("hand").what.text(), "other-plan P2: kept as written");
+        assert_eq!(
+            row("legacy-row").what.text(),
+            "ghost-plan-file P10: P9 live stage"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -707,7 +715,7 @@ mod tests {
             state,
             when: Some(when.into()),
             project: "p".into(),
-            what: "w".into(),
+            what: crate::display::Shown::name("w"),
             plan: None,
             ci: None,
             kind: None,
@@ -773,7 +781,7 @@ mod tests {
         let row = |slugged: bool| {
             let r = rows.iter().find(|r| r.slug.is_some() == slugged).unwrap();
             (
-                r.what.clone(),
+                r.what.text().to_string(),
                 r.ci.clone().unwrap_or_default(),
                 r.kind.clone(),
             )

@@ -86,13 +86,12 @@ finding_limits() {
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
 # null. Demand is the time average of live sessions, so a straggler on an empty project is not a full load.
 finding_facts() {
-  local t="$1" s0 s1 s2 merges live='' src=/dev/null
+  local t="$1" s0 s1 s2 merges live=''
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
   merges=$(merge_rows "$t")
-  [ -s "$PROGRESS" ] && src=$PROGRESS
   live=$(jq -c --argjson since $((t - 86400)) --argjson t "$t" \
-    'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' "$src") || return 1
+    'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' <(progress_cat)) || return 1
   jq -cn --argjson t "$t" --argjson s0 "$s0" --argjson s1 "$s1" --argjson s2 "$s2" --rawfile m <(printf '%s\n' "$merges") \
       --argjson every "$FINDING_SAMPLE_S" --slurpfile p <(printf '%s\n' "$live") '
     def avg_live($span): map(select(.epoch > $t - $span)) | length * $every / $span;

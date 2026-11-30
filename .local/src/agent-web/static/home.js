@@ -132,7 +132,7 @@ const PROP_COLS = { stream: ["stream"], project: ["project"], proposal: ["propos
 function propRow(p) {
   const busy = hst.prop.busy === p.id ? " disabled" : "";
   const row = `<tr class="prop" data-prop="${esc(p.id)}"><td>${esc(p.stream)}</td><td>${esc(p.project)}</td>` +
-    `<td class="wrap">${esc(p.title)}${p.error ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
+    `<td class="wrap">${esc(shownFull(p.title))}${p.error ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
     `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${busy}>Accept</button> ` +
     `<button class="btn sm" data-reject="${esc(p.id)}"${busy}>Reject</button></td></tr>`;
   if (hst.prop.open !== p.id) return row;

@@ -177,7 +177,7 @@ prom_snapshot() {
 merge_rows() {
   local until="$1" since="${2:-$(($1 - 86400))}" p path ref
   if [ -n "${BENCH_MERGES_TSV:-}" ]; then cat "$BENCH_MERGES_TSV"; return; fi
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   [ -r "$BENCH_PROJECT_MAP" ] || { echo '!project-map'; return 0; }
   while read -r p path; do
     [ -n "$path" ] || { printf '!%s\n' "$p"; continue; }
@@ -192,7 +192,7 @@ merge_rows() {
     | [.[] | . as $n | ($path[$idx[$n | ascii_downcase] // $n] // "") as $direct
        | if $direct != "" then "\($n) \($direct)"
          else ([$bases[] | select(.b as $b | $n | ascii_downcase | startswith($b + "-"))] | max_by(.b | length)) as $hit
-           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' "$PROGRESS")
+           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' <(progress_cat))
 }
 
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads

@@ -86,14 +86,14 @@ queue_slots() {
 # a changed trailing field only keeps an extra row: a format change costs time, never a count. It reads
 # file order, which the sampler's appends keep equal to epoch order per session.
 progress_pace() {
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   LC_ALL=C awk '
     function after(m,   i) { i = index($0, m); return i ? substr($0, i + length(m)) : "" }
     function head(x,   i) { i = index(x, ","); return i ? substr(x, 1, i - 1) : "" }
     { s = head(after("\"session_id\":")); d = head(after("\"phases_done\":")); t = head(after("\"phases_total\":")); p = after("\"plan_file\":")
       if (s == "" || d == "" || t == "" || p == "") { print; next }
       k = s SUBSEP p; v = d SUBSEP t
-      if (!(k in last) || last[k] != v) { last[k] = v; print } }' "$PROGRESS"
+      if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
 }
 
 # forecast_json <now> [queue json lines] [items json lines|"!"] [items] -> one object: the schedule of
@@ -104,8 +104,8 @@ progress_pace() {
 # sample and a third of the time, is null then. The live rows and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
-  local t="$1" queue="${2:-}" items="${3:-}" drain=true live names iphases sc="$SCORES" map=/dev/null slots psrc="$PROGRESS"
-  [ "${4:-}" = items ] && { drain=false; psrc=/dev/null; }
+  local t="$1" queue="${2:-}" items="${3:-}" drain=true live names iphases sc="$SCORES" map=/dev/null slots
+  [ "${4:-}" = items ] && drain=false
   live=$(bench_read latest_live)
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
@@ -121,7 +121,7 @@ forecast_json() {
   jq -cn --argjson t "$t" --argjson win "$BENCH_WINDOW_H" --slurpfile nm <(printf '%s\n' "$names") --rawfile queue <(printf '%s' "$queue") \
      --rawfile items <(printf '%s' "$items") --argjson ip "${iphases:-"{}"}" --arg slots "$slots" --argjson drain "$drain" \
      --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" "${CAL_ARGS[@]}" --slurpfile map "$map" \
-     --slurpfile live <(printf '%s\n' "$live") --slurpfile p "$psrc" --slurpfile pace <(bench_read progress_pace) \
+     --slurpfile live <(printf '%s\n' "$live") --slurpfile p <([ "$drain" = false ] || progress_cat) --slurpfile pace <(bench_read progress_pace) \
      --slurpfile s "$sc" "$JQ_LIB"'
     $nm[0] as $names
     | ($s | map(select(.done_epoch >= $t - $win * 3600) | .ratio // empty) | median) as $r24
@@ -206,7 +206,7 @@ cmd_forecast() {
       *) say "usage: fleet-bench forecast [--json] [--queue] [--baseline <label>]"; return 2 ;;
     esac
   done
-  [ -s "$PROGRESS" ] || { say "no samples yet: run fleet-bench sample"; return 1; }
+  has_progress || { say "no samples yet: run fleet-bench sample"; return 1; }
   t=$(now)
   [ "$withq" = 0 ] || queue=$($BENCH_QUEUE_CMD 2>/dev/null) || { say "the dispatch queue could not be read; forecast without it"; queue=''; }
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { say "the agent queue could not be read; forecast without its items"; items='!'; }
@@ -244,10 +244,6 @@ cmd_forecast() {
       ($all | map(select(.t > $now)) | .[:10][]
         | "    \(.t | hm)  (slow \(.slow | hm))  \(.target | sub("^[^/]*/"; ""))  \(.name | if length > 70 then .[:67] + "..." else . end)")' <<<"$fc"
 }
-
-# progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
-# has the sample before it and the 9 MB history is not slurped whole.
-progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' "$PROGRESS"; }
 
 # baseline_pick [label|latest] -> the newest frozen forecast with that label, or the newest of all
 baseline_pick() {
@@ -310,10 +306,10 @@ cmd_flow() {
   [ -n "$to" ] || to=$(now)
   [ -n "$from" ] || from=$((to - BENCH_WINDOW_H * 3600))
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
-  [ -s "$PROGRESS" ] || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
+  has_progress || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
   if [ "$json" = 1 ]; then
     jq -cs --argjson a "$from" --argjson b "$to" --argjson hr "$hourly" "$JQ_LIB"'
-      flow($a; $b) | if $hr == 1 then . else del(.hourly) end' "$PROGRESS"
+      flow($a; $b) | if $hr == 1 then . else del(.hourly) end' <(progress_cat)
     return
   fi
   jq -rs --argjson a "$from" --argjson b "$to" --argjson hr "$hourly" "$JQ_LIB"'
@@ -328,7 +324,7 @@ cmd_flow() {
         | if $d > 0 then "draining \($d | round2)/h" else "not draining (in \($f.net_in_per_h)/h, out \($f.out_per_h)/h)" end),
       ($f.by_project[] | "  \(.project): \(.ticked) out, \(.in) in, \(.removed) removed"),
       (if $hr == 1 then ($f.hourly[] | "  \(.hour | hm)  +\(.in) -\(.removed) in, \(.ticked) out, scope \(.scope), done \(.done)") else empty end)
-  ' "$PROGRESS"
+  ' <(progress_cat)
 }
 
 # epic_projects [project] -> one JSON line per project with its roadmap: {name, profile, dir, rm,
@@ -366,7 +362,7 @@ epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/nul
 # none); null with no samples or when the forecast fails
 epics_read_forecast() {
   local fc=null
-  if [ -s "$PROGRESS" ]; then
+  if has_progress; then
     fc=$(forecast_json "$1" "" "$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -c 'select(.state != "done")')" items | jq -c '.items') || fc=null
   fi
   printf '%s\n' "${fc:-null}"

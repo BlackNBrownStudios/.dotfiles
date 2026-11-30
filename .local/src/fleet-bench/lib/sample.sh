@@ -25,7 +25,7 @@ new_estimates() {
   [ -s "$est" ] || est=/dev/null
   [ -s "$sc" ] || sc=/dev/null
   jq -cn --argjson t "$t" --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" \
-     "${CAL_ARGS[@]}" --slurpfile p "$PROGRESS" --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
+     "${CAL_ARGS[@]}" --slurpfile p <(progress_cat) --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
     ($p | group_by(.session_id) | map({key: .[0].session_id,
           value: (group_by(.plan_file) | map(phase_minutes) | add // [])}) | from_entries) as $bys
     | ($p | group_by(.project) | map({key: .[0].project,
@@ -56,7 +56,7 @@ new_scores() {
   local sc="$SCORES"
   [ -s "$sc" ] || sc=/dev/null
   [ -s "$ESTIMATES" ] || return 0
-  jq -cn --slurpfile p "$PROGRESS" --slurpfile e "$ESTIMATES" --slurpfile s "$sc" '
+  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$ESTIMATES" --slurpfile s "$sc" '
     ($p | group_by(.session_id) | map(sort_by(.epoch)
           | {key: .[0].session_id,
              value: {first: .[0].epoch,
@@ -99,7 +99,7 @@ cmd_sample() {
     report_outcome NOOP "no live session"
     return 0
   fi
-  printf '%s\n' "$rows" >> "$PROGRESS"
+  progress_append "$rows"
   est=$(new_estimates "$t") || { report_outcome FAILED "estimate step failed"; return 1; }
   [ -n "$est" ] && printf '%s\n' "$est" >> "$ESTIMATES"
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
@@ -165,10 +165,10 @@ epics_step() {
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
 # which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
 latest_live() {
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   local est="$ESTIMATES"
   [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p "$PROGRESS" --slurpfile e "$est" "$JQ_LIB"'
+  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$est" "$JQ_LIB"'
     ($p | max_by(.epoch) | .epoch) as $last
     | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .})
         | from_entries) as $eta
@@ -204,8 +204,8 @@ cmd_eta() {
 
 cmd_report() {
   local last
-  if [ ! -s "$PROGRESS" ]; then echo "no samples yet: run fleet-bench sample"; return 0; fi
-  last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' "$PROGRESS")
+  if ! has_progress; then echo "no samples yet: run fleet-bench sample"; return 0; fi
+  last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   echo "Live sessions (sampled $last; ETA from measured phase times, x the basis's measured ratio once it has $BENCH_CAL_MIN_N scores)"
   printf '%-42s %-6s %-8s %-10s %s\n' SESSION PHASE BUCKET ETA BASIS
   latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")", .bucket,
@@ -261,7 +261,7 @@ cmd_accuracy() {
 window_stats() {
   local t="$1"
   jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
-     --slurpfile p "$PROGRESS" '
+     --slurpfile p <(progress_cat) '
     $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
     | [range(0; length - 1) | {b: (if $r[.].bucket == "STALLED" and $r[.].held == true then "HELD" else $r[.].bucket end),
          m: (([($r[. + 1].epoch - $r[.].epoch), $cap] | min) / 60)}] as $gaps
@@ -358,6 +358,6 @@ publish_window() {
     d=$(prom_textfile_target) && rm -f "$d/fleet_projects.prom"
     say "hub projects unreadable; fleet_projects.prom removed"
   fi
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"
 }

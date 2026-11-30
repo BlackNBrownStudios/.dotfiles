@@ -60,7 +60,7 @@ function briefFold() {
   const b = fcs.data.brief;
   if (!b || !b.note.exists) return "";
   seed("brief", true);
-  const body = b.sections.map((s) => (s.title ? `<h3>${esc(s.title)}</h3>` : "") + md(s.markdown, { notes: true })).join("");
+  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("");
   return cfold("brief", `<b>Briefing</b> <a class="muted" href="${focusHref(b.note.target)}">open</a>`, `<div class="md">${body}</div>`, fcs.open);
 }
 
@@ -124,7 +124,10 @@ function noteParts() {
     if (v.note.date && v.brief && v.brief.note.exists) parts.push({ k: "brief", name: "Briefing", target: v.brief.note.target });
     if (f.rollup) parts.push({ k: "rollup", name: "Rollup" });
   }
-  for (const s of v.sections) if (s.title && !(v.note.date && s.title === "Links")) parts.push({ k: "sec:" + s.title, name: s.title });
+  for (const s of v.sections) {
+    const t = shownFull(s.title);
+    if (t && !(v.note.date && t === "Links")) parts.push({ k: "sec:" + t, name: t });
+  }
   return parts;
 }
 
@@ -156,17 +159,17 @@ function dayNav() {
 const noteMd = (text, rows) => md(text, { notes: true, rows });
 
 function sectionFold(s, open) {
-  const k = "sec:" + (s.title || "top");
+  const t = shownFull(s.title), k = "sec:" + (t || "top");
   seed(k, open);
-  const at = liveRows() && s.title ? s.lines : null;
-  return cfold(k, `<b>${esc(s.title || "Top")}</b>`, `<div class="md">${noteMd(s.markdown, at)}</div>`, fcs.open);
+  const at = liveRows() && t ? s.lines : null;
+  return cfold(k, `<b>${esc(t || "Top")}</b>`, `<div class="md">${noteMd(s.markdown, at)}</div>`, fcs.open);
 }
 
 // The head: which note (a day reads as its date), its open and done counts, then the day
 // steps, Edit and Rendered/Raw. The nav is the way to today and back to it.
 function focusHead(v) {
   const n = v.note, f = v.focus;
-  const day = n.date ? (n.title !== n.date && n.title ? n.title : n.date) : n.rel;
+  const title = shownFull(n.title), day = n.date ? (title !== n.date && title ? title : n.date) : n.rel;
   const counts = f ? `${f.open} open, ${f.done} done` : null;
   const nav = [
     n.prev ? `<a class="btn sm" href="${focusHref("daily:" + n.prev)}" title="${esc(n.prev)}" aria-label="Day before">&lt;</a>` : "",
@@ -199,8 +202,8 @@ function focusBody(v) {
   // thing being read, so it is open, with its untitled top drawn as is. A day's Links footer
   // is the nav's places already.
   for (const s of v.sections) {
-    if (n.date && s.title === "Links") continue;
-    if (!f && !s.title) html += `<div class="md">${noteMd(s.markdown)}</div>`;
+    if (n.date && shownFull(s.title) === "Links") continue;
+    if (!f && !shownFull(s.title)) html += `<div class="md">${noteMd(s.markdown)}</div>`;
     else html += sectionFold(s, !f);
   }
   if (!html) html = `<div class="empty">This note is empty.</div>`;
