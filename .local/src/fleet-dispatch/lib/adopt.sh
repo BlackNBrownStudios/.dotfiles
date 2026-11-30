@@ -167,9 +167,10 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
-  # A PR that changes .github/workflows is the human's to land (agent-land workflow_gate stamps
-  # pr_owner: human); a red one still gets fix-ci, whose landing parks it here again.
-  [ "$owner" != land ] || [ "$(jq -r '.pr_owner // ""' <<<"$it")" != human ] || return 0
+  # A green PR that changes .github/workflows is the human's to merge (agent-land workflow_gate stamps
+  # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
+  # the base in and parks it here again.
+  [ "$color" != green ] || [ "$(jq -r '.pr_owner // ""' <<<"$it")" != human ] || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0

@@ -468,12 +468,13 @@ else
   review_gate
   hold_gate
   loose_gate
-  workflow_gate
   # A head behind <base> is caught up first, the same merge as after the gate: a session that
   # stopped on exit 3 here left its green PR open while main moved (six waiting on 2026-11-07).
   # Not a head whose own checks are already pending or green (head_checks_live): catch_up after them
   # covers the moved base, and a merge here would drop that run for a new one.
   head_checks_live || catch_up before || true
+  # After the catch-up, so a lander sent to a conflicting PR merges its base in before the human's merge.
+  workflow_gate
   shape_gate
   wait_checks
   waits=$before_waits
