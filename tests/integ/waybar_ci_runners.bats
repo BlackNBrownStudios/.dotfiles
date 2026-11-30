@@ -72,7 +72,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_equal "$(jq -r .class <<< "$output")" ok
 }
 
-@test "an empty queue reads q:0" {
+@test "an empty queue reads wait 0" {
   glance '{"level": "ok", "queued": 0, "busy": 0}'
   run "$MODULE"
   assert_equal "$(bare)" "CI run 0 wait 0"
@@ -293,10 +293,10 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_equal "$(plain | sed -n 2p)" "2 jobs running in 9 runs, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
 
-@test "the bar reads run, runs waiting and the drain ETA as 1h50; jobs waiting and no ETA without them" {
+@test "the bar reads run, runs waiting and the drain ETA as 1h50m; jobs waiting and no ETA without them" {
   glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 6600, "per_hour": 330, "why": null}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 41 wait 32 (~1h50)"
+  assert_equal "$(bare)" "CI run 41 wait 32 (~1h50m)"
   glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 1500, "per_hour": 330, "why": null}}'
   run "$MODULE"
   assert_equal "$(bare)" "CI run 41 wait 32 (~25m)"

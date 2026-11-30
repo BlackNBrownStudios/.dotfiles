@@ -656,13 +656,13 @@ pub struct Runs {
     pub waiting: u32,
 }
 
-/// When the queue drains: the jobs waiting over the jobs the same pools finished in the last
-/// hour. `secs` is None when a pool with a queue finished nothing in the hour, and `why` says so,
+/// When the queue drains: each pool's jobs waiting over the jobs it finished in the last hour, the
+/// longest of them. `secs` is None when a pool with a queue finished nothing in the hour, and `why` says so,
 /// never a guess.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Drain {
     pub secs: Option<i64>,
-    /// Jobs per hour the pools with a queue finished in the last hour.
+    /// Jobs per hour the pool that drains last finished in the last hour (all queued pools when none has a pace).
     pub per_hour: u32,
     pub why: Option<String>,
 }
@@ -771,7 +771,19 @@ pub fn glance(infra: &Infra) -> Glance {
     };
     (g.done_1h, g.done_5h) = (window(|p| p.done_1h), window(|p| p.done_5h));
     // One running count: the kinds' own, so the head can never differ from the table under it.
-    g.busy = infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32;
+    // A kind that cannot read its jobs (pods running and no `job_kind` read) leaves the machine
+    // rows' own count, beside the local gates, so the head never reads 0 over rows that show jobs.
+    g.busy = if infra.pools.iter().any(|p| p.running.is_none()) {
+        let gates = infra
+            .pools
+            .iter()
+            .find(|p| p.pool == crate::machines::LOCAL_POOL)
+            .and_then(|p| p.running)
+            .unwrap_or(0.0) as u32;
+        infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates
+    } else {
+        infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
+    };
     type Read = fn(&crate::machines::Pool) -> Option<f64>;
     let pass_in = |done: Read, pass: Read| {
         let (mut passed, mut ran) = (0.0, 0.0);
@@ -968,13 +980,14 @@ fn drain(infra: &Infra) -> Option<Drain> {
             why: Some(why.join("; ")),
         });
     }
-    let secs = queued
+    // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
+    let (secs, per_hour) = queued
         .iter()
-        .filter_map(|p| Some(p.waiting? / p.done_1h? * HOUR_SECS))
-        .fold(0.0, f64::max);
+        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?)))
+        .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
     Some(Drain {
         secs: Some(secs as i64),
-        per_hour,
+        per_hour: per_hour as u32,
         why: None,
     })
 }
@@ -1004,7 +1017,14 @@ fn waiting_runs(infra: &Infra, running: &[Slot]) -> (Vec<WaitRun>, u32) {
     for r in &mut out {
         r.running = running
             .iter()
-            .filter(|j| !r.pr.is_empty() && j.repo == r.repo && j.pr == r.pr)
+            .filter(|j| {
+                j.repo == r.repo
+                    && if r.pr.is_empty() {
+                        j.pr.is_empty() && !r.branch.is_empty() && j.branch == r.branch
+                    } else {
+                        j.pr == r.pr
+                    }
+            })
             .count() as u32;
     }
     out.sort_by(|a, b| {
@@ -3234,6 +3254,41 @@ mod tests {
             .retain(|s| !(s.label("__name__") == "cc:pool_waiting" && s.label("pool") == "unity"));
         n.derive();
         assert_eq!(n.ci.glance.drain, None);
+    }
+
+    /// With pods running and no job kind read the pools count nothing, so the head takes the
+    /// machine rows' count rather than read 0 over rows that show jobs.
+    #[test]
+    fn the_head_never_reads_zero_over_machine_rows_that_show_jobs() {
+        let mut i = crate::machines::tests::fleet();
+        forgejo_pods(&mut i, 2);
+        i.instant.remove("job_kind");
+        i.derive();
+        let g = &i.ci.glance;
+        let rows: u32 = g.machines.iter().map(|h| h.busy).sum();
+        assert_eq!((g.busy, rows), (1, 1));
+        // Negative control: with the kinds read the pools' own count is the head.
+        let mut k = crate::machines::tests::fleet();
+        forgejo_pods(&mut k, 2);
+        k.derive();
+        assert_eq!(k.ci.glance.busy, 1);
+        assert!(k.ci.glance.kinds.iter().any(|p| p.running.is_some()));
+    }
+
+    /// The pool that drains last sets the ETA and its own pace is the rate beside it.
+    #[test]
+    fn the_drain_rate_is_the_pace_of_the_pool_that_sets_the_eta() {
+        let cc = |n: &str, p: &str, v: &'static str| (json!({"__name__": n, "pool": p}), v);
+        let mut i = crate::machines::tests::fleet();
+        i.instant.get_mut("cc").unwrap().extend(series(vec![
+            cc("cc:pool_done_1h", "unity", "1"),
+            cc("cc:pool_waiting", "macos", "10"),
+            cc("cc:pool_done_1h", "macos", "100"),
+        ]));
+        i.derive();
+        let d = i.ci.glance.drain.clone().unwrap();
+        // unity: 2 waiting at 1 an hour is 2h; macos: 10 at 100 an hour is 6m.
+        assert_eq!((d.secs, d.per_hour), (Some(7200), 1));
     }
 
     /// Runs come from the exporter's own count over every repo, and the head words runs and jobs.

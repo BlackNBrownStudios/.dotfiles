@@ -3,7 +3,7 @@
 # computes for every CI surface (the hub Infra tab and the agent-web infra page draw the same
 # struct), so the bar cannot count slots one way while the board counts them another.
 #
-# Bar: jobs running, runs waiting and when the queue drains, `CI run 41 wait 32 (~1h50)` (jobs waiting
+# Bar: jobs running, runs waiting and when the queue drains, `CI run 41 wait 32 (~1h50m)` (jobs waiting
 # with no run totals read, no ETA with no pace), nothing else, plain like the queue chip. A runner or
 # machine down is the health chip's (cc:domain_status{domain="ci"} goes down on a runners-online watch),
 # so this bar neither counts runners nor turns red; its class is ok unless the read itself fails.
@@ -86,8 +86,6 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   def BAR: 4;
   # The longest a waiting run'"'"'s PR and title read in the hover.
   def RUNW: 40;
-  # The bar'"'"'s ETA: 1h50, not 1h50m.
-  def bdur: dur | if test("h[0-9]+m$") then rtrimstr("m") else . end;
   # When a waiting job starts: now, in about its fitting slot'"'"'s usual time left, or - (no usual).
   def starts: if . == null then "-" elif . == 0 then "now" else "in \(dur)" end;
   # 6.4 (one decimal) and 16, as the board formats cores; - with no reading.
@@ -194,7 +192,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | {
       text: (("CI run " | paint($lc)) + "\($g.busy) " + ("wait " | paint($lc))
              + "\(if $g.runs != null then $g.runs.waiting else $g.queued end)"
-             + (if $g.drain != null and $g.drain.secs != null then " (~\($g.drain.secs | bdur))" else "" end)),
+             + (if $g.drain != null and $g.drain.secs != null then " (~\($g.drain.secs | dur))" else "" end)),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
         + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""
