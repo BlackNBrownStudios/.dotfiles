@@ -716,6 +716,7 @@ fleet-dispatch	token_env	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	telemetry_env	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	excluded_kind	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	new_sid	.local/src/fleet-dispatch/lib/launch.sh
+fleet-dispatch	set_ready	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	launch_mode	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	dropped_tools	.local/src/fleet-dispatch/lib/launch.sh
 fleet-dispatch	claude_effort	.local/src/fleet-dispatch/lib/launch.sh

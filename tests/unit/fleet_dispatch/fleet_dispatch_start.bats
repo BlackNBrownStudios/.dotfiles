@@ -722,6 +722,18 @@ load 'common'
   [ -n "$(qitem running p)" ] || fail "p is running even when its footer never showed"
 }
 
+@test "start --item with a map that states no ready for claude says so, waits on no pane, and still starts the item" {
+  project game beta "$SANDBOX/repos/game"
+  stub claude-acct '[ "$1" = trust ] && echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
+  agent-queue add --project game --slug a "do a"
+  run cmd_start --item a
+  assert_success
+  assert_output --partial "start: claude's ready is unknown, so its pane is not waited on: it states no ready (ready in $HOME/.config/agentctl/harnesses.json)"
+  assert_not_called 'claude-acct trust'
+  [ -n "$(qitem running a)" ] || fail "a is not running"
+}
+
 @test "start --item refuses an item that is not queued, and a failed launch leaves it queued" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug a "do a"

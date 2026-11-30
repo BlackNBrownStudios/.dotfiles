@@ -276,7 +276,7 @@ cmd_start() {
       [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
       gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
     else
-      launch_mode "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
+      launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
       eff=$(claude_effort "$it") || return 2
       [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
       lane_sandbox "$cwd" || return 1
@@ -316,7 +316,7 @@ cmd_start() {
       lane_sandbox "$cwd" "$host" || return 1
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
       [ "$mode" = plan ] || mode=bypassPermissions
-      launch_mode "$mode"
+      launch_mode claude "$mode"
       cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
       acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
     else
@@ -329,6 +329,9 @@ cmd_start() {
       # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
       [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
       gateway_launch "$harness" "$model" "$it" "$(item_brief "$it" "$harness")" "$drc" || return
+      # Every harness states when its pane is ready (harnesses.json ready): claude-lazer's mode text was set by
+      # gateway_launch's launch_mode; any other has no mode, and a headless run's brief is an argument, so none to wait for.
+      [ "$(harness_launcher "$harness")" = claude-lazer ] || set_ready "$harness" ''
       # What the run bills: the source the map names for the harness; a cloud session bills the claude
       # account gateway_launch chose (acct).
       [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
