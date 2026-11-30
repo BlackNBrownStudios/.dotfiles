@@ -101,7 +101,7 @@ pub async fn across(
 }
 
 /// One window's page: whose it is, and the rows' view under the `sp` key prefix so it never
-/// reads the Rows tab's (`q`, `s`, `sort`, `dir`).
+/// reads the Board tab's (`q`, `s`, `sort`, `dir`).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct PageQuery {
