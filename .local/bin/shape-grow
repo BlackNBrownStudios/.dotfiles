@@ -20,7 +20,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a constant a changed file stops defining was moved, and so is the `# >>> fleet-split` block each split entry carries; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it puts in layers (a
@@ -115,6 +115,7 @@ CONST = {
     'sh': re.compile(r'^(?:readonly\s+|export\s+|declare\s+-[a-zA-Z]+\s+)?([A-Z][A-Z0-9_]{2,})=(.+)$'),
     'rs': re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+([A-Z][A-Z0-9_]{2,})\s*:[^=]+=\s*(.+?);?$'),
 }
+SPLIT_BLOCK = '# >>> fleet-split'
 TRIVIAL_VALUES = {'""', "''", 'true', 'false', 'True', 'False', 'None', '()', '[]', '{}'}
 
 # Lines a block copy does not count: comments, imports, and lines with no content of their own.
@@ -335,6 +336,18 @@ def moved_lengths(files, base, head, cwd):
     return out
 
 
+def moved_consts(files, base, head, cwd):
+    """(NAME, value) constants a changed file defined at <base> and defines no more at <head>: where they
+    now stand is a place they were moved to, no copy the change adds."""
+    out = set()
+    for was_path, path in files:
+        was = blob(base, was_path, cwd)
+        lang = kind(was_path, was)
+        if lang:
+            out |= set(consts(lang, was)) - set(consts(lang, blob(head, path, cwd)))
+    return out
+
+
 def grow_hits(files, base, head, cwd):
     """(escape key, line) per function and file over its cap that the change made longer; a function
     new to its file keeps the length it had where the change moved it from (moved_lengths)."""
@@ -441,8 +454,13 @@ def consts(lang, text):
     content (empty, 0/1, true/false and the like are left out)."""
     out = {}
     pat = CONST[lang]
+    generated = False  # inside a block fleet-split writes, the same in every tool's entry by design
     for i, raw in enumerate(text.split('\n'), 1):
-        m = pat.match(raw)
+        if raw.startswith(SPLIT_BLOCK):
+            generated = True
+        elif raw.startswith('# <<< fleet-split'):
+            generated = False
+        m = None if generated else pat.match(raw)
         if not m:
             continue
         val = m.group(2).strip()
@@ -531,7 +549,7 @@ def func_copies(files, tree, moved, base, cwd, conf):
     return hits
 
 
-def const_copies(files, tree, base, cwd, conf):
+def const_copies(files, tree, base, cwd, conf, moved=frozenset()):
     hits = []
     consts_of = cached(lambda p, lg, t: consts(lg, t))
     for was_path, path in files:
@@ -541,7 +559,7 @@ def const_copies(files, tree, base, cwd, conf):
         was = blob(base, was_path, cwd)
         old = set(consts(kind(was_path, was), was)) if kind(was_path, was) else set()
         for (name, val), line in sorted(consts(lang, text).items(), key=lambda kv: kv[1]):
-            if (name, val) in old or ignored(name, conf):
+            if (name, val) in old or (name, val) in moved or ignored(name, conf):
                 continue
             other = next(((p, c[(name, val)]) for p, (lg, t) in sorted(tree.items())
                           if p != path and name in t and (name, val) in (c := consts_of(p, lg, t))), None)
@@ -614,11 +632,12 @@ def copy_hits(files, base, head, cwd, conf_text=None):
         return []
     conf = parse_copy_conf(text)
     tree = code_tree(head, cwd, conf['skip'])
+    moved_c = moved_consts(files, base, head, cwd)
     moved = set(moved_lengths(files, base, head, cwd))  # a function the change took out of a file it touches is moved, not copied
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, moved, base, cwd, conf) + const_copies(files, tree, base, cwd, conf)
+    return (func_copies(files, tree, moved, base, cwd, conf) + const_copies(files, tree, base, cwd, conf, moved_c)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
