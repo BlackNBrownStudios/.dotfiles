@@ -774,6 +774,23 @@ EOF
   refute_output --partial 'event_name'
 }
 
+@test "a new push cancels the branch's older runs: tests and fleet-agent by ref, gate guard by PR number (ar-6899)" {
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows" f
+  for f in tests fleet-agent; do
+    run grep -nF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' }}" "$wf/$f.yml"
+    assert_success
+  done
+  # gate-guard runs on pull_request_target, where github.ref is the base: its group is the PR number.
+  run sed -n '/^    concurrency:$/,/cancel-in-progress/p' "$wf/gate-guard.yml"
+  assert_output --partial 'github.event.pull_request.number'
+  assert_output --partial 'cancel-in-progress: true'
+  refute_output --partial 'github.ref'
+  # Negative control: a guard with its cancel line removed is caught.
+  grep -v 'cancel-in-progress: true' "$wf/gate-guard.yml" >"$BATS_TEST_TMPDIR/nocancel.yml"
+  run sed -n '/^    concurrency:$/,/cancel-in-progress/p' "$BATS_TEST_TMPDIR/nocancel.yml"
+  refute_output --partial 'cancel-in-progress: true'
+}
+
 @test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
