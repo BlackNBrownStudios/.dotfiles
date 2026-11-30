@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dotfiles-autopull - keep the stowed checkouts current: ~/.dotfiles and the private overlay
-# ~/.dotfiles-private (PUB_STOWED, PRIV_STOWED; $DOTFILES and $DOTFILES_PRIVATE never move it).
+# ~/.dotfiles-private, whatever $DOTFILES and $DOTFILES_PRIVATE say.
 #
 #   dotfiles-autopull               the shell-start pass (~/.zshrc): every checkout, at most once
 #                                   per DOTFILES_AUTOPULL_INTERVAL (6h), silent unless it moves one
