@@ -1,10 +1,10 @@
-//! Infra's five tables (Machines: machines and pools; Runners: runners, queued, local), drawn from
+//! Infra's four tables (Machines: machines and pools; Runners: runners and queued), drawn from
 //! the rows `hub_core` builds once for both surfaces (`hub_core::machines`, `hub_core::ci`) on the
 //! shared data table. Each table keeps its own view; the tables of the inner tab shown take the
 //! table keys (`/ f s S x`) one at a time, and `c` passes them to the next. agent-web draws the
 //! same rows from the same summary.
 
-use hub_core::ci::{LocalFail, Queued, Slot};
+use hub_core::ci::{Queued, Slot};
 use hub_core::infra::Infra;
 use hub_core::jobpods::Booked;
 use hub_core::links::Link;
@@ -20,12 +20,12 @@ use crate::fmt::{clock, dash, pct, Palette};
 use hub_core::display::fmt::dur_secs;
 
 /// The tables in `hub_core::layout` section order; an index here is a table's view.
-pub const TABLES: [&str; 5] = ["machines", "pools", "runners", "queued", "local"];
+pub const TABLES: [&str; 4] = ["machines", "pools", "runners", "queued"];
 
 /// Each table's view, and which one has the keys.
 #[derive(Debug, Default)]
 pub struct InfraTables {
-    pub views: [DataTable; 5],
+    pub views: [DataTable; 4],
     pub at: usize,
     /// The Runners tab shows each job pod's row (`e`); folded, the machine rows say what runs.
     pub pods: bool,
@@ -38,7 +38,7 @@ impl InfraTables {
     pub fn on(inner: &str) -> &'static [usize] {
         match inner {
             "machines" => &[0, 1],
-            "runners" => &[2, 3, 4],
+            "runners" => &[2, 3],
             _ => &[],
         }
     }
@@ -114,8 +114,7 @@ impl InfraTables {
                 0 => v.cycle_shown(&r.machines),
                 1 => v.cycle_shown(&r.pools),
                 2 => v.cycle_shown(&r.ci.rows),
-                3 => v.cycle_shown(&r.ci.queue),
-                _ => v.cycle_shown(&r.ci.local),
+                _ => v.cycle_shown(&r.ci.queue),
             }
             t.sel = 0;
             return Took::View;
@@ -124,8 +123,7 @@ impl InfraTables {
             0 => t.key::<Machine>(code),
             1 => t.key::<Pool>(code),
             2 => t.key::<Slot>(code),
-            3 => t.key::<Queued>(code),
-            _ => t.key::<LocalFail>(code),
+            _ => t.key::<Queued>(code),
         }
     }
 
@@ -136,8 +134,7 @@ impl InfraTables {
             0 => v.apply(&infra.machines).len(),
             1 => v.apply(&infra.pools).len(),
             2 => v.apply(&infra.ci.rows).len(),
-            3 => v.apply(&infra.ci.queue).len(),
-            _ => v.apply(&infra.ci.local).len(),
+            _ => v.apply(&infra.ci.queue).len(),
         }
     }
 
@@ -181,8 +178,7 @@ impl InfraTables {
             0 => sel(t, &infra.machines),
             1 => sel(t, &infra.pools),
             2 => sel(t, &infra.ci.rows),
-            3 => sel(t, &infra.ci.queue),
-            _ => sel(t, &infra.ci.local),
+            _ => sel(t, &infra.ci.queue),
         }
     }
 
@@ -228,8 +224,7 @@ impl InfraTables {
                 out
             }
             2 => folded(&d, &infra.ci.rows),
-            3 => queued(&d, &infra.ci.queue),
-            _ => local(&d, &infra.ci.local, now),
+            _ => queued(&d, &infra.ci.queue),
         }
     }
 }
@@ -658,37 +653,6 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
     )
 }
 
-const LOCAL_HEAD: [&str; 6] = ["LAST", "REPO", "BRANCH", "PLATFORM", "RESULT", "FAILED"];
-
-/// The local Unity gate runs that failed in the last day, one row per branch and platform, the
-/// newest first (`hub_core::ci::local`). A red CI run is Runs' red chip, not a row here.
-fn local(d: &Draw, rows: &[LocalFail], now: i64) -> Vec<Line<'static>> {
-    let p = d.p;
-    d.table(
-        "LOCAL UNITY".to_string(),
-        rows,
-        "no local Unity gate failed in 24h",
-        None,
-        |f| {
-            vec![
-                clock(f.last, now).into(),
-                cell(f.repo.clone(), p.dim()),
-                f.branch.clone().into(),
-                f.platform.clone().into(),
-                cell(f.result.clone(), p.bad()),
-                f.n.to_string().into(),
-            ]
-        },
-        Table {
-            header: LOCAL_HEAD.to_vec(),
-            keep: vec![2, 5, 0, 3, 4, 1],
-            right: vec![5],
-            cap: vec![(1, 28), (2, 40)],
-            ..Default::default()
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,11 +704,6 @@ mod tests {
         };
         let r = text(&open, &i, "runners", "runners", 200);
         assert!(r.starts_with("RUNNERS  all ") && r.contains("[/ f"), "{r}");
-        let f = text(&t, &i, "local", "runners", 200);
-        assert!(
-            f.starts_with("LOCAL UNITY  all ") && f.contains("PLATFORM") && f.contains("android"),
-            "{f}"
-        );
     }
 
     #[test]
