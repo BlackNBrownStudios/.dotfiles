@@ -2,8 +2,7 @@
 # held.sh - what a sweep holds and what a later sweep skips: the daily quotas (the board's
 # intake_daily_cap and the door's allowance), which hold a line in its inbox and never demote it
 # (ar-6777), and the ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say,
-# RECORD and door-allowance.sh it uses; split out because agentctl-inbox-triage is at its file cap
-# (shape-grow).
+# RECORD and door-allowance.sh it uses.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:` or `door <door>:`, which pass reads to skip the line

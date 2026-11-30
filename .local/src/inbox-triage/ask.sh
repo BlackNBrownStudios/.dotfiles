@@ -146,6 +146,11 @@ ask_project() {
 # want_channel <from>: the channel a filed line came in by - the outbox, or a project's own inbox (the human's).
 want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 
+# file_line <project> <raw> <text> <args...>: one `ptask file`, counted, FILED_ID set to the id of
+# the first row it wrote (the CLI prints the rows on stdout). A refusal is recorded with the CLI's reason,
+# except the intake gate's (exit GATE_RC: a session's row a gated board takes only as an evidenced
+# fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and
+# returns GATE_RC for the caller to hold the line (the cap) or keep it as an improvement (the gate).
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
   FILED_ID="" FILED_ROWS=0
