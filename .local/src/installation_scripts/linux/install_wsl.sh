@@ -65,7 +65,7 @@ install_zsh() {
     if chsh -s "$zsh_path"; then
         log_info "✓ Default shell changed to zsh (restart terminal to apply)"
     else
-        log_warning "chsh failed — run: sudo chsh -s $zsh_path $USER"
+        log_warn "chsh failed — run: sudo chsh -s $zsh_path $USER"
     fi
 }
 
@@ -75,7 +75,7 @@ setup_docker() {
     log_section "Setting up Docker"
 
     if ! command -v docker &>/dev/null; then
-        log_warning "docker not found — install_packages should have installed it. Skipping."
+        log_warn "docker not found — install_packages should have installed it. Skipping."
         return 0
     fi
 
@@ -85,7 +85,7 @@ setup_docker() {
 [boot]
 systemd=true
 EOF
-        log_warning "From Windows PowerShell run: wsl --shutdown   (then reopen this distro)"
+        log_warn "From Windows PowerShell run: wsl --shutdown   (then reopen this distro)"
     fi
 
     if ! getent group docker >/dev/null; then
@@ -97,9 +97,9 @@ EOF
     fi
 
     if pidof systemd &>/dev/null; then
-        $SUDO systemctl enable --now docker || log_warning "systemctl enable docker failed"
+        $SUDO systemctl enable --now docker || log_warn "systemctl enable docker failed"
     else
-        log_warning "systemd not active yet — Docker will start after \`wsl --shutdown\`"
+        log_warn "systemd not active yet — Docker will start after \`wsl --shutdown\`"
     fi
 }
 
@@ -113,21 +113,21 @@ setup_sysctl() {
     local dst="/etc/sysctl.d/99-wsl-memory.conf"
 
     if [[ ! -f "$src" ]]; then
-        log_warning "sysctl source $src not found — skipping"
+        log_warn "sysctl source $src not found — skipping"
         return 0
     fi
 
     if $SUDO install -Dm644 "$src" "$dst"; then
         log_info "Installed $dst"
     else
-        log_warning "Failed to install $dst — skipping apply"
+        log_warn "Failed to install $dst — skipping apply"
         return 0
     fi
 
     # Apply now without waiting for a reboot. --system reads all of /etc/sysctl.d.
     $SUDO sysctl --system >/dev/null 2>&1 \
         && log_info "✓ sysctl applied (vm.swappiness=$(cat /proc/sys/vm/swappiness))" \
-        || log_warning "sysctl --system failed — values apply on next \`wsl --shutdown\`"
+        || log_warn "sysctl --system failed — values apply on next \`wsl --shutdown\`"
 }
 
 # initdb the cluster but don't auto-start the service. The user runs postgres
@@ -136,7 +136,7 @@ setup_postgres() {
     log_section "Setting up PostgreSQL"
 
     if ! command -v postgres &>/dev/null; then
-        log_warning "postgres not found — skipping initdb"
+        log_warn "postgres not found — skipping initdb"
         return 0
     fi
 
@@ -148,11 +148,11 @@ setup_postgres() {
         if [[ $EUID -eq 0 ]]; then
             runuser -u postgres -- initdb --locale=C.UTF-8 --encoding=UTF8 -D "$data_dir" &>/dev/null \
                 && log_info "✓ initdb complete" \
-                || log_warning "initdb failed — run manually as the postgres user"
+                || log_warn "initdb failed — run manually as the postgres user"
         else
             sudo -iu postgres initdb --locale=C.UTF-8 --encoding=UTF8 -D "$data_dir" &>/dev/null \
                 && log_info "✓ initdb complete" \
-                || log_warning "initdb failed — run manually as the postgres user"
+                || log_warn "initdb failed — run manually as the postgres user"
         fi
     fi
 
@@ -166,7 +166,7 @@ apply_dotfiles() {
     log_section "Applying dotfiles"
 
     if ! command -v stow &>/dev/null; then
-        log_warning "stow not installed, skipping dotfiles"
+        log_warn "stow not installed, skipping dotfiles"
         return 0
     fi
 
@@ -184,7 +184,7 @@ apply_dotfiles() {
     # hangs the SSH submodule URLs), cap the time, fail-soft.
     timeout 120 git -c url."https://github.com/".insteadOf="git@github.com:" \
         submodule update --init --recursive 2>/dev/null \
-        || log_warning "submodule update failed/skipped; run 'git submodule update --init' manually"
+        || log_warn "submodule update failed/skipped; run 'git submodule update --init' manually"
 
     git config core.hooksPath .githooks
     log_info "Git hooks configured"
@@ -219,7 +219,7 @@ install_all() {
 post_install_notes() {
     log_section "Installation Complete!"
     log_info "Restart your terminal or run: source ~/.zshrc"
-    log_warning "From Windows PowerShell run: wsl --shutdown   (to apply systemd in /etc/wsl.conf)"
+    log_warn "From Windows PowerShell run: wsl --shutdown   (to apply systemd in /etc/wsl.conf)"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
