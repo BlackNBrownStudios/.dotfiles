@@ -3,6 +3,7 @@
 //! same search holds on `done`. The default chip is the open rows, so a finished row a search or
 //! an epic's `N open / M done` link names is never lost without a word.
 
+use crate::display::fmt::counted;
 use crate::table::Chip;
 
 /// `89 rows on open, 31 on done`, `5 rows on epics`, `1 row on done`. `state` is the view's
@@ -13,7 +14,7 @@ pub fn words(state: &str, chips: &[Chip], shown: usize) -> String {
     } else {
         state
     };
-    let mut out = format!("{shown} row{} on {on}", if shown == 1 { "" } else { "s" });
+    let mut out = format!("{} on {on}", counted(shown, "row"));
     let done = chips.iter().find(|c| c.name == "done").map_or(0, |c| c.n);
     if state.is_empty() && done > 0 {
         out.push_str(&format!(", {done} on done"));
