@@ -3510,9 +3510,9 @@ front_log() { cat "$SANDBOX/gh.log"; }
   front_gh
   mkdir -p "$REPO/.forgejo/workflows"; : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
   "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
-  bash -x "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null 2>"$SANDBOX/x.log"
-  grep -A60 "project_repo_path game" "$SANDBOX/x.log" | sed -n '16,60p' | cut -c1-260 | sed 's/^/# DBG /' >&3
-  jq -r --arg n game '.paths | to_entries[] | select(.value == $n) | .key' "$AGENT_QUEUE_PROJECT_MAP" 2>&1 | sed 's/^/# DBG direct: /' >&3
+  # so_pr_dir names the checkout only when one of its remotes is the PR's repo.
+  git -C "$REPO" remote add origin https://github.com/Org/game.git
+  "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null
   assert_equal "$(front_log)" ""
   [ -z "$(field "$(item running own)" front)" ]
   # Negative control: the same item on a GitHub repo is labelled.
