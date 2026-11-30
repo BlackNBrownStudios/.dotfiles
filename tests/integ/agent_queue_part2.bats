@@ -3026,7 +3026,7 @@ already"
   assert_success
 }
 
-@test "a started item's story row and a plan's rows name their origin, a queued add and a want name none" {
+@test "a story row for work already on the ledger and a plan's rows name their origin, new work and a want name none" {
   story_notes
   unset AGENT_QUEUE_PULL
   : > "$NOTES_FIXTURE/calls.log"
@@ -3038,6 +3038,23 @@ already"
   run "$AQ" add --project level --slug later --from human "feat(menu): later row"
   assert_success
   assert_called "ptask level --agent add -- feat(menu): later row #high"
+  # A queued add that continues work already on the ledger names it (story_owed): agent-land's
+  # merge-owed step, dispatch's validate or adopt of an open PR.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_PULL=land run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
+  assert_success
+  assert_called "ptask level --agent add --origin agent-queue -- chore(deploy): restart it #high"
+  for f in auto:validate auto:adopt; do
+    : > "$NOTES_FIXTURE/calls.log"
+    AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
+    assert_success
+    assert_called "ptask level --agent add --origin agent-queue -- chore(menu): owed by $f #high"
+  done
+  # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
+  assert_success
+  assert_called "ptask level --agent add -- check(epics): verify it #high"
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/orig.md"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/orig.md" --project level --from auto:plans --priority low
