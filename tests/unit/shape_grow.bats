@@ -170,6 +170,18 @@ flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do print
   assert_output 'bin/b.sh:2 decide 100->110'
 }
 
+@test "size: a monolith replaced by a link to its tool folder keeps its functions' old lengths; lengthened, one is listed" {
+  size 'functions 60 bin/* src/*/*/*'; mkdir -p "$R/bin" "$R/src/t/lib"; shf bin/t decide 98; a=$(commit)
+  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; shf src/t/lib/x.sh decide 98; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf src/t/lib/x.sh decide 108; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output 'src/t/lib/x.sh:2 decide 100->110'
+}
+
 @test "size: a Split: line naming the file's base name covers a grown file" {
   size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
   flat bin/tool 30; b=$(commit)
@@ -263,6 +275,34 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_success
   assert_output ''
+}
+
+@test "copy: a monolith split into a tool folder adds no copy of a name another tool defines too; a new definition does (negative control)" {
+  cnf 'block-lines 6'; mkdir -p "$R/bin" "$R/src/t/lib"; shf bin/other say 1; shf bin/t say 1; a=$(commit)
+  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; shf src/t/lib/core.sh say 1; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf bin/new say 1; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'bin/new:2 copy function say, also '
+}
+
+@test "copy: the block fleet-split generates into each entry is no copy of a constant; the same lines outside it are (negative control)" {
+  cnf 'block-lines 6'; mkdir -p "$R/src/a" "$R/src/b" "$R/src/c"
+  gen() { printf '#!/usr/bin/env bash\n# >>> fleet-split: sources libs\nSPLIT_BIN=$SPLIT_DIR/../../bin\n# <<< fleet-split\n'; }
+  gen >"$R/src/a/a"; a=$(commit)
+  gen >"$R/src/b/b"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  mkdir -p "$R/src/e"
+  printf '#!/usr/bin/env bash\nSPLIT_BIN=$SPLIT_DIR/../../bin\n' >"$R/src/c/c"; c=$(commit)
+  printf '#!/usr/bin/env bash\nSPLIT_BIN=$SPLIT_DIR/../../bin\n' >"$R/src/e/e"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'src/e/e:2 copy constant SPLIT_BIN, also src/c/c:2'
 }
 
 @test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
