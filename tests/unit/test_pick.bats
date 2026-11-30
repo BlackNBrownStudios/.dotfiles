@@ -96,6 +96,54 @@ setup() {
   [ "$n" -gt 1 ]
 }
 
+# ci-pr-shard-demand: #3988 changed fleet-dispatch and picked 58 unit files for 6,445 s. 10 of them
+# named it as text: a fake written by redirect, an assertion's expected sentence, a runner name, a
+# `--by` value, a `.conf` stem. Each is out here; every way to run it stays in (negative controls).
+@test "picker: a command named as a fake, a sentence, an argument or a stem does not pick the test; a run of it does" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local t
+  for t in \
+    '  printf "#!/bin/sh\nexit 0\n" > "$SANDBOX/bin/fleet-dispatch"' \
+    '  cat > "$SANDBOX/bin/fleet-dispatch" <<EOF' \
+    '  chmod +x "$SANDBOX/bin/fleet-dispatch"' \
+    "  assert_output --partial 'Merge with fleet-dispatch reap closes it'" \
+    '  run_row 2026-11-29 fleet-dispatch BLOCKED' \
+    '  run agentctl status --by fleet-dispatch' \
+    '  echo "fleet-dispatch: held" >> "$LOG"' \
+    '  [ -f "$HOME/.config/agentctl/fleet-dispatch.conf" ]'; do
+    run test_picked .local/bin/fleet-dispatch tests/x.bats <<<"$t"
+    assert_failure
+  done
+  for t in \
+    '  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick' \
+    '  run fleet-dispatch kick' \
+    '  run --separate-stderr fleet-dispatch kick' \
+    '  fleet-dispatch kick | head -1' \
+    '  FD=fleet-dispatch' \
+    "  stub x 'fleet-dispatch kick'" \
+    '  bash -c "fleet-dispatch kick"' \
+    '  [ -x "$SANDBOX/bin/fleet-dispatch" ] && fleet-dispatch kick' \
+    '  for c in fleet-dispatch agent-queue; do' \
+    '  run env A=1 fleet-dispatch kick'; do
+    run test_picked .local/bin/fleet-dispatch tests/x.bats <<<"$t"
+    assert_success
+  done
+  # The real files: agent_land_part2.bats writes a fleet-dispatch fake for every test, and
+  # fleet_sessions.bats asserts one sentence that names it, so neither is picked; agent_land.bats
+  # runs `fleet-dispatch promote` once for real, so it stays.
+  local f
+  for f in unit/agent_land_part2 unit/fleet_sessions; do
+    run test_picked .local/bin/fleet-dispatch "tests/$f.bats" <"$REPO_ROOT/tests/$f.bats"
+    assert_failure
+  done
+  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land.bats <"$REPO_ROOT/tests/unit/agent_land.bats"
+  assert_success
+  # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
+  # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
+  run test_picked .local/bin/fleet-dispatch tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
+  assert_success
+}
+
 @test "picker: a stub's body naming its own fake does not pick the test; another name in it does (ar-3036)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync 'echo \"store-sync \$*\" >> \"\$NOTES_FIXTURE/calls.log\"'"
@@ -104,7 +152,7 @@ setup() {
   # later line runs it.
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub fleet-bench 'exec store-sync \"\$@\"'"
   assert_success
-  run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync-age 'echo store-sync'"
+  run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync-age 'store-sync join'"
   assert_success
   run test_picked .local/bin/store-sync tests/x.bats <<<$'  stub store-sync \'exit 0\'\n  run store-sync join'
   assert_success
