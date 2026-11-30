@@ -383,7 +383,10 @@ snapshot() {
     [ -n "$bfd" ] && bar_lines "$bfd"
     # The cards document is read once: it is a summary of its own and the Sessions figures below.
     local cards=''
-    [ -n "$cfd" ] && { cards="$(cat <&"$cfd")"; exec {cfd}<&-; }
+    if [ -n "$cfd" ]; then
+        cards="$(cat <&"$cfd")"; exec {cfd}<&-
+        [ -n "$cards" ] || echo "agent-mqtt-publish: hub cards gave nothing; the sessions figures are null this run" >&2
+    fi
     [ -n "$cards" ] && cards_lines "$cards"
 
     # Interactive sessions: live Claude panes from `agent-panel list`. Glyphs are agent-panel's

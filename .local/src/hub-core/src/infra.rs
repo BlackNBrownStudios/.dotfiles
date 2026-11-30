@@ -214,7 +214,6 @@ pub fn gather() -> Infra {
         (am.join().unwrap_or_else(|_| Err("panicked".into())), out)
     });
     out.alertmanager = Some(am);
-    out.sessions = crate::session_table::read_count(&crate::boards::fleet_state());
     // The local gates never reach Prometheus or GitHub: the jobs ledger is their one home.
     out.ci.local = Some(crate::jobs::unity_failed_line(
         &crate::jobs::Paths::from_env(),
@@ -227,6 +226,8 @@ fn prometheus() -> Infra {
     let mut out = Infra {
         at: crate::jobs::now().max(0) as u64,
         grafana: grafana(),
+        // Read before `derive` below, which judges the SESSIONS tile from it.
+        sessions: crate::session_table::read_count(&crate::boards::fleet_state()),
         ..Default::default()
     };
     let base = match prom::base() {
