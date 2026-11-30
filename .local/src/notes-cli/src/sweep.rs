@@ -56,7 +56,7 @@ fn is_scaffold(line: &str, layout: Layout) -> bool {
 /// typed before its rows survives the save. Indented, it is a row's note.
 pub(crate) fn is_subsection(line: &str) -> bool {
     line.strip_prefix("####")
-        .is_some_and(|r| r.starts_with(char::is_whitespace) && !r.trim().is_empty())
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_whitespace()) && !r.trim().is_empty())
 }
 
 /// A Focus group break: the blank the human leaves between rows, or their own `---` rule.

@@ -345,15 +345,15 @@ return {
         return nil
       end
 
-      -- One lane with its in-progress `[/]` rows moved below its open `[ ]` rows, each kind in
-      -- its own order, inside every group a break (a blank or a `---`) marks off. A row's
-      -- indented lines move with it. Mirrors sweep::in_progress_last.
       -- A Focus subsection (sweep::is_subsection): a column-0 `#### <name>` line, kept in the lane
       -- it sits in, at its place, opening a group for the rows after it. Indented, it is a note.
       local function is_subsection(l)
         return l:match "^####%s+%S" ~= nil
       end
 
+      -- One lane with its in-progress `[/]` rows moved below its open `[ ]` rows, each kind in
+      -- its own order, inside every group a break (a blank, a `---` or a subsection) marks off. A row's
+      -- indented lines move with it. Mirrors sweep::in_progress_last.
       local function in_progress_last(lane)
         local out, open, started, cur = {}, {}, {}, nil
         local function flush()
