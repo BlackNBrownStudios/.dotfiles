@@ -31,12 +31,18 @@
 # tests/unit/fleet_bench.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
 #
+#   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
+#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   so it reads the name from here; exported for jq's $ENV.
+#
 #   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
 #                   version column cut), so a keyed row aimed at a later release is still its key's
 #                   row. Read without --all it was missing, board_upsert's add of the key was refused
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
+: "${KPI_BOARD:=agent-runtime}"
+export KPI_BOARD
 WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'

@@ -25,6 +25,8 @@
 #                                    (a trainee pool dry that long is printed, and trips nothing)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
+#   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
+#                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
@@ -396,10 +398,17 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
+# triage_queued: a triage red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh), whose one
+# promoter is triage_promote: it tags the item `red watch cause:<id>`, counts its tries, and on an owned: or
+# alert route queues nothing once one closed ok this trip. No fill takes one, since an untagged item is
+# invisible to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
+# owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096).
+def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
+# (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
 # (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);

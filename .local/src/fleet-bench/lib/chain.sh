@@ -108,7 +108,7 @@ chain_notes() {
   chain_held "$2"
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
-  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
+  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
   local projects
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') && release_kpis "$t" "$projects" | jq -r '
     (.overdue | select(. != []) | "release_overdue: " + (map("\(.project) \(.version) \(if .by == "target" then "targeted for" elif .by == "tag" then "untagged, due since" else "due since" end) \(.due_on)") | join(", "))),
@@ -190,36 +190,6 @@ chain_counts() {
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
-}
-
-# prio_origins -> {<row id>: its filer}, the first added or filed event of each id in the ingest record: its
-# origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
-# (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not recorded.
-# rc 1 when the record cannot be read.
-# prio_defaults -> {total, origins: [{origin, n, ids}]}: the open agent and human rows that carry no
-# priority tag or no #why/<reason> (the board feed's untriaged and prio_why), grouped by the writer of the
-# row's first added or filed event in the ingest record, most first, ids sampled (PRIO_SAMPLE). An origin
-# is the event's origin, else its writer, "human" for a hand write; a row with no event is "unrecorded".
-# Nothing and rc 1 when the board feed cannot be read; an unreadable ingest record leaves every origin
-# "unrecorded", the count unchanged. Rows of a project with automation off are not counted, and nor is
-# an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
-# never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).
-prio_origins() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed)"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
-    reduce (inputs | fromjson? | select((.id // "") != "")) as $e ({};
-      if has($e.id) then . else .[$e.id] = row_source($e; null; 0; $e.id) end)'
-}
-
-prio_defaults() {
-  local origins
-  origins=$(bench_read prio_origins) || origins=null
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" '
-    select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
-        | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
-        | {id, origin: ((($o // {})[.id // ""]) // "unrecorded")}] as $r
-    | {total: ($r | length),
-       origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
@@ -676,8 +646,8 @@ cmd_chain() {
   esac
 }
 
-# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>), by the
-# filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
+# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>) that the
+# last priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
 cmd_prio_defaults() {
   local pd
   case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac

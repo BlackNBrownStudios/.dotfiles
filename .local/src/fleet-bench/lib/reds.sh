@@ -62,26 +62,14 @@ triage_alert_rows() {
 }
 
 # triage_rows -> key, text and priority (tab-separated) for each runtime fault that persists: a
-# scheduled runner whose last-outcome is FAILED or STALLED, a failed user unit, and a Sentinel
+# scheduled runner whose last-outcome is FAILED or STALLED (triage_runner_rows), a failed user unit, and a Sentinel
 # watch held at TRIP past TRIAGE_WATCH_AFTER, or TRIAGE_WATCH_HIGH_AFTER when high or urgent.
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local c name sd v detail u res load f n since sev what why t unc qowner title
+  local u res load f n since sev what why t unc qowner title
   t=$(now)
-  proof_lib && sd=$(proof_state_dir)
-  for c in "$LEDGER_CONF_DIR"/*.conf; do
-    [ -e "$c" ] && [ -n "$sd" ] || continue
-    grep -qE '^KIND=["'"'"']?call' "$c" && continue
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
-    name=$(scheduled_runner "$c") || continue
-    v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
-    case "$v" in FAILED|STALLED) ;; *) continue ;; esac
-    detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
-      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
-    printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \
-      "$([ "$v" = FAILED ] && echo '#high' || echo '#low')"
-  done
+  triage_runner_rows
   failed_units | while IFS=$'\t' read -r u res load; do
     # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
     grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue

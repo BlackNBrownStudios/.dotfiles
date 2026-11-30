@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, token scopes, branch protection, the cross-repo PR search, and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
+# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, whether .github/workflows runs, branch protection, the cross-repo PR search, and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
@@ -121,18 +121,6 @@ pr_post_status() {
   fi
 }
 
-# pr_token_scopes: the token's OAuth scopes, comma-joined, on stdout. Status 1 when the forge lists
-# none: Forgejo has no scope for a workflow file, and a fine-grained or app token on GitHub sends no
-# X-OAuth-Scopes header.
-pr_token_scopes() {
-  [ -z "$fj" ] || return 1
-  local scopes
-  scopes=$(gh api -i user 2>/dev/null) || return 1
-  scopes=$(tr -d '\r' <<<"$scopes" | grep -i -m 1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || return 1
-  [ -n "$scopes" ] || return 1
-  printf '%s\n' "$scopes"
-}
-
 # pr_open_naming ITEM: the open PRs of the PR's owner whose body names ITEM, as gh's JSON (number,
 # repository, body). GitHub search only: Forgejo has none across repos, so it answers an empty list.
 pr_open_naming() {
@@ -160,8 +148,8 @@ pr_rollup_read() {
   gh_read "$1" pr view "$pr" "${R[@]}" --json statusCheckRollup
 }
 
-# pr_scoped_tokens: whether this forge's token carries scopes pr_token_scopes can list.
-pr_scoped_tokens() { [ -z "$fj" ]; }
+# pr_runs_workflows: whether this forge runs .github/workflows (GitHub does, Forgejo does not).
+pr_runs_workflows() { [ -z "$fj" ]; }
 
 # pr_checks_watch SECONDS: gh's own watch of the PR's checks, cut off after SECONDS; its output and status come back.
 pr_checks_watch() {

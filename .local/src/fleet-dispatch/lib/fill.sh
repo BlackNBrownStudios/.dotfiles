@@ -16,6 +16,7 @@ candidates_drop() {
 # under a policy that still defines its rule, for its current text, S or M, clear, agent-only, naming one area, and
 # judged no higher a tier than the row counts as (all checked here too, so a lax verdict cannot
 # launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
+# A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
 # A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
 # is asked of it, only the tier ceiling, and a `failed` verdict (its session died) still holds it. It
 # keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
@@ -26,7 +27,7 @@ picks() {
     --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | map(. as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | if $c.gated == true then
           select(($d == null or $d.verdict != "failed") and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
         else
@@ -726,7 +727,7 @@ t3_ready() {
   [ -n "$1" ] || return 0
   jq -sc --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | .[] | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}
       else
         select($d != null and $d.verdict == "dispatch" and $d.tier == 3
