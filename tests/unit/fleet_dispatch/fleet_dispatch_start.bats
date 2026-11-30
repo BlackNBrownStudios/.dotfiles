@@ -938,6 +938,31 @@ load 'common'
   assert_output --partial 'not a list of project names'
 }
 
+@test "in_repo_dir takes the repo and the root of its worktrees, so a start and a resume pass one cwd check, and nothing else" {
+  local repo="$SANDBOX/in-repo" other="$SANDBOX/in-other"
+  git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$repo" worktree add -q "$SANDBOX/in-repo-wt" -b wt-branch
+  mkdir -p "$repo/sub"
+  run in_repo_dir "$repo" "$repo"
+  assert_success
+  run in_repo_dir "$SANDBOX/in-repo-wt" "$repo"
+  assert_success
+  # Negative controls: another repo, a subdirectory, a plain directory and a missing path.
+  run in_repo_dir "$other" "$repo"
+  assert_failure
+  run in_repo_dir "$repo/sub" "$repo"
+  assert_failure
+  mkdir -p "$SANDBOX/in-plain"
+  run in_repo_dir "$SANDBOX/in-plain" "$repo"
+  assert_failure
+  run in_repo_dir "$SANDBOX/in-missing" "$repo"
+  assert_failure
+  # A repo that is no git checkout still matches itself.
+  run in_repo_dir "$SANDBOX/in-plain" "$SANDBOX/in-plain"
+  assert_success
+}
+
 @test "an allowlisted harness starts only as opencode with a config_dir, in its item's own repo, so no private rule or repo reaches its run" {
   harness_ready
   # A projects list with no config_dir would load ~/.config/opencode (the private global rules,

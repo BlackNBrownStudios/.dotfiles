@@ -55,6 +55,21 @@ off_project() {
 
 repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
 
+# in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
+# a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
+# the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
+# when the paths differ, so a repo that is no git checkout still matches itself.
+in_repo_dir() {
+  local c r cc rc ct
+  c=$(realpath -m -- "$1") r=$(realpath -m -- "$2")
+  [ "$c" != "$r" ] || return 0
+  [ -d "$c" ] && [ -d "$r" ] || return 1
+  ct=$(git -C "$c" rev-parse --show-toplevel 2>/dev/null) && [ "$(realpath -m -- "$ct")" = "$c" ] || return 1
+  cc=$(git -C "$c" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    rc=$(git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
+}
+
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
