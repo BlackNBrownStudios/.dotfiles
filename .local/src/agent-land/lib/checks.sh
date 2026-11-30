@@ -513,7 +513,9 @@ catch_up() {
       why='during the checks on the merged-up head'
     elif moved_misses_pick; then
       why="and none of it can affect a test the head's own run picked"
-    elif [ -n "$fj" ] && [ "${2:-0}" -ge "$FJ_CATCHUP_MAX" ]; then
+    elif [ -z "$fj" ]; then
+      why='during the checks'
+    elif [ "${2:-0}" -ge "$FJ_CATCHUP_MAX" ]; then
       printf 'agent-land: %s/%s moved on by %s during each of %s merged-up check runs, and a head behind it lands only once a run proves the merged tree: nothing merged and nothing to resolve; re-run once %s is quieter\n' \
         "$remote" "$base" "$behind" "$2" "$base" >&2
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
