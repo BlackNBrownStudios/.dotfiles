@@ -5443,12 +5443,13 @@ watch_system_ids() {
 
 # watch_row <watch> -> its manifest's `row: <type>(<area>)`, the row its trip files in place of a
 # check(watch) row (sentinel SKILL.md, "How other agents register watches"); nothing when it has none
-# or a value of another shape, which `sentinel-manifest validate --strict` refuses, so a typo files
+# or a value of another shape or a prefix another row kind owns (WATCH_ROW_RESERVED_ERE), which
+# `sentinel-manifest validate --strict` refuses, so a typo files
 # the plain row, never a key no reader parses.
 watch_row() {
   local r
   r=$(awk '/^row:/ { sub(/^row:[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); gsub(/["'"'"']/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
-  [[ "$r" =~ ^${WATCH_ROW_ERE}$ ]] && printf '%s\n' "$r"
+  [[ "$r" =~ ^${WATCH_ROW_ERE}$ && ! "$r" =~ $WATCH_ROW_RESERVED_ERE ]] && printf '%s\n' "$r"
   return 0
 }
 
@@ -5919,8 +5920,10 @@ cause_tries() {
 watch_trip() {
   local n
   n=$(key_watch "$1") || return 0
-  sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$n.since" 2>/dev/null
+  watch_since "$n"
 }
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
+watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
 # other row, or when the state dir cannot be read.
@@ -6473,8 +6476,8 @@ watch_keys() {
     ! watch_paused "${f%.state}" || continue
     # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
     [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
-    # a row: watch's key carries its trip day; one with no readable since has no row to keep
-    since=$(sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/${f%.state}.since" 2>/dev/null)
+    # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since
+    since=$(watch_since "${f%.state}")
     watch_key "$(watch_title "${f%.state}" "${since:-0}")"
   done
 }
@@ -6650,7 +6653,7 @@ row_in_hand() {
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
 # Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read
+  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -6677,6 +6680,10 @@ triage_retire() {
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
+    # a row: watch still red with no readable since has no key to keep its row by: it stays
+    if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
+      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
+    fi
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
     [[ $key == 'check(alert): '* ]] && [ "$alerts_read" = 0 ] && continue
@@ -6741,7 +6748,9 @@ cmd_triage() {
   gone=$(grep -c . <<<"$TRIAGE_GONE")
   rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
-  grep -q '^fix(hold): liveness-' <<<"$rows" && rows=$(grep -v '^check(watch): fleet-liveness tripped since' <<<"$rows")
+  if grep -q '^fix(hold): liveness-' <<<"$rows"; then
+    rows=$(while IFS= read -r r; do [ "$(key_watch "$r")" = fleet-liveness ] || printf '%s\n' "$r"; done <<<"$rows")
+  fi
   [ -n "$rows" ] && rows=$(triage_route "$rows")
   if [ -n "$causes" ]; then
     # The tags triage_promote files each red it queues with, once per cause, less its retry: tag.

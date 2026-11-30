@@ -163,6 +163,11 @@ without() { sed -i "/^$1:/d" "$M"; }
   run "$SM" validate --strict "$M"
   assert_failure
   assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix"
+  # a prefix another row kind owns would be closed on that kind's signal (triage_retire)
+  sed -i 's/^row: .*/row: fix(logs)/' "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "row 'fix(logs)' is a prefix another row kind owns"
 }
 
 @test "--strict rejects an expiry that reads as null without saying null" {

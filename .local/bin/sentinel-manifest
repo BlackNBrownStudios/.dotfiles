@@ -560,22 +560,26 @@ def legibility_errors(doc):
 
 
 # `row:` names the row a trip files in place of `check(watch)`: a `<type>(<area>)` prefix, lowercase,
-# lib/board-keys.sh WATCH_ROW_ERE in Python; the two change together (ar-6249).
+# lib/board-keys.sh WATCH_ROW_ERE and WATCH_ROW_RESERVED_ERE in Python; they change together (ar-6249).
 ROW_SHAPE = re.compile(r"^[a-z]+\([a-z0-9-]+\)$")
+ROW_RESERVED = re.compile(r"^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$")
 
 
 def row_errors(doc):
-    """--strict only: `row:`, when present, is one `<type>(<area>)` prefix.
+    """--strict only: `row:`, when present, is one `<type>(<area>)` prefix no other row kind owns.
 
-    fleet-bench files a row of another shape as a plain check(watch) row, so a typo
-    costs the fix row, never a key no reader parses; this lint says so when writing.
+    fleet-bench files a row of another shape, or a check(...) or fix(hold|logs|unit|runner)
+    prefix that triage_retire closes on that kind's own signal, as a plain check(watch) row,
+    so a typo costs the fix row, never a key no reader parses; this lint says so when writing.
     """
     if "row" not in doc:
         return []
     row = scalar(doc.get("row")).strip()
-    if ROW_SHAPE.match(row):
-        return []
-    return [f"row {row!r} is not a <type>(<area>) prefix such as fix(tests)"]
+    if not ROW_SHAPE.match(row):
+        return [f"row {row!r} is not a <type>(<area>) prefix such as fix(tests)"]
+    if ROW_RESERVED.match(row):
+        return [f"row {row!r} is a prefix another row kind owns; pick another, such as fix(tests)"]
+    return []
 
 
 def expiry_errors(path, doc):

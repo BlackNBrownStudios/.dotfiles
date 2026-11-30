@@ -2115,6 +2115,14 @@ key_of() {
   run key_watch 'fix(hold): liveness-179 went red after cleanup merges nc-76'
   assert_failure
 }
+@test "watch-item: item_watch names a red item's watch by either title shape, a short check(watch) title too" {
+  . "$REPO_ROOT/.local/lib/watch-item.sh"
+  assert_equal "$(item_watch 'red watch cause:ab' 'check(watch): board-chain tripped')" board-chain
+  assert_equal "$(item_watch 'red watch' 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: -')" flake-json-stale
+  # NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
+  assert_equal "$(item_watch 'watch' 'check(watch): board-chain tripped')" ''
+  assert_equal "$(item_watch 'red' 'fix(hold): liveness-1 went red')" ''
+}
 @test "board keys: a lesson guard row's key ends at its hash's colon" {
   assert_equal "$(key_of 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps')" 'check(lesson): guard 0a1b2c3d:'
 }
@@ -3009,10 +3017,32 @@ fix_item() {
   triage_setup
   watch tests-y TRIP -25200 high
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
+  # a prefix another row kind owns would be closed on that kind's signal: the plain row too
+  watch tests-z TRIP -25200 high
+  echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT" triage
   assert_success
-  run grep -c 'check(watch): tests-y tripped since' "$BOARD"
-  assert_output 1
+  run grep -c 'check(watch): tests-[yz] tripped since' "$BOARD"
+  assert_output 2
+}
+
+@test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
+  triage_setup
+  watch tests-x TRIP -25200 high
+  echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
+  board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
+  rm "$TRIAGE_WATCH_STATE/tests-x.since"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: fix(tests)'
+  printf ERROR > "$TRIAGE_WATCH_STATE/tests-x.state"
+  run "$SUBJECT" triage --dry-run
+  refute_output --partial 'retire: fix(tests)'
+  # NEGATIVE CONTROL: at OK the same row is a recovered red
+  printf OK > "$TRIAGE_WATCH_STATE/tests-x.state"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --partial 'retire: fix(tests): tests-x flipped red'
 }
 
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
@@ -4144,6 +4174,17 @@ liveness_runner() {
   watch fleet-liveness TRIP -3600 urgent
   run "$SUBJECT" triage --dry-run
   assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+}
+
+@test "hold: a fleet-liveness with a row: key is folded into the hold row too" {
+  hold_setup
+  liveness_runner tool o/r x
+  cleanup near -7200 5 aaa11111 x
+  watch fleet-liveness TRIP -3600 urgent
+  echo 'row: fix(liveness)' >> "$TRIAGE_WATCHES/fleet-liveness.yaml"
+  run "$SUBJECT" triage --dry-run
+  assert_output --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"
+  refute_output --partial 'flipped red'
 }
 
 @test "hold: fleet-liveness names no cleanup merge that cannot reach the tripped runner (ar-1332)" {
