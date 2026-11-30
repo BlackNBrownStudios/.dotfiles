@@ -2304,8 +2304,8 @@ $KINDS"
   class_pass
   run "$SUBJECT"
   assert_success
-  run jq -sc 'map([.id, .cost_min, .cost_usd])' "$LEDGER"
-  assert_output '[[31,null,null],[30,28,0.056]]'
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,0.056],[31,null,null]]'
   local rows; rows=$(wc -l < "$LEDGER")
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
@@ -2314,13 +2314,13 @@ $KINDS"
 ${KINDS/0.002/0.01}"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
-  run jq -sc 'map([.id, .cost_min, .cost_usd])' "$LEDGER"
-  assert_output '[[31,null,null],[30,28,0.28]]'
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,0.28],[31,null,null]]'
   rules "$RULES"  # no kind rule: the job is unpriced, so its run's minutes stay and its dollars go
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
-  run jq -sc 'map([.id, .cost_min, .cost_usd])' "$LEDGER"
-  assert_output '[[31,null,null],[30,28,null]]'
+  run jq -sc 'sort_by(.id) | map([.id, .cost_min, .cost_usd])' "$LEDGER"
+  assert_output '[[30,28,null],[31,null,null]]'
 }
 
 @test "cost: a run sums its jobs, and is null unless it completed with a whole job record and every job priced" {
