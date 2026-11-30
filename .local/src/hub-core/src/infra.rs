@@ -40,6 +40,12 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // runner of theirs is registered between jobs, so these hold the labels a waiting job asks
         // for (`ci::Pool`).
         ("pools", format!("{W} (ci_runner_pool)")),
+        // Workflow runs queued and in progress per repo, counted by the exporter past its job lists:
+        // the glance head's runs (`ci::runs`).
+        ("runs", format!("{W} (github_actions_runs)")),
+        // The jobs running on the Forgejo pool now: the one busy read for its pods, which register
+        // no runner (`ci::forgejo_running`).
+        ("pool_running", format!("{W} (github_pool_jobs_running)")),
         // The jobs GitHub's own runners run now, by repo: the CI glance's github-hosted line.
         ("hosted", format!("{W} (github_hosted_jobs_running) > 0")),
         // GitHub answering the exporter's runner reads. The per-repo run-list sources are left
@@ -108,6 +114,8 @@ pub const OPTIONAL: &[&str] = &[
     "ci_other",
     "node_state",
     "job_usual",
+    "runs",
+    "pool_running",
     "hosted",
     "uname",
     "boot",
@@ -787,6 +795,8 @@ mod tests {
                 "ci_other",
                 "node_state",
                 "job_usual",
+                "runs",
+                "pool_running",
                 "hosted",
                 "uname",
                 "boot"
