@@ -11,13 +11,13 @@
   ],
   "oracle": {
     "paths": [
-      "tests/unit/fleet_dispatch/fleet_dispatch.bats"
+      "tests/unit/fleet_dispatch.bats"
     ],
     "cmd": [
       "tests/vendor/bats-core/bin/bats",
       "-f",
       "^(reap: a session several Claudes share says nothing about one item, so it never flips to waiting and a false waiting comes back)$",
-      "tests/unit/fleet_dispatch/fleet_dispatch.bats"
+      "tests/unit/fleet_dispatch.bats"
     ]
   }
 }

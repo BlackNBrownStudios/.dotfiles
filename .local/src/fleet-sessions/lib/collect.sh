@@ -3,21 +3,24 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 
-# collect_sources: read the queue and the panel into collect's locals (qall qjson qhand qheld qitems items panel off qblind restored), by dynamic scope.
+# collect_sources: read the queue and the panel into collect's locals (qjson qhand qheld qitems items panel off qblind restored, and q_index's), by dynamic scope.
+# The queue is read once, into $CACHE/qall, and indexed (q_index) for the rows' slices (q_row).
 collect_sources() {
   PROC_SNAP="$CACHE/procs"   # live_wait reads /proc into it on its first call
+  store_tops
   off="$(off_default_checkouts)"
   # A week of done items too: a session whose item finished, was requeued or moved to another
   # session has to see that, or it reads as never started (ar-343).
   # A failed read (agent-queue exits 1 with nothing when its lock stays busy past LOCK_WAIT) is not
   # "no items": every row reads its item through item_of, so each row is blind (ar-2839).
-  qall="$(agent-queue list --json --state all --since "$(date -d "$FLEET_ITEM_DAYS days ago" +%F)" 2>/dev/null)" \
+  agent-queue list --json --state all --since "$(date -d "$FLEET_ITEM_DAYS days ago" +%F)" > "$CACHE/qall" 2>/dev/null \
   || { unreadable agent-queue; qblind=1; }
-  qjson="$(jq -c 'select(.state != "done")' <<<"$qall" 2>/dev/null)"
+  q_index "$CACHE/qall"
+  qjson="$(jq -c 'select(.state != "done")' "$CACHE/qall" 2>/dev/null)"
   # The few items of a doc+ask kind that filed their report and ask (handoff_of): read once, not per row.
   qhand=""
   [ ! -r "$KINDS" ] || qhand="$(jq -c --slurpfile k "$KINDS" '
-  select((.type // "") as $t | $t != "" and $k[0][$t].exit == "doc+ask" and (.report // "") != "" and (.ask // "") != "")' <<<"$qall" 2>/dev/null)"
+  select((.type // "") as $t | $t != "" and $k[0][$t].exit == "doc+ask" and (.report // "") != "" and (.ask // "") != "")' "$CACHE/qall" 2>/dev/null)"
   # The asks a live item holds through its ask:<id>[=<option>] tag. That item carries the ask on,
   # so it is no longer an open question of the session that posted it, whatever state the item
   # reaches before the answer (ar-764).
@@ -27,7 +30,7 @@ collect_sources() {
   qitems="$(jq -r '[.state, (.session // "" | if . == "" then "-" else . end),
     (.sessions // "" | if . == "" then "-" else . end), .slug,
     (.finished // "" | fromdateiso8601? // 0),
-    (.pr // "" | tostring | sub(".*#"; "") | if . == "" then "-" else . end)] | map(tostring) | @tsv' <<<"$qall" 2>/dev/null)"
+    (.pr // "" | tostring | sub(".*#"; "") | if . == "" then "-" else . end)] | map(tostring) | @tsv' "$CACHE/qall" 2>/dev/null)"
   # "<slug>\t<project>: <slug>" for each item dispatch started in a tmux session: the [dispatch:] tag.
   items="$(jq -r <<<"$qjson" '
   select(.state != "queued" and ((.session // "") | contains(":")))
@@ -46,6 +49,51 @@ collect_sources() {
   if [ "$prc" -eq 3 ] && [ -n "$panel" ]; then echo + >> "$CACHE/blind"; else echo '*' >> "$CACHE/blind"; fi
   fi
   restored="$(restored_panes "$panel")"
+}
+
+# q_index <queue jsonl>: index the pass's one queue read into collect's locals, by dynamic scope: qline (each item's JSON
+# line, in queue order), qvalid (its validate: slug by line), qidx (the line numbers of each slug, associative) and
+# qlive (the line numbers of every item not done).
+# A row reads its slice (q_row), never the whole file: a week of items is 3,500 lines and 7.5 MB, and each row passed it
+# through arguments and here-strings into ten jq calls, 45s of a 61-row pass (ar-6918). The \x1f split keeps an empty
+# validate: a field (a tab IFS would fold it), and tojson holds no raw \x1f. A file, not a pipe: read buffers a file.
+q_index() {
+  local i=0 st slug v json
+  qline=() qvalid=() qlive="" qidx=()
+  jq -r '"\(.state // "")\u001f\(.slug // "")\u001f\(.validate // "")\u001f\(tojson)"' "$1" > "$CACHE/qindex" 2>/dev/null || :
+  while IFS=$'\x1f' read -r st slug v json; do
+    qline[i]="$json" qvalid[i]="$v"
+    [ "$st" = "done" ] || qlive+=" $i"
+    [ -z "$slug" ] || qidx["$slug"]+=" $i"
+    i=$((i + 1))
+  done < "$CACHE/qindex"
+  rm -f "$CACHE/qindex"
+}
+
+# q_row <comma list of a row's item slugs|-> -> the queue lines a row's readers can join, in queue order: every item not
+# done, every item of those slugs, and the item each of them names as its validate:. Each per-row reader selects from
+# these alone (a live state, an own slug, or the own item's validate item), so its first() picks what it would in the
+# whole queue.
+q_row() {
+  local -a pick=() own=()
+  local s i j
+  for i in $qlive; do pick[i]=1; done
+  [ "${1:--}" = - ] || IFS=, read -ra own <<<"$1"
+  for s in "${own[@]}"; do
+    [ -n "$s" ] || continue
+    for i in ${qidx[$s]-}; do
+      pick[i]=1
+      [ -z "${qvalid[i]}" ] || for j in ${qidx[${qvalid[i]}]-}; do pick[j]=1; done
+    done
+  done
+  for i in "${!pick[@]}"; do printf '%s\n' "${qline[i]}"; done
+}
+
+# q_items <slug> -> every queue line of that slug, in queue order.
+q_items() {
+  local i
+  [ -n "${1:-}" ] || return 0
+  for i in ${qidx[$1]-}; do printf '%s\n' "${qline[i]}"; done
 }
 
 # collect_fields <line>: the panel row's own fields and its transcript time-use, read into the row locals.
@@ -131,14 +179,17 @@ collect_asks() {
 }
 
 # collect_item: the queue item's board row and starter, the session's carried asks, and a done item's merged PRs.
+# It sets qrow, the row's slice of the queue (q_row), which every later per-row queue reader takes.
 collect_item() {
+  case "$item" in own:* | moved:* | here:* | review:*) islugs="${item#*:}"; islugs="${islugs%% *}" ;; esac
+  qrow="$(q_row "$islugs")"
   case "$item" in
     own:* | moved:* | here:* | review:*)
-      irel="${item%%:*}"; islugs="${item#*:}"; islugs="${islugs%% *}"; islug="${islugs%%,*}"
+      irel="${item%%:*}"; islug="${islugs%%,*}"
       IFS=$'\t' read -r irow iby < <(jq -rn --arg s "$islug" 'first(inputs | select(.slug == $s)
         | [(.row // (.from // "" | if startswith("board:") then sub("^board:"; "") else "" end)
-            | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qall" 2>/dev/null)
-      irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qall" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
+            | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
+      irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
   esac
   # A done item's merged PRs are the session's landed ones when its transcript names no merged PR, none
   # open and every state known. A landing train merges a member's commits through its own train/* PR and
@@ -154,7 +205,7 @@ collect_item() {
         | select(($ss | any(. == $sid)) or ($ss == [] and (.session // "") == $me))
         | (.pr // "" | split(" ") | map(select(. != ""))) as $p | (.merged // "" | split(" ") | map(select(. != ""))) as $m
         | select(($m | length) >= ($p | length)) | $p[] | "#" + sub(".*#"; "")]
-      | if length == 0 then "-" else join(",") end' <<<"$qall" 2>/dev/null)"
+      | if length == 0 then "-" else join(",") end' <<<"$qrow" 2>/dev/null)"
     landed="${landed:--}"
   fi
 }
@@ -172,10 +223,10 @@ collect_git() {
   if [ "$host" = - ] && [ "$g" = 1 ] && in_checkout "$cwd" "$off"; then ahead=0 pr=- state=- ci=- oid=- inpr=1; fi
   # A run that handed its item off, or another run that landed it, left nothing here to land (handed_on).
   if [ "$g" = 1 ] && [ "$irel" = moved ] && [ "$dirty" = 0 ] && [ "$ahead" -gt 0 ] && [ "$pr" = - ] \
-     && handed_on "$host" "$qall" "$islug" "$cwd" "$gd" "$line"; then ahead=0; fi
+     && handed_on "$host" "$qrow" "$islug" "$cwd" "$gd" "$line"; then ahead=0; fi
   # A branch PR this session did not make is another session's (pr_not_here): drop it,
   # and the commits it holds with it. An open one stays unless a validate fail hands it back.
-  if [ "$g" = 1 ] && pr_not_here "$host" "$state" "$qall" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
+  if [ "$g" = 1 ] && pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
             "$(jq -r --arg c "$cwd" --arg s "$sid" 'select(.cwd == $c and .session_id != $s and (.host // "-") == "-")
                 | .plan_file // empty' <<<"$panel" 2>/dev/null)"; then
     [ "$inpr" = 1 ] && ahead=0
@@ -296,7 +347,7 @@ collect_activity() {
 
 # collect_wait: what an open PR waits on, and the landing queue's wait and depth.
 collect_wait() {
-  { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qall" "$islugs" "$mh")
+  { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
   if [ "$host" = - ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr < <(queue_wait_of "$cwd" "$cpid" "$gd"); fi
   if [ "$g" = 1 ] && [ "$gd" != - ] && [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then
     qdepth="$(queue_depth "$gd")"; qdepth="${qdepth:--}"
@@ -368,7 +419,9 @@ collect() {
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
   heavy="$(heavy_panes)"; so_canon_init "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null || :
-  local panel items qjson qall qitems off qheld qhand PENDING_ASKS restored qblind=
+  local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qlive="" qblind=
+  local -a qline=() qvalid=()
+  local -A qidx=()
   collect_sources
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; parked_lines "$panel"; remote_panel_lines; } | while IFS= read -r line; do
@@ -387,7 +440,7 @@ collect() {
     # islugs keeps every item running here (own:a,b), the JSON's item.also.
     local islug=- islugs=- irel=- irow=- iby=- carried=-
     collect_item
-    local sjob=- chain="$(chain_hold "$qall" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
+    local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
     # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
     # (worker_clone), - when there is none. whead is a worker's HEAD, for activity_line.
     local gd="$cwd" whead=- wmain worigin
@@ -404,7 +457,7 @@ collect() {
     local act act_dir=- dbase
     collect_activity
     # What an open PR waits on (pr_wait), and the item the bucket reads (handed_item); only a landing-slot wait carries the slot's wait, depth and critical path.
-    local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qall" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
+    local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
     # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
     # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
     local qwait=- qdepth=- qrepo=- qpr=-

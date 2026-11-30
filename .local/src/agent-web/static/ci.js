@@ -18,12 +18,21 @@ const RUNS_PRE = "b";
 const RUNS_HINT = "search, or repo:binks state:red owner:agent-3 workflow:Tests release:v1";
 // Which folds are open on Infra's CI tables (a run's steps and coverage), so a repaint keeps them.
 const CI_OPEN = {};
-const BLD_COLS = { started: ["started", "n"], state: ["state"], repo: ["repo"], workflow: ["workflow"], branch: ["branch"], took: ["took", "n"], usual: ["usual", "n"], eta: ["eta", "n"], owner: ["owner"], release: ["release"] };
+const BLD_COLS = { started: ["started", "n"], state: ["state"], repo: ["repo"], workflow: ["workflow"], class: ["class"], branch: ["branch"], took: ["took", "n"], usual: ["usual", "n"], eta: ["eta", "n"], owner: ["owner"], release: ["release"] };
 // A workflow's usual time as "median/p90", "-" below the runs a median needs.
 const usualText = (u) => (u ? `${secs(u.median)}/${secs(u.p90)}` : "-");
 // A running run's expected end, or once passed how far past it (a past clock reads as on time).
 const runEta = (t) => (!t ? "-" : t * 1e3 < Date.now() ? `+${secs(Date.now() / 1e3 - t)}` : when(t));
 const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
+
+// What each class of run cost: runs, runner hours and dollars over 24 hours and the window, one fold
+// above the runs, each cell worded by hub-core (`Window::says`).
+function classTotals(rows, folds) {
+  if (!(rows || []).length) return "";
+  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(shownFull(c.day.says))}</td><td class="n">${esc(shownFull(c.month.says))}</td></tr>`;
+  const t = `<table class="tbl"><tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>${rows.map(tr).join("")}</table>`;
+  return cfold("bld-classes", "<b>Cost by class</b>", t, folds);
+}
 
 // One run table. `o.tab` and `o.el` are where it draws; `o.render` is the tab's own render when
 // it draws inside a page, else it paints `o.el`. `o.title` is its heading, `o.folds` the map its folds keep their state in.
@@ -41,10 +50,10 @@ function runsTable(o) {
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
       `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
-      `<td class="wrap">${tblLink(L.workflow, r.workflow)}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
+      `<td class="wrap">${tblLink(L.workflow, r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
-    return open ? tr + `<tr class="wdet"><td colspan="10">${runDetail(r, t, folds)}</td></tr>` : tr;
+    return open ? tr + `<tr class="wdet"><td colspan="11">${runDetail(r, t, folds)}</td></tr>` : tr;
   }
 
   function body(d) {
@@ -59,7 +68,7 @@ function runsTable(o) {
     if (stale) html += `<div class="cline warn">ledger older than ${dur(d.stale_after / 60)}</div>`;
     if (t.err) html += `<div class="panel down">${esc(t.err)}</div>`;
     if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-    return html;
+    return html + classTotals(d.class_totals, folds);
   }
 
   // The whole block, once it has been read.
@@ -129,7 +138,7 @@ function runDetail(r, o, folds) {
   const d = read && read.d, page = d && d.page;
   const summary = `<div class="muted">${esc(r.title || r.workflow)}</div>` +
     kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
-    kvLine("Event", esc(r.event)) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
+    kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
     kvLine("Release", rel) + (read ? runHeader(read) : "");
   const own = o === runst ? "run" : "bld";
   return `<div class="sdet" data-own="${own}">${rsec("Summary", "", summary)}` +
@@ -266,8 +275,8 @@ function runJobs(o, folds, page, owner, r) {
   const d = o.d;
   const k = o.key;
   const job = (j) => `<tr>${labelCell("job", esc(j.name), "wrap")}${labelCell("class", esc(j.class), "muted")}${labelCell("wait", esc(j.wait_text), "n")}` +
-    `${labelCell("took", esc(j.took_text), "n")}${labelCell("runner", esc(j.runner), "wrap muted")}</tr>`;
-  const head = "<tr><th>job</th><th>class</th><th>wait</th><th>took</th><th>runner</th></tr>";
+    `${labelCell("took", esc(j.took_text), "n")}${labelCell("cost", esc(j.cost_text), "n")}${labelCell("runner", esc(j.runner), "wrap muted")}</tr>`;
+  const head = "<tr><th>job</th><th>class</th><th>wait</th><th>took</th><th>cost</th><th>runner</th></tr>";
   const jobs = (d.jobs || []).length
     ? `<table class="tbl rdjobs">${head}${d.jobs.map(job).join("")}</table>` : "";
   const steps = (d.jobs || []).filter((j) => j.steps_text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(j.steps_text)}</div>`).join("");
