@@ -1,0 +1,63 @@
+// The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
+// tokens.css, ui.css and shell.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
+// Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
+// colour (`red`), inline styles in the JS, and the sign-in page's own card.css (ui.md "Not met yet").
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const root = new URL("../../.local/src/", import.meta.url);
+const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "agent-web/static/app.css"];
+// Each rule as [sheet, selector, body], comments stripped; an @media block's rules come out as rules.
+const rules = (sheet) => {
+  const css = readFileSync(new URL(sheet, root), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [sheet, m[1].replace(/^[\s\S]*;/, "").trim(), m[2]]);
+};
+const ALL = SHEETS.flatMap(rules);
+const where = (hits) => hits.map(([s, sel, d]) => `${s}: ${sel} { ${d.trim()} }`).join("\n");
+const breaking = (re, ok = () => false) => ALL.filter(([s, sel, body]) => !ok(s, sel) && re.test(body));
+
+test("no shadow: a border marks elevation (rule 2)", () => {
+  const hits = breaking(/box-shadow:\s*(?!none\b)/);
+  assert.equal(hits.length, 0, `drop the shadow, keep the hairline border:\n${where(hits)}`);
+});
+
+test("no left stripe: state is a tint or a pill, never a coloured edge (rule 11)", () => {
+  // A markdown blockquote's rule is the quote's own mark, not a state stripe.
+  // Any left or inline-start edge wider than a 1px hairline, in any unit, or one coloured on its own.
+  const hits = breaking(/border-(left|inline-start)(-width)?:\s*(?!0\b|1px\b)[\d.]+[a-z]*|border-(left|inline-start)-(color|width):/, (s, sel) => sel === ".md blockquote");
+  assert.equal(hits.length, 0, `use a soft tint (--ok-bg, --warn-bg, --bad-bg, --accent-bg) instead:\n${where(hits)}`);
+});
+
+test("small uppercase only on table column headers and KPI tile labels (rule 6)", () => {
+  const hits = breaking(/text-transform:\s*uppercase/, (s, sel) => sel === ".tbl th" || sel === ".kt");
+  assert.equal(hits.length, 0, `sentence case:\n${where(hits)}`);
+});
+
+test("every font size is a step of the type scale (rule 5)", () => {
+  const hits = breaking(/font-size:\s*[\d.]+px|font:[^;]*?\b[\d.]+px/, (s) => s === "web-kit/tokens.css");
+  assert.equal(hits.length, 0, `use --fs-xs to --fs-2xl from tokens.css:\n${where(hits)}`);
+});
+
+test("every colour comes from tokens.css (rule 1)", () => {
+  const hits = breaking(/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, (s) => s === "web-kit/tokens.css");
+  assert.equal(hits.length, 0, `alias a kit token instead:\n${where(hits)}`);
+});
+
+test("a radius is a control's, a card's or a pill's; only a chart mark keeps its own small one (rule 2)", () => {
+  const ok = (v) => /^(var\(--radius(-card|-pill)?\)|50%|0|[1-4]px)$/.test(v);
+  const hits = ALL.filter(([s, , body]) => s !== "web-kit/tokens.css" &&
+    [...body.matchAll(/border-radius:\s*([^;]+)/g)].some((m) => !m[1].trim().split(/\s+/).every(ok)));
+  assert.equal(hits.length, 0, `use var(--radius), var(--radius-card) or var(--radius-pill):\n${where(hits)}`);
+});
+
+test("a selected chip is the accent tint, not a solid fill (rule 3)", () => {
+  const on = ALL.find(([, sel]) => sel === ".seg button.on");
+  assert.ok(on, "no .seg button.on rule");
+  assert.match(on[2], /background:\s*var\(--accent-bg\)/);
+});
+
+test("every status hue and the accent have a dark value (rule 2)", () => {
+  const dark = readFileSync(new URL("web-kit/tokens.css", root), "utf8").split("prefers-color-scheme: dark")[1] || "";
+  for (const t of ["--idle", "--busy", "--wait", "--accent"]) assert.match(dark, new RegExp(`${t}:`), `${t} has no dark value`);
+});

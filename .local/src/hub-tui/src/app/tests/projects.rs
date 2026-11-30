@@ -65,7 +65,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     let s = screen(&mut a, 140, 40);
     assert!(s.contains("NEEDS YOU") && s.contains("[Overview"), "{s}");
     assert!(
-        !s.contains("ROWS  "),
+        !s.contains("BOARD  "),
         "the rows wait for their inner tab:\n{s}"
     );
     // Only Rows reads the board: Overview draws while it is read.
@@ -84,17 +84,17 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert!(a.tv.prompt.is_none(), "row keys do nothing off Rows");
     a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Rows");
+    assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Board");
     let s = screen(&mut a, 140, 30);
     assert!(
-        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 row on mine"),
+        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "BOARD  1 row on mine"),
         "a project's rows open on mine, demo's one human task: {s}"
     );
     assert!(!s.contains("water the beds"), "only demo's rows:\n{s}");
     assert!(s.lines().last().unwrap().contains("t/T tag"), "{s}");
     // The selected row in full sits under the rows, above the keys.
     assert!(
-        at_line(&s, "ROWS  ") < at_line(&s, "no id  bnb/demo  human  v0.1.0  open  urgent"),
+        at_line(&s, "BOARD  ") < at_line(&s, "no id  bnb/demo  human  v0.1.0  open  urgent"),
         "{s}"
     );
     assert!(

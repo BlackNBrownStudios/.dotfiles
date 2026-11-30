@@ -54,7 +54,7 @@ setup() {
 @test "a number missing from pace.conf wakes nobody and names the file, never a default batch" {
   sed "/^WAKE_SETTLE_MIN=/d" "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run source "$REPO_ROOT/.local/lib/wake-pace.sh"
-  assert_output --partial "WAKE_SETTLE_MIN is not set to a number in $BATS_TEST_TMPDIR/pace.conf"
+  assert_output --partial "pace.WAKE_SETTLE_MIN is not set to a whole number in $BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" source "$REPO_ROOT/.local/lib/wake-pace.sh" 2>/dev/null
   run --separate-stderr wake_room; assert_output 0
   [[ "$stderr" == *"not a whole number in $BATS_TEST_TMPDIR/pace.conf"* ]] || fail "$stderr"
