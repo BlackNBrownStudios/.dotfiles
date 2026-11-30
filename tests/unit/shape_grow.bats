@@ -149,6 +149,19 @@ flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do print
   assert_output ''
 }
 
+@test "size: a bats file over its cap that grows is listed; a new sibling bats file under the cap is clean" {
+  size 'files 20 tests/*.bats'; mkdir -p "$R/tests/unit"; seq 25 | sed 's/^/# /' >"$R/tests/unit/big.bats"; a=$(commit)
+  seq 30 | sed 's/^/# /' >"$R/tests/unit/big.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/big.bats file 25->30 lines, over 20'
+  # negative control: the five new lines in a sibling file instead
+  seq 25 | sed 's/^/# /' >"$R/tests/unit/big.bats"; seq 5 | sed 's/^/# /' >"$R/tests/unit/big_more.bats"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
 @test "size: a functions line caps functions on its paths; other paths keep 150" {
   size 'functions 60 bin/*'; mkdir -p "$R/bin"; py bin/a.py decide 59; py b.py decide 59; a=$(commit)
   py bin/a.py decide 61; py b.py decide 61; b=$(commit)
