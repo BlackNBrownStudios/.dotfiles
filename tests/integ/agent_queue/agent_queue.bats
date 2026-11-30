@@ -814,13 +814,13 @@ load 'common'
   "$AQ" add --project app --slug d-app-high --priority high "d"
   "$AQ" add --project app --slug e-app-req --tags requested "e"
   "$AQ" add --project game --slug f-game-low --priority low "f"
-  # With no focus, the low game item goes last.
+  # With no focus, the low game item goes last; the app's ask goes ahead of its unasked highs (ar-6809).
   run bash -c "'$AQ' list --json | jq -r .slug"
-  assert_output $'b-app-red\nc-app-urgent\na-app\nd-app-high\ne-app-req\nf-game-low'
+  assert_output $'b-app-red\nc-app-urgent\ne-app-req\na-app\nd-app-high\nf-game-low'
   printf 'game\tfocus\n' > "$NOTES_FIXTURE/prios"
   run bash -c "'$AQ' list --json | jq -r '\"\\(.slug) \\(.hold // \"-\")\"'"
   # On focus, it still goes last: focus turns sprints on and ranks nothing.
-  assert_output $'b-app-red -\nc-app-urgent -\na-app -\nd-app-high -\ne-app-req -\nf-game-low -'
+  assert_output $'b-app-red -\nc-app-urgent -\ne-app-req -\na-app -\nd-app-high -\nf-game-low -'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
 }
