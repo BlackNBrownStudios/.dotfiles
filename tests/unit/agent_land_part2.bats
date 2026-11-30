@@ -1629,7 +1629,7 @@ EOF
   gate_red() { printf '%s\n' $'gate guard\tfail\t1m\thttps://x' green >"$NOTES_FIXTURE/checks.seq"; printf '%s\n' 'gate guard' >"$NOTES_FIXTURE/checks.failed"; }
   asks() { grep -rlx 'blocker: kblack0610/fleet:gate-change' "$AGENT_ASK_ROOT" 2>/dev/null | wc -l; }
   gate_red
-  printf '%s\n' 'fast tier (unit 1/2)' >"$NOTES_FIXTURE/checks.held"
+  printf '%s\n' '["fast tier (unit 1/2)"]' >"$NOTES_FIXTURE/checks.held"
   AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
   assert_failure 1
   assert_line 'checks: not asking for the gate-change label yet: fast tier (unit 1/2) still red or pending'

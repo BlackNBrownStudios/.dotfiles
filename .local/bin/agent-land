@@ -305,8 +305,16 @@ gate_label_ask() {
   names=$(tr ',' '\n' <<<"$1" | sed 's/^ *//; s/ *$//' | grep -v '^$')
   if [ -z "$names" ] || grep -qv 'gate guard$' <<<"$names"; then return 0; fi
   echo "checks: only gate guard is red; watching the other checks out before asking for its label"
-  timeout "$CHECKS_WATCH_TIMEOUT" gh pr checks "$pr" "${R[@]}" --watch -i "$CHECKS_WATCH_INTERVAL" >/dev/null 2>&1 || true
-  gh_read held pr checks "$pr" "${R[@]}" --json name,bucket -q '[.[] | select(.bucket != "pass" and .bucket != "skipping" and (.name | endswith("gate guard") | not)) | .name] | join(", ")' || [ -n "$held" ] || return 0
+  # Within the checks budget wait_checks set (its deadline), so a slow suite costs no extra wait.
+  local left=$((deadline - SECONDS))
+  [ "$left" -le 0 ] || timeout "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" gh pr checks "$pr" "${R[@]}" --watch -i "$CHECKS_WATCH_INTERVAL" >/dev/null 2>&1 || true
+  # gh exits non-zero while a check fails, and gate guard fails here, so the answer is judged by its
+  # shape: a JSON list of the other checks not yet green. Anything else is a failed read, and files nothing.
+  gh_read held pr checks "$pr" "${R[@]}" --json name,bucket -q '[.[] | select(.bucket != "pass" and .bucket != "skipping" and (.name | endswith("gate guard") | not)) | .name]' || true
+  held=$(jq -er 'if type == "array" then join(", ") else error end' <<<"$held" 2>/dev/null) || {
+    echo "checks: not asking for the gate-change label: the checks read failed: $(lastline "${gh_err:-$held}")"
+    return 0
+  }
   [ -z "$held" ] || { echo "checks: not asking for the gate-change label yet: $held still red or pending"; return 0; }
   if ! { git fetch -q "$remote" "$base" 2>/dev/null && git merge-base --is-ancestor "$remote/$base" HEAD; }; then
     echo "checks: not asking for the gate-change label: the head is behind $remote/$base, and its merge-up pushes a new head"
