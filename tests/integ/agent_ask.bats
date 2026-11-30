@@ -1687,8 +1687,10 @@ STUB
   queue_stub
   run "$AGENT_ASK" reopen "$id"
   assert_success
-  assert_called "fleet-dispatch start --project demo --server hub --session dotfiles --window ask-$id --cwd $HOME/.dotfiles --resume sid-8 --prompt Answer to ask $id: go"
+  # On an item it is agent work: lab, its own session, never a window in the main checkout's hub one (ar-6754).
+  assert_called "fleet-dispatch start --project demo --server lab --session dotfiles-ask-$id --window ask-$id --cwd $HOME/.dotfiles --resume sid-8 --prompt Answer to ask $id: go"
   assert_called "--item ask-$id"
+  assert_not_called "--server hub"
   # Negative controls: a live session already had the answer typed in; nothing starts.
   : >"$NOTES_FIXTURE/calls.log"; : >"$NOTES_FIXTURE/live"
   run "$AGENT_ASK" reopen "$id"
@@ -1884,7 +1886,13 @@ STUB
   : >"$SANDBOX/hp/agent-panel.list"
   run "$AGENT_ASK" reopen "$id"
   assert_success
+  assert_called "fleet-dispatch start --project demo --server lab --session dotfiles-ask-$id --window ask-$id"
+  # Negative control: the human's own jump (target --reopen) carries no item and keeps the route, hub.
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$AGENT_ASK" target --reopen "$id"
+  assert_success
   assert_called "fleet-dispatch start --project demo --server hub --session dotfiles --window ask-$id"
+  assert_not_called "--item"
 }
 
 @test "a worker's session is read from the published snapshot, with no ssh to read it" {
