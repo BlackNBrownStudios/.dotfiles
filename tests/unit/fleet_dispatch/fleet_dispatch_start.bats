@@ -438,6 +438,37 @@ load 'common'
   assert_output --partial '--now starts a --row'
 }
 
+@test "promote refuses a parent an open #of/ row names, the Board tab's Start too; start --now takes one and logs it; a closed child holds nothing (ar-1836)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): the parent $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): its child $T #of/gm-1 <!-- id:gm-2 -->"
+  row game agent gm-3 "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"
+  row game agent gm-4 "- [x] fix(game): its closed child $T #of/gm-3 <!-- id:gm-4 -->"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): the parent $T <!-- id:gm-1 -->"
+  assert_failure
+  assert_output --partial 'skip game: gm-1 is a parent: 1 open row(s) name it in #of/'
+  assert_not_called 'ptask game --agent --exact start -- - [ ] fix(game): the parent'
+  [ -z "$(qitem queued gm-1)" ] || fail "a parent was queued"
+  # negative control: a parent whose child closed is a row like any other
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"
+  assert_success
+  [ -n "$(qitem queued gm-3)" ] || fail "a parent with no open child was not queued"
+  # A feed with no open_of (an old notes) is said and passes: a pass already holds on it, and a hand start must not stop.
+  row game agent gm-5 "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  row game agent gm-6 "- [ ] fix(game): its child $T #of/gm-5 <!-- id:gm-6 -->"
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent behind an old notes $T <!-- id:gm-5 -->"
+  assert_success
+  assert_output --partial 'promote gm-5: no open_of from notes board --json'
+  rm "$NOTES_FIXTURE/board.no_open_of"
+  printf '/one-shot the parent\n' > "$SANDBOX/brief.md"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md" --now
+  assert_success
+  [ -n "$(qitem running gm-1)" ] || fail "start --now did not take the parent"
+  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_DIR/log.md" || fail "the start past a parent was not logged"
+}
+
 @test "start --resume opens its own session on the named server running claude --resume, untagged, and leaves the sheet alone" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'

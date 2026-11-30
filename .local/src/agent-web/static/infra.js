@@ -192,7 +192,7 @@ const QUEUED_CELLS = {
 // One table's rows from the read.
 function infraBody(name, labels, cells, empty) {
   const d = ist.data.tables[name], t = d.table, rows = d.rows;
-  if (!rows.length) return `<div class="panel"><div class="empty">${t.total ? "No row matches." : empty}</div></div>`;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
   const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
   return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}${rows.map((r, i) =>
     `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`).join("")}</table></div>`;

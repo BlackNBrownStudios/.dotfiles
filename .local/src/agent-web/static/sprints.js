@@ -12,7 +12,7 @@ const sprShown = () => st.tab === "projects" && (pst.open ? pst.inner === "sprin
 const sprScope = () => pst.open || "";
 const sprst = { data: null, err: null, scope: null, across: null, acrossScope: null };
 
-// One window's page: its view keys carry the `sp` prefix, so they never read the Rows tab's.
+// One window's page: its view keys carry the `sp` prefix, so they never read the Board tab's.
 const spgShown = () => st.tab === "projects" && !!pst.open && pst.inner === "sprint" && !!pst.sprint;
 const SPG_COLS = {
   id: ["ID", "", false], type: ["TYPE", "", false], scope: ["SCOPE", "", false], group: ["AREA", "", false], title: ["TITLE", "", false],
@@ -62,7 +62,7 @@ function spgRows(d) {
   };
   return d.rows.length
     ? `<div class="panel scroll"><table class="tbl">${tblHead(t, SPG_COLS)}${d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`).join("")}</table></div>`
-    : `<div class="card muted">${t.total ? "No row matches." : "No row in this window."}</div>`;
+    : tblEmpty(t, "No row in this window.");
 }
 
 // The page shows in place of the list; the way back drops the version from the URL.

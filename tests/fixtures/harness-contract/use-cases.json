@@ -148,7 +148,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/integ/fleet_shepherd/fleet_shepherd.bats",
+      "file": "tests/integ/fleet_shepherd/fleet_shepherd_check.bats",
       "test": "an idle pane stopped on the usage limit is due, read on the session's own server",
       "launchers": [
        "claude",
