@@ -595,8 +595,8 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
     channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
     workflows: ["Release builds", "iOS release"],
     cuts: [
-      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
-      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
+      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
+      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
     ],
     prs_text: "#12", rows_text: "ar-7", note: { role: "note", text: "" },
   } };
@@ -617,6 +617,8 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
   assert.match(b, /<td class="bad">red<\/td><td class="">green<\/td>/);
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
+  assert.match(b, /Timings against the older cut/);
+  assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td><td class="n">12m <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/td><td class="n">3m<\/td>/, "a slower cut shows its change in red, a re-run says so");
   relpage = {};
 });
 

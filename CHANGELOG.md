@@ -11,6 +11,8 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- `hub`, `agent-web`: a CI run shows its class (a column, a filter and the run's header), each job its cost, and a fold totals runs, runner hours and dollars per class over 24 hours and 30 days; a run no rate priced says its minutes, never $0 (ar-6857).
+- `hub`, `agent-web`: Sessions' Runners no longer lists a runner with a timer (a scheduled runner is a Schedules row, which opens its page); the leads stay (ar-6872).
 - `fix-ci` covers a red CI run on a PR or on main (the nightly, with one owner and one row per cause); `playground-nightly-fix` is deleted, the `playground-nightly` route and `playground-night`'s SKILL point at `fix-ci`, and no `Tests (all)` is started by hand to prove a fix, the next scheduled nightly is the batch proof (ar-5271).
 - `fleet-sessions`: the bare call lists from the state document in under a second, its age as the first line, and exits 1 naming `--fresh` and `fleet-state.timer` when the document is over 5 minutes old; `--fresh` is the old full pass; a worker reads the lease holder's pushed rows (ar-4934).
 - `plan-standard.sh`, `agent-ask`: the ExitPlanMode gate checks only a plan's epic, phases and chain, and no longer its Sections table (planning.md stays the written standard); `agent-ask post` warns of session terms its `--context` does not define instead of refusing (ar-4712).

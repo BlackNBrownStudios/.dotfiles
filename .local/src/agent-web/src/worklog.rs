@@ -69,7 +69,7 @@ fn shown(g: &Gathered, q: &Q, today: NaiveDate) -> Value {
 }
 
 impl Cache {
-    /// The kept superset read, which the tab narrows and `warm` fills at start.
+    /// The kept superset read, which the tab narrows and `warm::rest` fills at start.
     pub async fn gathered(&self) -> Arc<Gathered> {
         self.0
             // No rows means the queue read failed: show that, and read again on the next request.

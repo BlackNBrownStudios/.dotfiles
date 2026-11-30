@@ -5,10 +5,10 @@
 //! (`pipetab`); money is Costs', not this table's. The
 //! quarantine rides the same read and is drawn in Infra's Tests section (`quarantine`).
 
-use hub_core::builds::{self, Builds, Run, RunKey, Scope};
+use hub_core::builds::{self, Builds, Run, RunKey, Scope, KEEP_DAYS};
 use hub_core::quarantine;
 use hub_core::releases::Level;
-use hub_core::run_detail::RunDetail;
+use hub_core::run_detail::{JobRow, RunDetail};
 use hub_core::run_page::Page;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -19,10 +19,12 @@ use crate::fmt::{clock, Palette};
 use crate::jobs::LogPane;
 use hub_core::display::fmt::dur_secs;
 
-/// `Run::COLUMNS` in capitals, in its order, the sort mark placed by that index. `forge`, `event`
-/// and `title` filter without a column: the log pane's heading says what they would.
-const HEADER: [&str; 10] = [
-    "STARTED", "STATE", "REPO", "WORKFLOW", "BRANCH", "TOOK", "USUAL", "ETA", "OWNER", "RELEASE",
+/// `Run::COLUMNS` in capitals, in its order, the sort mark placed by that index. `forge`, `event`,
+/// `title`, `id`, `pr` and `cost` filter without a column: the log pane's heading says what they
+/// would, and the opened run draws its cost.
+const HEADER: [&str; 11] = [
+    "STARTED", "STATE", "REPO", "WORKFLOW", "CLASS", "BRANCH", "TOOK", "USUAL", "ETA", "OWNER",
+    "RELEASE",
 ];
 
 #[derive(Default)]
@@ -96,6 +98,9 @@ impl BuildsView {
             ));
         }
         let mut out = vec![Line::from(head), Line::from(spans)];
+        if let Some(l) = class_totals_line(&b.class_totals) {
+            out.push(Line::styled(l, p.dim()));
+        }
         if !s.errors.is_empty() {
             out.push(Line::styled(
                 format!("unread: {}", s.errors.join("; ")),
@@ -155,11 +160,11 @@ impl BuildsView {
         let mut out = Table {
             header: HEADER.to_vec(),
             rows: rows.iter().map(|r| run_row(r, p, now)).collect(),
-            keep: vec![1, 2, 3, 0, 5, 7, 6, 9, 8, 4],
-            flex: Some(4),
+            keep: vec![1, 2, 3, 0, 6, 8, 7, 10, 9, 4, 5],
+            flex: Some(5),
             flexmin: 10,
-            right: vec![5, 6, 7],
-            cap: vec![(2, 24), (3, 28), (8, 16), (9, 16)],
+            right: vec![6, 7, 8],
+            cap: vec![(2, 24), (3, 28), (4, 12), (9, 16), (10, 16)],
             mark: self.table.mark::<Run>().filter(|(i, _)| *i < HEADER.len()),
             ..Default::default()
         }
@@ -169,6 +174,17 @@ impl BuildsView {
         }
         out
     }
+}
+
+/// `30 days by class: gate: 12 runs, 4.2h, $3.10; full: 3 runs, 9.0h, 540m no rate`: where the runner time
+/// and money go (`hub_core::builds::class_totals`); none until a run's jobs have minutes.
+fn class_totals_line(t: &[builds::ClassTotal]) -> Option<String> {
+    let parts: Vec<String> = t
+        .iter()
+        .filter(|c| c.month.fetched > 0)
+        .map(|c| format!("{}: {}", c.class, c.month.says.text()))
+        .collect();
+    (!parts.is_empty()).then(|| format!("{KEEP_DAYS} days by class: {}", parts.join("; ")))
 }
 
 /// What the log pane is headed with: the run, its branch and the session working on it.
@@ -187,7 +203,7 @@ pub struct DetailPane {
     pub top: usize,
 }
 
-const JOB_HEADER: [&str; 5] = ["JOB", "CLASS", "WAIT", "TOOK", "RUNNER"];
+const JOB_HEADER: [&str; 6] = ["JOB", "CLASS", "WAIT", "TOOK", "COST", "RUNNER"];
 
 /// The opened run as the pane draws it: its title, header, then one line per job, every job
 /// (none capped), with its steps under a job that failed or took longest.
@@ -224,52 +240,7 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         return out;
     }
     let longest = d.jobs.iter().filter_map(|j| j.took).max();
-    let rows: Vec<Vec<Cell>> = d
-        .jobs
-        .iter()
-        .map(|j| {
-            let name = match j.conclusion.as_str() {
-                "" | "success" | "skipped" => j.name.clone().into(),
-                _ => cell(j.name.clone(), p.bad()),
-            };
-            vec![
-                name,
-                j.class.clone().into(),
-                j.wait_text.clone().into(),
-                j.took_text.clone().into(),
-                j.runner.clone().into(),
-            ]
-        })
-        .collect();
-    // The runner, last, takes what the others leave.
-    let w = w.saturating_sub(2);
-    let widest = |j: usize, cap: usize| {
-        rows.iter()
-            .map(|r: &Vec<Cell>| crate::fit::len(&r[j].text))
-            .chain([JOB_HEADER[j].len()])
-            .max()
-            .unwrap_or(0)
-            .min(cap)
-    };
-    let others: usize = [(0, 18), (1, 16), (2, 6), (3, 6)]
-        .iter()
-        .map(|&(j, cap)| widest(j, cap) + 2)
-        .sum();
-    let table = Table {
-        header: JOB_HEADER.to_vec(),
-        rows,
-        keep: vec![0, 3, 2, 1, 4],
-        right: vec![2, 3],
-        cap: vec![
-            (0, 18),
-            (1, 16),
-            (2, 6),
-            (3, 6),
-            (4, w.saturating_sub(others).clamp(8, 40)),
-        ],
-        ..Default::default()
-    }
-    .fit(w, p.head());
+    let table = job_table(&d.jobs, p, w);
     let mut it = table.into_iter();
     if let Some(h) = it.next() {
         out.push(indent(h));
@@ -296,6 +267,57 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         page_chain(&mut out, page, p, w);
     }
     out
+}
+
+/// The jobs as a fitted table: header first, then one line per job.
+fn job_table(jobs: &[JobRow], p: Palette, w: usize) -> Vec<Line<'static>> {
+    let rows: Vec<Vec<Cell>> = jobs
+        .iter()
+        .map(|j| {
+            let name = match j.conclusion.as_str() {
+                "" | "success" | "skipped" => j.name.clone().into(),
+                _ => cell(j.name.clone(), p.bad()),
+            };
+            vec![
+                name,
+                j.class.clone().into(),
+                j.wait_text.clone().into(),
+                j.took_text.clone().into(),
+                j.cost_text.clone().into(),
+                j.runner.clone().into(),
+            ]
+        })
+        .collect();
+    // The runner, last, takes what the others leave.
+    let w = w.saturating_sub(2);
+    let widest = |j: usize, cap: usize| {
+        rows.iter()
+            .map(|r: &Vec<Cell>| crate::fit::len(&r[j].text))
+            .chain([JOB_HEADER[j].len()])
+            .max()
+            .unwrap_or(0)
+            .min(cap)
+    };
+    let others: usize = [(0, 18), (1, 16), (2, 6), (3, 6), (4, 20)]
+        .iter()
+        .map(|&(j, cap)| widest(j, cap) + 2)
+        .sum();
+    Table {
+        header: JOB_HEADER.to_vec(),
+        rows,
+        keep: vec![0, 3, 2, 4, 1, 5],
+        right: vec![2, 3, 4],
+        cap: vec![
+            (0, 18),
+            (1, 16),
+            (2, 6),
+            (3, 6),
+            (4, 20),
+            (5, w.saturating_sub(others).clamp(8, 40)),
+        ],
+        ..Default::default()
+    }
+    .fit(w, p.head())
 }
 
 /// One line of a section, clipped to the pane so a long subject or message never wraps.
@@ -597,6 +619,7 @@ fn run_row(r: &Run, p: Palette, now: i64) -> Vec<Cell> {
         state,
         r.repo.clone().into(),
         r.workflow.clone().into(),
+        r.class_label().to_string().into(),
         r.branch.clone().into(),
         took.into(),
         r.usual
@@ -670,6 +693,62 @@ pub mod tests {
             .iter()
             .map(plain)
             .collect()
+    }
+
+    #[test]
+    fn a_row_shows_its_class_and_the_runs_say_what_each_class_cost() {
+        let mut b = fixture();
+        b.rows[0].class = "gate".into();
+        let out = lines(&BuildsView::default(), &b);
+        assert!(out[0].contains("CLASS"), "{out:?}");
+        let red = out.iter().find(|r| r.contains("red")).unwrap();
+        assert!(red.contains("gate"), "{red}");
+        let p = Palette { no_color: true };
+        let head = |b: &Builds| -> Vec<String> {
+            BuildsView::default()
+                .status("Runs", b, p, 1300)
+                .iter()
+                .map(plain)
+                .collect()
+        };
+        assert!(
+            !head(&b).iter().any(|l| l.contains("by class")),
+            "no minutes, no line"
+        );
+        let w = |runs, min, usd| {
+            let mut w = builds::Window {
+                runs,
+                fetched: runs,
+                runner_min: min,
+                cost_usd: usd,
+                ..Default::default()
+            };
+            w.says = hub_core::display::Shown::note(&w.words());
+            w
+        };
+        b.class_totals = vec![builds::ClassTotal {
+            class: "gate".into(),
+            month: w(12, 252.0, Some(3.1)),
+            ..Default::default()
+        }];
+        let line = head(&b)
+            .into_iter()
+            .find(|l| l.contains("by class"))
+            .unwrap();
+        assert_eq!(line, "30 days by class: gate: 12 runs, 4.2h, $3.10");
+    }
+
+    #[test]
+    fn a_job_shows_its_cost() {
+        let mut j = job(1, "cachyos-x8664-main-pool-1", 2590);
+        j.cost_text = "33m no rate".into();
+        let out: Vec<String> = detail_lines(&opened(vec![j]), Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect();
+        let row = out.iter().find(|l| l.contains("shard 1")).unwrap();
+        assert!(row.contains("33m no rate"), "{out:#?}");
+        assert!(out.iter().any(|l| l.contains("COST")), "{out:#?}");
     }
 
     #[test]
@@ -1073,8 +1152,8 @@ pub mod tests {
         });
         let p = Palette { no_color: true };
         let row: Vec<String> = run_row(&r, p, 0).iter().map(|c| c.text.clone()).collect();
-        assert_eq!(row[9], "v1.2.0");
-        assert_eq!(run_row(&run(4, "binks", "green", ""), p, 0)[9].text, "-");
+        assert_eq!(row[10], "v1.2.0");
+        assert_eq!(run_row(&run(4, "binks", "green", ""), p, 0)[10].text, "-");
     }
 
     #[test]
