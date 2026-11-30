@@ -24,13 +24,8 @@ HUB="${HUB:-$HOME/.local/bin/hub}"
 ICON=$'\uf0ae'
 title="<b>Projects</b>"
 
-unknown() {
-  emit "$(paint "$C_YEL" "$ICON ?")" "$title"$'\n'"$(pango_esc "$1")" warn
-  exit 0
-}
-
-raw="$("$HUB" projects --json 2>&1)" || unknown "hub projects failed: ${raw:0:200}"
-jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || unknown "hub projects: not JSON"
+raw="$("$HUB" projects --json 2>&1)" || waybar_unknown "$ICON" "$title" "hub projects failed: ${raw:0:200}"
+jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub projects: not JSON"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
 # counts and, when it is due (on track, at risk, late), its state in its hue and its window; then one line of its

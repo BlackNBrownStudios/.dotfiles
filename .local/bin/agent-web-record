@@ -18,7 +18,9 @@ NS=agents NAME=agents
 ADDR="${AGENT_WEB_ADDR:-0.0.0.0:8790}"
 PORT="${ADDR##*:}"
 
-say() { echo "agent-web-record: $*" >&2; }
+SAY_PREFIX='agent-web-record'
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 
 [ -r "${KCFG%%:*}" ] || { say "no kubeconfig at $KCFG, so the agents Endpoints still name where they did"; exit 1; }
 command -v kubectl >/dev/null || { say "kubectl is not installed, so the record is left as it is"; exit 1; }

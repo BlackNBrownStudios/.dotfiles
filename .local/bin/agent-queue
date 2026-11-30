@@ -41,22 +41,17 @@
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-#       list joins each item's board row (`notes board --json`, one read of the whole board): the text list ends in a
-#       `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins
-#       only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the
-#       board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
+#       list joins each item's board row (`notes board --json`, one read of the whole board): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
 #   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id>] | bump <slug> <priority>
-#       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:;
-#       --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
+#       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
 #       board row, from a session or script only with --ask <id>, an answered ask naming the item; the ask joins cancel_why:
 #       cancel of an item whose after: closed dead also records cancel_cause: (that item's own cause, else who closed it and why)
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no
-#       PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof.
-#       Exit 0 when it closed the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#       urgent also puts the PR label ci-front on the item's GitHub PR (open_pr:, pr:) until the item is not urgent or closes: that label sends the PR's CI run to GitHub-hosted runners (front_sync, the label's only writer)
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof. Exit 0 when it closed the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started.
@@ -164,6 +159,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
 # shellcheck source=../lib/watch-item.sh
 . "$AQ_BIN/../lib/watch-item.sh"
+# shellcheck source=../src/agent-queue/lib/front.sh
+. "$AQ_BIN/../src/agent-queue/lib/front.sh"   # front_sync, front_label: the ci-front PR label
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -3525,6 +3522,8 @@ cmd_cancel() {
   cancel_guard "$f" "$ask"
   why="$(cancel_why "$why" "$ask")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
+  unlock
+  front_sync "$slug"
 }
 
 # cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
@@ -3958,6 +3957,7 @@ cmd_bump() {
   # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
   unlock
   row_prio_write "$f" "$prio"
+  front_sync "$slug"
   # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
   local after hold
   after="$(fm_get "$f" after)"
@@ -4069,8 +4069,7 @@ cmd_set() {
   case " $* " in *" tags="* | *" after="*)
     if [ "$(state_of "$f")" = queued ]; then hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"; gate=$HOLD; fi ;;
   esac
-  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound
-  # (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
+  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
   echo "$slug: $*"
@@ -4079,6 +4078,7 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
+  [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   [ -n "$gate" ] || return 0
   ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
@@ -4582,14 +4582,14 @@ cmd_move() {
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
   # The item is written. What follows is model-lane's and notes' (the board mark, the row close, the pull),
   # and notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held
-  # every writer behind a board write: 195 lock misses on 2026-11-25 05:25Z, .lock held by a `notes ptask
-  # start` child (ar-3025). A caller under AQ_LOCKED (claim, handoff) holds the lock for writes of its own:
+  # every writer behind a board write: 195 lock misses on 2026-11-25 05:25Z, .lock held by a `notes ptask start` child (ar-3025). A caller under AQ_LOCKED (claim, handoff) holds the lock for writes of its own:
   # it gets the board mark in AQ_MARK and makes it once it lets the lock go. Unlocked, the item may move on,
   # so the rest reads it where it is now.
   local mark='' cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
   lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  [ "$to" != done ] || [ -n "${AQ_LOCKED-}" ] || front_sync "$slug"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac

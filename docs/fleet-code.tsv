@@ -1229,7 +1229,6 @@ fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_stats	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_stuck	.local/src/fleet-shepherd/lib/pass.sh
-fleet-bench	say	.local/src/fleet-bench/lib/core.sh
 fleet-bench	proof_lib	.local/src/fleet-bench/lib/core.sh
 fleet-bench	report_outcome	.local/src/fleet-bench/lib/core.sh
 fleet-bench	now	.local/src/fleet-bench/lib/core.sh
@@ -1350,7 +1349,6 @@ fleet-bench	rules_summary	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_scenarios	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_changed	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_gates	.local/src/fleet-bench/lib/ledger.sh
-fleet-bench	rules_new	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	cmd_rules	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	wants_stats	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	lead_time_json	.local/src/fleet-bench/lib/chain.sh

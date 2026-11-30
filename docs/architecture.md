@@ -101,7 +101,7 @@ The 9 fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `
 
 ### Concerns
 
-One row per concern. The target lib file is where the concern's functions move; `docs/fleet-code.tsv` lists every function (tool, function, target lib file, 1,760 rows) and is what the splitter reads. Facts owned are the `fleet-states.md` Owners rows whose writer is in the concern. Test files counts the bats files (doc tests left out) that name one of the concern's functions or verbs, with the two that name the most.
+One row per concern. The target lib file is where the concern's functions move; `docs/fleet-code.tsv` lists every function (tool, function, target lib file, 1,757 rows) and is what the splitter reads. Facts owned are the `fleet-states.md` Owners rows whose writer is in the concern. Test files counts the bats files (doc tests left out) that name one of the concern's functions or verbs, with the two that name the most.
 
 | Tool | Concern | Target lib file | Functions | Lines | Facts owned | Test files | What it holds |
 |---|---|---|---|---|---|---|---|

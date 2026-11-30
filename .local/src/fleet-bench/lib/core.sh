@@ -1,8 +1,6 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: say, now, the parallel-read and bench_read wrappers, outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-say() { printf 'fleet-bench: %s\n' "$*" >&2; }
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {
@@ -241,6 +239,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; cmd_ledger "$@" ;;
     rules) shift; cmd_rules "$@" ;;
+    gates) shift; cmd_gates "$@" ;;
     kpi) shift; cmd_kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;

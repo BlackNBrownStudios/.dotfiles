@@ -27,7 +27,7 @@ install_pkg_package() {
     if pkg install -y "$package" &>/dev/null; then
         log_info "✓ $package installed"
     else
-        log_warning "✗ Failed to install $package"
+        log_warn "✗ Failed to install $package"
     fi
 }
 
@@ -126,7 +126,7 @@ setup_storage() {
 # termux-style is its deploy step.
 setup_termux() {
     log_section "Termux profile and shell"
-    bash ~/.dotfiles/.local/bin/termux-style || log_warning "termux-style failed"
+    bash ~/.dotfiles/.local/bin/termux-style || log_warn "termux-style failed"
 
     if [ "$(basename "${SHELL:-}")" != "zsh" ]; then
         chsh -s zsh && log_info "Login shell set to zsh (new sessions)"

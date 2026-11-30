@@ -18,6 +18,9 @@
 # shellcheck source=/dev/null
 [ -r "$HOME/.config/command-center/env" ] && . "$HOME/.config/command-center/env"
 PROM_URL="${CC_PROM_URL:-https://prometheus.example.com}"
+# uri_enc for vm_q. A zsh caller has no BASH_SOURCE, and there $0 is the sourced file.
+# shellcheck source=fmt.sh
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/fmt.sh"
 
 # Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
 W='max without (instance, pod, job, namespace, service, endpoint, container)'
@@ -55,7 +58,7 @@ vm_q() {
   [[ "$svc" =~ ^([a-z0-9-]+)/([a-z0-9-]+):([0-9]+)$ ]] && [ -n "${CC_KUBE_CONTEXT:-}" ] || return 1
   ns=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
   out="$(kubectl --context "$CC_KUBE_CONTEXT" --request-timeout="${PROM_TIMEOUT:-10}s" get --raw \
-    "/api/v1/namespaces/$ns/services/$name:$port/proxy/api/v1/query?query=$(jq -rn --arg q "$1" '$q | @uri')${2:+&time=$2}" 2>/dev/null)" || return 1
+    "/api/v1/namespaces/$ns/services/$name:$port/proxy/api/v1/query?query=$(uri_enc "$1")${2:+&time=$2}" 2>/dev/null)" || return 1
   [ "$(jq -r .status <<< "$out" 2>/dev/null)" = success ] || return 1
   printf '%s' "$out"
 }
