@@ -151,7 +151,7 @@ test("negative control: an entry whose site is gone, or whose by names no open r
   const real = files();
   const ghost = [...SITES, { file: ".local/src/tmux/questions.sh", by: "ar-4395: x", fns: { no_such_fn: 1 } }];
   assert.deepEqual(check(real, ghost), [`.local/src/tmux/questions.sh fn no_such_fn: no site left, delete its entry (ar-4395: x)`]);
-  const board = "- [ ] a row #of/ar-1 <!-- id:ar-4395 tier:backlog -->\n- [/] b <!-- id:ar-4396 run:1121 -->\n- [x] c <!-- id:ar-9 done:2026-11-21 -->\n";
+  const board = "- [ ] a row #of/ar-1 <!-- id:ar-4395 -->\n- [/] b <!-- id:ar-4396 run:1121 -->\n- [x] c <!-- id:ar-9 done:2026-11-21 -->\n";
   const open = openRows(board);
   assert.deepEqual([...open], ["ar-4395", "ar-4396"]);
   const e = (by) => [{ file: "f", by, fns: { main: 1 } }];
