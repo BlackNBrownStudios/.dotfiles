@@ -130,33 +130,44 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output 'tests/unit/x.bats'
 }
 
-# fix_step <title>: tests.yml's "A fix pull request?" step against a stub curl that serves <title>
-fix_step() {
+# jobs_step <event> <title> <test files> <crates>: tests.yml's weights step that decides the rust and
+# fail-before jobs, run against stubs: curl serves <title>, tests/fail-before.sh --files prints
+# <test files> and tests/pick.sh prints <crates>. Prints the outputs that decide the two jobs.
+jobs_step() {
+  local w=$BATS_TEST_TMPDIR/w
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
   python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]["steps"]
-print([s for s in steps if s.get("id") == "fix"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$BATS_TEST_TMPDIR/fix.sh"
-  mkdir -p "$BATS_TEST_TMPDIR/bin"
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
   printf '#!/bin/sh\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  printf '#!/bin/sh\necho "rust: the stub pick" >&2\nprintf "%%s" "$STUB_CRATES"\n' >"$w/tests/pick.sh"
+  printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
-  PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_TITLE=$1 GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" bash -e "$BATS_TEST_TMPDIR/fix.sh" >/dev/null
-  cat "$BATS_TEST_TMPDIR/out"
+  (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 \
+    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" GITHUB_STEP_SUMMARY=/dev/null RUNNER_TEMP=$BATS_TEST_TMPDIR bash -e jobs.sh >/dev/null)
+  grep -E '^(rust|fail-before|idle)=' "$BATS_TEST_TMPDIR/out"
 }
 
-@test "the fail-before job checks a fix pull request only, and every later step waits on that" {
+@test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {
+  local t
   for t in 'fix(ci): a' 'fix: a' 'fix!: a'; do
-    run fix_step "$t"
-    assert_output 'run=true'
+    run jobs_step pull_request "$t" tests/unit/x.bats .local/src/hub-core
+    assert_output "$(printf '%s\n' rust=true fail-before=true 'idle=[]')"
   done
+  # Negative controls: a title that is not a fix, a fix with no test file, a push.
   for t in 'ci(ci): a' 'feat(fix): a' 'fixup: a' 'docs: fix a'; do
-    run fix_step "$t"
-    assert_output ''
+    run jobs_step pull_request "$t" tests/unit/x.bats ''
+    assert_output "$(printf '%s\n' rust= fail-before= 'idle=["rust","fail-before"]')"
   done
+  run jobs_step pull_request 'fix: a' '' .local/src/hub-core
+  assert_output "$(printf '%s\n' rust=true fail-before= 'idle=["fail-before"]')"
+  run jobs_step push '' tests/unit/x.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' rust=true fail-before= 'idle=["fail-before"]')"
+  # The two jobs run on those outputs, so every step of theirs runs once the job does.
   run python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]["steps"]
-for s in steps[1:]:
-    print(s.get("if", "-"))' "$SRC/../.github/workflows/tests.yml"
-  assert_success
-  refute_line --regexp "^(-|.*always\\(\\).*)$"
-  [[ "$output" == *"steps.files.outputs.run == 'true'"* ]] || fail "no step gated on the file list: $output"
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+for j, out in (("fail-before", "fail-before"), ("rust", "rust")):
+    print(j, f"needs.weights.outputs.{out} == \x27true\x27" in jobs[j]["if"], "weights" in jobs[j]["needs"])' "$SRC/../.github/workflows/tests.yml"
+  assert_output "$(printf '%s\n' 'fail-before True True' 'rust True True')"
 }

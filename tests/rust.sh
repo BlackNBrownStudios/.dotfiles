@@ -90,7 +90,7 @@ fi
 # An empty list is a BROKEN GATE, not a clean tree -- the exact bug this whole file was
 # written to close. Six crates are tracked; zero can only mean rust-crates.sh could not
 # enumerate them, and exiting 0 here would report "clean" having compiled nothing. A pick that
-# names no crate never calls this script (the CI rust job says "no crate picked" instead).
+# names no crate never calls this script (the CI weights job picks, and the rust job skips).
 [ "${#CRATES[@]}" -gt 0 ] || {
   echo "rust: refusing to pass - the crate list came back EMPTY (see rust-crates.sh)" >&2
   exit 1
