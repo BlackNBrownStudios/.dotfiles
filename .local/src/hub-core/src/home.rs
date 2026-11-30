@@ -738,6 +738,18 @@ fn item_row(i: &Item) -> Option<&str> {
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
 }
 
+/// The board rows (`<project>:<id>`) every live item works: its own row and each row it `takes`,
+/// whatever the row's checkbox says and whether the item is itself a need (a `lane=agent` item can
+/// work a human-sheet row that `mark_row` never started).
+fn worked_rows(items: &[&Item]) -> HashSet<String> {
+    items
+        .iter()
+        .filter(|i| i.state != State::Done)
+        .flat_map(|i| item_row(i).into_iter().chain(i.takes_list()))
+        .map(String::from)
+        .collect()
+}
+
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
     use chrono::TimeZone;
@@ -1023,16 +1035,9 @@ pub fn needs(
     // pending one by its live owner, its `task` or its hold (`held_item`).
     let mut asked: HashSet<String> = decided(state, &items);
     // The board rows (`<project>:<id>`) an ask, session or queue row above already stands for.
-    let mut worked: HashSet<String> = HashSet::new();
+    let mut worked = worked_rows(&items);
     fn work(worked: &mut HashSet<String>, i: Option<&Item>) {
         worked.extend(i.and_then(item_row).map(String::from));
-    }
-    // Every live item works its own row and each row it `takes`, whatever the row's checkbox says
-    // and whether the item is itself a need: a `lane=agent` item can work a human-sheet row that
-    // `mark_row` never started.
-    for i in items.iter().filter(|i| i.state != State::Done) {
-        work(&mut worked, Some(i));
-        worked.extend(i.takes_list().map(String::from));
     }
 
     for st in state["stopped"].as_array().into_iter().flatten() {
