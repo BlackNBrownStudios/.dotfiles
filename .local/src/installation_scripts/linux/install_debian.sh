@@ -27,7 +27,7 @@ install_apt_package() {
     if sudo apt install -y "$package" &>/dev/null; then
         log_info "✓ $package installed"
     else
-        log_warning "✗ Failed to install $package"
+        log_warn "✗ Failed to install $package"
     fi
 }
 
@@ -191,7 +191,7 @@ install_sunshine_gpu_drivers_debian() {
     if [[ -x "$HOME/.local/bin/detect-gpu" ]]; then
         gpu_info=$("$HOME/.local/bin/detect-gpu" 2>/dev/null || echo "TYPE=unknown")
     else
-        log_warning "detect-gpu not available, installing common packages"
+        log_warn "detect-gpu not available, installing common packages"
         gpu_info="TYPE=unknown"
     fi
 
@@ -216,7 +216,7 @@ install_sunshine_gpu_drivers_debian() {
                 log_info "NVIDIA driver already installed"
             fi
             # VAAPI support via NVIDIA (may not be in all repos)
-            install_apt_package "nvidia-vaapi-driver" || log_warning "nvidia-vaapi-driver not available (optional)"
+            install_apt_package "nvidia-vaapi-driver" || log_warn "nvidia-vaapi-driver not available (optional)"
             ;;
         intel)
             log_info "Installing Intel VAAPI drivers..."
@@ -230,7 +230,7 @@ install_sunshine_gpu_drivers_debian() {
             # V4L2M2M is built into the kernel, no extra drivers needed
             ;;
         *)
-            log_warning "Unknown GPU type ($gpu_type), installing common VA-API packages..."
+            log_warn "Unknown GPU type ($gpu_type), installing common VA-API packages..."
             install_apt_package "libva2"
             install_apt_package "mesa-utils"
             ;;
@@ -310,7 +310,7 @@ setup_sunshine() {
         log_info "Generating Sunshine configuration..."
         "$HOME/.local/bin/sunshine-configure"
     else
-        log_warning "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
+        log_warn "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
     fi
 
     # Add user to input group for input passthrough
@@ -361,7 +361,7 @@ EOF
         chmod +x "$HOME/.local/bin/moonlight"
         log_info "Created 'moonlight' wrapper in ~/.local/bin"
     else
-        log_warning "Moonlight Flatpak installation failed"
+        log_warn "Moonlight Flatpak installation failed"
     fi
 }
 
@@ -369,7 +369,7 @@ setup_docker() {
     log_section "Setting up Docker"
 
     if ! command -v dockerd &>/dev/null; then
-        log_warning "dockerd not found — install_tools should have installed docker.io. Skipping."
+        log_warn "dockerd not found — install_tools should have installed docker.io. Skipping."
         return 0
     fi
 
@@ -381,7 +381,7 @@ setup_docker() {
         sudo usermod -aG docker "$USER"
     fi
 
-    sudo systemctl enable --now docker || log_warning "systemctl enable docker failed"
+    sudo systemctl enable --now docker || log_warn "systemctl enable docker failed"
 
     log_info "Docker installed. Re-login (or \`newgrp docker\`) so group membership takes effect."
 }

@@ -52,6 +52,14 @@ emit() {
   jq -cn --arg t "$1" --arg tt "$2" --arg c "$3" '{text: $t, tooltip: $tt, class: $c}'
 }
 
+# waybar_unknown <icon> <title> <why>: the chip when its source cannot be read, "<icon> ?" in amber
+# with the title and the escaped reason as the hover, class warn; then the script exits 0, since a
+# module that exits non-zero leaves the bar's last text standing.
+waybar_unknown() {
+  emit "$(paint "$C_YEL" "$1 ?")" "$2"$'\n'"$(pango_esc "$3")" warn
+  exit 0
+}
+
 # pango_ansi: stdin Pango (the tooltips above) to stdout terminal text, for the control menu's
 # preview. <b> is bold, <span color|foreground='#rrggbb'> truecolour, <span alpha> dim, <tt>
 # nothing (the terminal is monospace); a close restores the tags still open. NO_COLOR strips.

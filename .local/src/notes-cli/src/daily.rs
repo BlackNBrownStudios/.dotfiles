@@ -144,6 +144,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
 
     let mut focus_keep: Vec<String> = Vec::new();
     let mut focus_defer: Vec<String> = Vec::new();
+    let mut phone_block = String::new();
 
     if let Some(prev) = latest_prev(&p.daily, &today_s)? {
         let prev_date = file_date(&prev).unwrap_or(today);
@@ -166,6 +167,8 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
             let carried = carry_focus(&lines, today, prev_date);
             (focus_keep, focus_defer) = route_by_due(&carried, today);
         }
+
+        phone_block = crate::phone::carry_block(&content, &p.phone_heading);
 
         // `## Due` is GONE — one task list, not two. It existed as "on deck" beside Focus's
         // "now", but the split cost more than it bought: two lists in one note means every
@@ -206,16 +209,12 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
     focus_keep.extend(unseen(returned, &mut focus_keys));
 
-    let mut s = String::new();
-    s.push_str("---\n");
-    s.push_str(&format!("date: {today_s}\n"));
-    s.push_str("tags: [daily]\n");
-    s.push_str("---\n\n");
-    s.push_str(&format!("# {today_s}\n\n"));
+    let mut s = format!("---\ndate: {today_s}\ntags: [daily]\n---\n\n# {today_s}\n\n");
     // Notes sits ABOVE Focus: Focus carries every open task forward and runs ~20 lines, so a
     // Notes section below it was scrolled past and stayed empty on most days. Every reader
     // finds both sections by heading name (md::section_span), so the order is free to choose.
     s.push_str("## Notes\n\n");
+    s.push_str(&phone_block);
     s.push_str("## Focus\n");
     for l in &focus_keep {
         s.push_str(l);
