@@ -235,9 +235,8 @@ cmd_add() {
   fi
 
   echo "registry changed in $(realpath "$map"); land it with dotfiles-land"
-  if command -v project-map-doctor >/dev/null 2>&1; then
-    project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
-  fi
+  ! command -v project-map-doctor >/dev/null 2>&1 \
+    || project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
   [ "$scaffold" = 0 ] || scaffold_stage_check "$name" || exit 1
 }
 
