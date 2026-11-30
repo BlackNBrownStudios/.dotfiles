@@ -65,13 +65,15 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           GH_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
         # The checkout above dropped its credentials, and the diff reads each old blob lazily from the
         # blob:none promisor remote: a private repo refuses that ("could not read Username", private
-        # #1413), so the read-only token goes to this step's git calls alone, as checkout would send it.
+        # #1413), so the read-only token goes to this step's git calls alone, as checkout would send it,
+        # and to the server the run is on: github.com, or the Forgejo host the private repo's PRs run on.
         run: |
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER_URL/.extraheader" "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
           python3 ../guard/.local/bin/gate-guard check "origin/$BASE_REF" HEAD
       # overlay: the public CI cannot see the private bin, so a copy there of a fact the Owners
       # table homes is found here (or-mutable-biscuit item 1). HOME is empty, so the board-row
