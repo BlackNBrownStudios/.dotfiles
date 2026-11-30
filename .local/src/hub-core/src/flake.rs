@@ -31,7 +31,9 @@
 //!
 //! The suite's false-red rate is counted from the same rows: a gate run is red when a class failed
 //! in it (`cases::class_share`), and it is a false red when a later gate run of the same tested
-//! commit was green. A run with no rows (an infra mark) is in neither count. The rate is counted
+//! commit was green and ran every class (or bats file) that went red. A green run that ran other
+//! classes clears nothing: two branches' class runs share a commit, and a main run of three classes
+//! once read as clearing reds it never re-ran (ar-6983). A run with no rows (an infra mark) is in neither count. The rate is counted
 //! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
 //! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
 //! the policy's budget, which is the number Sentinel's `flake-false-red` watch reads.
@@ -425,14 +427,23 @@ pub struct Score {
     pub cases: BTreeMap<String, CaseScore>,
 }
 
+/// A gate run as the false-red count reads it: its tested commit, its start, and the classes it
+/// ran and those that went red, each interned as `tier/class` (a bats report's as `report/<file>`).
+struct GateRun {
+    sha: u32,
+    at: i64,
+    ran: Vec<u32>,
+    red: Vec<u32>,
+}
+
 /// Reads a ledger run by run, then scores it.
 pub struct Scorer {
     opts: Opts,
     strings: Vec<String>,
     interned: HashMap<String, u32>,
     cases: HashMap<u32, (u32, Vec<Exec>)>,
-    /// (tested commit, started, red) per gate run with rows.
-    gate: Vec<(u32, i64, bool)>,
+    /// One per gate run with rows.
+    gate: Vec<GateRun>,
     runs_read: u64,
     executions: u64,
 }
@@ -478,13 +489,29 @@ impl Scorer {
             .cloned()
             .collect();
         if let Some(first) = gate.first() {
-            // a bats report has no classes: any failed case reds its run
-            let red = cases::class_share(&gate).0 > 0
-                || gate
-                    .iter()
-                    .any(|r| r.source == "report" && r.result == "failed");
-            let sha = self.intern(&first.sha);
-            self.gate.push((sha, first.started, red));
+            // a bats report has no classes: each file is one, red when any of its cases failed
+            let mut classes: BTreeMap<String, bool> = cases::class_reds(&gate)
+                .into_iter()
+                .map(|((tier, class), red)| (format!("{tier}/{class}"), red))
+                .collect();
+            for r in gate.iter().filter(|r| r.source == "report") {
+                *classes.entry(format!("report/{}", r.class)).or_default() |= r.result == "failed";
+            }
+            let (mut ran, mut red) = (vec![], vec![]);
+            for (class, failed) in classes {
+                let i = self.intern(&class);
+                ran.push(i);
+                if failed {
+                    red.push(i);
+                }
+            }
+            let run = GateRun {
+                sha: self.intern(&first.sha),
+                at: first.started,
+                ran,
+                red,
+            };
+            self.gate.push(run);
         }
         for r in rows {
             if self.opts.class.as_ref().is_some_and(|c| *c != r.class)
@@ -522,20 +549,25 @@ impl Scorer {
         }
     }
 
-    /// The false-red count over the gate runs started at or after `since`.
+    /// The false-red count over the gate runs started at or after `since`: a red run is false when
+    /// a later green run of the same commit ran every class that went red in it.
     fn false_red(&self, since: i64) -> FalseRed {
-        let mut by_sha: HashMap<u32, Vec<(i64, bool)>> = HashMap::new();
-        for (sha, at, red) in self.gate.iter().filter(|(_, at, _)| *at >= since) {
-            by_sha.entry(*sha).or_default().push((*at, *red));
+        let mut by_sha: HashMap<u32, Vec<&GateRun>> = HashMap::new();
+        for g in self.gate.iter().filter(|g| g.at >= since) {
+            by_sha.entry(g.sha).or_default().push(g);
         }
         let mut false_red = 0;
         for runs in by_sha.values_mut() {
-            runs.sort();
-            let last_green = runs.iter().rposition(|(_, red)| !red);
+            runs.sort_by_key(|g| g.at);
             false_red += runs
                 .iter()
                 .enumerate()
-                .filter(|(i, (_, red))| *red && last_green.is_some_and(|g| *i < g))
+                .filter(|(i, g)| {
+                    !g.red.is_empty()
+                        && runs[i + 1..].iter().any(|later| {
+                            later.red.is_empty() && g.red.iter().all(|c| later.ran.contains(c))
+                        })
+                })
                 .count() as u64;
         }
         let runs = by_sha.values().map(|v| v.len() as u64).sum::<u64>();
@@ -1118,6 +1150,32 @@ mod tests {
         let mut full = row("T.A", "X", 10, false);
         full.lane = "full".into();
         assert_eq!(score(vec![full]).false_red.runs, 0);
+    }
+
+    #[test]
+    fn a_later_green_that_never_ran_the_red_class_clears_nothing() {
+        // ar-6983: two branches' class runs on one commit, then a main run of other classes
+        let in_class = |class: &str, at: i64, pass: bool| Row {
+            class: class.into(),
+            ..row(&format!("{class}.t"), "X", at, pass)
+        };
+        let s = score(vec![in_class("C", 10, false), in_class("D", 20, true)]);
+        assert_eq!((s.false_red.runs, s.false_red.false_red), (2, 0));
+        // negative control: the same later green with the red class in it clears it
+        let mut sc = Scorer::new(Opts::default());
+        sc.add_run(vec![in_class("C", 10, false)]);
+        sc.add_run(vec![in_class("C", 20, true), in_class("D", 20, true)]);
+        assert_eq!(sc.finish("o/r", None, 0).false_red.false_red, 1);
+        // a bats report's file is its class: a later green of another file clears nothing
+        let bats = |file: &str, at: i64, pass: bool| Row {
+            source: "report".into(),
+            role: String::new(),
+            ..in_class(file, at, pass)
+        };
+        let s = score(vec![bats("a.bats", 10, false), bats("b.bats", 20, true)]);
+        assert_eq!(s.false_red.false_red, 0);
+        let s = score(vec![bats("a.bats", 10, false), bats("a.bats", 20, true)]);
+        assert_eq!(s.false_red.false_red, 1);
     }
 
     #[test]
