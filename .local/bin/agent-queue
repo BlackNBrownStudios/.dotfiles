@@ -130,10 +130,10 @@
 set -uo pipefail
 
 AQ_DIR="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
-# This script's own directory, resolved once: every call paid two forks per lib and sibling it
+# This script's own directory (a split tool folder gets .local/bin from SPLIT_BIN, fleet-split), resolved once: every call paid two forks per lib and sibling it
 # found from here, about 12 of its 80 ms startup, and fleet-dispatch's tests call it ~70 times
 # each (ar-3036).
-AQ_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
 # The registry's resolver: this tree's project-name.sh (PROJECT_NAME_LIB when the script runs
 # from a copy, as in the tests); AGENT_QUEUE_PROJECT_MAP points it at another map.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
