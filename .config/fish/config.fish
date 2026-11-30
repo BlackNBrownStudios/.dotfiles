@@ -43,10 +43,7 @@ set -g fish_history_max_size 5000
 # fisher install jethrokuan/z (for zsh-autosuggestions equivalent)
 # fisher install edc/bass (for sourcing bash scripts, if needed)
 
-# Sourcing zsh-syntax-highlighting and fzf
-# Fish has built-in autosuggestions and syntax highlighting, so you don't need these.
-# fzf for Fish is usually installed separately and adds its own functions.
-# [ -f ~/.fzf.fish ] && source ~/.fzf.fish
+# Fish has built-in autosuggestions and syntax highlighting, so zsh-syntax-highlighting is not needed.
 
 # Autojump
 # The autojump package for Fish typically installs its own configuration.

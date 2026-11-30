@@ -352,6 +352,31 @@ EOF
   refute_output --partial 'tests_x.rs'
 }
 
+@test "copy: a #[cfg(test)] helper fn among the code does not end it, so a split file adds no copy and a pasted block still does" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; { printf 'fn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; c=$(commit)
+  { printf 'fn two() {\n'; blk | t; printf '}\n'; } >"$R/c.rs"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output --partial 'c.rs:1 copy block of 7 lines'
+}
+
+@test "copy: a comment between #[cfg(test)] and mod does not hide the test module, so its blocks add no copy" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'fn two() {}\n#[cfg(test)]\n// the tests\n\nmod tests {\n    fn three() {\n'; blk | t; printf '    }\n}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
