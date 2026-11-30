@@ -19,18 +19,13 @@ GETTY_OVERRIDE_DIR="/etc/systemd/system/getty@tty1.service.d"
 GETTY_OVERRIDE_FILE="$GETTY_OVERRIDE_DIR/autologin.conf"
 
 # Colors
-RED='\033[0;31m'
 GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-log_info() { echo -e "${BLUE}[info]${NC} $1"; }
-log_success() { echo -e "${GREEN}[ok]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[warn]${NC} $1"; }
-log_error() { echo -e "${RED}[error]${NC} $1"; }
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # log_info, log_ok, log_warn, log_error
 
 show_help() {
     cat << EOF
@@ -130,7 +125,7 @@ configure_display_manager() {
         if [[ "$enable_autologin" == "true" ]]; then
             log_info "Disabling display manager ($dm) for TTY autologin..."
             sudo systemctl disable --now "$dm"
-            log_success "Display manager disabled"
+            log_ok "Display manager disabled"
         fi
     else
         if [[ "$enable_autologin" == "false" ]]; then
@@ -138,7 +133,7 @@ configure_display_manager() {
             if command -v sddm &>/dev/null; then
                 log_info "Re-enabling SDDM..."
                 sudo systemctl enable sddm
-                log_success "SDDM will start on next boot"
+                log_ok "SDDM will start on next boot"
             fi
         fi
     fi
@@ -166,7 +161,7 @@ configure_autologin() {
 ExecStart=
 ExecStart=-/sbin/agetty -o '-p -f -- \\\\u' --noclear --autologin $username %I \$TERM
 EOF
-        log_success "Auto-login enabled"
+        log_ok "Auto-login enabled"
     else
         log_info "Disabling auto-login..."
 
@@ -176,7 +171,7 @@ EOF
             # Remove directory if empty
             sudo rmdir "$GETTY_OVERRIDE_DIR" 2>/dev/null || true
         fi
-        log_success "Auto-login disabled"
+        log_ok "Auto-login disabled"
     fi
 
     # Reload systemd
@@ -226,7 +221,7 @@ switch_profile() {
     # Update current profile symlink
     log_info "Setting current profile..."
     ln -sf "$profile_path" "$CURRENT_LINK"
-    log_success "Profile set to: $profile_name"
+    log_ok "Profile set to: $profile_name"
 
     # Configure auto-login
     local autologin="${PROFILE_AUTOLOGIN:-false}"
@@ -243,12 +238,12 @@ switch_profile() {
             log_info "Enabling SSH service..."
             sudo systemctl enable sshd
             sudo systemctl start sshd
-            log_success "SSH enabled"
+            log_ok "SSH enabled"
         fi
     fi
 
     echo ""
-    log_success "Profile '$profile_name' configured!"
+    log_ok "Profile '$profile_name' configured!"
     echo ""
 
     # Summary
