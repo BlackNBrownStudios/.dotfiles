@@ -648,7 +648,7 @@ real_epic_board() {
   mkdir -p "$HOME/.agent/parked"; : > "$HOME/.agent/parked/game-agent-2:1"
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-5:1\",\"status\":\"busy\",\"session_id\":\"s5\"}"'
   stub agent-ask 'exit 0'
-  codex_run codex   # its Codex run is live (codex_gone has its own test)
+  codex_run codex   # its Codex run is live (process_gone has its own test)
   export DISPATCH_REAP_CONFIRM=0   # the second witness has its own test
   run cmd_reap
   run cmd_reap
@@ -689,6 +689,30 @@ real_epic_board() {
   stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-codex (run|resume)\" ] || exit 2; echo 4998"
   cmd_reap >/dev/null; cmd_reap >/dev/null
   [ -z "$(qitem running cxblind)" ] || fail "a run that exited after pgrep listed it kept its item live"
+}
+
+@test "reap: a run type that exists only as a profile is watched by its liveness, with no code edit (ar-3937)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item wgone lab:game-agent-7 && started_item wlive lab:game-agent-8
+  sed -i 's/^agent: claude/agent: wombat/' "$AGENT_QUEUE_DIR"/running/*-wgone.md "$AGENT_QUEUE_DIR"/running/*-wlive.md
+  printf 'game-agent-%s\n' 7 8 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-7:1\",\"status\":\"busy\",\"session_id\":\"c7\"}"'
+  stub agent-ask 'exit 0'
+  jq '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "process", process_match: "agent-wombat go", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}' \
+    "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json" DISPATCH_PROC="$SANDBOX/proc" DISPATCH_REAP_CONFIRM=0
+  mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=wlive\0' > "$DISPATCH_PROC/4001/environ"
+  stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-wombat go\" ] || exit 2; echo 4001"
+  cmd_reap >/dev/null; cmd_reap >/dev/null
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-wgone.md 2>/dev/null)" ] || fail "a wombat item whose run is gone stayed active"
+  [ -n "$(qitem running wlive)" ] || fail "reaped a wombat item whose run is live"
+  # a profile with liveness none gives reap no witness: the same item is never reaped (negative control)
+  started_item wnone lab:game-agent-7
+  sed -i 's/^agent: claude/agent: wombat/' "$AGENT_QUEUE_DIR"/running/*-wnone.md
+  jq '.run_types.wombat.liveness = "none" | .run_types.wombat.process_match = ""' "$SANDBOX/run-types.json" > "$SANDBOX/rt2.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/rt2.json"
+  cmd_reap >/dev/null; cmd_reap >/dev/null
+  [ -n "$(qitem running wnone)" ] || fail "reaped an item whose run type has no liveness witness"
 }
 
 @test "reap settles a hub-window item once none of its Claude sessions is live, and keeps one whose session is" {

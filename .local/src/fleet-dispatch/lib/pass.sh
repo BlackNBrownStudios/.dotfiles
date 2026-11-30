@@ -345,6 +345,8 @@ cmd_run() {
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
+  # A profile file that fails its check reads every run as unwatched, so the pace target would see no live run.
+  run_types_ok || { settle BLOCKED "$DISPATCH_RUN_TYPES fails its check (see the log above), so no run's liveness can be read"; return 0; }
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, so the pace target cannot be read"; return 0; }

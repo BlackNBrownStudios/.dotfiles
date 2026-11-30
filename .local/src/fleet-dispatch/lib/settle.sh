@@ -20,10 +20,26 @@ item_sessions() {
   return 0
 }
 
-# panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: Claude, and
-# a harness claude-lazer launches. Another agent's `sessions:` ids (a codex thread) are on the panel
-# too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
-panel_lists() { [ "$1" = claude ] || [ "$(harness_launcher "$1")" = claude-lazer ]; }
+# run_liveness <agent> -- sets RUN_LIVENESS to the witness a run of this agent is judged gone by: its run type's
+# `liveness` (panel, process, none); none for an agent no profile takes or a profile file that fails its check
+# (said once on stderr, and no run is then reaped on a witness: cmd_run holds the pass). An item with no agent is the
+# default run type's. It sets a variable, not prints, so the profile file is validated once in the caller's shell, not
+# in each $(...), and the answer is kept per agent while the file is unchanged: live_runs and reap ask it for every item.
+declare -gA RUN_LIVENESS_OF=()
+run_liveness() {
+  local h='' key
+  RUN_LIVENESS=none
+  run_types_ok || return 0
+  key="$_RUN_TYPES_OK|$1"
+  [ -z "${RUN_LIVENESS_OF[$key]+set}" ] || { RUN_LIVENESS=${RUN_LIVENESS_OF[$key]}; return 0; }
+  if [ -z "$1" ] || h=$(harness_profiled "$1"); then RUN_LIVENESS=$(run_type_liveness "$h") || RUN_LIVENESS=none; fi
+  RUN_LIVENESS_OF[$key]=$RUN_LIVENESS
+}
+
+# panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: its run type's liveness is
+# `panel` (Claude, and a harness claude-lazer launches). Another agent's `sessions:` ids (a codex thread) are on
+# the panel too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
+panel_lists() { run_liveness "$1"; [ "$RUN_LIVENESS" = panel ]; }
 
 # claude_rows -- stdin's `agent-panel list --json` lines that are Claude conversations (an old line has no harness).
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
@@ -68,25 +84,31 @@ claude_gone() {
   [ -z "$sids" ] || ! claude_pid_live "$sids"
 }
 
-# codex_gone <slug> <agent> <started> -- exit 0 when the item runs on a Codex launcher, started past
-# DISPATCH_REAP_GRACE ago, and its run is no longer live (codex_run_live). The tmux session is no
-# witness for a Codex item: wt recycles worktree lanes, so a Claude item can take the same session
-# name, and the Claude rows of the panel never hold the Codex run (ar-1087). Like claude_gone it is one
-# witness, and reap settles on it only when the reap before also read it gone (reap_confirm).
-codex_gone() {
-  [ "$(harness_launcher "$2")" = codex ] || return 1
+# run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
+run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo "$1")" 2>/dev/null) && printf '%s\n' "${t^}"; }
+
+# process_gone <slug> <agent> <started> -- exit 0 when the item's run type is watched by its process (liveness
+# `process`: codex), started past DISPATCH_REAP_GRACE ago, and its run is no longer live (process_run_live). The tmux
+# session is no witness for such an item: wt recycles worktree lanes, so a Claude item can take the same session
+# name, and the Claude rows of the panel never hold the run (ar-1087). Like claude_gone it is one witness, and reap
+# settles on it only when the reap before also read it gone (reap_confirm).
+process_gone() {
+  run_liveness "$2"; [ "$RUN_LIVENESS" = process ] || return 1
   past_reap_grace "$3" || return 1
-  ! codex_run_live "$1"
+  ! process_run_live "$1" "$2"
 }
 
-# codex_run_live <slug> -- exit 0 while a process running `agent-codex run` or `resume` (the launch line's timeout,
-# or agent-codex itself) has AGENT_QUEUE_ITEM=<slug> in its environment. Only the launcher's own
-# processes count: a daemon a Codex command started inherits the variable and may outlive the run. Only
+# process_run_live <slug> <agent> -- exit 0 while a process matching the run type's `process_match` (codex: `agent-codex run`
+# or `resume`, the launch line's timeout or agent-codex itself) has AGENT_QUEUE_ITEM=<slug> in its environment. Only the
+# launcher's own processes count: a daemon a Codex command started inherits the variable and may outlive the run. Only
 # this user's processes are read (pgrep -u), and one that exited since pgrep listed it is skipped. A
-# pgrep that fails, or a live process whose environment will not read, cannot tell, and cannot-tell is live.
-codex_run_live() {
-  local pids p
-  pids=$(pgrep -u "$(id -u)" -f 'agent-codex (run|resume)' 2>/dev/null); [ $? -le 1 ] || return 0
+# pgrep that fails, a live process whose environment will not read, or a profile file that fails its check, cannot tell,
+# and cannot-tell is live.
+process_run_live() {
+  local pids p pat
+  run_types_ok || return 0
+  pat=$(run_type_process_match "$(harness_profiled "$2")" 2>/dev/null) && [ -n "$pat" ] || return 1   # no process to read: nothing live
+  pids=$(pgrep -u "$(id -u)" -f "$pat" 2>/dev/null); [ $? -le 1 ] || return 0
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
     [ -r "$DISPATCH_PROC/$p/environ" ] || return 0
@@ -907,7 +929,7 @@ reap_once() {
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
     elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
-    elif codex_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "Codex run is not live" || continue; gone=1
+    elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"
     fi
     if [ -n "$gone" ]; then

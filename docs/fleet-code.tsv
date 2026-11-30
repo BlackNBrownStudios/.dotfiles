@@ -617,6 +617,7 @@ fleet-dispatch	cmd_item_tier	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	rows	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_line	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	harness_launcher	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	harness_profiled	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	harness_source	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	headless	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	resumes	.local/src/fleet-dispatch/lib/core.sh
@@ -880,8 +881,10 @@ fleet-dispatch	panel_lists	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	claude_rows	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	past_reap_grace	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	claude_gone	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	codex_gone	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	codex_run_live	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	run_liveness	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	run_label	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	process_gone	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	process_run_live	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_confirm	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_seen	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_stuck	.local/src/fleet-dispatch/lib/settle.sh
@@ -1051,6 +1054,7 @@ fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	headroom_last	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_stats	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	ready_probe_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	harness_ready_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_harness_ready	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_kit	.local/src/fleet-dispatch/lib/hosts.sh

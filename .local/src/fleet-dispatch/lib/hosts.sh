@@ -2,41 +2,44 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and the verbs a worker answers for the dispatcher (hosts, harness-ready, kit, harness-prep).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# ready_probe_why <ready_probe json> -> why that profile probe fails here, rc 1, or nothing: each tool on PATH, then the
+# probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs would stall
+# it). The messages are the profile's own; `{rc}` in `failed` is the command's exit code.
+ready_probe_why() {
+  local p="$1" t rc=0 cmd
+  while read -r t; do
+    command -v "$t" >/dev/null 2>&1 || { jq -r .tools_missing <<<"$p"; return 1; }
+  done < <(jq -r '.tools[]' <<<"$p")
+  mapfile -t cmd < <(jq -r '.cmd[]' <<<"$p")
+  timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 124 ] || { jq -r .no_answer <<<"$p"; return 1; }
+  [ "$rc" -eq 0 ] || { jq -r --arg rc "$rc" '.failed | gsub("\\{rc\\}"; $rc)' <<<"$p"; return 1; }
+}
+
 # harness_ready_why <harness> -> why this machine cannot run it as a fleet worker does, rc 1, or nothing.
-# A worker runs codex, on its own ChatGPT login (the codex and agent-codex it runs), and a sandboxed
-# opencode harness (headless, its own config_dir) or agy harness (agy and agent-agy, on its own
-# Google login), which need the map entry, the launcher, the lane sandbox's profile and an srt that
-# starts under it (sandbox_srt_start_refusal); opencode also its config and key file. The map, the configs and the profiles
-# come with the private overlay; the key files and srt with home-config's fleet-worker role; the
+# A worker runs a harness whose run type has a ready_probe (codex on its own ChatGPT login; agy on its own Google
+# login, inside a lane sandbox), and a sandboxed opencode harness (headless, its own config_dir): those need the
+# map entry, the launcher, the lane sandbox's profile and an srt that starts under it
+# (sandbox_srt_start_refusal); opencode also its config and key file. The probe's tools, command and messages
+# are the run type's (run-types.json); a probe with `sandboxed: false` stands alone. The map, the configs and the
+# profiles come with the private overlay; the key files and srt with home-config's fleet-worker role; the
 # codex and agy logins are the human's (`codex login`, `agy` there).
 harness_ready_why() {
-  local h="$1" l sbx cfg key prof why rc=0
+  local h="$1" l sbx cfg key prof why probe
   [ -r "$HARNESSES" ] || { echo "no harness map at $HARNESSES"; return 1; }
   jq -e --arg h "$h" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1 || { echo "$HARNESSES has no $h"; return 1; }
   l=$(harness_launcher "$h")
-  if [ "$l" = codex ]; then
-    command -v codex >/dev/null 2>&1 && command -v agent-codex >/dev/null 2>&1 || { echo "codex or agent-codex is not on PATH"; return 1; }
-    # Bounded: it runs inside every pass's ssh probe, and a login check that hangs would stall the probe.
-    timeout 10 codex login status >/dev/null 2>&1 || rc=$?
-    [ "$rc" -ne 124 ] || { echo "codex login status did not answer in 10s"; return 1; }
-    [ "$rc" -eq 0 ] || { echo "codex is not logged in here (codex login, as the human)"; return 1; }
-    return 0
-  fi
-  [ "$l" = agy ] || { [ "$l" = opencode ] && [ -n "$(jq -r --arg h "$h" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
+  probe=$(run_type_ready_probe "$(harness_profiled "$h" || echo "$h")")
+  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe"; return; fi
+  [ -n "$probe" ] || run_types_ok || { echo "$DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"; return 1; }
+  [ -n "$probe" ] || { [ "$l" = opencode ] && [ -n "$(jq -r --arg h "$h" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
     { echo "it is neither codex, agy nor an opencode harness with a config_dir, and a worker runs only those"; return 1; }
   sbx=$(harness_sandbox "$h"); [ -n "$sbx" ] || { echo "it names no lane sandbox, and a worker runs only a sandboxed harness"; return 1; }
   command -v "$l" >/dev/null 2>&1 || { echo "$l is not on PATH"; return 1; }
   prof="$SANDBOX_DIR/$sbx.json"
   jq -e "$SANDBOX_SHAPE" "$prof" >/dev/null 2>&1 || { echo "its lane sandbox $prof is missing or not a valid profile"; return 1; }
   why=$(sandbox_srt_start_refusal "$prof"); [ -z "$why" ] || { echo "lane sandbox '$sbx' cannot hold $h: $why"; return 1; }
-  if [ "$l" = agy ]; then
-    command -v agent-agy >/dev/null 2>&1 || { echo "agent-agy is not on PATH"; return 1; }
-    # /usage spends no quota. Bounded as codex's is: a logged-out agy waits on a browser sign-in.
-    timeout 20 agy --output-format json -p /usage >/dev/null 2>&1 || rc=$?
-    [ "$rc" -ne 124 ] || { echo "agy /usage did not answer in 20s: not signed in here? (agy, as the human)"; return 1; }
-    [ "$rc" -eq 0 ] || { echo "agy /usage failed here (rc $rc)"; return 1; }
-    return 0
-  fi
+  if [ -n "$probe" ]; then ready_probe_why "$probe"; return; fi
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
   [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
   key=$(harness_key_file "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }

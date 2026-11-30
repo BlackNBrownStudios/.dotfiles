@@ -46,7 +46,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 @test "profiles: every run type has every schema field, and every enum value is one the schema lists" {
   real_file
   run jq -r '.schema as $s | .run_types | to_entries[] | .key as $k | .value as $p
-    | ($s.fields[] | select($p[.] == null) | "\($k) lacks \(.)"),
+    | ($s.fields[] | . as $f | select($p | has($f) | not) | "\($k) lacks \($f)"),
       (($p | keys) - $s.fields | .[] | "\($k) has an extra \(.)"),
       (["kind", "liveness", "judged_by"][] as $e | select(($s[$e] | index($p[$e])) == null) | "\($k) \($e) is off the enum")' "$DISPATCH_RUN_TYPES"
   assert_success
@@ -127,7 +127,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 }
 
 @test "loader: a run type that exists only as a profile is found with no code edit" {
-  profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
+  profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
   run run_type_of_harness zeta-h; assert_success; assert_output zeta
   run run_type_names; assert_success; assert_output --partial zeta
@@ -210,7 +210,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 }
 
 @test "readers: a mode is found by its item_match, its ends come from its profile, and a type that exists only as a profile needs no code edit" {
-  profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
+  profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", process_match: "", ready_probe: null, judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
   run run_types_check; assert_success
   run run_type_item_mode '{"wombat":"w1"}'; assert_success; assert_output wombat
   run run_type_item_mode '{"from":"canary"}'; assert_success; assert_output canary
@@ -236,4 +236,93 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   profile_file '.run_types.canary.outside_ends = "limit"'
   run run_type_outside_end canary limit; assert_failure 2
   run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
+}
+
+@test "liveness: panel, process and none come from the harness's run type, a launcher stands in for a map entry no profile names, and an unprofiled harness has none" {
+  real_file
+  for h in claude claude-lazer lazer-reserve; do run_liveness "$h"; assert_equal "$RUN_LIVENESS" panel; done
+  run_liveness ''; assert_equal "$RUN_LIVENESS" panel   # no agent is the default run type
+  run_liveness codex; assert_equal "$RUN_LIVENESS" process
+  run_liveness opencode-go; assert_equal "$RUN_LIVENESS" none
+  run_liveness claude-cloud; assert_equal "$RUN_LIVENESS" none
+  run_liveness nobody-h; assert_equal "$RUN_LIVENESS" none
+  run run_type_process_match codex; assert_output 'agent-codex (run|resume)'
+  run run_type_process_match claude; assert_success; assert_output ''
+  # a map entry no profile names takes its launcher's profile
+  harness_ready
+  HARNESSES=$DISPATCH_HARNESSES
+  harness_set '.harnesses.gotrain = {launcher: "codex", source: "codex", timeout_min: 60, models: {x: "y"}}'
+  run_liveness gotrain; assert_equal "$RUN_LIVENESS" process
+}
+
+@test "liveness: a bad profile file leaves a run with no witness, said on stderr, never a guess" {
+  profile_file '.run_types.codex.process_match = ""'
+  run_liveness codex 2>"$BATS_TEST_TMPDIR/err"
+  assert_equal "$RUN_LIVENESS" none
+  grep -q "process liveness needs a process_match" "$BATS_TEST_TMPDIR/err"
+}
+
+@test "profiles: process_match and ready_probe each fail the check on their own faults (negative controls)" {
+  real_file
+  profile_file '.run_types.codex.process_match = ""'
+  run run_types_check; assert_failure; assert_output --partial "codex: process liveness needs a process_match"
+  profile_file '.run_types.claude.process_match = "agent-x"'
+  run run_types_check; assert_failure; assert_output --partial "claude: only process liveness has a process_match"
+  profile_file '.run_types.codex.ready_probe.timeout = 0'
+  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe.timeout is not a positive number of seconds"
+  profile_file 'del(.run_types.agy.ready_probe.cmd)'
+  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe lacks cmd"
+  profile_file '.run_types.agy.ready_probe.failed = ""'
+  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.failed is not a message"
+  profile_file '.run_types.codex.ready_probe = "login"'
+  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe is not null or an object"
+  profile_file '.run_types.codex.process_match = "agent-codex (run"'
+  run run_types_check; assert_failure; assert_output --partial "codex: process_match is not an extended regex"
+}
+
+@test "a profile file that fails its check: said once, a process run reads live, and the ready probe says why (ar-3937 review)" {
+  profile_file '.run_types.codex.process_match = ""'
+  run_types_ok 2>"$BATS_TEST_TMPDIR/err1" || true
+  run_types_ok 2>"$BATS_TEST_TMPDIR/err2" || true
+  [ -s "$BATS_TEST_TMPDIR/err1" ]
+  [ ! -s "$BATS_TEST_TMPDIR/err2" ]
+  # pgrep is not reached: cannot tell is live, so a second run is not started beside it
+  process_run_live some-item codex
+  harness_ready
+  HARNESSES=$DISPATCH_HARNESSES
+  run harness_ready_why codex
+  assert_failure; assert_output --partial "fails its check"
+}
+
+@test "watch and ready: a run type that exists only as a profile is probed and watched with no code edit (ar-3937)" {
+  harness_ready
+  HARNESSES=$DISPATCH_HARNESSES
+  harness_set '.harnesses.wombat = {source: "codex", headless: true, timeout_min: 60, models: {w: "wombat-1"}}'
+  profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "process", process_match: "agent-wombat go",
+    ready_probe: {tools: ["agent-wombat"], cmd: ["wombat", "check"], timeout: 5, sandboxed: false, tools_missing: "agent-wombat is not on PATH", no_answer: "wombat check did not answer in 5s", failed: "wombat is unwell (rc {rc})"},
+    judged_by: "none", end_classifier: "none", outside_ends: []}'
+  run run_types_check; assert_success
+  # ready: the profile's tool, then its command, bounded, each with the profile's own message
+  run harness_ready_why wombat; assert_failure; assert_output "agent-wombat is not on PATH"
+  stub agent-wombat 'exit 0'
+  stub wombat '[ "$*" = check ] || exit 9; exit "$(cat "$NOTES_FIXTURE/wombat.rc" 2>/dev/null || echo 0)"'
+  run harness_ready_why wombat; assert_success; assert_output ''
+  echo 3 > "$NOTES_FIXTURE/wombat.rc"
+  run harness_ready_why wombat; assert_failure; assert_output "wombat is unwell (rc 3)"
+  echo 124 > "$NOTES_FIXTURE/wombat.rc"
+  run harness_ready_why wombat; assert_failure; assert_output "wombat check did not answer in 5s"
+  # watch: its process, matched by the profile's pattern and the item's environment
+  export DISPATCH_PROC="$SANDBOX/proc"
+  mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=w1\0' > "$DISPATCH_PROC/4001/environ"
+  stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-wombat go\" ] || exit 2; echo 4001"
+  run process_run_live w1 wombat; assert_success
+  run process_run_live w2 wombat; assert_failure
+  run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_success
+  run process_gone w1 wombat 2020-01-01T00:00:00Z; assert_failure
+  run process_gone w2 claude 2020-01-01T00:00:00Z; assert_failure   # a panel run type is no process witness
+  # the same profile with no probe: nothing more is asked of a worker for it (negative control)
+  profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}'
+  run run_types_check; assert_success
+  run harness_ready_why wombat; assert_failure; assert_output --partial "neither codex, agy nor an opencode harness"
+  run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_failure
 }
