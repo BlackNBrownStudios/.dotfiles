@@ -142,11 +142,11 @@ requirements() {
 # closed: `dup:<id>`, `dropped`, `met` (closed with this check's own PASS proof) or `done`. Kids
 # is 1 for a row with child rows (indented under it, or naming it in `#of/`), prio its `#urgent`,
 # `#high`, `#normal` or `#low`, and from the rest of its `from project-stage-check <name> --file` detail
-# line, which a reworded row keeps; was is the title of its first `was:` line, the words the
-# triager reworded it from, so a row whose from line names a Check cell since edited still holds
-# its gap. An empty field is `-`: tab is IFS whitespace, so `read` would shift the rest. The
-# roadmap leaves dropped rows out, so it cannot be this reader. Fails, saying so, when the verb
-# does or answers short.
+# line, which a reworded row keeps; was is the titles of its `was:` lines (the words it was
+# reworded or joined from) joined by \036, so a row whose from line names a Check cell since
+# edited still holds its gap. An empty field is `-`: tab is IFS whitespace, so `read` would shift
+# the rest. The roadmap leaves dropped rows out, so it cannot be this reader. Fails, saying so,
+# when the verb does or answers short.
 sheet_rows() {
   local f files=() rows titles was
   for f in "$FILE_LAB/README.md" "$FILE_LAB/agent/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
@@ -177,7 +177,7 @@ sheet_rows() {
     cur && fr[cur] == "-" && /^[ \t]+from project-stage-check [^ ]+ --file[,:] / {
       s = $0; sub(/^[ \t]+from project-stage-check [^ ]+ --file[,:] /, "", s); fr[cur] = s; next
     }
-    cur && wa[cur] == "-" && /^[ \t]+was: ./ { s = $0; sub(/^[ \t]+was: /, "", s); wa[cur] = s; next }
+    cur && /^[ \t]+was: ./ { s = $0; sub(/^[ \t]+was: /, "", s); wa[cur] = (wa[cur] == "-" ? "" : wa[cur] "\036") s; next }
     /^[^ \t]/ { cur = 0; sp = 0 }
     END {
       for (i = 1; i <= n; i++)
@@ -185,23 +185,27 @@ sheet_rows() {
           ((kid[i] || (id[i] in of)) ? 1 : 0) "\t" pr[i] "\t" fr[i] "\t" wa[i] "\t" txt[i]
     }' "${files[@]}")"
   [ -n "$rows" ] || return 0
-  # A `was:` line is row words without the marker, so it parses as an open row; no line is `-`.
+  # Each `was:` line on a line of its own, after its row's number; it is row words without the
+  # marker, so it parses as an open row. A row with none keeps `-`.
+  was="$(cut -f9 <<<"$rows" | awk -F'\036' '{ for (i = 1; i <= NF; i++) print NR "\t" $i }')"
   titles="$(cut -f10- <<<"$rows" | notes row parse | cut -f3)" \
-    && was="$(paste <(cut -f9 <<<"$rows") <(cut -f9 <<<"$rows" | sed 's/^/- [ ] /' | notes row parse | cut -f3) \
-      | awk -F'\t' '{ print ($1 == "-" ? "-" : $2) }')" \
+    && was="$(paste <(printf '%s\n' "$was") <(cut -f2 <<<"$was" | sed 's/^/- [ ] /' | notes row parse | cut -f3) \
+      | awk -F'\t' '{ t = ($2 == "-" ? "-" : $3); w[$1] = ($1 in w) ? w[$1] "\036" t : t; n = $1 }
+          END { for (i = 1; i <= n; i++) print w[i] }')" \
     && [ "$(wc -l <<<"$titles")" = "$(wc -l <<<"$rows")" ] && [ "$(wc -l <<<"$was")" = "$(wc -l <<<"$rows")" ] \
     || { echo "project-stage-check: notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)" >&2; return 1; }
   paste <(cut -f1 <<<"$rows") <(printf '%s\n' "$titles") <(cut -f2-8 <<<"$rows") <(printf '%s\n' "$was")
 }
 
-# twins <title> <key>: the rows of $have that hold one check row: its title or the title it was
-# reworded from, or a from line naming its stage or system and check (`key`). A rollup
+# twins <title> <key>: the rows of $have that hold one check row: its title or a title it was
+# reworded or joined from (exact, so a joined line holds only the gap it names), or a from line
+# naming its stage or system and check (`key`). A rollup
 # row is never a twin, nor a row closed as `dup:` of a rollup (from $ROLLUP_IDS) or of another
 # twin, followed down its dup chain: the row the chain ends on holds the gap now, so a twin
 # merged into an open one leaves the gap open. A chain that leaves the twins, or loops, closes it.
 twins() {
   awk -F'\t' -v t="$1" -v k="$2" -v r=" $ROLLUP_IDS " '
-    ($2 == t || $10 == t || $9 == k) && !index(r, " " $4 " ") { n++; row[n] = $0; to[n] = ($6 ~ /^dup:/ ? substr($6, 5) : ""); at[$4] = n }
+    ($2 == t || index("\036" $10 "\036", "\036" t "\036") || $9 == k) && !index(r, " " $4 " ") { n++; row[n] = $0; to[n] = ($6 ~ /^dup:/ ? substr($6, 5) : ""); at[$4] = n }
     END {
       for (i = 1; i <= n; i++) {
         j = to[i]; hide = 0
