@@ -1,0 +1,15 @@
+# Which open rows are on the agent board, read two ways: notes-cli's board::FeedRow::on_agent_board
+# (the tiers line's Today, the feed's totals.agent and each project's agent_open) and hub-core's
+# AGENTS chip (tasks::Row::in_state("agents")). Both suites read this file, so the two counts cannot
+# drift. A held row is an open one whose #at/ gate is still ahead; a started row is never held.
+# Columns: lane, state (open, doing, done), row type, #at/ gate tag or -, on the board (1 or 0).
+agent	open	fix	-	1
+agent	doing	fix	-	1
+agent	done	fix	-	0
+agent	open	epic	-	0
+agent	doing	epic	-	0
+agent	open	fix	at/2099-12-31/0000	0
+agent	doing	fix	at/2099-12-31/0000	1
+human	open	fix	-	0
+human	doing	fix	-	0
+playtest	open	fix	-	0
