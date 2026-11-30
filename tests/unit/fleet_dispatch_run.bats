@@ -331,12 +331,14 @@ load 'fleet_dispatch/run'
   assert_equal "$(outcome)" WORKED
   [ -n "$(qitem queued fix-game)" ] || fail "the item that failed to launch left the queue"
   [ -n "$(qitem queued fix-game-2)" ] || fail "the second item that failed to launch left the queue"
-  # The negative control: when every launch fails, the pass tries each once and ends FAILED.
+  # The negative control: when every launch fails, the pass ends FAILED after DISPATCH_LAUNCH_FAIL_RUN (3) in a row.
   agent-queue add --project game --slug fix-game-3 --priority high "fix the game a third time" >/dev/null
+  agent-queue add --project game --slug fix-game-4 --priority high "fix the game a fourth time" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
   assert_output --partial 'could not start queue item fix-game-2'
   assert_output --partial 'could not start queue item fix-game-3'
+  refute_output --partial 'could not start queue item fix-game-4'
   assert_equal "$(outcome)" FAILED
 }
 
