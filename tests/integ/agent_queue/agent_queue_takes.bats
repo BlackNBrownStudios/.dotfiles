@@ -102,6 +102,8 @@ taken_board() {
   [ "$(field "$(item queued tk-p1)" takes)" = "level:lv-1" ]
   # NEGATIVE CONTROL: a closed row and one already started take nothing.
   [ -z "$(field "$(item queued tk-p3)" takes)" ]
+  # A queued phase starts nothing: its extra rows stay open and gated until the phase runs.
+  ! grep -qE 'ptask level( --agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
 @test "agent-land closes an item's takes: from the item, never from the plan line (item_taken_rows)" {
