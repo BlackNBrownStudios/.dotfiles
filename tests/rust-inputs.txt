@@ -11,6 +11,7 @@
 .local/src/agent-web   .local/src/web-kit/
 .local/src/agent-web   tests/agent-web/phone/
 .local/src/hub-core    .config/fleet-sessions/state.conf
+.local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .local/bin/comms-lint

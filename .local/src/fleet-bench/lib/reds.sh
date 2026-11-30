@@ -490,7 +490,7 @@ reds_json() {
        fix_min: (if .merged != null and $fin != null and (.queued | ep) != null then ((($fin - (.queued | ep)) / 60) | floor) else null end),
        outcome: (
          if .state == "queued" then "queued"
-         elif .state == "running" or .state == "review" or .state == "waiting" then "fixing"
+         elif .state != "done" then "fixing"
          elif .merged != null then
            (if $red | not then "fixed"
             elif $t | gsub("\n"; " ") | IN($alerted[]) then "alert route"

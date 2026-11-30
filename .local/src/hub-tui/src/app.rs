@@ -457,8 +457,8 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
-    /// The Settings tab's read of the registry (hub_core::settings_page::read).
-    Settings(Box<hub_core::settings_page::Page>),
+    /// The Settings tab's read: the registry and the live switches (settingstab::read).
+    Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
     /// The shepherd's ledger, for Sessions' Shepherd.
     Shepherd(Box<ShepherdRead>),
@@ -613,7 +613,7 @@ pub struct App {
     /// The Stack tab's read, polled by `STACK_REFRESH`.
     pub stack: Polled<hub_core::stack::Stack>,
     /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
-    pub settings: Polled<hub_core::settings_page::Page>,
+    pub settings: Polled<crate::settingstab::Read>,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,

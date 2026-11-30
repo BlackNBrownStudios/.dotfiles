@@ -203,7 +203,7 @@ fill_day() {
 item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' | grep -c . || true; }
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
-# min_live (unity, trader), while its projects' live items (running or waiting) and runnable ones
+# min_live (unity, trader), while its projects' live items (the active list less review) and runnable ones
 # (queued, no hold) together are fewer than that min_live: the project floor's top-up above the low
 # water, so a project the human did not put on focus still has sessions while a focus project fills the
 # queue (plan fleet-product-work-first P4: at 14:03 on 2026-11-23, 34 Unity items queued and no trader
@@ -216,7 +216,7 @@ project_gaps() {
   jq -rs --argjson m "$mix" 'if $m.on != true then empty else . as $it
     | $m.classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
-        | select(.state == "running" or .state == "waiting" or (.state == "queued" and .hold == null))] | length) as $n
+        | select(.state != "review" and (.state != "queued" or .hold == null))] | length) as $n
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
 }
 

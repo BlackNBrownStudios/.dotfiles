@@ -836,8 +836,8 @@ validated_item() {
   # done_item <status> <merged> [<pr>] [<sessions>]: the item this session (sid-9) worked, done with the train PR recorded
   done_item() {
     mkdir -p "$d"
-    printf 'slug: ucp-342\nproject: shape-city\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: %s\npr: %s\nmerged: %s\nstatus: %s\nfinished: %s\n---\nskater\n' \
-      "${4:-sid-9}" "${3:-o/r#2178}" "$2" "$1" "$(date -u +%FT%TZ)" > "$d/20261108-025157-ucp-342.md"
+    printf 'slug: ucp-342\nproject: shape-city\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: %s\npr: %s\nmerged: %s\nstatus: %s\noutcome: %s\nfinished: %s\n---\nskater\n' \
+      "${4:-sid-9}" "${3:-o/r#2178}" "$2" "$1" "$(if [ "$1" = ok ]; then echo landed; else echo "$1"; fi)" "$(date -u +%FT%TZ)" > "$d/20261108-025157-ucp-342.md"
   }
   local sha=4594309f2ba9124d2548aa0dd142217711275404
   done_item ok "$sha"
