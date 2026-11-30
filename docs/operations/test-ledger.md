@@ -39,6 +39,12 @@ One row per execution of a test case, read once from every finished run of a rep
 
 The rules and their numbers are the module doc of `flake.rs`; the counts are provisional (revisit when a lone red is read as a break). The false-red rate counts only runs the ledger holds: a run with an infra mark is in neither count, so it is lower than the run-level rate until a back-fill covers the window.
 
+## Per-class history
+
+`hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]` (`--project` is `--repo`; `NAME` is a slug, a repo name or a project) is the one home of the per-class pass history and flake rate (`hub_core::class_history`), the numbers unity-core-playground's `scripts/test/class-history.py` printed. It reads the results of each declared workflow's newest `N` (14) nightly runs on `main` (event `schedule` or `workflow_dispatch`, no `, all red` title) through `junit::load`. The ledger is not read: a night it marked `.infra` still counts here, flagged `infra` on the night. Per class: `runs`, `passes`, `fails`, `rate = fails / runs`, `clean` (the newest nights in a row that passed), `kind` (`flaky`, `red`, `fixed`, `known`, `clean`), `strip` (`.` pass, `k` only a quarantined case failed, `F`, `-` skipped or absent) and `history` (one result word per night). A class missing from a night that has results is absent, neither a pass nor a fail; a night with no results is no entry and its id is in `no_results`. Without `--json` it prints the script's table (only classes that did not always pass, unless `--all`). Exit 1 when a run could not be read. The Infra -> Tests view reads this JSON, and the flake figure of `flake.json` stays the per-case score above; the script goes in ar-6250.
+
+Differences from the script: it read `summary.txt`, which also says `UNCONFIRMED` and `NOT RUN` (`?`); the results carry no line for such a class, so it is absent here. Only the workflows a repo declares in `testWorkflows` are lanes, so the playground's multi lanes are not read until they are declared.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
