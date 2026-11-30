@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 595" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <!-- The four layers of an agentic system (reference: Avi Chawla, "Layers of Agentic AI Systems"),
        nested as the reference nests its circles, each card naming our piece for one concern.
-       The index with each owning doc is ~/.config/agentctl/ARCHITECTURE.md, Layers; change both together.
+       The source is the Layers table in ~/.config/agentctl/ARCHITECTURE.md (each owning doc); redraw from it.
        Hand-authored, layered/C4 house style: transparent canvas, one coral focal layer (the model). -->
 
   <!-- Agentic Infrastructure -->
