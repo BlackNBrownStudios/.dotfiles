@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, stopped, stats).
+# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, requested-stalled, stopped, stats).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
@@ -294,6 +294,59 @@ cmd_sprint_stalled() {
   stopped=$(cmd_stopped)
   [ -z "$stopped" ] || echo "$stopped"
   echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
+  return 1
+}
+
+# requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
+# own #requested is not a want) that has sat 72 hours or longer since its board date with no active
+# queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
+# child (gate_wait, gated, off). Everything else is: a verdict that never became a start, a project or tier
+# no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
+# verdict, so the row is started or reported, never silent (ar-6888: dodginballs:ucp-365 sat 254h under
+# `no worker covers dodginballs`, fleet-bench requested_unstarted_h only printing it). The age is the row's own
+# date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
+# by necessity: an unowned row has no event, so the watch requested-stalled samples it.
+cmd_requested_stalled() {
+  local board linked facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  if ! agent-hold check dispatch >/dev/null 2>&1; then
+    echo "dispatch is held (agent-hold), so no requested row is stalled"; return 0
+  fi
+  load_gates
+  [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
+  linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
+  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | .row | sub(":"; "\t")' <<<"$linked")
+  board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
+  [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
+  asker_map
+  now=$(date +%s)
+  # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
+  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
+      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
+        and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
+      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
+  [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
+  # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
+  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  # shellcheck disable=SC2064
+  trap "rm -rf '$facts'" RETURN
+  REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
+    { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
+  jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
+    "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
+  while IFS=$'\t' read -r project key h why; do
+    grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
+    n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
+    echo "  $key ($project, ${h}h): $why"
+  done < <(jq -r --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
+      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
+      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
+      | "\(.project)\t\(.key)\t\(.h)\t"
+        + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
+           elif $r.plan == true then "#plan, waits on inbox-plan" else "listed and runnable, no pass started it" end)
+        + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
+  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
+  echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
 }
 
