@@ -42,7 +42,7 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/origin-repo.sh"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_conf_value, the off switch's one reading
+. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_conf_value, dispatch_off_project
 # shellcheck source=/dev/null
 . "${AGENT_PROOF_LIB:-$HOME/.local/lib/agent-proof.sh}" 2>/dev/null || true
 command -v proof_runner_outcome >/dev/null 2>&1 || proof_runner_outcome() { :; }
@@ -324,12 +324,13 @@ DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.con
 if [ -z "${DISPATCH_OFF_PROJECTS+set}" ]; then
   DISPATCH_OFF_PROJECTS="$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_OFF_PROJECTS)" || {
     fail "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF: no project is cut while the off switch is unknown"
+    notify offswitch "release-cut holds every cut" "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF (a trailing comment on the line sets nothing): no project is cut until it reads"
     proof_runner_outcome STALLED "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF"; exit 1; }
 fi
 
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
-  if [[ " $DISPATCH_OFF_PROJECTS " == *" $name "* ]]; then
+  if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$name"; then
     say "$name: off (DISPATCH_OFF_PROJECTS), no cut and no promotion"
     actions+=("skipped $name: off"); continue
   fi

@@ -125,6 +125,8 @@ board() {
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_failure
   assert_output --partial 'FAILED cannot read DISPATCH_OFF_PROJECTS'
+  run grep -c "release-cut:offswitch" "$F/paged"
+  assert_output 1
   assert [ ! -e "$F/dispatched" ]
   # NEGATIVE CONTROL: with the project back on, the same window cuts on time.
   echo 0 > "$F/tag"

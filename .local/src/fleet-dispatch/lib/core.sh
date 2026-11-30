@@ -52,7 +52,7 @@ dispatchable() { lab_stage_at_least "$1" dev; }
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
 off_project() {
-  [[ " $DISPATCH_OFF_PROJECTS " != *" $1 "* ]] || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
 }
 
 repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
