@@ -45,7 +45,7 @@ A hard scenario is a situation where a session without the rule's text does some
 ## Steps
 
 1. **In flight first,** per the method: a home on another session's open branch waits for the next pass.
-2. **Baseline.** `agent-usage burn --days 7 --json` into `~/.cache/context-trim/p<N>/`, `wc -c` on every home above, `fleet-bench rules` (the `scenarios=` line) and `fleet-bench rules --check`.
+2. **Baseline.** `agent-usage burn --days 7 --json` into `~/.cache/context-trim/p<N>/`, `wc -c` on every home above, `fleet-bench rules` (the `scenarios=` line), `fleet-bench rules --check`, `skill-drift --overrides`, `skill-drift` (over two minutes: run it in the background into the scratch dir) and, when the global CLAUDE.md changed, `.config/codex/splice-shared-rules.py --check <overview.md> <CLAUDE.md> <AGENTS.md>` on the private repo's `.config/rulesync-global/.rulesync/rules/overview.md`, `.claude/CLAUDE.md` and `.config/opencode/AGENTS.md` (given no paths it exits 2).
 3. **Cut by cause,** largest part first, in this order:
    - duplicate: the rule already has a home (`skill-drift --dups` names the winner); delete the copy;
    - restated skill: a procedure or description a skill owns; name the skill instead;
