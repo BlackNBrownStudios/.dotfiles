@@ -12,7 +12,7 @@ setup() {
   sandbox_init basic
   PULL="$REPO_ROOT/.local/bin/dotfiles-autopull"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-  unset DOTFILES_DIR DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
+  unset DOTFILES DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
   PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
   pair pub "$PUB"
   pair priv "$PRIV"
@@ -488,7 +488,7 @@ unit() {
 # checkout's notes-cli, a published COPY under ~/.local/lib/notes, ~/.local/bin/notes linking that copy
 # (no link into target/release). `cargo` writes "new" over the built binary when $SANDBOX/cargo.builds
 # exists, else touches nothing; a notes-bootstrap stub publishes as the real one does (cp when the
-# bits differ) unless $SANDBOX/publish.fails exists, and logs the DOTFILES_ROOT it ran with.
+# bits differ) unless $SANDBOX/publish.fails exists, and logs the DOTFILES it ran with.
 notes_install() {
   local crate="$PUB/.local/src/notes-cli"
   mkdir -p "$crate/target/release" "$HOME/.local/lib/notes" "$HOME/.local/bin"
@@ -506,10 +506,10 @@ exit 0
 STUB
   cat >"$HOME/.local/bin/notes-bootstrap" <<'STUB'
 #!/bin/sh
-printf 'notes-bootstrap %s root=%s\n' "$*" "$DOTFILES_ROOT" >>"$NOTES_FIXTURE/calls.log"
+printf 'notes-bootstrap %s root=%s\n' "$*" "$DOTFILES" >>"$NOTES_FIXTURE/calls.log"
 [ -e "$SANDBOX/publish.fails" ] && { echo 'WARN: could not publish'; exit 0; }
-cmp -s "$DOTFILES_ROOT/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes" ||
-  cp "$DOTFILES_ROOT/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes"
+cmp -s "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes" ||
+  cp "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes"
 STUB
   chmod +x "$SANDBOX/bin/cargo" "$HOME/.local/bin/notes-bootstrap"
   export SANDBOX

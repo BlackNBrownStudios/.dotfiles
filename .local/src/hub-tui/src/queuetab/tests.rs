@@ -1,0 +1,881 @@
+use super::*;
+use crate::fit::plain;
+use hub_core::home::Level;
+use hub_core::queue::Stats;
+use hub_core::queue_verdict::{Line as VerdictLine, Verdict};
+use hub_core::table::Row;
+
+pub fn fixture() -> Queue {
+    let jsonl = concat!(
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"waiting","task":"Pick a side\nmore"}"#,
+        "\n",
+        r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
+        "\n",
+        // agent-queue's own order: priority, then queued.
+        r#"{"slug":"next-up","project":"dotfiles","mode":"oneshot","priority":"urgent","queued":"2026-11-03T11:30:00Z","state":"queued","task":"Next"}"#,
+        "\n",
+        r#"{"slug":"night-sweep","project":"dotfiles","mode":"oneshot","priority":"low","tags":"night","queued":"2026-11-03T11:00:00Z","state":"queued","hold":"night (01:00-06:00)","task":"Sweep"}"#,
+        "\n",
+        r#"{"slug":"landed","project":"dotfiles","mode":"oneshot","priority":"high","state":"done","status":"ok","pr":"812","finished":"2026-11-03T12:00:00Z","task":"Landed"}"#,
+        "\n",
+    );
+    Queue {
+        items: hub_core::queue::parse(jsonl),
+        sessions: None,
+        stats: Some(Stats {
+            since: "2026-10-27".into(),
+            done: [("ok".to_string(), 3), ("cancelled".to_string(), 1)].into(),
+            wait_minutes_median: Some(12),
+            to_pr_minutes_median: Some(95),
+            ..Default::default()
+        }),
+        verdict: Some(Verdict {
+            exceptions: vec![VerdictLine {
+                level: Level::Warn,
+                text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
+                act: "See the fleet-pace skill".into(),
+                to: String::new(),
+            }],
+            ..Default::default()
+        }),
+        errors: vec![],
+    }
+}
+
+/// Three hours after the fixture's first item was queued: its running rows have run 2h55 and 2h40.
+fn now() -> i64 {
+    chrono::DateTime::parse_from_rfc3339("2026-11-03T13:00:00Z")
+        .unwrap()
+        .timestamp()
+}
+
+fn text(q: &Queue, v: &QueueView, w: usize) -> String {
+    text_with(q, v, None, w)
+}
+
+fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w: usize) -> String {
+    page(
+        q,
+        v,
+        c,
+        (&Rail::build(Some(q), None, now()), false),
+        Palette { no_color: true },
+        now(),
+        w,
+        None,
+    )
+    .0
+    .iter()
+    .map(plain)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one.
+pub fn cands() -> Candidates {
+    hub_core::queue::parse_candidates(concat!(
+        r##"{"profile":"bnb","project":"shape-city","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
+        "\n",
+        r##"{"profile":"bnb","project":"unity-core-playground","lane":"agent","key":"ucp-408","text":"- [ ] fix(cutscene): smooth the blend #requested <!-- id:ucp-408 -->","why":"requested, #high, beta, 5d old","auto":true,"verdict":"unjudged","held":true,"area":"unity"}"##,
+        "\n",
+        r##"{"profile":"personal","project":"trader","lane":"human","key":"tr-41","text":"- [ ] backtest report <!-- id:tr-41 -->","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":false}"##,
+        "\n",
+    ))
+}
+
+fn key(c: char) -> KeyEvent {
+    KeyEvent::from(KeyCode::Char(c))
+}
+
+/// One key on the view, with no candidates unless given.
+fn press(v: &mut QueueView, q: &Queue, c: &[Candidate], ch: char) -> Ask {
+    v.key(key(ch), Some(q), c, 10, now())
+}
+
+/// The view on the `all` chip: the default `active` hides done rows.
+fn all() -> QueueView {
+    let mut v = QueueView::default();
+    v.table.view.state = "all".into();
+    v
+}
+
+fn slugs(v: &QueueView, q: &Queue) -> Vec<String> {
+    v.shown(q, now())
+        .iter()
+        .map(|r| r.item.slug.clone())
+        .collect()
+}
+
+/// The first line of `s` that has `what` in it.
+fn line<'a>(s: &'a str, what: &str) -> &'a str {
+    s.lines()
+        .find(|l| l.contains(what))
+        .unwrap_or_else(|| panic!("{what} missing from\n{s}"))
+}
+
+#[test]
+fn the_table_opens_exceptions_first_with_every_column() {
+    let q = fixture();
+    let s = text(&q, &all(), 160);
+    let header = line(&s, "STATE");
+    assert_eq!(
+        header.split_whitespace().collect::<Vec<_>>(),
+        HEADER,
+        "columns in order"
+    );
+    // The sort mark is an index into hub-core's columns, so the header is them in capitals.
+    let core: Vec<String> = QueueRow::COLUMNS.iter().map(|c| c.to_uppercase()).collect();
+    assert_eq!(HEADER.to_vec(), core);
+    let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
+    let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
+    assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
+    // A waiting row: needs you, in its state for 2h55 (since started), no PR.
+    let waiting = line(&s, "Pick a side");
+    assert!(
+        waiting.contains("needs you") && waiting.contains("2h55"),
+        "{waiting}"
+    );
+    // Running: 2h40 in state and run, the 10m it waited after it could start.
+    let running = line(&s, "Fix the menu");
+    assert!(
+        running.contains("running") && running.contains("2h40") && running.contains("10m"),
+        "{running}"
+    );
+    // NEGATIVE CONTROL: an older agent-queue's hold line holds nothing; the item is ready,
+    // second in agent-queue's order, and its HOLD cell is empty.
+    let sweep = line(&s, "Sweep");
+    assert!(
+        sweep.contains("ready") && !sweep.contains("held") && !sweep.contains("night"),
+        "{sweep}"
+    );
+    assert!(sweep.trim_start().starts_with("2 "), "{sweep}");
+    let next = line(&s, "Next");
+    assert!(next.contains("ready") && next.contains("urgent"), "{next}");
+    assert!(
+        next.trim_start().starts_with("1 "),
+        "the first ready item starts first: {next}"
+    );
+    let done = line(&s, "Landed");
+    assert!(done.contains("ok") && done.contains("#812"), "{done}");
+    assert!(
+            s.contains(
+                "active 4  needs you 1  running 1  on a PR 0  ready 2  done 1  cancelled 0  all 5    5 of 5"
+            ),
+            "{s}"
+        );
+    assert!(
+        s.contains(
+            "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill."
+        ),
+        "{s}"
+    );
+    let open = text(&q, &QueueView::default(), 160);
+    assert!(
+        !open.contains("Landed") && open.contains("Sweep"),
+        "it opens on active work, done one chip away\n{open}"
+    );
+    assert!(
+        s.contains("4 done since") && s.contains("to PR median 1h35m"),
+        "{s}"
+    );
+    let empty = text(&Queue::default(), &QueueView::default(), 120);
+    assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn the_flow_verdict_lines_wear_their_level() {
+    let p = Palette { no_color: false };
+    let fg = |q: &Queue, head: &str| {
+        let lines = page(
+            q,
+            &all(),
+            None,
+            (&Rail::build(Some(q), None, now()), false),
+            p,
+            now(),
+            160,
+            None,
+        )
+        .0;
+        let l = lines
+            .iter()
+            .find(|l| plain(l).starts_with(head))
+            .expect("a verdict line");
+        l.style.patch(l.spans[0].style).fg
+    };
+    let mut q = fixture();
+    assert_eq!(fg(&q, "Dispatch "), p.warn().fg, "a pause reads amber");
+    // NEGATIVE CONTROL: with no exception the one line is Flowing, green, not amber.
+    q.verdict = Some(Verdict::default());
+    assert_eq!(fg(&q, "Flowing."), p.good().fg);
+    assert_ne!(p.good().fg, p.warn().fg);
+}
+
+#[test]
+fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
+    let mut q = fixture();
+    q.items.extend(hub_core::queue::parse(concat!(
+            r#"{"slug":"wide","project":"unity-core-playground","type":"feat","size":"m","points":5,"account":"claude-lazer","queued":"2026-11-03T12:00:00Z","state":"done","status":"ok","pr":"owner/repo#1234","finished":"2026-11-03T12:30:00Z","task":"Wide row"}"#,
+            "\n",
+        )));
+    let heads = |w: usize| -> Vec<String> {
+        let s = text(&q, &all(), w);
+        line(&s, "STATE")
+            .split_whitespace()
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(
+        heads(190),
+        [
+            "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
+            "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI"
+        ]
+    );
+    let wide = text(&q, &all(), 160);
+    // Each value sits in its own column: the cell under the header's own span.
+    let (head, row) = (line(&wide, "STATE"), line(&wide, "Wide row"));
+    let under = |h: &str, len: usize| {
+        let at = head.find(h).unwrap();
+        row[at..at + len].trim().to_string()
+    };
+    assert_eq!(under("SIZE", 4), "m", "{wide}");
+    assert_eq!(under("PTS", 3), "5", "{wide}");
+    // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
+    assert_eq!(
+        heads(80),
+        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
+        "{}",
+        text(&q, &all(), 80)
+    );
+    let s = text(&q, &all(), 80);
+    assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
+    let r = line(&s, "Pick a side");
+    assert!(r.contains("needs you") && r.contains("game"), "{r}");
+    assert!(line(&s, "Wide row").contains("unity-core"), "{s}");
+    let s = text(&q, &all(), 40);
+    assert!(line(&s, "Pick a side").contains("needs you"), "{s}");
+    assert!(s.lines().all(|l| l.chars().count() <= 40), "{s}");
+}
+
+#[test]
+fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
+    let q = fixture();
+    let mut v = QueueView::default();
+    press(&mut v, &q, &[], 'j');
+    press(&mut v, &q, &[], 'j');
+    assert_eq!(v.table.sel, 2);
+    let want: [(&str, &[&str]); 8] = [
+        ("needs you", &["pick-sides"]),
+        ("running", &["fix-menu"]),
+        ("on a PR", &[]),
+        ("ready", &["next-up", "night-sweep"]),
+        ("done", &["landed"]),
+        ("cancelled", &[]),
+        (
+            "all",
+            &["pick-sides", "fix-menu", "next-up", "night-sweep", "landed"],
+        ),
+        ("", &["pick-sides", "fix-menu", "next-up", "night-sweep"]),
+    ];
+    for (chip, slugs_in) in want {
+        assert_eq!(press(&mut v, &q, &[], 'f'), Ask::Done);
+        assert_eq!(v.table.view.state, chip);
+        assert_eq!(slugs(&v, &q), slugs_in, "{chip}");
+        assert_eq!(v.table.sel, 0, "a changed view starts at the top");
+    }
+    // s sorts by the next column, S flips it: by `in` the longest-waiting row goes last.
+    press(&mut v, &q, &[], 's');
+    assert_eq!(v.table.view.sort, "#");
+    assert_eq!(
+        slugs(&v, &q)[0],
+        "next-up",
+        "by # the item that starts next comes first"
+    );
+    press(&mut v, &q, &[], 'x');
+    assert!(v.table.is_default());
+    v.table.view.state = "all".into();
+    while v.table.view.sort != "in" {
+        press(&mut v, &q, &[], 's');
+        assert!(!v.table.view.sort.is_empty(), "s reaches the in column");
+    }
+    assert_eq!(
+        slugs(&v, &q),
+        ["pick-sides", "fix-menu", "night-sweep", "next-up", "landed"],
+        "the longest in its state first, the done row (no time) last"
+    );
+    assert_eq!(press(&mut v, &q, &[], 'S'), Ask::Done);
+    assert_eq!(
+        slugs(&v, &q),
+        ["next-up", "night-sweep", "fix-menu", "pick-sides", "landed"],
+        "S flips it"
+    );
+}
+
+#[test]
+fn l_marks_each_record_an_opened_item_names_and_enter_opens_it() {
+    use hub_core::links::{Kind, Link};
+    let q = fixture();
+    let mut v = QueueView::default();
+    assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
+    assert_eq!(
+        press(&mut v, &q, &[], 'l'),
+        Ask::Pass,
+        "a closed row has no links to mark"
+    );
+    v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
+    assert!(v.detail);
+    let s = text(&q, &v, 160);
+    assert!(s.contains("opens (l marks, Enter opens)"), "{s}");
+    assert!(s.contains("  session  lab:game-agent-2"), "{s}");
+    press(&mut v, &q, &[], 'l');
+    assert!(text(&q, &v, 160).contains("> session  lab:game-agent-2"));
+    press(&mut v, &q, &[], 'l');
+    assert_eq!(
+        v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now()),
+        Ask::Follow(Link::to(Kind::Project, "game"))
+    );
+    assert!(
+        v.detail && v.link.is_none(),
+        "the detail stays, the mark goes"
+    );
+    v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
+    assert!(
+        !v.detail,
+        "Enter with nothing marked closes the detail as before"
+    );
+    v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
+    press(&mut v, &q, &[], 'l');
+    // A refresh that puts another item under the selection: its mark is not this item's.
+    v.link.as_mut().unwrap().0 = "another-item".into();
+    assert!(!text(&q, &v, 160).contains("> session"));
+    v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
+    assert!(!v.detail, "Enter follows no other item's mark");
+}
+
+#[test]
+fn a_done_row_is_selectable_but_cancel_and_priority_refuse_it() {
+    let q = fixture();
+    let mut v = all();
+    press(&mut v, &q, &[], 'G');
+    assert_eq!(v.selected(&q, now()).unwrap().slug, "landed");
+    for ch in ['c', '+', '-'] {
+        assert_eq!(press(&mut v, &q, &[], ch), Ask::Done);
+        assert!(
+            matches!(&v.said, Some(Err(e)) if e == "landed is done"),
+            "{ch}: {:?}",
+            v.said
+        );
+        assert!(v.confirm.is_none());
+    }
+    // NEGATIVE CONTROL: the same key on an active row acts.
+    press(&mut v, &q, &[], 'k');
+    press(&mut v, &q, &[], 'k');
+    assert_eq!(v.selected(&q, now()).unwrap().slug, "next-up");
+    assert!(matches!(press(&mut v, &q, &[], '-'), Ask::Bump(..)));
+}
+
+#[test]
+fn slash_searches_with_a_project_token_and_enter_applies_it() {
+    let q = fixture();
+    let mut v = QueueView::default();
+    press(&mut v, &q, &[], 'j');
+    press(&mut v, &q, &[], '/');
+    for ch in "project:dotfiles".chars() {
+        assert_eq!(
+            press(&mut v, &q, &[], ch),
+            Ask::Done,
+            "typed into the query"
+        );
+    }
+    assert_eq!(slugs(&v, &q).len(), 4, "nothing applies before Enter");
+    assert!(text(&q, &v, 160).contains("| /project:dotfiles_"));
+    assert_eq!(
+        v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now()),
+        Ask::Done
+    );
+    assert_eq!(slugs(&v, &q), ["next-up", "night-sweep"]);
+    assert_eq!(v.table.sel, 0);
+    let s = text(&q, &v, 160);
+    assert!(
+        s.contains("2 of 5") && s.contains("| /project:dotfiles"),
+        "{s}"
+    );
+    assert!(!s.contains("Pick a side"), "{s}");
+    // A word searches the slug and tags too: `night` finds night-sweep by its tag.
+    v.table.view.q = "night".into();
+    assert_eq!(slugs(&v, &q), ["night-sweep"]);
+    // Esc clears the view; with it clear Esc is the app's.
+    let esc = || KeyEvent::from(KeyCode::Esc);
+    assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Done);
+    assert!(v.table.is_default());
+    assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Pass);
+    v.table.view.q = "zzz".into();
+    assert!(text(&q, &v, 160).contains("No item matches"));
+}
+
+#[test]
+fn an_old_section_id_opens_the_table_on_its_chip_and_other_words_search() {
+    let q = fixture();
+    for (old, chip, n) in [
+        ("waiting", "needs you", 1),
+        ("running", "running", 1),
+        ("queued", "ready", 2),
+        ("done", "done", 1),
+    ] {
+        let mut v = QueueView::default();
+        v.open(old);
+        assert_eq!(v.table.view.state, chip, "{old}");
+        assert!(v.table.view.q.is_empty());
+        assert_eq!(slugs(&v, &q).len(), n, "{old}");
+    }
+    let mut v = QueueView::default();
+    v.open("Running");
+    assert_eq!(v.table.view.state, "running", "case does not matter");
+    v.open("landed");
+    assert_eq!(v.table.view.q, "landed");
+    assert_eq!(
+        slugs(&v, &q),
+        ["landed"],
+        "a slug finds its item, done ones too"
+    );
+    v.open("Running");
+    v.open("project:game");
+    assert_eq!(v.table.view.q, "project:game");
+    assert_eq!(
+        v.table.view.state, "all",
+        "a new request starts from the table's own view, over every row"
+    );
+    // agent-web's section ids open their chip; Stuck has none and shows the page as it is.
+    for (id, chip) in [("needs", "needs you"), ("pr", "on a PR"), ("next", "ready")] {
+        v.open(id);
+        assert_eq!(v.table.view.state, chip, "{id}");
+    }
+    v.open("stuck");
+    assert!(v.table.is_default());
+    v.open("candidates");
+    assert!(v.cands_open && v.table.is_default());
+    v.open("table");
+    assert!(v.table.is_default());
+    v.open("  ");
+    assert!(v.table.is_default());
+}
+
+#[test]
+fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
+    let mut q = fixture();
+    q.items.extend(hub_core::queue::parse(concat!(
+            r#"{"slug":"shipped","project":"dotfiles","mode":"oneshot","weight":"heavy","priority":"high","type":"feat","size":"m","account":"a2","model":"opus","tags":"night","queued":"2026-11-03T08:00:00Z","ready":"2026-11-03T08:10:00Z","started":"2026-11-03T08:25:00Z","waiting":"2026-11-03T09:00:00Z","finished":"2026-11-03T09:30:00Z","state":"done","status":"ok","pr":"o/r#7","merged":"abcdef1234567","cost_usd":"6.10","task":"feat(x): Ship it\nthe body"}"#,
+            "\n",
+        )));
+    let mut v = all();
+    v.table.view.q = "shipped".into();
+    assert_eq!(
+        v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now()),
+        Ask::Done
+    );
+    assert!(v.detail);
+    let s = text(&q, &v, 100);
+    for want in [
+        "shipped",
+        "done (ok)",
+        "oneshot heavy",
+        "dotfiles",
+        "feat",
+        "a2",
+        "opus",
+        "night",
+        "PR r#7 merged",
+        "$6.10",
+        "in -  wait 15m  run 1h05m  lead 1h30m",
+    ] {
+        assert!(s.contains(want), "{want} missing from\n{s}");
+    }
+    let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h}\n{s}"));
+    let order = [
+        "queued ",
+        "ready ",
+        "started ",
+        "waiting ",
+        "finished ",
+        "merged ",
+    ];
+    let pos: Vec<usize> = order.iter().map(|h| at(&format!("\n{h}")) + 1).collect();
+    assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
+    // Gaps are minutes from the step before: ready +10m, started +15m, waiting +35m, finished +30m.
+    for (stage, gap) in [
+        ("ready", "+10m"),
+        ("started", "+15m"),
+        ("waiting", "+35m"),
+        ("finished", "+30m"),
+    ] {
+        let row = s.lines().find(|l| l.starts_with(&format!("{stage} ")));
+        assert!(row.is_some_and(|l| l.contains(gap)), "{stage}\n{s}");
+    }
+    assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
+    assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
+    assert!(
+        !s.contains("HISTORY"),
+        "a history not asked for draws nothing\n{s}"
+    );
+    // The open detail asks for its history once; it says it reads, then draws the steps under
+    // the timeline. A read for an item left since is dropped.
+    assert_eq!(v.wants_history(Some(&q), now()), Some("shipped".into()));
+    assert_eq!(v.wants_history(Some(&q), now()), None, "asked once");
+    assert!(text(&q, &v, 100).contains("HISTORY  reading..."));
+    v.read_history("other".into(), Ok(History::default()));
+    assert!(text(&q, &v, 100).contains("HISTORY  reading..."));
+    let step = hub_core::item_history::Line {
+        at: "2026-11-03T09:30:00Z".into(),
+        text: "merged o/r#7".into(),
+    };
+    let read = History {
+        attempts: 2,
+        steps: 25,
+        lines: vec![step],
+        days: 30,
+    };
+    v.read_history("shipped".into(), Ok(read));
+    let s = text(&q, &v, 100);
+    assert!(s.contains("HISTORY  2 attempts, 25 steps, last 1"), "{s}");
+    let (timeline, hist) = (s.find("\nmerged "), s.find("HISTORY"));
+    assert!(timeline.is_some() && timeline < hist, "{s}");
+    assert!(s.contains("merged o/r#7"), "{s}");
+    v.read_history("shipped".into(), Err("boom".into()));
+    assert!(text(&q, &v, 100).contains("no history: boom"));
+    // Esc closes the detail first, and the query stays; the history goes with it.
+    let esc = || KeyEvent::from(KeyCode::Esc);
+    assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Done);
+    assert!(!v.detail && v.table.view.q == "shipped");
+    assert!(text(&q, &v, 100).contains("STATE"));
+    assert_eq!(v.wants_history(Some(&q), now()), None);
+    assert!(v.history.is_none(), "a shut detail holds no history");
+}
+
+#[test]
+fn a_done_row_shows_its_pr_in_the_column_and_flags_a_finish_with_no_proof() {
+    let mut q = fixture();
+    q.items.extend(hub_core::queue::parse(concat!(
+            r#"{"slug":"merged-one","project":"dotfiles","state":"done","status":"ok","outcome":"landed","pr":"o/r#7","merged":"abc","cost_usd":"6.10","finished":"2026-11-03T12:00:00Z","task":"Merged one"}"#,
+            "\n",
+            r#"{"slug":"nothing-shown","project":"dotfiles","state":"done","status":"ok","outcome":"no-pr","cost_usd":"0","finished":"2026-11-03T12:00:00Z","task":"Nothing shown"}"#,
+            "\n",
+            r#"{"slug":"broke","project":"dotfiles","state":"done","status":"failed","finished":"2026-11-03T12:00:00Z","task":"Broke"}"#,
+            "\n",
+        )));
+    let s = text(&q, &all(), 200);
+    assert!(line(&s, "Merged one").contains("r#7"), "{s}");
+    assert!(line(&s, "Nothing shown").contains("! none"), "{s}");
+    assert!(line(&s, "Broke").contains("failed"), "{s}");
+    let mut v = all();
+    v.table.view.q = "merged-one".into();
+    v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
+    let s = text(&q, &v, 200);
+    assert!(s.contains("PR r#7 merged") && s.contains("$6.10"), "{s}");
+}
+
+#[test]
+fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
+    let n = 200;
+    let jsonl: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"slug":"d-{i}","project":"p","state":"done","status":"ok","finished":"2026-11-03T{:02}:{:02}:00Z","task":"T{i}"}}"#,
+                    i / 60 % 24,
+                    i % 60
+                )
+            })
+            .collect();
+    let q = Queue {
+        items: hub_core::queue::parse(&jsonl.join("\n")),
+        ..Default::default()
+    };
+    let v = all();
+    assert_eq!(v.shown(&q, now()).len(), n);
+    let s = text(&q, &v, 120);
+    assert!(!s.contains("older"), "{s}");
+    assert!(
+        s.contains(&format!("{n} of {n}")) && s.contains(&format!("done {n}")),
+        "{s}"
+    );
+    let frame = |v: &QueueView, win| {
+        page(
+            &q,
+            v,
+            None,
+            (&Rail::build(Some(&q), None, now()), false),
+            Palette { no_color: true },
+            now(),
+            120,
+            win,
+        )
+    };
+    let row = |l: &Line| plain(l).contains(" T");
+    let (every, _) = frame(&v, None);
+    let (top, at) = frame(&v, Some((0, 20)));
+    assert_eq!(
+        top.len(),
+        every.len(),
+        "the same lines, so the scroll means the same"
+    );
+    let formatted = top.iter().filter(|l| row(l)).count();
+    assert!(formatted < 50, "one screen of rows, not {n}: {formatted}");
+    let at = at.unwrap();
+    assert_eq!(
+        plain(&top[at]),
+        plain(&every[at]),
+        "the selected row is drawn"
+    );
+    let mut far = all();
+    for _ in 0..150 {
+        far.key(KeyEvent::from(KeyCode::Char('j')), Some(&q), &[], 20, now());
+    }
+    let (l, at) = frame(&far, Some((0, 20)));
+    let at = at.unwrap();
+    assert!(row(&l[at]), "a row far down is drawn once selected");
+    assert_eq!(plain(&l[at]), plain(&every[at]));
+}
+
+#[test]
+fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
+    let q = fixture();
+    let mut v = all();
+    assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
+    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Done);
+    assert_eq!(v.confirm.as_deref(), Some("pick-sides"));
+    assert!(text(&q, &v, 200).contains("Cancel pick-sides?"));
+    assert_eq!(press(&mut v, &q, &[], 'n'), Ask::Done, "n drops it");
+    assert!(v.confirm.is_none());
+    press(&mut v, &q, &[], 'c');
+    assert_eq!(
+        press(&mut v, &q, &[], 'y'),
+        Ask::Cancel("pick-sides".into())
+    );
+
+    assert_eq!(
+        press(&mut v, &q, &[], '+'),
+        Ask::Bump("pick-sides".into(), "urgent")
+    );
+    for _ in 0..3 {
+        press(&mut v, &q, &[], 'j');
+    }
+    let at = |v: &QueueView| v.selected(&q, now()).unwrap().slug.clone();
+    assert_eq!(at(&v), "night-sweep");
+    assert_eq!(press(&mut v, &q, &[], '-'), Ask::Done);
+    assert!(
+        matches!(&v.said, Some(Err(e)) if e.contains("already low")),
+        "{:?}",
+        v.said
+    );
+    // One step up the four words: low -> normal (queue::PRIORITIES).
+    assert_eq!(
+        press(&mut v, &q, &[], '+'),
+        Ask::Bump("night-sweep".into(), "normal")
+    );
+    press(&mut v, &q, &[], 'k');
+    assert_eq!(at(&v), "next-up");
+    assert_eq!(press(&mut v, &q, &[], '+'), Ask::Done);
+    assert!(
+        matches!(&v.said, Some(Err(e)) if e.contains("already urgent")),
+        "{:?}",
+        v.said
+    );
+    assert_eq!(
+        press(&mut v, &q, &[], '-'),
+        Ask::Bump("next-up".into(), "high")
+    );
+
+    v.running = Some("cancel x".into());
+    press(&mut v, &q, &[], 'c');
+    assert!(v.confirm.is_none(), "no second action while one runs");
+    assert_eq!(press(&mut v, &q, &[], 'o'), Ask::Pass);
+    for _ in 0..10 {
+        press(&mut v, &q, &[], 'j');
+    }
+    assert_eq!(at(&v), "landed", "j stops at the last row, a done one");
+}
+
+#[test]
+fn a_new_read_keeps_the_selection_on_its_slug() {
+    let q = fixture();
+    let mut v = all();
+    v.table.sel = 2;
+    assert_eq!(v.selected(&q, now()).unwrap().slug, "next-up");
+    let mut fewer = fixture();
+    fewer.items.retain(|i| i.slug != "pick-sides");
+    v.reselect(Some("next-up".into()), &fewer, &[], now());
+    assert_eq!(v.selected(&fewer, now()).unwrap().slug, "next-up");
+    v.reselect(Some("landed".into()), &fewer, &[], now());
+    assert_eq!(
+        v.selected(&fewer, now()).unwrap().slug,
+        "landed",
+        "a done row keeps its place too"
+    );
+    v.reselect(Some("gone".into()), &Queue::default(), &[], now());
+    assert_eq!(v.table.sel, 0);
+}
+
+#[test]
+fn the_state_legend_is_behind_question_mark_not_on_the_page() {
+    let q = fixture();
+    let mut v = QueueView::default();
+    let said = |v: &QueueView| text_with(&q, v, None, 200);
+    assert!(
+        !said(&v).contains("starts when dispatch has a slot"),
+        "off by default"
+    );
+    press(&mut v, &q, &[], '?');
+    assert!(
+        said(&v).contains("starts when dispatch has a slot"),
+        "? opens it"
+    );
+    press(&mut v, &q, &[], '?');
+    assert!(
+        !said(&v).contains("starts when dispatch has a slot"),
+        "? again shuts it"
+    );
+}
+
+#[test]
+fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
+    let q = fixture();
+    let c = Ok(cands());
+    assert!(
+        text_with(&q, &QueueView::default(), Some(&c), 200).contains("bar-17"),
+        "the candidates start open"
+    );
+    let shut = QueueView {
+        cands_open: false,
+        ..QueueView::default()
+    };
+    let s = text_with(&q, &shut, Some(&c), 200);
+    assert!(s.contains("+ CANDIDATES (3, 2 auto)  C opens"), "{s}");
+    assert!(
+        s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
+        "below the queue\n{s}"
+    );
+    assert!(!s.contains("bar-17"), "no row shows while folded\n{s}");
+    assert!(text(&q, &shut, 200).contains("+ CANDIDATES  reading"));
+    let err = Err("no snapshot yet, the next dispatch pass writes one".to_string());
+    assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
+        .contains("No candidates: no snapshot yet, the next dispatch pass writes one"));
+    let mut stamped = cands();
+    let today = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(8, 7, 0)
+        .unwrap();
+    stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
+    let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
+    assert!(
+        s.contains("+ CANDIDATES (3, 2 auto)  as of 08:07  C opens"),
+        "{s}"
+    );
+}
+
+#[test]
+fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
+    let q = fixture();
+    let c = Ok(cands());
+    let v = QueueView::default();
+    let s = text_with(&q, &v, Some(&c), 200);
+    assert!(
+        s.contains("- CANDIDATES (3, 2 auto)  C folds, p promotes"),
+        "{s}"
+    );
+    let (a, b, m) = (line(&s, "bar-17"), line(&s, "ucp-408"), line(&s, "tr-41"));
+    assert!(
+        a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
+        "{s}"
+    );
+    assert!(
+        a.contains("fix the jump arc") && !a.contains("<!--") && !a.contains("#high  "),
+        "{a}"
+    );
+    assert!(
+        a.contains("auto dispatch") && a.contains("due today, #high"),
+        "{a}"
+    );
+    assert!(b.contains("auto held") && !b.contains("unjudged"), "{b}");
+    assert!(m.contains("man ") && !m.contains("held"), "{m}");
+
+    let many: Vec<String> = (0..hub_core::queue::CANDIDATES_SHOWN + 5)
+        .map(|i| format!(r#"{{"key":"k-{i}"}}"#))
+        .collect();
+    let many = hub_core::queue::parse_candidates(&many.join("\n"));
+    let s = text_with(&q, &v, Some(&Ok(many)), 200);
+    assert!(
+        s.contains("CANDIDATES (35, 0 auto)") && s.contains("+5 more"),
+        "{s}"
+    );
+    assert!(s.contains("k-29") && !s.contains("k-30"), "{s}");
+}
+
+#[test]
+fn p_promotes_the_selected_candidate_through_the_boards_start() {
+    let q = fixture();
+    let c = cands().rows;
+    let mut v = QueueView::default();
+    press(&mut v, &q, &c, 'C');
+    assert_eq!(
+        press(&mut v, &q, &c, 'p'),
+        Ask::Done,
+        "shut: nothing to promote"
+    );
+    assert!(
+        matches!(&v.said, Some(Err(e)) if e.contains("C opens")),
+        "{:?}",
+        v.said
+    );
+    press(&mut v, &q, &c, 'C');
+    for _ in 0..4 {
+        press(&mut v, &q, &c, 'j');
+    }
+    assert_eq!(
+        v.selected_cand(&q, &c, now()).unwrap().key,
+        "bar-17",
+        "j runs on past the rows"
+    );
+    assert!(text_with(&q, &v, Some(&Ok(cands())), 200).contains("fix the jump arc"));
+    let Ask::Promote(label, w) = press(&mut v, &q, &c, 'p') else {
+        panic!("p promotes")
+    };
+    assert_eq!(label, "promote shape-city bar-17");
+    assert_eq!(
+        hub_core::tasks::argv(&w).unwrap(),
+        [
+            "fleet-dispatch",
+            "promote",
+            "--project",
+            "shape-city",
+            "--profile",
+            "bnb",
+            "--agent",
+            "--raw",
+            "- [ ] fix the jump arc #high <!-- id:bar-17 -->"
+        ]
+    );
+    // NEGATIVE CONTROL: the human-lane row is promoted with no --agent.
+    press(&mut v, &q, &c, 'j');
+    press(&mut v, &q, &c, 'j');
+    let Ask::Promote(_, w) = press(&mut v, &q, &c, 'p') else {
+        panic!("p promotes")
+    };
+    let argv = hub_core::tasks::argv(&w).unwrap();
+    assert!(argv.contains(&"trader".to_string()), "{argv:?}");
+    assert!(!argv.contains(&"--agent".to_string()), "{argv:?}");
+    assert_eq!(press(&mut v, &q, &c, 'c'), Ask::Done);
+    assert!(v.confirm.is_none(), "c does not cancel a candidate");
+
+    press(&mut v, &q, &c, 'C');
+    assert_eq!(
+        v.table.sel, 3,
+        "folding brings the selection back to the rows"
+    );
+    v.running = Some("promote x".into());
+    press(&mut v, &q, &c, 'C');
+    assert_eq!(
+        press(&mut v, &q, &c, 'p'),
+        Ask::Done,
+        "no second action while one runs"
+    );
+}

@@ -51,9 +51,9 @@ concurrency:
 
 jobs:
   image:
-    # The light pool's dind pods build and run the image; only a fork PR takes a hosted runner, so a
-    # fork's code never runs on the LAN (ar-3017).
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    # The light pool's dind pods build and run the image; only a fork PR, or an urgent item's PR (the
+    # ci-front label, which tests.yml explains), takes a hosted runner, so a fork's code never runs on the LAN (ar-3017).
+    runs-on: ${{ fromJSON(!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 45
     permissions:
       contents: read

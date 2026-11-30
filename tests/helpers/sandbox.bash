@@ -279,8 +279,9 @@ sandbox_stubs() {
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
   ln -sfn "$REPO_ROOT/.local/lib" "$SANDBOX/lib"
-  # And the panel palette, at ../src/tmux.
+  # And the panel palette, at ../src/tmux, and agent-queue's own lib, at ../src/agent-queue.
   mkdir -p "$SANDBOX/src" && ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
+  ln -sfn "$REPO_ROOT/.local/src/agent-queue" "$SANDBOX/src/agent-queue"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.

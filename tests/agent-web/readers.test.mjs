@@ -31,7 +31,7 @@ const SITES = [
   { file: "board.rs", fn: "audit_entry", n: 1, by: "keeps: parses a board write's own body" },
   { file: "cli.rs", fn: "put", n: 1, by: "keeps: the `notes` write spawn" },
   { file: "jobs.rs", fn: "log", n: 1, by: "keeps: parses the row's own log reference; hub_core reads the log" },
-  { file: "main.rs", fn: "project_dirs", n: 1, by: "keeps: file-watcher targets, not a store read" },
+  { file: "watcher.rs", fn: "project_dirs", n: 1, by: "keeps: file-watcher targets, not a store read" },
   { file: "main.rs", fn: "run_cmd", n: 1, by: "keeps: runs an action's command, never a read" },
   { file: "main.rs", fn: "ask_preview", n: 1, by: "keeps: serves the bytes of the file hub_core::outbound names" },
   { file: "main.rs", fn: "answer", n: 1, by: "keeps: `agent-ask answer` is a write" },
@@ -54,7 +54,8 @@ export function scan(text) {
   return hits;
 }
 
-const read = () => readdirSync(dir).filter((f) => f.endsWith(".rs")).map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
+// tests.rs is the crate's test module (a child of main.rs), all test code.
+const read = () => readdirSync(dir).filter((f) => f.endsWith(".rs") && f !== "tests.rs").map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
 
 test("the scan sees a shell-out, a file read, a stat and a parse, and skips comments and test code", () => {
   const src = [

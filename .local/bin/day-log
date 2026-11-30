@@ -11,7 +11,7 @@
 #   day-log finalize [--date D]   re-gather D (default yesterday), write its notes ref
 #                                 refs/<D>/shipped.md, print one summary line
 #   day-log nightly [--date D]    close a finished day (the nightly-measure runner's token-usage step): token
-#                                 snapshot, CI, finalize and the week
+#                                 snapshot, CI, finalize and the week; a Sunday also files the week's gate changes
 #   day-log week [--date D] [--json | --line]   "what moved": 7 finished days against the 7 before
 # Deterministic, no model: the PR store (schedules-sync prs), the fleet state document, fleet-bench, agent-usage,
 # agent-hold, hub-figure, the shepherd's watch log and the nightly token-usage snapshot. The live sections (waiting on you, fleet, done,
@@ -56,7 +56,9 @@ SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 export DAYLOG_DIR DAYLOG_BENCH_CMD DAYLOG_USAGE_CMD DAYLOG_OUTCOMES_DIR DAYLOG_QUEUE_CMD DAYLOG_NOTES_DIR SCHEDULES_SYNC DAYLOG_FLEET_CMD
 export DAYLOG_RUNS DAYLOG_CALLS DAYLOG_AGENTS_DIR DAYLOG_JUDGE_CMD DAYLOG_HUB_CMD DAYLOG_NOTES_CMD
 
-say() { printf 'day-log: %s\n' "$*" >&2; }
+SAY_PREFIX='day-log'
+# shellcheck source=../lib/say.sh
+. "$HERE/../lib/say.sh"
 now() { printf '%s' "${DAYLOG_NOW:-$(date +%s)}"; }
 today() { date -d "@$(now)" +%F; }
 valid_day() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; }
@@ -417,6 +419,8 @@ nightly() {
   DAYLOG_CI_FILE="$tmp" finalize "$day" || failed+=(finalize)
   [ -z "$tmp" ] || rm -f "$tmp"
   "$SNAPSHOTS" week --date "$day" --write || failed+=(week)
+  # Sunday closes the week: the gate changes it merged go to the inbox as one report (Monday morning).
+  [ "$(date -d "$day" +%u)" != 7 ] || $DAYLOG_BENCH_CMD gates --file --until "$day" >/dev/null || failed+=(gates)
   # Each step that failed is named, so the runner's why says where to look.
   [ "${#failed[@]}" = 0 ] || { rc=1; say "nightly $day failed: ${failed[*]}"; }
   why="day-log nightly $day rc=$rc${failed[*]:+, failed: ${failed[*]}}"
