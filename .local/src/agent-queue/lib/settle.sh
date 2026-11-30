@@ -1,0 +1,531 @@
+# shellcheck shell=bash
+# agent-queue lib/settle.sh: cancel, return, reclose and settle-after: closing an item and settling the after: chain behind it, with the cancel guard and the ask and answer settle steps.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# close_on <host> <tmux-close args...> -- tmux-close here, or on that fleet worker over ssh.
+close_on() {
+  local host="$1"; shift
+  [ -n "$host" ] || { "$TMUX_CLOSE" "$@"; return; }
+  # shellcheck source=../lib/fleet-hosts.sh
+  declare -F fleet_host_run >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
+  fleet_host_run "$host" tmux-close "$@"
+}
+
+cmd_cancel() {
+  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--ask <id>]}" f why="" ask="" by
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      *) die "usage: agent-queue cancel <slug> [--why <text>] [--ask <id>]" ;;
+    esac
+  done
+  cancel_check "$why"
+  by="$(cancel_who)"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
+  cancel_guard "$f" "$ask"
+  why="$(cancel_why "$why" "$ask")"
+  cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
+  unlock
+  front_sync "$slug"
+}
+
+# cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
+# when it owns one, then status, cancelled_by:, cancel_why:, cancel_cause: and, for a return, end_reason:.
+# The caller holds the lock and has checked <why>.
+cancel_close() {
+  local f="$1" why="$2" by="$3" cause="$4" end="$5" slug session server window host dest was origin
+  slug="$(fm_get "$f" slug)"
+  # `session:` is <server>:<tmux session>; a value with no server names nothing to kill.
+  session="$(fm_get "$f" session)"; server="${session%%:*}"; window="$(fm_get "$f" window)"
+  case "$session" in *:*) session="${session#*:}" ;; *) session='' ;; esac
+  # A session on a fleet worker is closed there: here the same name is some other session.
+  host="$(fm_get "$f" host)"
+  was="$(state_of "$f")" origin="$(fm_get "$f" origin)"
+  fm_set "$f" status cancelled
+  fm_set "$f" finished "$(now_utc)"
+  header_del "$f" end_reason
+  cancel_stamp "$f" "$why"
+  [ -z "$cause" ] || fm_set "$f" cancel_cause "$cause"
+  [ -z "$end" ] || fm_set "$f" end_reason "$end"
+  stamp_outcome "$f"
+  dest="$(move_to "$f" "done")" || die "could not move $f"
+  # A return says so in the chain record too, where the item file is no longer at hand.
+  [ -z "$end" ] || why="$end: $why"
+  item_event item-cancelled "$dest" --to done ${by:+--by "$by"} ${why:+--why "$why"}
+  # Close what the item owns, after its event is written, so a close that ends the caller cannot lose
+  # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
+  # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
+  # nothing. tmux-close spares world sessions.
+  if [ -n "$session" ] && [ "$was" != queued ] && [ -z "${AQ_RETURN_KEEP_SESSION-}" ]; then
+    # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
+    # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
+    # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
+    if { [ -z "$host" ] || [ "$host" = "$(this_host)" ]; } && [ "$(own_session)" = "$server:$session" ]; then
+      echo "agent-queue: left $server:$session open: it is the caller's own session, which winds itself down" >&2
+    elif [ -n "$window" ]; then
+      close_on "$host" -L "$server" window "$window" 2>/dev/null && echo "closed window $window of $session" ||
+        echo "agent-queue: window $window was not open on $server" >&2
+    elif [ -n "$origin" ]; then
+      close_on "$host" -L "$server" session "$session" && echo "killed session $session" ||
+        echo "agent-queue: session $session was not closed on $server" >&2
+    else
+      echo "agent-queue: left $server:$session open: a hand-started item that recorded no window owns no session" >&2
+    fi
+  fi
+  echo "${end:-cancelled} $slug -> $dest"
+}
+
+# dead_cause <file> -> why an item about to be cancelled is already dead, from the file alone: the
+# first slug in its after: that closed other than ok, and what that item recorded: its own
+# cancel_cause: when it was itself a cascade, so the root cause is carried down a chain, else who closed
+# it and why. Empty when no after: slug closed dead.
+dead_cause() {
+  local root s st pf c by why
+  root="$(dead_root "$1")" || return 0
+  s="${root% *}" st="${root#* }"
+  pf="$(latest_done "$s")"
+  c="$(fm_get "$pf" cancel_cause)"
+  if [ -z "$c" ]; then
+    by="$(fm_get "$pf" cancelled_by)" why="$(fm_get "$pf" cancel_why)"
+    c="after $s closed $st${by:+ by $by}${why:+: $why}"
+  fi
+  printf '%s' "$c"
+}
+
+# dead_root <file> -> "<slug> <status>": the first slug in the item's after: that closed other than
+# ok, the one its dead hold names (hold_for). Fails when none did.
+dead_root() {
+  local s AST
+  for s in $(fm_get "$1" after); do
+    after_status "$s"
+    case "$AST" in ok | "") continue ;; esac
+    printf '%s %s' "$s" "$AST"
+    return 0
+  done
+  return 1
+}
+
+# chain_of <slug> <file> -> "<slug><TAB><file>" for the item and every queued item after: it,
+# transitively, the item first: what a return takes with it. Only queued items wait on an item still
+# open, so only they follow.
+chain_of() {
+  local -a chain=("$1") files=("$2")
+  local i=0 s g
+  while [ "$i" -lt "${#chain[@]}" ]; do
+    s="${chain[i]}"; i=$((i + 1))
+    while IFS= read -r g; do
+      [ -n "$g" ] && waits_on "$g" "$s" || continue
+      case " ${chain[*]} " in *" $(fm_get "$g" slug) "*) continue ;; esac
+      chain+=("$(fm_get "$g" slug)") files+=("$g")
+    done < <(items_in "$AQ_DIR/queued")
+  done
+  for i in "${!chain[@]}"; do printf '%s\t%s\n' "${chain[i]}" "${files[i]}"; done
+}
+
+# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan
+# pass runs it on a started row no active item names, before the timer un-starts it. An item that closed ok
+# with no PR closes its row from the host that ran the move, so a fleet worker whose ~/.notes does not sync
+# lost it (ar-6517: razer-laptop's notes sat in a merge conflict from 2026-11-25, about 30 rows stayed
+# started, and each was un-started at 72h, started by the fill, refused as finished, and orphaned again).
+cmd_reclose() {
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
+  [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
+  f="$(row_last_done "$row")"
+  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
+  [ "$rc" != 0 ] || return 1
+  [ "$rc" = 1 ] || return 2
+  out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [[ "$out" == *": board row ${row#*:} closed" ]]
+}
+
+# return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
+# returned, its board row is un-started (the row holds the brief, so nothing goes with the item),
+# and every queued item after: it goes back too, transitively, each with cancel_cause: naming the
+# item returned. A plain cancel leaves those items dead (their
+# after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
+# 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
+# --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
+cmd_return() {
+  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--drop]"
+  local slug="${1:?$usage}" why="" ask="" drop="" f g s
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      --drop) drop=1; shift ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [ -n "$why" ] || die "a return says why: $usage"
+  cancel_check "$why"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
+  # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.
+  local -a chain=() files=()
+  while IFS=$'\t' read -r s g; do chain+=("$s") files+=("$g"); done < <(chain_of "$slug" "$f")
+  return_chain "$slug" "$why" "$ask" "$drop"
+}
+
+# return_chain <slug> <why> <ask> <drop> [<failed slug> <cause>] -- cmd_return's work on the items the caller
+# named in its chain and files arrays, under the lock it holds; lets the lock go. With no failed slug the chain
+# is <slug> and the items after it, the first keeping the cause it was already dead by. With one (settle-after)
+# the chain is only the items after that failed item, each recording <cause>, and a row's wait on the failed
+# item's row is kept (AQ_KEEP_AFTER, pending_gates): its row runs again, and they start once it lands.
+return_chain() {
+  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause
+  # The failed item stays an after: of the items it returns only when it has a row to run again; without one it is settled.
+  local AQ_KEEP_AFTER=""
+  [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
+  by="$(cancel_who)"
+  local -a rows=() profs=() lanes=()
+  for i in "${!chain[@]}"; do
+    rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" lane)")
+  done
+  # An item with a board row goes back to it with its brief, so a plain return of it is not held. The
+  # cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
+  # and an item with no row would leave the human's work nowhere.
+  for i in "${!chain[@]}"; do
+    [ -z "$drop" ] && [ -n "${rows[i]}" ] || cancel_guard "${files[i]}" "$ask"
+  done
+  why="$(cancel_why "$why" "$ask")"
+  # What each item still waits on goes back onto its row, worked out before any item closes: a
+  # follower's after: names an item still live here. One that has no board form refuses the return.
+  local -a gates=()
+  local gt
+  for i in "${!chain[@]}"; do
+    gt=""
+    if [ -z "$drop" ] && [ -n "${rows[i]}" ]; then gt="$(return_gates "${files[i]}" " ${chain[*]} ")" || exit 1; fi
+    gates+=("$gt")
+  done
+  for i in "${!chain[@]}"; do
+    # The root keeps the cause it was already dead by, if any; each follower names the item returned, or
+    # the failed item it waited on.
+    if [ -n "$failed" ]; then cause=$fcause
+    elif [ "$i" -eq 0 ]; then cause="$(dead_cause "${files[i]}")"; else cause="returned with $slug"; fi
+    cancel_close "${files[i]}" "$why" "$by" "$cause" returned
+  done
+  # notes writes the rows and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
+  unlock
+  # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
+  local rc=0 did=un-started
+  [ -z "$drop" ] || did=dropped
+  for i in "${!chain[@]}"; do
+    [ -n "${rows[i]}" ] || continue
+    # The gates go on while the row is still started, so no pass can pick it open without them; a row
+    # that did not take them stays started rather than open with nothing to wait on.
+    # shellcheck disable=SC2086 # gates[i] is a space-separated list of hashtags
+    if [ -n "${gates[i]}" ] && ! gate_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${gates[i]}; then
+      echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
+      rc=1; continue
+    fi
+    unstart_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
+      { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $UNSTART_HINT" >&2; rc=1; }
+  done
+  return "$rc"
+}
+
+# settle-after <slug> [<ask id>] | --all -- the queued items after: an item that closed failed (chain_of, the
+# failed item left out), which hold_for reads as dead for good (ar-6144). They go back to their board rows,
+# each still waiting on the failed item's row (#after/<its id>, return_chain), when that row runs again on
+# its own: the failed item has a row, every item after it has one, none is the human's work (human_work), and
+# the row has tries left (settle_tries). Each closes returned, its cancel_cause naming the failed item, and
+# the record says "returned: <slug> failed". Otherwise one ask is filed for the chain (settle_ask): its id
+# goes on each item as dead_ask:, so a later call files none while it is pending and acts on its answer
+# once answered (return, drop, keep); the ask's resume runs this again with its id. A slug live again, closed
+# other than failed, or with nothing after it, is left alone. --all runs it for each failed slug a queued
+# item's dead hold names: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
+cmd_settle_after() {
+  local usage="usage: agent-queue settle-after <slug> [<ask id>] | --all"
+  [ "${1:-}" != --all ] || { settle_after_all; return; }
+  local slug="${1:?$usage}" aid="${2:-}" g i have="" row end left="" why="" rowless="" human="" SF
+  local -a chain=() files=()
+  # One settle at a time, from the check for an ask to its stamp: the move's own settle and a reap tick's
+  # --all in the seconds an ask takes to post would each file one. A settle that waits past LOCK_WAIT
+  # leaves the chain to the one running, and the next tick reads what it did.
+  mkdir -p "$AQ_DIR" && exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 ||
+    { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
+  lock
+  settle_chain "$slug" || { unlock; return 0; }
+  have="$(settle_have)"
+  row="$(item_row "$SF")" end="$(fm_get "$SF" end_reason)"
+  for i in "${!files[@]}"; do
+    [ -n "$(item_row "${files[i]}")" ] || rowless+=" ${chain[i]}"
+    ! human_work "$(fm_get "${files[i]}" from)" "$(fm_get "${files[i]}" tags)" || human+=" ${chain[i]}"
+  done
+  unlock
+  # An ask filed before this close was about an earlier failure of <slug> (a repeat that failed again): it decides nothing now.
+  [ -z "$have" ] || [ "$(ask_created "$have")" -ge "$(date -d "$(fm_get "$SF" finished)" +%s 2>/dev/null || echo 0)" ] || have=""
+  # A resume names its ask: one the chain no longer waits on is spent.
+  [ -z "$aid" ] || [ "$aid" = "$have" ] || return 0
+  if [ -n "$have" ]; then
+    case "$(ask_pending "$have")" in
+      "") SETTLE_RESUME=$aid settle_answer "$slug" "$have"; return ;;
+      # Cancelled or gone, it decides nothing: ask again.
+      cancelled* | "no such ask") ;;
+      *) settle_stamp "$slug" "$have"; return 0 ;;
+    esac
+  fi
+  [ -n "$row" ] || why="$slug has no board row to run again"
+  [ -z "$rowless" ] || why="${rowless# } has no board row to go back to"
+  [ -z "$human" ] || why="${human# } is work the human asked for"
+  if [ -z "$why" ]; then
+    left="$(settle_tries "$SF")"
+    [ "$left" != 0 ] || why="its row ${row#*:} has no tries left"
+  fi
+  [ -z "$why" ] || { settle_ask "$slug" "$why" "$row" "$rowless" "$end"; return; }
+  [ -n "$left" ] || echo "agent-queue: the tries left on $slug's row ${row#*:} could not be read (fleet-dispatch row-tries), so the items after it go back to the board, where that row's own retry gate still holds it" >&2
+  local err rc=0
+  # A return files no ask, and settle_chain re-reads the chain under the queue lock: the settle lock goes.
+  exec 9>&-
+  err="$(mktemp)"
+  ( lock; settle_chain "$slug" || { unlock; exit 0; }
+    return_chain "$slug" "$slug failed" "" "" "$slug" "$(settle_cause "$slug" "$end")" ) 2>"$err" || rc=$?
+  why="$(grep -m1 . "$err")"; cat "$err" >&2; rm -f "$err"
+  [ "$rc" != 0 ] || return 0
+  # A return that refused before closing anything (an after: with no board form) leaves the items queued: ask, or every tick refuses again.
+  exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 && [ -z "$(settle_have "$slug")" ] &&
+    settle_ask "$slug" "returning them failed: ${why#agent-queue: }" "$row" "$rowless" "$end" || true
+  return "$rc"
+}
+
+# ask_created <id> -> when the ask was filed, as epoch seconds; 0 when that cannot be read.
+ask_created() {
+  local f c
+  f="$(compgen -G "$AQ_ASKS/*/$1.md" | awk 'NR == 1')"
+  [ -n "$f" ] && c="$(sed -n '/^created: /{s///p;q;}' "$f")" && date -d "$c" +%s 2>/dev/null || echo 0
+}
+
+# settle_have [<slug>] -> the dead_ask: one of the items after the failed <slug> names, if any; with no slug, of
+# the caller's files array, under the lock it holds.
+settle_have() {
+  local g SF
+  if [ -n "${1-}" ]; then
+    local -a chain=() files=()
+    lock_read; settle_chain "$1" || { unlock_read; return 0; }; unlock_read
+  fi
+  for g in "${files[@]}"; do fm_get "$g" dead_ask | grep . && return 0; done
+  return 0
+}
+
+# settle_cause <slug> <end> -> the cancel_cause of an item returned after the failed <slug>.
+settle_cause() { printf 'returned with %s, which closed failed%s' "$1" "${2:+ (end $2)}"; }
+
+# settle_chain <slug> -> fills the caller's chain and files arrays with the queued items after: the done-failed
+# item <slug> (chain_of, <slug> left out) and sets SF to its file; fails when <slug> is live again, did not
+# close failed, or nothing waits on it. The caller holds the lock.
+settle_chain() {
+  local s g
+  chain=() files=() SF=""
+  [ -z "$(find_item "$1")" ] || return 1
+  SF="$(latest_done "$1")"
+  [ -n "$SF" ] && [ "$(fm_get "$SF" status)" = failed ] || return 1
+  while IFS=$'\t' read -r s g; do [ "$s" = "$1" ] || { chain+=("$s"); files+=("$g"); }; done < <(chain_of "$1" "$SF")
+  [ "${#chain[@]}" -gt 0 ]
+}
+
+# settle_tries <failed file> -> the tries its row has left after this failure, as fleet-dispatch's retry gate
+# counts them (row-tries: DISPATCH_FIX_TRIES less the failures since the row's last `cleared`, 0 once one holds
+# it), or nothing when that cannot be read. This failure counts unless its end says nothing about the model
+# (unrated_end) or it was a return, as settle_row records it.
+settle_tries() {
+  local row lane end n
+  row="$(item_row "$1")" lane="$(fm_get "$1" lane)" end="$(fm_get "$1" end_reason)"
+  n="$(fleet-dispatch row-tries "${row%%:*}" "${lane:-agent}" "${row#*:}" "$(fm_get "$1" slug)" </dev/null 2>/dev/null 9>&-)"
+  [[ "$n" =~ ^[0-9]+$ ]] || return 0
+  unrated_end "$end" || [ "$end" = returned ] || [ "$n" -eq 0 ] || n=$((n - 1))
+  printf '%s' "$n"
+}
+
+# settle_ask <slug> <why> <row> <rowless> <end> -- file the chain's one ask: return (every item after it has a
+# row) or keep, and drop. Its resume runs settle-after with the ask id; settle_stamp marks the items.
+settle_ask() {
+  local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note prof list n opts rec ctx q aid err
+  local -a chain=() files=()
+  lock_read
+  settle_chain "$slug" || { unlock_read; return 0; }
+  unlock_read
+  title="$(fm_get "$SF" title)"; [ -n "$title" ] || title="$(fm_body "$SF" | awk 'NR==1')"
+  note="$(fm_get "$SF" note)" prof="$(fm_get "$SF" profile)"
+  list="${chain[*]}" n=${#chain[@]}
+  if [ -z "$rowless" ]; then
+    local wait="no longer waiting on $slug, which has no row"
+    [ -z "$row" ] || wait="each waiting on the row ${row#*:} of $slug to land"
+    [[ "$why" != *"no tries left"* ]] || wait+=", which its failures hold until the ask about that row is answered retry"
+    opts="return=send $list back to their board rows, $wait, to be judged and started again"
+    rec=return
+  else
+    opts="keep=leave $list queued behind $slug: they start only if $slug is queued again and lands"
+    rec=keep
+  fi
+  opts+="|drop=drop $list from the queue and close their board rows undelivered"
+  ctx="A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. $slug (${title:0:120}) closed failed${end:+ (end $end)}${note:+: ${note:0:200}}. The $n queued items after it ($list) start only once it lands, so as they are they never start. They were not sent back on their own because $why."
+  q="$slug failed: what happens to the $n queued items waiting on it?"
+  err="$(mktemp)"
+  aid="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
+    AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" post --kind gate --project "$(fm_get "$SF" project)" \
+    ${prof:+--profile "$prof"} \
+    --options "$opts" --recommend "$rec" --why "nothing else decides it: the items wait on $slug for good" \
+    --context "$ctx" --resume "run: agent-queue settle-after $slug" -- "$q" </dev/null 2>"$err" 8>&- 9>&- | tail -n 1)"
+  if ! [[ "$aid" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "agent-queue: the ask for the $n items after failed $slug did not post ($(grep -m1 . "$err")), so they stay as they are for the next settle-after" >&2
+    rm -f "$err"; return 1
+  fi
+  rm -f "$err"
+  settle_stamp "$slug" "$aid"
+  echo "asked $aid: $slug failed, $n items after it ($list)"
+}
+
+# settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
+# dead_ask: <id>, and the record an `asked` line for it.
+settle_stamp() {
+  local slug=$1 aid=$2 i SF
+  local -a chain=() files=()
+  lock
+  settle_chain "$slug" || { unlock; return 0; }
+  for i in "${!files[@]}"; do
+    [ "$(fm_get "${files[i]}" dead_ask)" != "$aid" ] || continue
+    fm_set "${files[i]}" dead_ask "$aid"
+    item_event asked "${files[i]}" --why "ask $aid: $slug failed"
+  done
+  unlock
+}
+
+# settle_answer <slug> <ask id> -- act on the answered ask of the chain after the failed <slug>: return sends
+# the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), keep leaves
+# them. An answer that picks no option is said, and leaves them as well.
+settle_answer() {
+  local slug=$1 aid=$2 pick f ans names SF
+  local -a chain=() files=()
+  exec 9>&-
+  f="$(compgen -G "$AQ_ASKS/*/$aid.md" | awk 'NR == 1')"
+  ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"; pick="${ans,,}"
+  case "$pick" in return | drop | keep) ;; *)
+    names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$aid" 2>/dev/null)" pick=""
+    [ "$(grep -c . <<<"$names")" != 1 ] || pick="${names,,}" ;;
+  esac
+  case "$pick" in
+    keep) return 0 ;;
+    return | drop)
+      ( lock; settle_chain "$slug" || { unlock; exit 0; }
+        return_chain "$slug" "$slug failed" "$aid" "$([ "$pick" = return ] || echo 1)" "$slug" "$(settle_cause "$slug" "$(fm_get "$SF" end_reason)")" ) ;;
+    # Said on the ask's resume, the call that names it, not on every tick after: it is kept until settled by hand.
+    *) [ -z "${SETTLE_RESUME-}" ] || echo "agent-queue: ask $aid on the items after failed $slug is answered '${ans:-nothing}', which picks none of its options, so they stay queued: settle them by hand (agent-queue return <slug> --why <why>)" >&2 ;;
+  esac
+}
+
+# settle_after_all -- settle-after for each failed slug the dead hold of a queued item names (dead_root).
+settle_after_all() {
+  local g root rc=0
+  local -A roots=()
+  lock_read
+  while IFS= read -r g; do
+    root="$(dead_root "$g")" || continue
+    [ "${root#* }" != failed ] || roots[${root% *}]=1
+  done < <(items_in "$AQ_DIR/queued")
+  unlock_read
+  for root in "${!roots[@]}"; do ( cmd_settle_after "$root" ) || rc=1; done
+  return "$rc"
+}
+
+# cancel_record_only <slug>: an item whose file was deleted outside agent-queue still sits at its
+# last step in the chain record (notes log --steps), which fleet-bench counts as chain_drift for
+# good. Cancel closes it there, with the project and title of its add; no row is named.
+cancel_record_only() {
+  local slug=$1 why=${2-} by=${3-} added
+  record_active "$slug" || die "nothing active with slug $slug"
+  added=$(notes log --days 3650 --item "$slug" --json 2>/dev/null | jq -sc 'map(select(.action == "item-added")) | last // {}')
+  chain_event queue item-cancelled "$(jq -r '.from // "-"' <<<"$added")" "$(jq -r '.text // "-"' <<<"$added")" \
+    --item "$slug" --to done ${by:+--by "$by"} ${why:+--why "$why"}
+  # chain_event swallows a failed write, and here the write is the whole cancel
+  ! record_active "$slug" || die "$slug is still active in the record: notes ingest record did not close it"
+  echo "cancelled $slug in the record: its file was already gone"
+}
+
+record_active() {
+  notes log --steps --json 2>/dev/null |
+    jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
+}
+
+# cancel_who -> who a cancel is attributed to: the Claude session, else the item the caller works,
+# else nothing (a terminal). A caller with an identity owes a reason; the human at a terminal does not.
+cancel_who() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-${AGENT_QUEUE_ITEM:-}}"; }
+
+# cancel_check <why> -> die when a session or script cancels with no reason.
+cancel_check() {
+  case "$1" in *$'\n'*) die "--why is one line" ;; esac
+  [ -n "$1" ] || [ -z "$(cancel_who)" ] || die "a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item"
+}
+
+# ask_offers_cancel <id> -> whether the ask offers a cancel or drop option (AQ_CANCEL_ANSWERS), the only
+# answer that takes the human's work off the queue (cancel_guard, human-work).
+ask_offers_cancel() {
+  local opts
+  opts="$(ask_options "$1" | sed 's/[=[:space:]].*//; s/[.,;:!]$//' | tr '[:upper:]' '[:lower:]')"
+  grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$opts"
+}
+
+# ask_names <ask file> <slug> -> whether the ask names the item's whole slug: grep -w took fix-ci from an
+# ask about fix-ci-2 (ar-2717). A period ends it only at a sentence end, so mkt-17.2 is not mkt-17.
+ask_names() {
+  local sl; sl="$(printf '%s' "$2" | sed 's/[.+]/\\&/g')"
+  grep -qE -- "(^|[^A-Za-z0-9_.-])$sl([^A-Za-z0-9_.-]|\$|\.([^A-Za-z0-9_-]|\$))" "$1"
+}
+
+# cancel_guard <file> <ask> -> die when a session or script cancels work the human asked for (human_work)
+# without an answered ask that names the item: an answer about other work is not one about this. Any
+# --ask is checked so, since the item records it as the decision. The judge never answers such an ask:
+# agent-ask reads `human-work` and makes it an approval for the human (ar-5962). A judge answer stays
+# accepted (ar-4765), since an ask answered before that is a ruling already given; a session's or
+# shepherd's own answer is no ruling, so only the judge's or the human's counts. The human at
+# a terminal or the Queue tab's button is not held. 2026-11-12: two cleanups cancelled 220 from: human
+# items, one by looping a dead chain.
+cancel_guard() {
+  local slug pend f by ans names
+  slug="$(fm_get "$1" slug)"
+  if [ -n "$2" ]; then
+    [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "--ask takes an ask id, not $2"
+    f="$(compgen -G "$AQ_ASKS/*/$2.md" | awk 'NR == 1')"
+    [ -n "$f" ] || die "$slug: ask $2: no such ask"
+    # Only an answer of cancel or drop authorizes it, never one the caller names: when any answer did,
+    # "keep" cancelled the item (ar-2717). The ask offers one of them, so a free-text ask authorizes nothing.
+    ask_offers_cancel "$2" \
+      || die "$slug: ask $2 offers no cancel or drop option: post one with them (agent-ask post --options 'drop|keep')"
+    pend="$(ask_pending "$2")"
+    # gate: aq-cancel-guard
+    [ -z "$pend" ] || die "$slug: ask $2 is $pend: --ask names an ask answered cancel or drop"
+    ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"; ans="${ans,,}"
+    if ! grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$ans"; then
+      # A worded answer counts when agent-ask reads exactly one option in it, and that one cancels.
+      names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$2" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+      grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$names" && [ "$(grep -c . <<<"$names")" = 1 ] \
+        || die "$slug: ask $2 is answered ${ans:-nothing}, not cancel or drop: --ask names an ask answered cancel or drop"
+    fi
+    # An empty by is legacy (before answered_by), when every answer was the human's.
+    by="$(sed -n '/^answered_by: */{s///p;q;}' "$f")"
+    case "$by" in '' | human | judge) ;; *) die "$slug: ask $2 is answered by $by: --ask names an ask the judge or the human answered" ;; esac
+    # gate: aq-cancel-guard
+    ask_names "$f" "$slug" || die "$slug: ask $2 does not name $slug: --ask names the answer about this item"
+    return 0
+  fi
+  # gate: aq-cancel-guard
+  [ -n "$(cancel_who)" ] || return 0
+  human_work "$(fm_get "$1" from)" "$(fm_get "$1" tags)" || return 0
+  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), or the human cancels it from a terminal or the Queue tab"
+}
+
+# cancel_why <why> <ask> -> the reason with the ask that settled it, so the item names the decision.
+cancel_why() { printf '%s' "$1${2:+${1:+ }(ask $2)}"; }
+
+# cancel_stamp <file> <why> -> cancelled_by: and cancel_why: on the item, the one record of a cancel.
+cancel_stamp() {
+  local who; who="$(cancel_who)"
+  [ -z "$who" ] || fm_set "$1" cancelled_by "$who"
+  [ -z "$2" ] || fm_set "$1" cancel_why "$2"
+}

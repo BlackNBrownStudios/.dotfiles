@@ -74,7 +74,8 @@
         "pr|merged"
       ],
       "writers": [
-        ".local/bin/agent-queue",
+        ".local/src/agent-queue/lib/list.sh",
+        ".local/src/agent-queue/agent-queue",
         ".local/src/hub-core/src/queue.rs"
       ],
       "window": 10

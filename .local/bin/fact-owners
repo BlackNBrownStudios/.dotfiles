@@ -154,12 +154,16 @@ def regex_ok(re_):
 
 
 def writer_files(r):
-    """The real paths of every file the writer cell names a function in: a writer and its twin."""
+    """The real paths of every file the writer cell names a function in: a writer and its twin. A writer in a
+    split tool's lib (.local/src/<tool>/lib/x.sh) brings the tool's entry point, which holds its top-level constants."""
     out = set()
     for s in spans(r["writer"]):
         root, p = root_of(s)
         if root and ":" in p and os.path.isfile(os.path.join(root, p.split(":")[0])):
             out.add(os.path.realpath(os.path.join(root, p.split(":")[0])))
+            m = re.match(r"(\.local/src/([^/]+))/lib/[^/]+\.sh:", p)
+            if m and os.path.isfile(os.path.join(root, m.group(1), m.group(2))):
+                out.add(os.path.realpath(os.path.join(root, m.group(1), m.group(2))))
     return out
 
 
