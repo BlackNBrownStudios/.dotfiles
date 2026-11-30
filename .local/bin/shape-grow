@@ -438,6 +438,12 @@ def top_defs(path, text):
     return out
 
 
+def in_generated(raw, gen):
+    """Whether line `raw` is inside the block fleet-split generates into every split tool's entry (that block is one text by
+    design, not a copy); `gen` is the answer for the line before."""
+    return raw.startswith('# >>> fleet-split') or (gen and not raw.startswith('# <<< fleet-split'))
+
+
 def consts(lang, text):
     """(NAME, value) -> first line, for each UPPER_CASE constant assigned at column 0 to a value with
     content (empty, 0/1, true/false and the like are left out)."""
@@ -446,7 +452,7 @@ def consts(lang, text):
     gen = False
     for i, raw in enumerate(text.split('\n'), 1):
         # The block fleet-split generates into every split tool's entry is one text by design, not a copy.
-        gen = raw.startswith('# >>> fleet-split') or (gen and not raw.startswith('# <<< fleet-split'))
+        gen = in_generated(raw, gen)
         m = pat.match(raw)
         if gen or not m:
             continue
@@ -468,10 +474,13 @@ def significant(lang, text):
     `#[cfg(test)]` module: test cases repeat their setup, and those were the block hits that were no
     copy over 200 merged PRs. A Rust line is read without its leading `pub`, `pub(crate)` or `pub(super)`:
     widening an item for the module it moved to makes it no other text."""
-    out = []
+    out, gen = [], False
     for i, raw in enumerate(text.split('\n'), 1):
         if lang == 'rs' and raw.startswith('#[cfg(test)]'):
             break
+        gen = in_generated(raw, gen)
+        if gen:
+            continue
         s = ' '.join(raw.split())
         if lang == 'rs':
             s = RUST_VISIBILITY.sub('', s)
@@ -534,7 +543,7 @@ def func_copies(files, tree, base, cwd, conf, moved):
     return hits
 
 
-def const_copies(files, tree, base, cwd, conf):
+def const_copies(files, tree, base, cwd, conf, moved):
     hits = []
     consts_of = cached(lambda p, lg, t: consts(lg, t))
     for was_path, path in files:
@@ -544,7 +553,7 @@ def const_copies(files, tree, base, cwd, conf):
         was = blob(base, was_path, cwd)
         old = set(consts(kind(was_path, was), was)) if kind(was_path, was) else set()
         for (name, val), line in sorted(consts(lang, text).items(), key=lambda kv: kv[1]):
-            if (name, val) in old or ignored(name, conf):
+            if (name, val) in old or (name, val) in moved or ignored(name, conf):
                 continue
             other = next(((p, c[(name, val)]) for p, (lg, t) in sorted(tree.items())
                           if p != path and name in t and (name, val) in (c := consts_of(p, lg, t))), None)
@@ -619,10 +628,13 @@ def copy_hits(files, base, head, cwd, conf_text=None):
     tree = code_tree(head, cwd, conf['skip'])
     # A name a changed file defined at base and no longer defines is moved, not added: splitting a monolith adds no copy.
     moved = {n for w, p in files for n in top_defs(w, blob(base, w, cwd)) if n not in top_defs(p, tree.get(p, (None, ''))[1])}
+    moved_consts = {c for w, p in files if kind(w, blob(base, w, cwd))
+                    for c in consts(kind(w, blob(base, w, cwd)), blob(base, w, cwd))
+                    if c not in (consts(tree[p][0], tree[p][1]) if p in tree else {})}
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, base, cwd, conf, moved) + const_copies(files, tree, base, cwd, conf)
+    return (func_copies(files, tree, base, cwd, conf, moved) + const_copies(files, tree, base, cwd, conf, moved_consts)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 

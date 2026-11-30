@@ -17,9 +17,9 @@ setup() {
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
-  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib"
-  sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$b/fleet-dispatch"
-  sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$b/fleet-dispatch" | sort -u
+  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" d="$REPO_ROOT/.local/src/fleet-dispatch"
+  sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$d"/fleet-dispatch "$d"/lib/*.sh "$d"/validate.sh
+  sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$d"/fleet-dispatch "$d"/lib/*.sh "$d"/validate.sh | sort -u
   sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$b/fleet-shepherd"
   sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$b/fleet-shepherd"
   sed -n 's/.*"\(Answer to ask \)\$.*/\1/p' "$b/agent-ask" | sort -u

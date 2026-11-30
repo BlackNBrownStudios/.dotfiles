@@ -289,6 +289,19 @@ EOF
   assert_output --partial 'bin/new:2 copy function say, also '
 }
 
+@test "copy: a monolith split into a tool folder adds no copy of a constant another tool sets too; a new one does (negative control)" {
+  cnf 'block-lines 6'; mkdir -p "$R/bin" "$R/src/t/lib"
+  printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/bin/other"; printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/bin/t"; a=$(commit)
+  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/src/t/lib/core.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/src/t/lib/new.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'copy constant LIMIT_NAME'
+}
+
 @test "copy: the block fleet-split generates into each entry is no copy of a constant; the same lines outside it are (negative control)" {
   cnf 'block-lines 6'; mkdir -p "$R/src/a" "$R/src/b" "$R/src/c"
   gen() { printf '#!/usr/bin/env bash\n# >>> fleet-split: sources libs\nSPLIT_BIN=$SPLIT_DIR/../../bin\n# <<< fleet-split\n'; }
