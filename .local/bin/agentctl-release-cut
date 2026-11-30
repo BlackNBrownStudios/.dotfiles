@@ -305,6 +305,11 @@ promote() {
 [ -r "$CONF" ] || { echo "release-cut: no config at $CONF" >&2; exit 1; }
 BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || {
   fail "notes board --json gave no board"; proof_runner_outcome STALLED "notes board --json gave no board"; exit 1; }
+# A notes binary older than `.windows` would read as every window gone and cut nothing quietly;
+# dotfiles-autopull publishes the new one after the pull that brings this script.
+jq -e 'has("windows")' <<<"$BOARD" >/dev/null || {
+  fail "notes board --json has no .windows: the notes binary predates it"
+  proof_runner_outcome STALLED "notes board --json has no .windows: the notes binary predates it"; exit 1; }
 # The stats decide whether an epic row closed with proof; without them no early cut is safe.
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
   fail "notes projects --stats --json gave no stats"; proof_runner_outcome STALLED "notes projects --stats --json gave no stats"; exit 1; }
@@ -313,10 +318,12 @@ while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
   cfg="$(jq -c --arg n "$name" '.[$n]' "$CONF")"
   repo="$(repo_of "$name")" || { fail "$name: no GitHub origin for its checkout"; continue; }
-  profile="$(jq -r --arg p "$name" 'first(.sprints[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
-  [ -n "$profile" ] || { say "$name: no sprint on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
+  # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
+  # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
+  profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
+  [ -n "$profile" ] || { say "$name: no window on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
-  sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.sprints[] | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
+  sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.windows[]? | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
   if [ -z "$sp" ]; then
     say "$name: open version ${ver:-?} has no window, nothing to cut"
     promote "$name" "$repo" "$cfg"; continue
