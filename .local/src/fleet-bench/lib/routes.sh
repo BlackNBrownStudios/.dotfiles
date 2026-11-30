@@ -117,7 +117,9 @@ triage_route() {
     cause=$(printf '%s' "$re" | sha256sum | cut -c1-8)
     if key_watch "$key" >/dev/null; then
       case "$route" in
-        alert) note="the human decides: $fix; own it: file that decision as one agent-ask with a recommendation, and fix what is not theirs" ;;
+        # The row opens on the agent's work: a note that opened "the human decides" read to the
+        # dispatch judge as a row only the human can do, and it skipped ar-6521 and ar-6525 (ar-7085).
+        alert) note="agent work, one ask for the human's part: $fix; own it: file that part as one agent-ask with a recommendation, and fix the rest" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
       esac
     fi
