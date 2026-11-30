@@ -255,7 +255,7 @@ launch_env() {
 
 @test "claude_launch_env's prefix runs a command with the parent's identity gone and the export set" {
   printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/getent"
-  # claude-acct scope (claude_acct.bats) is stubbed to run its command unscoped.
+  # claude-acct scope (claude_acct_launch.bats) is stubbed to run its command unscoped.
   printf '#!/bin/sh\nshift; exec "$@"\n' > "$FAKEBIN/claude-acct"
   chmod +x "$FAKEBIN/getent" "$FAKEBIN/claude-acct"
   run env PATH="$FAKEBIN:$PATH" CLAUDE_CODE_SESSION_ID=parent CLAUDE_CODE_CHILD_SESSION=1 bash -c "eval \"\$(env -i HOME='$HOME' PATH='$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin' bash -c \". '$SNIP' >/dev/null 2>&1; claude_launch_env\") printenv\""
