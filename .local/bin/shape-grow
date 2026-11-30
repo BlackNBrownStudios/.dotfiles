@@ -74,6 +74,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
+from rust_tests import is_rust_test_file  # noqa: E402
+
 LIMIT = 150
 COPY_CONF = '.config/shape-grow/copy.conf'
 SIZE_CONF = '.config/shape-grow/size.conf'
@@ -329,17 +332,6 @@ def parse_copy_conf(text):
         else:
             raise ValueError(f'{COPY_CONF}:{n}: not "name <glob>...", "skip <glob>" or "block-lines <n>": {raw.strip()}')
     return conf
-
-
-def is_rust_test_file(path):
-    """A Rust file that is a test module of a crate's own source (`src/foo/tests.rs`, `src/foo/tests/x.rs`,
-    `src/foo/tests_mod.rs`): the test code `significant` stops at inside a `#[cfg(test)]` module, so
-    splitting that module out of its file adds none. A crate's integration tests (`tests/x.rs`) stay code."""
-    parts = path.split('/')
-    if not path.endswith('.rs') or 'src' not in parts[:-1]:
-        return False
-    below = parts[parts.index('src') + 1:]
-    return below[-1].startswith('tests') or 'tests' in below[:-1]
 
 
 def code_tree(ref, cwd, skip, stock=False):
