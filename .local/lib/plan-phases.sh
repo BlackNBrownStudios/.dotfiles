@@ -95,6 +95,16 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
 # P7c open because such an item cited its plan (ar-288). Singular only: the plural ("Phases 2 and 3 of
 # ...") is written with a plan: field, and the phase reader (tp, in fleet-sessions) takes one phase.
 
+# A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
+# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
+# agent-queue's stack_dependent. It is the next step of work already started, and chain-lag times its handoff
+# (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
+# `chain` share door, the chain floor), so the order and the gates agree on which items they are (ar-4436).
+# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
+CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
+  and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
+    or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));'
+
 # plan_gated_rows -> each open board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/), one
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
 # files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as

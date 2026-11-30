@@ -677,6 +677,31 @@ load 'agent_queue/common'
   assert_failure
 }
 
+# ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
+# classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
+@test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a plain --after follow-up and a low phase keep their place (ar-4436)" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  today="$(date +%F)"
+  jq -n '{on: true, window_days: 7, classes: [
+    {name: "gamework", share: 10, projects: ["game"], min_live: 2},
+    {name: "other", share: 10, default: true}]}' > "$SANDBOX/classes.json"
+  "$AQ" add --project app --slug p0 --priority high "p0" >/dev/null
+  "$AQ" move p0 running; "$AQ" move p0 done --status ok
+  for s in g1 g2; do "$AQ" add --project game --from shepherd --priority high --slug "$s" "game $s" >/dev/null; done
+  legacy f1 "after: p0" --project app --from shepherd --priority high "a plain follow-up of p0"
+  legacy ph "after: p0" --project app --from shepherd --priority high "Phase 2 of the plan /plans/x.md: two."
+  legacy v1 $'after: p0\ntags: validate' --project app --from shepherd --priority high "review p0"
+  legacy lo "after: p0" --project app --from shepherd --priority low "Phase 3 of the plan /plans/y.md: three."
+  n=0; for s in g1 g2 f1 ph v1 lo; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
+  # The phase and the validate item, both ready, go first in the high tier; gamework, under its min_live, next,
+  # then the plain follow-up in its class place. The low phase stays in its own tier.
+  run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
+  assert_success
+  assert_output 'ph v1 g1 g2 f1 lo'
+  run "$AQ" next --json
+  [ "$(jq -r .slug <<<"$output")" = ph ]
+}
+
 @test "the class mix is elastic: lag_places bounds how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
