@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # context-budget-guard.sh - PostToolUse guard for Edit/Write on a file that loads into
 # every session: the global CLAUDE.md or a repo root CLAUDE.md or AGENTS.md, or an
-# auto-memory index (`memory/MEMORY.md`), whose size is paid on every turn. This file holds the budget
-# numbers; every other mention links here. Lessons files have no size branch (`lessons fat`
-# and dream cover them).
+# auto-memory index (`memory/MEMORY.md`), whose size is paid on every turn. The budget numbers
+# are in .config/context-budget/budget.conf, read here and by project-stage-check; every other
+# mention links there. Lessons files have no size branch (`lessons fat` and dream cover them).
 #
 # A memory file, lessons file or SKILL.md also gets a restated-instruction check (only when
 # the edit wrote a line of 90+ chars): a line sharing wording with another home
@@ -11,12 +11,12 @@
 # names the scorer (default: skill-drift on PATH, else this repo's).
 #
 # WARNS, does not block: exit 2 feeds stderr back to the writer.
-# Budgets (bytes): CONTEXT_BUDGET_GLOBAL (20480), CONTEXT_BUDGET_REPO (12288),
-# CONTEXT_BUDGET_MEMORY (8192).
+# A CONTEXT_BUDGET_* variable overrides the file's number for one run.
 # CONTEXT_BUDGET_GLOBAL_FILE names the global file (default ~/.claude/CLAUDE.md).
 
 set -uo pipefail
 
+here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 payload=$(cat)
 # Cheap exit for the common case: every Edit/Write in every session runs this.
 [[ $payload == *MEMORY.md* || $payload == *CLAUDE.md* || $payload == *AGENTS.md* ||
@@ -25,26 +25,31 @@ payload=$(cat)
 path=$(jq -r '.tool_input.file_path // empty' <<<"$payload" 2>/dev/null)
 [[ -n $path && -f $path ]] || exit 0
 
+conf="$here/.config/context-budget/budget.conf"
+[[ -r $conf ]] || { echo "context-budget-guard: $conf is missing, so no budget is known" >&2; exit 2; }
+while IFS='=' read -r key val; do
+  [[ $key == CONTEXT_BUDGET_[A-Z]* && -z ${!key:-} ]] && printf -v "$key" %s "$val"
+done <"$conf"
+
 real=$(realpath "$path")
 global=$(realpath "${CONTEXT_BUDGET_GLOBAL_FILE:-$HOME/.claude/CLAUDE.md}" 2>/dev/null)
 
 if [[ $real == "$global" || $real == */*dotfiles-private*/.claude/CLAUDE.md ]]; then
   kind="global CLAUDE.md"
-  max_bytes="${CONTEXT_BUDGET_GLOBAL:-20480}"
+  max_bytes="$CONTEXT_BUDGET_GLOBAL"
 elif [[ ${path##*/} == CLAUDE.md || ${path##*/} == AGENTS.md ]] &&
   [[ $(git -C "$(dirname "$real")" rev-parse --show-toplevel 2>/dev/null) == "$(dirname "$real")" ]]; then
   kind="repo root ${path##*/}"
-  max_bytes="${CONTEXT_BUDGET_REPO:-12288}"
+  max_bytes="$CONTEXT_BUDGET_REPO"
 elif [[ $path == */memory/MEMORY.md ]]; then
   kind="memory index MEMORY.md"
-  max_bytes="${CONTEXT_BUDGET_MEMORY:-8192}"
+  max_bytes="$CONTEXT_BUDGET_MEMORY"
 else
   [[ $path == */memory/*.md || ${path##*/} == SKILL.md || ( ${path%/*} == */.agent/lessons && $path == *.md ) ]] || exit 0
   kind=""
 fi
 
 written=$(jq -r '.tool_input | (.content // .new_string // ([.edits[]?.new_string] | join("\n")) // "")' <<<"$payload" 2>/dev/null)
-here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 
 bytes=0 over_budget=0
 if [[ -n $kind ]]; then
