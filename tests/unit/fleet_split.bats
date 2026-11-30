@@ -127,3 +127,25 @@ DEMO
   cmp "$R/.local/bin/demo" "$BATS_TEST_TMPDIR/before"
   [ ! -e "$R/.local/src/demo" ]
 }
+
+@test "a map row that names another tool's lib writes it there, and the entry leaves it to that tool's entry" {
+  printf 'demo\tgreet\t.local/src/sibling/lib/acts.sh\n' > "$R/docs/fleet-code.tsv"
+  printf 'demo\thelper\t.local/src/demo/lib/util.sh\n' >> "$R/docs/fleet-code.tsv"
+  run "$SUBJECT" demo --root "$R"
+  assert_success
+  grep -q '^greet() {' "$R/.local/src/sibling/lib/acts.sh"
+  [ -z "$(grep sibling "$R/.local/src/demo/demo")" ]
+  run "$SUBJECT" --prove demo --root "$R" --source "$BATS_TEST_TMPDIR/demo.old"
+  assert_success
+}
+
+@test "a failed split puts the other tool's folder back as it was" {
+  mkdir -p "$R/.local/src/sibling/lib"
+  echo keep > "$R/.local/src/sibling/lib/keep.sh"
+  printf 'tricky() { echo a; }; echo top\n' >> "$R/.local/bin/demo"
+  printf 'demo\tgreet\t.local/src/sibling/lib/acts.sh\ndemo\ttricky\t.local/src/demo/lib/core.sh\ndemo\thelper\t.local/src/demo/lib/util.sh\n' > "$R/docs/fleet-code.tsv"
+  run "$SUBJECT" demo --root "$R"
+  [ "$status" -eq 1 ]
+  [ ! -e "$R/.local/src/sibling/lib/acts.sh" ]
+  [ "$(cat "$R/.local/src/sibling/lib/keep.sh")" = keep ]
+}

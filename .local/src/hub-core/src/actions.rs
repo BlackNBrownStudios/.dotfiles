@@ -16,7 +16,7 @@
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
-//! `fleet-bench triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
+//! `fleet-triage triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -64,7 +64,7 @@ pub struct Action {
     pub triage: Option<Triage>,
 }
 
-/// What `fleet-bench triage` made of one Sentinel trip, so the trip reads trigger -> triage -> fix:
+/// What `fleet-triage triage` made of one Sentinel trip, so the trip reads trigger -> triage -> fix:
 /// the route TRIAGE_ROUTES gives its key, and the fix item `fleet-bench reds` lists for it with the
 /// board row it was promoted from. `parse_notify` sets only the key; `triage` fills the rest, so a
 /// reader that does not join (Alerts' History) has an empty `word` and shows none.
