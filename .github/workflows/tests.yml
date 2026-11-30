@@ -58,7 +58,13 @@ on:
   # waited up to 38 minutes for a runner (ar-6491).
   push:
     branches: [main]
+  # `labeled` is here for one label: agent-queue puts `ci-front` on an urgent item's PR, and the
+  # run that starts is the PR's own run again, now on GitHub-hosted runners (the concurrency group
+  # below cancels the pool run it replaces). Any other label gets a run of its own that cancels
+  # nothing. Why a full run and not a skip: a run whose gate job was skipped would report green
+  # on a head whose real gate run is red.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: '17 4 * * *'     # daily 04:17 UTC
   workflow_dispatch:
@@ -71,7 +77,7 @@ on:
 # one pending run, and a newer one cancels it, which would drop main's one full suite of the day.
 # The cost: the schedule run can share the pool with a push run, once a day.
 concurrency:
-  group: shell-tests-${{ github.ref }}-${{ github.event_name }}
+  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # The shell a run step with no `shell:` gets on the pool's own runner. A container job (the
@@ -84,7 +90,10 @@ defaults:
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
-# never runs on the home LAN. fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
+# never runs on the home LAN. So does a PR labeled `ci-front`: agent-queue puts that label on the
+# PR of an urgent queue item (front_sync, the only writer), so urgent work starts at once on GitHub's
+# runners and never waits behind the pool's backlog (ci.md, Runners), and its shards all go hosted
+# (SHARD_FORK, the fork's switch). fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
 # shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps N shards of a run on the pool, the
 # last ones of the tiers with the most shards, and sends the rest to GitHub-hosted; the split
@@ -107,7 +116,7 @@ jobs:
   gated:
     name: main tree already gated
     if: ${{ github.event_name == 'push' }}
-    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    runs-on: &pool ${{ fromJSON(!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     # A head behind main runs the picker up to ten times, about 25 s a tier on the workstation; a
     # timeout is a full run, the safe side.
     timeout-minutes: 6
@@ -214,7 +223,7 @@ jobs:
       FAST_SHARDS: unit=24 integ=6 editors=2
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
-      SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
+      SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
       table: ${{ steps.junit.outputs.table }}
@@ -426,7 +435,7 @@ jobs:
     needs: [weights, image]
     if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' }}
     # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
-    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
+    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image
       image: ${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}
@@ -859,7 +868,7 @@ jobs:
     if: ${{ !cancelled() && needs.gated.outputs.skip != 'true' }}
     uses: ./.github/workflows/skill-lint.yml
     with:
-      runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
+      runs-on: ${{ !contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:
     name: shellcheck + house rules

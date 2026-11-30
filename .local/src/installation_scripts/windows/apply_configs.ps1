@@ -1,3 +1,4 @@
+# Runs on Windows before the stow, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # apply_configs.ps1 - copy dotfiles configs into their Windows-native locations.
 # Module 3 of 3 in the Win11 bootstrap chain (sync -> install_packages -> apply_configs).
 #

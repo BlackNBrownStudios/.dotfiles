@@ -11,13 +11,13 @@ setup() {
   T="$BATS_TEST_TMPDIR"
   export HOME="$T/home" CODEX_HOME="$T/home/.codex" CLAUDE_HOME="$T/home/.claude"
   export GEMINI_HOME="$T/home/.gemini" OPENCODE_HOME="$T/home/.opencode"
-  export RULESYNC_ROOT="$T/rulesync" DOTFILES_ROOT="$T/dotfiles" RULESYNC_BIN="$T/bin/rulesync"
+  export RULESYNC_ROOT="$T/rulesync" DOTFILES="$T/dotfiles" RULESYNC_BIN="$T/bin/rulesync"
   export CODEX_HOOKS_SRC="$T/hooks.json" RULES_CLAUDE_MD="$T/CLAUDE.md"
-  mkdir -p "$CODEX_HOME" "$CLAUDE_HOME/skills" "$RULESYNC_ROOT/.rulesync/rules" "$DOTFILES_ROOT/.config/codex" "$T/bin"
+  mkdir -p "$CODEX_HOME" "$CLAUDE_HOME/skills" "$RULESYNC_ROOT/.rulesync/rules" "$DOTFILES/.config/codex" "$T/bin"
   echo '# rules' > "$RULESYNC_ROOT/.rulesync/rules/overview.md"
   touch "$T/pre.sh"
   echo '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "bash '"$T"'/pre.sh"}]}]}}' > "$CODEX_HOOKS_SRC"
-  printf '#!/bin/sh\nexit 0\n' > "$DOTFILES_ROOT/.config/codex/sync-opencode-claude-assets.sh"
+  printf '#!/bin/sh\nexit 0\n' > "$DOTFILES/.config/codex/sync-opencode-claude-assets.sh"
   cat > "$RULESYNC_BIN" <<'SH'
 #!/bin/sh
 mkdir -p .codex
@@ -33,7 +33,7 @@ command = "npx"
 type = "kept: inside env it is the server's own variable"
 T
 SH
-  chmod +x "$RULESYNC_BIN" "$DOTFILES_ROOT/.config/codex/sync-opencode-claude-assets.sh"
+  chmod +x "$RULESYNC_BIN" "$DOTFILES/.config/codex/sync-opencode-claude-assets.sh"
 }
 
 @test "config: owned keys at the head replace the human's copies; their other keys and tables stay" {

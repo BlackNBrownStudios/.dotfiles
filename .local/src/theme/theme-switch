@@ -34,9 +34,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-# Overridable so a worktree can regenerate into ITSELF rather than into the live
+# $PUB overrides it, so a worktree can regenerate into ITSELF rather than into the live
 # checkout, which is the only way to verify a palette change before landing it.
-DOTFILES="${DOTFILES_ROOT:-$HOME/.dotfiles}"
+# shellcheck source=../../lib/dotfiles-repos.sh
+. "$SCRIPT_DIR/../../lib/dotfiles-repos.sh"
 STATE_FILE="$HOME/.config/theme/current"
 DRY_RUN=false
 HERE=false
@@ -79,19 +80,19 @@ dry()   { echo "  $(dim "dry") $1"; }
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-# link_generated <path under $DOTFILES>: give a generated file its $HOME link when it has
+# link_generated <path under $PUB>: give a generated file its $HOME link when it has
 # none, or when a plain file stands there: the stale render an unfold (dotfiles-deploy) moved
 # out of the checkout. stow and dotfiles-deploy link tracked files only, so a gitignored render
 # in a directory linked file by file (stow --no-folding) is never linked by them. Only for the
-# stowed checkout (a DOTFILES_ROOT worktree render must not reach $HOME), and only where
+# stowed checkout (a $PUB worktree render must not reach $HOME), and only where
 # the tool's config directory (the second argument, default the first two path parts) is
 # deployed on this machine.
 link_generated() {
     local rel="$1" dst="$HOME/$1" tool_dir="${2:-$(cut -d/ -f1-2 <<<"$1")}"
     [[ -L "$dst" ]] && return 0
-    [[ "$(readlink -f "$DOTFILES")" == "$(readlink -f "$HOME/.dotfiles")" ]] || return 0
+    [[ "$(readlink -f "$PUB")" == "$(readlink -f "$PUB_STOWED")" ]] || return 0
     # Under a folded directory link $dst IS the render; only a file of its own is stale.
-    [[ -e "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "${DOTFILES}/$rel")" ]] && return 0
+    [[ -e "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "${PUB}/$rel")" ]] && return 0
     [[ -e "$dst" && ! -f "$dst" ]] && return 0
     [[ -d "$HOME/$tool_dir" ]] || return 0
     # shellcheck source=../../lib/stow-link.sh
@@ -103,8 +104,8 @@ link_generated() {
         mkdir -p "$(dirname "$bak")" && cp -p -- "$dst" "$bak" || return 0
         info "kept the replaced ~/$rel as ${bak/#"$HOME"/\~}"
     fi
-    # ${DOTFILES}: a link in $HOME, not a write into the repo (theme_generated.bats greps those).
-    stow_link "$dst" "${DOTFILES}/$rel"
+    # ${PUB}: a link in $HOME, not a write into the repo (theme_generated.bats greps those).
+    stow_link "$dst" "${PUB}/$rel"
     info "linked ~/$rel"
 }
 
@@ -189,7 +190,7 @@ sb_color() {
 
 apply_kitty() {
     local src="$SCRIPT_DIR/templates/kitty/${THEME_NAME}.conf"
-    local dst="$DOTFILES/.config/kitty/current-theme.conf"
+    local dst="$PUB/.config/kitty/current-theme.conf"
 
     if [[ ! -f "$src" ]]; then
         warn "kitty: template not found: $src"
@@ -232,7 +233,7 @@ apply_termux() {
     # per-theme templates, so a palette edit reaches Android with nothing to sync
     # by hand. Termux reads this at ~/.termux/colors.properties; termux-style
     # links it there.
-    local dst="$DOTFILES/.termux/colors.properties"
+    local dst="$PUB/.termux/colors.properties"
 
     if [[ ! -d "$(dirname "$dst")" ]]; then
         warn "termux: $(dirname "$dst") not found"
@@ -289,7 +290,7 @@ EOF
 apply_nvim() {
     # The colorscheme and two highlight colours, as the module init.lua, lualine.lua and
     # neo-tree.lua require: a switch rewrites nothing tracked (ar-4528).
-    local dst="$DOTFILES/.config/nvim/lua/kennethblack/theme.lua"
+    local dst="$PUB/.config/nvim/lua/kennethblack/theme.lua"
 
     if $DRY_RUN; then
         dry "nvim: would regenerate $dst from palette ($THEME_NAME)"
@@ -314,7 +315,7 @@ EOF
 apply_starship() {
     # Rendered: the tracked template with the palette's colours patched in (ar-4528).
     local src="$SCRIPT_DIR/templates/starship/starship.toml"
-    local file="$DOTFILES/.config/starship.toml"
+    local file="$PUB/.config/starship.toml"
 
     if [[ ! -f "$src" ]]; then
         warn "starship: template not found: $src"
@@ -353,7 +354,7 @@ apply_starship() {
 apply_lazygit() {
     # Rendered: the tracked template with the palette's colours patched in (ar-4528).
     local src="$SCRIPT_DIR/templates/lazygit/config.yml"
-    local file="$DOTFILES/.config/jesseduffield/lazygit/config.yml"
+    local file="$PUB/.config/jesseduffield/lazygit/config.yml"
 
     if [[ ! -f "$src" ]]; then
         warn "lazygit: template not found: $src"
@@ -391,8 +392,8 @@ apply_lazygit() {
 
 apply_waybar() {
     local src="$SCRIPT_DIR/templates/waybar/${THEME_NAME}.css"
-    local dst="$DOTFILES/.config/waybar/style.css"
-    local palette="$DOTFILES/.config/waybar/palette.css"
+    local dst="$PUB/.config/waybar/style.css"
+    local palette="$PUB/.config/waybar/palette.css"
 
     if [[ ! -f "$src" ]]; then
         warn "waybar: template not found: $src"
@@ -425,7 +426,7 @@ PAL
 apply_sketchybar() {
     # macOS menu-bar analog of waybar. colors.sh is generated from the palette
     # (single source of truth — no per-theme sketchybar template to drift).
-    local dst="$DOTFILES/.config/sketchybar/colors.sh"
+    local dst="$PUB/.config/sketchybar/colors.sh"
 
     if [[ ! -f "$dst" ]]; then
         warn "sketchybar: colors.sh not found: $dst"
@@ -504,7 +505,7 @@ apply_dunst() {
     # 7.4; its THEME_BG gives 6.6). THEME_FG_DIM is a frame colour only: as text it
     # misses 4.5:1 in six of the eight palettes. Critical's alarm colour is
     # THEME_ERROR, not THEME_RED - batman's ANSI red is gold (see apply_sketchybar).
-    local dst="$DOTFILES/.config/dunst/dunstrc.d/50-theme.conf"
+    local dst="$PUB/.config/dunst/dunstrc.d/50-theme.conf"
     local accent="#${THEME_HYPR_ACTIVE1:0:6}"
     # Opaque: at f2 the terminal text behind a popup still showed through it.
     local bg="${THEME_BG_DARK}"
@@ -559,7 +560,7 @@ apply_swaync() {
     # The packaged stylesheet plus our colours: swaync 0.12 reads CSS custom properties,
     # so only the variables change and its layout stays the upstream one. Same contrast
     # pair as dunst (THEME_FG on THEME_BG_DARK, 7:1 in every palette).
-    local dst="$DOTFILES/.config/swaync/style.css"
+    local dst="$PUB/.config/swaync/style.css"
     local accent="#${THEME_HYPR_ACTIVE1:0:6}"
     local bg; bg="$(hex_rgb "$THEME_BG_DARK")"
     local acc; acc="$(hex_rgb "$accent")"
@@ -607,7 +608,7 @@ apply_noctalia() {
     # Noctalia's custom palette: its 16 colour keys plus the terminal set, which the
     # tracked config.toml selects ([theme] custom_palette = "dotfiles"). The other roles
     # Noctalia derives from these. Same contrast pair as dunst (FG on BG_DARK).
-    local dst="$DOTFILES/.config/noctalia/palettes/dotfiles.json"
+    local dst="$PUB/.config/noctalia/palettes/dotfiles.json"
     local accent="#${THEME_HYPR_ACTIVE1:0:6}"
 
     if $DRY_RUN; then
@@ -658,7 +659,7 @@ EOF
 apply_hyprland() {
     # Colors only, as a module the Lua config requires (conf/look-and-feel.lua):
     # layout stays hand-authored there, so a switch rewrites nothing tracked.
-    local dst="$DOTFILES/.config/hypr/conf/theme.lua"
+    local dst="$PUB/.config/hypr/conf/theme.lua"
 
     if $DRY_RUN; then
         dry "hyprland: would regenerate $dst from palette ($THEME_NAME)"

@@ -13,9 +13,10 @@
 #
 set -uo pipefail
 
-DOTFILES="${DOTFILES_ROOT:-$HOME/.dotfiles}"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 DST_DIR="${TERMUX_CONFIG_DIR:-$HOME/.termux}"
-SRC_DIR="$DOTFILES/.termux"
+SRC_DIR="$PUB/.termux"
 STAMP="$(date +%Y%m%d%H%M%S)"
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$1"; }
