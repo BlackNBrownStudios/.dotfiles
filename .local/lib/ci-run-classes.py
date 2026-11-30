@@ -24,7 +24,7 @@ from datetime import datetime
 UNCLASSED = "unclassed"
 RULE_KEYS = ("repo", "file", "workflow", "event")  # what a rule may match on
 KIND_KEYS = ("forge", "label", "runner")  # what a [[kind]] rule may match on
-UNKNOWN = "unknown"
+NO_KIND = "unknown"
 
 
 class ClassRules(ValueError):
@@ -119,7 +119,7 @@ class RunClasses:
             def hit(k, gs):
                 vals = facts[k] if k == "label" else (facts[k],)
                 return any(fnmatch.fnmatchcase((v or "").lower(), g) for v in vals for g in gs)
-            self.kmemo[at] = next((c for c, m in self.kinds if all(hit(k, gs) for k, gs in m.items())), UNKNOWN)
+            self.kmemo[at] = next((c for c, m in self.kinds if all(hit(k, gs) for k, gs in m.items())), NO_KIND)
         return self.kmemo[at]
 
     def price(self, rec):
