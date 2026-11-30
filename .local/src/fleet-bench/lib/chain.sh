@@ -309,18 +309,17 @@ chain_prio() {
   if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
 }
 
-# chain_local <now> -> doctor_fail, estimated_token_share, dup_pairs and copy_stock_over, read from local files
+# chain_local <now> -> doctor_fail, estimated_token_share and copy_stock_over, read from local files, and dup_pairs, counted now
 chain_local() {
   local t=$1 dups night
-  # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short
-  # of its declared stage, and the gap rows the nightly project-index files own it; counted, it would hide a
-  # new doctor break behind standing stage gaps (ar-6518)
+  # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
+  # stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518)
   if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
+  if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -n "$night" ] && dups=$(jq -er '.pairs | numbers' "${night}dups.json" 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
   if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
 }
 
