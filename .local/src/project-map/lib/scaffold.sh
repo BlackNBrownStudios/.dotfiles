@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# project-map-scaffold.sh - `project-map add --scaffold`: cut a new project's code from its
+# scaffold.sh - `project-map add --scaffold`: cut a new project's code from its
 # type's template. Sourced by project-map, which supplies die, project_known, project_repo_path
 # and cmd_add's locals: scaffold_plan and scaffold_cut assign the caller's repo, path, branch
 # and repo_dir (bash dynamic scope), and check_repo_dir reads its $map.
@@ -10,9 +10,9 @@
 #                                          run a generator in that registered repo, register path
 # {name} in path and run is the project name. A type with no entry is refused.
 
-SCAFFOLD_FILE="${PROJECT_MAP_SCAFFOLD:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/project-map/scaffold.json}"
+SCAFFOLD_FILE="${PROJECT_MAP_SCAFFOLD:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../../../.config/project-map/scaffold.json}"
 # What a scaffold cut, so a later failure or an interrupt removes exactly that; cleared once
-# the project is registered.
+# the project is registered. The EXIT trap project-map sets runs undo_scaffold.
 SCAFFOLD_CREATED=""
 SC_GIT="" SC_DIR="" SC_TARGET="" SC_BRANCH="" SC_RUN=()
 
@@ -40,10 +40,11 @@ check_repo_dir() {
   printf '%s\n' "$dir"
 }
 
-# scaffold_plan <type> <name> -- read the template and validate where its output lands,
-# touching nothing. Sets the caller's repo/path/branch (run) or repo_dir (git).
+# scaffold_plan <type> <name> <in_paths> -- read the template and validate where its output
+# lands, touching nothing. Sets the caller's repo/path/branch (run) or repo_dir (git).
 scaffold_plan() {
   local type="$1" name="$2" tpl
+  [ "$3" = 0 ] || die "--scaffold cuts a new project; \"$name\" is already a key in paths"
   [ -r "$SCAFFOLD_FILE" ] || die "--scaffold: no template file at $SCAFFOLD_FILE"
   tpl="$(jq -c --arg t "$type" '.[$t] // empty | select(type == "object")' "$SCAFFOLD_FILE" 2>/dev/null)" \
     || die "--scaffold: $SCAFFOLD_FILE is not valid JSON"
@@ -84,7 +85,8 @@ scaffold_plan() {
     || die "--scaffold: $SC_DIR has uncommitted changes; clean it first"
 }
 
-# scaffold_cut <name> -- cut the code; on a failure remove it and die. Sets repo_dir (git).
+# scaffold_cut <name> -- cut the code; a failure dies, and the EXIT trap removes what was cut.
+# Sets repo_dir (git).
 scaffold_cut() {
   local name="$1" a run=()
   trap undo_scaffold EXIT

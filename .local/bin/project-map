@@ -14,7 +14,7 @@
 # is cloned into --repo-dir (or its `dest`/<name>) with history dropped and a fresh `git init`,
 # nothing committed; a `run` template runs its generator in the registered `repo` and registers
 # the `path` it made. Templates are data in .config/project-map/scaffold.json (PROJECT_MAP_SCAFFOLD
-# overrides); a type with no entry there is refused. A failed step removes what it cut.
+# overrides); a type with no entry there is refused. A failure removes what was cut.
 #
 # forges: one row per checkout in `paths`: the forge its PRs land on (so_forge_remote, the rule
 # agent-land uses), that repo, whether it commits the GitHub mirror workflow, and every remote.
@@ -33,8 +33,8 @@ usage() {
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 
-# shellcheck source=../lib/project-map-scaffold.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/project-map-scaffold.sh"
+# shellcheck source=../src/project-map/lib/scaffold.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/project-map/lib/scaffold.sh"
 
 # splice_members <orig> <want> <name> [<dir>] -- print <orig> with trackers.<name> (and
 # paths.<dir>) taken from <want> inserted as text after each object's last member, in the
@@ -153,10 +153,7 @@ cmd_add() {
     die "\"$name\" already names $owner in the registry; pick another"
   fi
 
-  if [ "$scaffold" = 1 ]; then
-    [ "$in_paths" = 0 ] || die "--scaffold cuts a new project; \"$name\" is already a key in paths"
-    scaffold_plan "$type" "$name"
-  fi
+  [ "$scaffold" = 0 ] || scaffold_plan "$type" "$name" "$in_paths"
 
   [ -z "$path" ] || [ -n "$repo" ] || die "--path needs --repo"
   [ -z "$repo" ] || [ -z "$repo_dir" ] || die "--repo and --repo-dir are exclusive: part of a repo, or a repo"
@@ -212,7 +209,7 @@ cmd_add() {
   # new members are spliced into the original text; nothing is written unless the result
   # parses equal to the jq output.
   splice_members "$backup" "$want" "$name" "$repo_dir" > "$tmp" \
-    || { undo_scaffold; die "could not splice $name into $map; the registry is unchanged"; }
+    || die "could not splice $name into $map; the registry is unchanged"
   # `cat >`, never `mv`: the registry is a stow symlink into the private checkout, and a
   # rename would replace the link with a file that no repo tracks.
   cat "$tmp" > "$map"
@@ -222,7 +219,6 @@ cmd_add() {
   if [ -n "$lab" ]; then
     if ! notes --profile "$lab" projects --new "$name"; then
       cat "$backup" > "$map"
-      undo_scaffold
       echo "project-map: notes could not scaffold $name; the registry is back as it was" >&2
       exit 1
     fi
