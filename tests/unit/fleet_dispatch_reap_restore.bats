@@ -1671,6 +1671,22 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a closed item left its stuck marker"
 }
 
+@test "reap: a red watch item whose recheck finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not the loop's 600 s, and closes on a later pass (ar-6530)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
+  echo 75 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  assert_equal "$(cat "$NOTES_FIXTURE/watch.waits")" 'wait=30'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
+  assert_equal "$(grep -c 'queue item fix-crash left in running for the next pass: its close found a lock busy' "$FLEET_DISPATCH_DIR/log.md")" 1
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a busy lock read as a watch that still trips"
+  # NEGATIVE CONTROL: the lock free, the next pass's close is the recheck, and it closes ok.
+  echo 0 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+}
+
 @test "reap: a stuck item whose agent board refuses the row says so on stderr, pages nobody, and files it once the board takes it" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/pr.state"

@@ -207,6 +207,28 @@ load 'fleet_dispatch/fleet_dispatch_run_trainee'
   assert_output "its repo $r is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"
 }
 
+# 2026-11-29: three trainee harnesses each judged the same 430 board rows, 47 s of a pass (ar-6530).
+@test "trainee_board_pick: a row trainee_why refuses goes to the refused file, which the next harness's walk skips; a row only a harness's projects refuse stays" {
+  trainee_ready
+  r="$SANDBOX/repos/game"
+  mkdir -p "$r/scripts"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  rows='{"project":"game","key":"tr-big","text":"- [ ] fix(menu): fix scripts/setup #pts/5 <!-- id:tr-big -->"}
+{"project":"game","key":"tr-ok","text":"- [ ] fix(menu): fix scripts/setup #pts/1 <!-- id:tr-ok -->"}'
+  run trainee_board_pick gotrain "$rows" "$SANDBOX/refused"
+  assert_success
+  assert_output --partial '"key":"tr-ok"'
+  assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
+  # A harness whose projects leave game out takes neither, and refuses tr-ok for its projects alone.
+  : > "$SANDBOX/refused"
+  jq '.harnesses.gotrain.projects = ["dotfiles"]' "$HARNESSES" > "$SANDBOX/harnesses-dotfiles.json"
+  HARNESSES="$SANDBOX/harnesses-dotfiles.json"
+  run trainee_board_pick gotrain "$rows" "$SANDBOX/refused"
+  assert_success; assert_output ''
+  assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
+}
+
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
   trainee_ready
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
