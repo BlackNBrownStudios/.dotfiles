@@ -13,6 +13,8 @@ setup() {
   SNIP="$BATS_TEST_DIRNAME/../../.config/shared-hooks/claude-telemetry.sh"
   FAKEBIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$FAKEBIN"
+  # claude-acct stops without the settings registry, which is private: the public fixture copy
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json"
   # The snippet gates on `timeout`, which is /usr/bin on Linux but Homebrew coreutils on
   # macOS. Resolve it instead of hardcoding, or the pinned PATH below silently omits it,
   # the guard can never be true, and the on-LAN tests fail as though the snippet were

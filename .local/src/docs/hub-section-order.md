@@ -76,7 +76,7 @@ SPEND                                            (unchanged)
 LIMITS                                           (unchanged)
   BURN         one row per source: KIND USED RESERVE POOL 5H 5H RESETS $24H
   ALLOWANCE    the Set form: allowance %, from, until
-  PACE CONFIG  read-only table, set with `pace-conf`
+  PACE CONFIG  read-only table with each range, set with `settings`
   CONSUMERS
 ```
 

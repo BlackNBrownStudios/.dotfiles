@@ -1,0 +1,22 @@
+{
+  "about": "The settings registry: one row per operator-tunable setting, its type, bounds, scope, default home, reader and description. The value in force is the `settings` CLI's (~/.local/src/docs/settings.md); this file is metadata only and carries no value except a `default` for a setting whose only default was a code const.",
+  "window_max_days": 7,
+  "confs": {
+    "pace": {"path": ".config/claude-acct/pace.conf", "env": "CLAUDE_ACCT_PACE_CONF"}
+  },
+  "settings": [
+    {"key": "pace.PACE_SLACK_PCT", "label": "Pace slack", "type": "int", "min": 0, "max": 50, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "Points an account may sit past its weekly pace line and still take an automatic start."},
+    {"key": "pace.RESERVE_PCT", "label": "Reserve", "type": "int", "min": 0, "max": 50, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "The last percent of each account's week and 5h window, kept for the human's own work."},
+    {"key": "pace.SESSION_RATE", "label": "Session rate (non-Claude)", "type": "float", "min": 0, "max": 1, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "Points of its week one running non-Claude queue item uses an hour, when Prometheus has no history for it."},
+    {"key": "pace.CLAUDE_SESSION_RATE", "label": "Session rate (Claude)", "type": "float", "min": 0, "max": 2, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "Points of its week one working Claude session uses an hour, when Prometheus cannot say."},
+    {"key": "pace.ACTIVE_MIN", "label": "Active minutes", "type": "int", "min": 1, "max": 240, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "Minutes since a session's status last changed for it to count as working."},
+    {"key": "pace.MODEL_WEIGHT_SONNET", "label": "Sonnet weight", "type": "float", "min": 0, "max": 1, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "What an hour of a Sonnet session spends against an hour of Opus."},
+    {"key": "pace.MODEL_WEIGHT_HAIKU", "label": "Haiku weight", "type": "float", "min": 0, "max": 1, "scope": "fleet", "conf": "pace", "reader": "claude-acct room", "description": "What an hour of a Haiku session spends against an hour of Opus."},
+    {"key": "pace.BURN_OVER_PCT", "label": "Burn allowance", "type": "int", "min": 0, "max": 1000, "scope": "fleet", "conf": "pace", "reader": "claude-acct room, fleet-dispatch spare", "description": "Percent past the burn an account's week sustains that its working sessions may run before room calls it committed; 0 keeps each week to its reset."},
+    {"key": "pace.UNDERUSE_HOURS", "label": "Underuse lookahead", "type": "int", "min": 1, "max": 168, "scope": "fleet", "conf": "pace", "reader": "claude-acct check underuse", "description": "Hours before its weekly reset that check underuse looks at a paced source."},
+    {"key": "pace.UNDERUSE_GAP_PCT", "label": "Underuse gap", "type": "int", "min": 0, "max": 100, "scope": "fleet", "conf": "pace", "reader": "claude-acct check underuse", "description": "Points of use under the week gone that check underuse calls under-used."},
+    {"key": "pace.TOKEN_WARN_DAYS", "label": "Token warning", "type": "int", "min": 1, "max": 365, "scope": "fleet", "conf": "pace", "reader": "token-expiry", "description": "Days before a setup token expires that token-expiry trips."},
+    {"key": "pace.WAKE_BUDGET", "label": "Wake budget", "type": "int", "min": 0, "max": 6, "scope": "fleet", "conf": "pace", "reader": "wake-pace.sh", "description": "Bulk wakes per settle window across restore, unpark and unpark --all; 6 stays under the 7-at-once load spike."},
+    {"key": "pace.WAKE_SETTLE_MIN", "label": "Wake settle", "type": "int", "min": 1, "max": 60, "scope": "fleet", "conf": "pace", "reader": "wake-pace.sh, fleet-dispatch", "description": "Minutes a start or bulk wake takes to show in the 1-minute load average."}
+  ]
+}
