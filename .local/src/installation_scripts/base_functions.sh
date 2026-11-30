@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Runs before the stow, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 
 # Base Installation Functions
 # These can be overridden by OS-specific implementations

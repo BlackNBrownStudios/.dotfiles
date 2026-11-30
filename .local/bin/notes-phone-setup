@@ -22,7 +22,8 @@
 
 set -uo pipefail
 
-DOTFILES="${DOTFILES_ROOT:-$HOME/.dotfiles}"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 NOTES_DIR="${NOTES_DIR:-$HOME/.notes}"
 BIN="$HOME/.local/bin"
 GITUSER="${NOTES_GIT_USER:-kblack0610}"
@@ -36,7 +37,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$1" >&2; exit 1; }
 wait_enter() { [ -t 0 ] && { printf '%s, then come back here and press Enter: ' "$1"; read -r _; }; return 0; }
 
 command -v pkg >/dev/null 2>&1 || die "not Termux (no pkg). Run this inside the Termux app."
-[ -d "$DOTFILES/.local/bin" ] || die "public dotfiles not at $DOTFILES, clone it first (see header)."
+[ -d "$PUB/.local/bin" ] || die "public dotfiles not at $PUB, clone it first (see header)."
 
 # 1. Runtime packages.
 say "Installing packages (git, openssh, neovim, tmux, cron)..."
@@ -58,9 +59,9 @@ wrap() {
     printf '#!%s/bin/bash\nexec %s/bin/bash "%s" %s"$@"\n' "$PREFIX" "$PREFIX" "$script" "${*:+$* }" > "$BIN/$name"
     chmod +x "$BIN/$name"
 }
-wrap notes-mobile "$DOTFILES/.local/bin/notes-mobile"
-wrap notes-mirror-shared "$DOTFILES/.local/bin/notes-mirror-shared"
-wrap notes-sync "$DOTFILES/.local/bin/store-sync" --store notes
+wrap notes-mobile "$PUB/.local/bin/notes-mobile"
+wrap notes-mirror-shared "$PUB/.local/bin/notes-mirror-shared"
+wrap notes-sync "$PUB/.local/bin/store-sync" --store notes
 
 # 2b. Shared storage for home-screen widgets. On Android 11+ termux-setup-storage
 #     opens the "All files access" page; the person turns it on and comes back.

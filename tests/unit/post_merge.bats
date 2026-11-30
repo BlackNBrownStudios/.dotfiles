@@ -21,7 +21,7 @@ setup() {
   echo one > "$REPO/.config/systemd/user/demo.service"
   echo one > "$REPO/docs/desk.md"
   git -C "$REPO" add -A && git -C "$REPO" commit -qm base
-  export DOTFILES_ROOT="$REPO"
+  export DOTFILES="$REPO"
 }
 
 # merge_change <path>: change <path> on a branch, then fast-forward main onto it in $REPO.
@@ -57,8 +57,8 @@ restarts() { grep -c 'restart noctalia.service' "$FX/calls.log" || true; }
 }
 
 @test "a merge outside the stowed checkout restarts nothing" {
-  export DOTFILES_ROOT="$SANDBOX/elsewhere"
-  mkdir -p "$DOTFILES_ROOT"
+  export DOTFILES="$SANDBOX/elsewhere"
+  mkdir -p "$DOTFILES"
   run merge_change .local/share/noctalia/plugins/dotfiles-chips/chip.luau
   assert_success
   [ "$(restarts)" = 0 ]
@@ -80,8 +80,8 @@ reloads() { grep -c 'systemctl --user daemon-reload' "$FX/calls.log" || true; }
 }
 
 @test "a merge outside the stowed checkout reloads nothing" {
-  export DOTFILES_ROOT="$SANDBOX/elsewhere"
-  mkdir -p "$DOTFILES_ROOT"
+  export DOTFILES="$SANDBOX/elsewhere"
+  mkdir -p "$DOTFILES"
   run merge_change .config/systemd/user/demo.service
   assert_success
   [ "$(reloads)" = 0 ]

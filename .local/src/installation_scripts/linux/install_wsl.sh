@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Runs before the stow, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 
 # Arch-on-WSL Installation Script
 # Run directly after cloning the repo:

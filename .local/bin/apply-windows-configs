@@ -20,9 +20,10 @@
 
 set -euo pipefail
 
-DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
-WIN_CFG="$DOTFILES/.config/windows"
-XCONFIG="$DOTFILES/.config"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+WIN_CFG="$PUB/.config/windows"
+XCONFIG="$PUB/.config"
 DRY=0
 WIN_USER=""
 
@@ -120,7 +121,7 @@ cyan 'Desktop wallpaper'
 # it, so the wallpaper is part of the look. Copy the image to a stable Windows
 # path and set it via set-wallpaper.ps1 (idempotent - no-ops if already set).
 wp_dst="$USERPROFILE/Pictures/Wallpapers/tokyo-night-2.jpg"
-copy_file "$DOTFILES/Media/Wallpapers/tokyo-night-2.jpg" "$wp_dst"
+copy_file "$PUB/Media/Wallpapers/tokyo-night-2.jpg" "$wp_dst"
 if (( DRY )); then
     dim "would set wallpaper -> $wp_dst"
 elif [[ -f "$wp_dst" ]] && command -v powershell.exe >/dev/null 2>&1; then
@@ -206,7 +207,7 @@ for rel in nvim/lua/kennethblack/theme.lua starship.toml jesseduffield/lazygit/c
     [[ -f "$XCONFIG/$rel" ]] && continue
     (( DRY )) && { dim "would render $rel with theme-switch"; break; }
     theme="$(cat "$HOME/.config/theme/current" 2>/dev/null || echo batman)"
-    DOTFILES_ROOT="$DOTFILES" "$DOTFILES/.local/src/theme/theme-switch" "$theme" --only nvim,starship,lazygit >/dev/null \
+    DOTFILES="$PUB" "$PUB/.local/src/theme/theme-switch" "$theme" --only nvim,starship,lazygit >/dev/null \
         || warn "theme-switch could not render $rel"
     break
 done
