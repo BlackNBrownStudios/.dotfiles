@@ -958,6 +958,15 @@ load 'common'
   assert_failure
   run in_repo_dir "$SANDBOX/in-missing" "$repo"
   assert_failure
+  # A repo nested inside the target is another repo, and an unmapped project (empty repo) matches nothing, not even an empty cwd.
+  git init -q "$repo/nested"
+  run in_repo_dir "$repo/nested" "$repo"
+  assert_failure
+  run in_repo_dir "" ""
+  assert_failure
+  # An inherited GIT_DIR must not make an unrelated checkout look like the repo.
+  GIT_DIR="$repo/.git" run in_repo_dir "$other" "$repo"
+  assert_failure
   # A repo that is no git checkout still matches itself.
   run in_repo_dir "$SANDBOX/in-plain" "$SANDBOX/in-plain"
   assert_success
