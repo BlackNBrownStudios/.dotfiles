@@ -92,7 +92,7 @@
 #       the one field every reader counts; a set on a done item stamps it again.
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
-#       item with no row (not canary or trainee) gets a story row with its brief: the row is the one record of a brief
+#       item with no row (not canary, trainee, auto:epics or ask:) gets a story row with its brief: the row is the one record of a brief
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
@@ -5358,7 +5358,7 @@ cmd_stats() {
 # count, and they must add more than 20 characters: a line already on the row (its words, a `was:` or
 # `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's body,
 # which copies the row (ar-5817), and is never written to it again. An open item with no row
-# (canary and trainee items excepted: their config is their brief) gets a story row and its brief. A
+# (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their brief) gets a story row. A
 # row with `brief: ` lines (keep_brief's format, retired by #2406) gets them back without the prefix.
 # Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
 # since the read is not written. --dry-run lists each row and its source; --check prints one doctor
@@ -5388,7 +5388,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
       | {kind: "prefix", key: (.project + ":" + .id), prof: .profile, proj: .project, text: .raw,
          brief: (.details | map(if startswith("brief: ") then .[7:] else . end) | join("\n"))}),
     ($items[] | select(.state != "done" and (.row | not)
-        and ((.from // "") | startswith("board:") or IN("canary", "trainee") | not)
+        and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
         and ((.tags // "") | test("(^| )canary( |$)") | not))
       | {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority})
   | out'
