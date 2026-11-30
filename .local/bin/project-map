@@ -238,18 +238,7 @@ cmd_add() {
   if command -v project-map-doctor >/dev/null 2>&1; then
     project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
   fi
-
-  # A scaffold commits nothing, so the first commit is still ahead: show what the stage asks
-  # of it. A blocking gap (exit 1) is the to-do list of a new project, not a failed add.
-  if [ "$scaffold" = 1 ] && command -v project-stage-check >/dev/null 2>&1; then
-    local rc=0
-    project-stage-check "$name" || rc=$?
-    case "$rc" in
-      0) ;;
-      1) echo "project-map: $name does not meet its stage yet; meet the FAIL rows above before its first commit" ;;
-      *) echo "project-map: project-stage-check could not run for $name (exit $rc; the entry stays)" >&2; exit 1 ;;
-    esac
-  fi
+  [ "$scaffold" = 0 ] || scaffold_stage_check "$name" || exit 1
 }
 
 # cmd_forges -- which forge each registered checkout lands on. Read from each checkout (its

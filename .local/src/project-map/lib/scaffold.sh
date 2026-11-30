@@ -107,3 +107,17 @@ scaffold_cut() {
   [ -d "$SC_TARGET" ] || { SCAFFOLD_CREATED=""; die "--scaffold: ${run[*]} did not make $SC_TARGET"; }
   echo "scaffolded $name: ${run[*]} in $SC_DIR made $path (nothing committed)"
 }
+
+# scaffold_stage_check <name> -- a scaffold commits nothing, so the first commit is still ahead:
+# print what the stage asks of it. A blocking gap (exit 1) is the to-do list of a new project,
+# not a failed add; a check that cannot run (exit 2 or more) fails.
+scaffold_stage_check() {
+  local rc=0
+  command -v project-stage-check >/dev/null 2>&1 || return 0
+  project-stage-check "$1" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) echo "project-map: $1 does not meet its stage yet; meet the FAIL rows above before its first commit" ;;
+    *) echo "project-map: project-stage-check could not run for $1 (exit $rc; the entry stays)" >&2; return 1 ;;
+  esac
+}
