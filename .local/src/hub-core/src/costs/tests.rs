@@ -247,7 +247,6 @@ fn costs() -> Costs {
         live: Some(live),
         evals: vec![Eval {
             model: "opus".into(),
-            run_type: "claude".into(),
             harnesses: vec!["claude".into()],
             done: 12,
             landed: 9,
