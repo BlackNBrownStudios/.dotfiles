@@ -182,7 +182,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     let snapshots = boards::releases_dir();
     std::fs::create_dir_all(&snapshots)?;
     targets.push((snapshots, flat));
-    // schedules-sync's run ledger and its sync record: the Releases tab's Builds section.
+    // schedules-sync's run ledger and its sync record: Infra's Runs inner tab.
     if let Some(dir) = hub_core::builds::Paths::from_env().ledger.parent() {
         std::fs::create_dir_all(dir)?;
         targets.push((dir.to_path_buf(), flat));

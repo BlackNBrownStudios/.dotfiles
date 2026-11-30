@@ -331,6 +331,8 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
+# shellcheck source=../lib/live-sessions.sh
+. "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
 # shellcheck source=../lib/plan-phases.sh
 . "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/session-outcomes.sh

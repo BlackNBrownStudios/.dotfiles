@@ -30,7 +30,7 @@ DOC_REL = ".local/src/docs/fleet-states.md"
 RULES_REL = ".config/fact-owners/rules.json"
 BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime", f) for f in ("agent/README.md", "README.md")]
 TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
-# The private repo's code: its bin, its lib (live-sessions.sh) and its skill scripts (model-lane), where
+# The private repo's code: its bin, its lib and its skill scripts (model-lane), where
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
 COLS = ["fact", "writer", "home", "copy", "lock", "pinned", "debt"]

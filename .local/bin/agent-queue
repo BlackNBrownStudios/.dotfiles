@@ -51,7 +51,7 @@
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
 #       urgent also puts the PR label ci-front on the item's GitHub PR (open_pr:, pr:) until the item is not urgent or closes: that label sends the PR's CI run to GitHub-hosted runners (front_sync, the label's only writer)
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof. Exit 0 when it closed the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started.
@@ -161,6 +161,10 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/watch-item.sh"
 # shellcheck source=../src/agent-queue/lib/front.sh
 . "$AQ_BIN/../src/agent-queue/lib/front.sh"   # front_sync, front_label: the ci-front PR label
+# shellcheck source=../src/agent-queue/lib/flow.sh
+. "$AQ_BIN/../src/agent-queue/lib/flow.sh"   # flow_steps: stats --flow from the chain record
+# shellcheck source=../src/agent-queue/lib/row-parent.sh
+. "$AQ_BIN/../src/agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -3619,11 +3623,10 @@ chain_of() {
   for i in "${!chain[@]}"; do printf '%s\t%s\n' "${chain[i]}" "${files[i]}"; done
 }
 
-# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan
-# pass runs it on a started row no active item names, before the timer un-starts it. An item that closed ok
-# with no PR closes its row from the host that ran the move, so a fleet worker whose ~/.notes does not sync
-# lost it (ar-6517: razer-laptop's notes sat in a merge conflict from 2026-11-25, about 30 rows stayed
-# started, and each was un-started at 72h, started by the fill, refused as finished, and orphaned again).
+# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan pass
+# runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
+# so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
+# 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
 cmd_reclose() {
   local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
@@ -3634,7 +3637,7 @@ cmd_reclose() {
   [ "$rc" = 1 ] || return 2
   out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
-  [[ "$out" == *": board row ${row#*:} closed" ]]
+  [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
 }
 
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
@@ -4617,15 +4620,13 @@ mark_row() {
     echo "agent-queue: board row ${row#*:} on ${row%%:*} not marked $2: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $2 ${row#*:}" >&2
 }
 
-# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof:
-# its session's close is the claim, as the merge is for an item with a PR (agent-land, or
-# fleet-dispatch close_row when its session died first). Its sessions read the move as closing the
-# row, and a row left started reads as an orphan. A row already closed (a doc kind closes its own
-# with doc: proof) is left as it is; a close that fails warns unless the board shows the row closed.
-# A row another active item names closes with the last of them, as agent-land's row_worker and
-# fleet-dispatch's close_row leave it (ar-1793). Why: two after-merge applies shared hc-1258, the first
-# closed it under the second, and its #after/hc-1258 rows started before the apply ran (ar-6417).
-# Before pull_after, which pulls the rows waiting on this one. cmd_move let the lock go before either.
+# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
+# session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
+# when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
+# closes its own with doc: proof) is left as it is; a parent with open children is un-started (row_parent_unstart);
+# any other failed close warns unless the board shows the row closed. A row another active item names closes with the
+# last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
+# applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
 close_row_on_item() {
   local slug=$1 row prof lane pr flag=() out key board other
   IFS=$'\x1f' read -r row prof lane pr < <(item_json "$2" |
@@ -4646,6 +4647,7 @@ close_row_on_item() {
     echo "$slug: board row $key closed"
     return 0
   fi
+  row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
   if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
@@ -5221,19 +5223,20 @@ pull_after() {
 }
 
 cmd_stats() {
-  local json="" flow=false since
+  local json="" flow=false since flows=null
   since="$(since_day 7)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1; shift ;;
-      --flow) flow=true; shift ;;  # only day-log reads it, and the hub polls stats
+      --flow) flow=true; shift ;;  # per local day from the chain record (flow_steps); day-log reads it
       --since) since="$(since_day "${2:?}")" || exit 1; shift 2 ;;
       *) die "unknown option: $1" ;;
     esac
   done
+  [ "$flow" = false ] || flows="$(flow_steps "$since")" || exit 1
   local stats
   # shellcheck disable=SC2086
-  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flow" '
+  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flows" '
     def mins($a; $b): if $a and $b then ((($b | fromdateiso8601) - ($a | fromdateiso8601)) / 60 | floor) else empty end;
     def median: sort | if length == 0 then null else .[length / 2 | floor] end;
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;
@@ -5268,8 +5271,6 @@ cmd_stats() {
         else empty end
       | select(.m != null)];
     def by_priority: group_by(.p) | map({key: .[0].p, value: ([.[].m] | spread)}) | from_entries;
-    def stage($name; f): [.[] | select((f // "") != "") | {day: (f | fromdateiso8601 | strflocaltime("%F")), stage: $name, item: .}];
-    def at($name): map(select(.stage == $name) | .item);
     (map(select(.state == "done"))) as $done
     | (map(select(.state == "queued"))) as $queued
     # An item with no queued: stamp is named, never a bare "strptime/1 requires string inputs" (ar-1405).
@@ -5308,20 +5309,8 @@ cmd_stats() {
        run_minutes_median: ([$done[] | mins(.started; .finished)] | median),
        to_pr_minutes_median: ($done | to_pr),
        per_day: ($done | count_by((.finished // "")[:10])),
-       # Per local day, the day day-log keeps: each item counts on the day it reached that stage.
-       # .waiting is the last move to waiting, so an item that waited twice counts on the later day.
-       flow: (if $flow | not then null else (stage("queued"; .queued) + stage("started"; .started) + stage("waiting"; .waiting)
-           + stage("review"; .review) + ($done | stage("done"; .finished)))
-         | map(select(.day >= $since)) | group_by(.day)
-         | map(at("done") as $fin | at("started") as $went | {key: .[0].day, value: {
-             queued: (at("queued") | length), started: ($went | length), waiting: (at("waiting") | length),
-             review: (at("review") | length), done: ($fin | length), ok: ($fin | map(select(.status == "ok")) | length),
-             failed: ($fin | map(select(.status == "failed")) | length),
-             cancelled: ($fin | map(select(.status == "cancelled")) | length),
-             lead_minutes: ([$fin[] | mins(.queued; .finished)] | spread),
-             wait_minutes: ($went | waited | spread),
-             run_minutes: ([$fin[] | mins(.started; .finished)] | spread)}})
-         | from_entries end),
+       # Per local day, the day day-log keeps, from the chain record (flow_steps).
+       flow: $flow,
        by_project: ($done | group(.project)),
        by_source: ($done | group(source)),
        by_end: ($done | map(select((.end_reason // "") != "")) | count_by(.end_reason)),

@@ -42,11 +42,11 @@ fast_shards() {
         assert_success
         mapfile -t -O "${#all[@]}" all <<< "$output"
       done
-      # unit and integ are their directory's files (tool folders too) but editors.txt's; editors is exactly those.
+      # unit and integ are their directory's files (a tool folder's too) but editors.txt's; editors is exactly those.
       if [ "$tier" = editors ]; then
         want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
       else
-        want=$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | grep -vxFf <(grep -vE '^#|^$' editors.txt) | sort)
+        want=$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | sort | grep -vxFf <(grep -vE '^#|^$' editors.txt))
       fi
       [ "$(printf '%s\n' "${all[@]}" | sort)" = "$want" ]
     done

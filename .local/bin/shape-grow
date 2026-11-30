@@ -61,10 +61,8 @@ under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools
 the new logic as a pure function (inputs in, result out) and call it: a helper that mutates
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
-touches) is measured against its length there, so a move that does not lengthen it is clean; a
-function or block moved is no copy. A script that became a link (fleet-split's monolith) is such a file,
-and the block fleet-split generates into each entry (`# >>> fleet-split` to `# <<< fleet-split`) is no
-constant copy. Measured
+touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
+function or block moved is no copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
@@ -438,23 +436,14 @@ def top_defs(path, text):
     return out
 
 
-def in_generated(raw, gen):
-    """Whether line `raw` is inside the block fleet-split generates into every split tool's entry (that block is one text by
-    design, not a copy); `gen` is the answer for the line before."""
-    return raw.startswith('# >>> fleet-split') or (gen and not raw.startswith('# <<< fleet-split'))
-
-
 def consts(lang, text):
     """(NAME, value) -> first line, for each UPPER_CASE constant assigned at column 0 to a value with
     content (empty, 0/1, true/false and the like are left out)."""
     out = {}
     pat = CONST[lang]
-    gen = False
     for i, raw in enumerate(text.split('\n'), 1):
-        # The block fleet-split generates into every split tool's entry is one text by design, not a copy.
-        gen = in_generated(raw, gen)
         m = pat.match(raw)
-        if gen or not m:
+        if not m:
             continue
         val = m.group(2).strip()
         if lang != 'rs':
@@ -475,14 +464,11 @@ def significant(lang, text):
     and those were the block hits that were no copy over 200 merged PRs. A Rust line is read without its
     leading `pub`, `pub(crate)` or `pub(super)`: widening an item for the module it moved to makes it no
     other text."""
-    out, gen = [], False
+    out = []
     lines = text.split('\n')
     for i, raw in enumerate(lines, 1):
         if lang == 'rs' and heads_test_module(lines, i - 1):
             break
-        gen = in_generated(raw, gen)
-        if gen:
-            continue
         s = ' '.join(raw.split())
         if lang == 'rs':
             s = RUST_VISIBILITY.sub('', s)
@@ -527,7 +513,7 @@ def cached(fn):
     return get
 
 
-def func_copies(files, tree, base, cwd, conf, moved):
+def func_copies(files, tree, moved, base, cwd, conf):
     hits = []
     defs_of = cached(top_defs)
     for was_path, path in files:
@@ -545,7 +531,7 @@ def func_copies(files, tree, base, cwd, conf, moved):
     return hits
 
 
-def const_copies(files, tree, base, cwd, conf, moved):
+def const_copies(files, tree, base, cwd, conf):
     hits = []
     consts_of = cached(lambda p, lg, t: consts(lg, t))
     for was_path, path in files:
@@ -555,7 +541,7 @@ def const_copies(files, tree, base, cwd, conf, moved):
         was = blob(base, was_path, cwd)
         old = set(consts(kind(was_path, was), was)) if kind(was_path, was) else set()
         for (name, val), line in sorted(consts(lang, text).items(), key=lambda kv: kv[1]):
-            if (name, val) in old or (name, val) in moved or ignored(name, conf):
+            if (name, val) in old or ignored(name, conf):
                 continue
             other = next(((p, c[(name, val)]) for p, (lg, t) in sorted(tree.items())
                           if p != path and name in t and (name, val) in (c := consts_of(p, lg, t))), None)
@@ -628,15 +614,11 @@ def copy_hits(files, base, head, cwd, conf_text=None):
         return []
     conf = parse_copy_conf(text)
     tree = code_tree(head, cwd, conf['skip'])
-    # A name a changed file defined at base and no longer defines is moved, not added: splitting a monolith adds no copy.
-    moved = {n for w, p in files for n in top_defs(w, blob(base, w, cwd)) if n not in top_defs(p, tree.get(p, (None, ''))[1])}
-    moved_consts = {c for w, p in files if kind(w, blob(base, w, cwd))
-                    for c in consts(kind(w, blob(base, w, cwd)), blob(base, w, cwd))
-                    if c not in (consts(tree[p][0], tree[p][1]) if p in tree else {})}
+    moved = set(moved_lengths(files, base, head, cwd))  # a function the change took out of a file it touches is moved, not copied
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, base, cwd, conf, moved) + const_copies(files, tree, base, cwd, conf, moved_consts)
+    return (func_copies(files, tree, moved, base, cwd, conf) + const_copies(files, tree, base, cwd, conf)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
@@ -645,7 +627,7 @@ def copy_hits(files, base, head, cwd, conf_text=None):
 COUPLING_CONF = '.config/shape-grow/coupling.conf'
 MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
 HEREDOC = re.compile(r'<<-?[ \t]*\\?([\'"]?)([A-Za-z_]\w*)\1')
-DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\([^()"]*\))(?:/[\w.-]+)*/([\w.-]+)"')
+DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))(?:/[\w.-]+)*/([\w.-]+)"')
 COMMENT_AFTER = ' \t\n;&|()'  # a # starts a comment only at the start of a word: ${#x} and x#y are no comment
 DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
 UPPER = r'[A-Z][A-Z0-9_]*'

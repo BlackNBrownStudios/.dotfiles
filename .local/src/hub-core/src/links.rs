@@ -67,6 +67,20 @@ pub enum Kind {
     /// A report on the Reports tab, by its id (`<date>-<slug>`), or one day of them by its date:
     /// the tab opens with that report unfolded, or that day's reports.
     Report,
+    /// An inner tab, by `<tab>/<inner>` (`infra/runs`): the section a fact's count links to.
+    Section,
+    /// A note on the Daily tab, by its path under the notes root (`profile/2026-11-29`).
+    Note,
+    /// Costs' Spend cut by one key, by that key (`project`): `#costs?by=project`.
+    CostBy,
+    /// Costs' Spend cut by skill and filtered to one skill, by its name.
+    SkillCost,
+    /// Stack's rules ledger filtered to the rules one source holds, by the source.
+    SourceRules,
+    /// One project's releases: the Releases tab filtered to `project:<name>`.
+    ProjectReleases,
+    /// One project's alerts: the Alerts tab filtered to `project:<name>`.
+    ProjectAlerts,
 }
 
 /// An entity page that sits inside a tab's inner tab: its kind, the tab, the `#tab/<word>/<id>`
@@ -225,6 +239,16 @@ impl Link {
             Kind::Needs => format!("#home?ns={seg}"),
             Kind::Ask => format!("#home/ask/{seg}"),
             Kind::Report => format!("#reports/{seg}"),
+            Kind::Section => format!("#{}", path(id)),
+            Kind::Note => format!("#daily/{}", path(id)),
+            Kind::CostBy => format!("#costs?by={seg}"),
+            Kind::SkillCost => format!("#costs?by=skill&q={seg}"),
+            Kind::SourceRules => format!(
+                "#stack/rules?rs=mechanisms&rq={}",
+                component(&format!("source:={id}"))
+            ),
+            Kind::ProjectReleases => format!("#releases?q=project:{seg}"),
+            Kind::ProjectAlerts => format!("#alerts?q=project:{seg}"),
             Kind::Sprint => {
                 let (key, version) = id.rsplit_once('/').unwrap_or((id, ""));
                 format!("#projects/{}/sprint/{}", component(key), component(version))
@@ -273,6 +297,18 @@ impl Link {
             // The hub's Home takes no filter word, so it opens the whole list.
             Kind::Needs | Kind::Ask => ("home", String::new()),
             Kind::Report => ("reports", id.clone()),
+            // The tab and its inner tab, as `hub tab '<tab> <inner>'` takes them.
+            Kind::Section => {
+                let (tab, inner) = id.split_once('/').unwrap_or((id, ""));
+                return crate::layout::resolve(tab).map(|t| (t.id, inner.to_string()));
+            }
+            // The hub's Daily and Costs open on their front; a cut and a filter are the web's.
+            Kind::Note => ("daily", String::new()),
+            Kind::CostBy | Kind::SkillCost => ("costs", "spend".to_string()),
+            Kind::SourceRules => ("stack", "rules".to_string()),
+            // The project filter is the web's `q=project:<name>`; the hub opens the whole tab.
+            Kind::ProjectReleases => ("releases", String::new()),
+            Kind::ProjectAlerts => ("alerts", String::new()),
             // The project's key, then `sprint/<version>`, as the web's hash after the project.
             Kind::Sprint => {
                 let (key, version) = id.rsplit_once('/').unwrap_or((id, ""));
@@ -297,6 +333,52 @@ impl Serialize for Link {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.href())
     }
+}
+
+/// `id` with each slash-separated segment as one URL component.
+fn path(id: &str) -> String {
+    id.split('/').map(component).collect::<Vec<_>>().join("/")
+}
+
+/// The kinds a page builds an address for with no server round trip (ui.js `hrefTo`), by the name
+/// it uses: `(name, kind)`. [`web_templates`] writes each as the address with `{}` where the id
+/// goes, or `{/}` for a kind whose id is a path, written segment by segment (`Section`, `Note`).
+pub const WEB_KINDS: &[(&str, Kind)] = &[
+    ("tab", Kind::Tab),
+    ("section", Kind::Section),
+    ("project", Kind::Project),
+    ("queue", Kind::Queue),
+    ("session", Kind::Session),
+    ("runner", Kind::Runner),
+    ("pool", Kind::Pool),
+    ("app", Kind::App),
+    ("note", Kind::Note),
+    ("cost_by", Kind::CostBy),
+    ("skill_cost", Kind::SkillCost),
+    ("source_rules", Kind::SourceRules),
+    ("project_releases", Kind::ProjectReleases),
+    ("project_alerts", Kind::ProjectAlerts),
+];
+
+/// The id the templates are cut from: letters only, so `component` leaves it as it is.
+const PROBE: &str = "ID";
+
+/// `WEB_KINDS` as `(name, template)`: the kind's href for [`PROBE`] with `{}` in its place, or
+/// `{/}` when a slash in the id stays a slash. ui.js's `LINK_KINDS` is this, so the page cannot
+/// spell an address the resolver does not.
+pub fn web_templates() -> Vec<(&'static str, String)> {
+    WEB_KINDS
+        .iter()
+        .map(|(name, kind)| {
+            let nested = format!("{PROBE}/{PROBE}");
+            let slot = if Link::to(*kind, nested.as_str()).href().contains(&nested) {
+                "{/}"
+            } else {
+                "{}"
+            };
+            (*name, Link::to(*kind, PROBE).href().replace(PROBE, slot))
+        })
+        .collect()
 }
 
 /// `id` as one URL component, what the page's `encodeURIComponent` gives: a slash or a colon in
@@ -385,6 +467,83 @@ mod tests {
             assert_eq!(l.href(), href);
             assert_eq!(l.tab_args(), Some((tab, args.to_string())));
         }
+    }
+
+    #[test]
+    fn the_cut_and_section_kinds_have_one_address_on_each_surface() {
+        let rows = [
+            (Kind::Section, "infra/runs", "#infra/runs", "infra", "runs"),
+            (Kind::Section, "board/all", "#board/all", "projects", "all"),
+            (
+                Kind::Note,
+                "kb/2026-11-29",
+                "#daily/kb/2026-11-29",
+                "daily",
+                "",
+            ),
+            (Kind::Note, "kb/a b", "#daily/kb/a%20b", "daily", ""),
+            (
+                Kind::CostBy,
+                "project",
+                "#costs?by=project",
+                "costs",
+                "spend",
+            ),
+            (
+                Kind::SkillCost,
+                "one-shot",
+                "#costs?by=skill&q=one-shot",
+                "costs",
+                "spend",
+            ),
+            (
+                Kind::SourceRules,
+                "~/.claude/CLAUDE.md",
+                "#stack/rules?rs=mechanisms&rq=source%3A%3D~%2F.claude%2FCLAUDE.md",
+                "stack",
+                "rules",
+            ),
+            (
+                Kind::ProjectReleases,
+                "dotfiles",
+                "#releases?q=project:dotfiles",
+                "releases",
+                "",
+            ),
+            (
+                Kind::ProjectAlerts,
+                "dotfiles",
+                "#alerts?q=project:dotfiles",
+                "alerts",
+                "",
+            ),
+        ];
+        for (kind, id, href, tab, args) in rows {
+            let l = Link::to(kind, id);
+            assert_eq!(l.href(), href);
+            assert_eq!(l.tab_args(), Some((tab, args.to_string())), "{href}");
+        }
+        assert_eq!(Link::to(Kind::Section, "nope/runs").tab_args(), None);
+    }
+
+    #[test]
+    fn each_web_template_has_one_slot_for_the_id() {
+        let t = web_templates();
+        assert_eq!(t.len(), WEB_KINDS.len());
+        for (name, tpl) in &t {
+            assert_eq!(
+                tpl.matches("{}").count() + tpl.matches("{/}").count(),
+                1,
+                "{name}: {tpl}"
+            );
+            assert!(tpl.starts_with('#'), "{name}: {tpl}");
+        }
+        let get = |n: &str| t.iter().find(|(k, _)| *k == n).unwrap().1.clone();
+        assert_eq!(get("runner"), "#sessions/runners/{}");
+        assert_eq!(get("section"), "#{/}");
+        assert_eq!(get("note"), "#daily/{/}");
+        assert_eq!(get("project"), "#projects/{}");
+        assert_eq!(get("project_alerts"), "#alerts?q=project:{}");
     }
 
     #[test]
