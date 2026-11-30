@@ -65,24 +65,27 @@
 
 set -euo pipefail
 
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
+
 usage() {
   sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0" >&2
   exit 2
 }
 # shellcheck source=../lib/chain-event.sh
-. "${CHAIN_EVENT_LIB:-$(dirname "$(readlink -f "$0")")/../lib/chain-event.sh}"
+. "${CHAIN_EVENT_LIB:-$LAND_BIN/../lib/chain-event.sh}"
 # shellcheck source=../lib/submodule-follow.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/submodule-follow.sh"
+. "$LAND_BIN/../lib/submodule-follow.sh"
 # shellcheck source=../lib/plan-phases.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/plan-phases.sh"
+. "$LAND_BIN/../lib/plan-phases.sh"
 # shellcheck source=../lib/judge.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/judge.sh"
+. "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/watch-item.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/watch-item.sh"
+. "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/ask-store.sh"
+. "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/moved-misses-pick.sh"
+. "$LAND_BIN/../lib/moved-misses-pick.sh"
 die() {
   printf 'agent-land: %s\n' "$1" >&2
   exit 2
@@ -896,9 +899,9 @@ fi
 # on GitHub fj is empty and remote is origin. A Forgejo-canonical checkout with no remote on a
 # listed host stops here: gh would land on its GitHub mirror, which the next mirror push erases.
 # shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/session-outcomes.sh"
+. "$LAND_BIN/../lib/session-outcomes.sh"
 # shellcheck source=../lib/pr-ci.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/pr-ci.sh"
+. "$LAND_BIN/../lib/pr-ci.sh"
 # gh: gh with its stderr held back unless it fails. The steps capture 2>&1 so a failure's last line
 # names the error, and gh 2.105 writes an "event listen" hint to stderr on a SUCCESSFUL pr view and
 # api call, which read into the PR fields and the attributed file list (2026-11-19).
@@ -1085,7 +1088,7 @@ own_repo() {
 }
 
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(readlink -f "$0")")/../../.config/shared-hooks/project-name.sh}"
+. "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
 PROJECT_MAP_FILE="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
 
 # own_item: an item this run did not name is only the session's guess ($AGENT_QUEUE_ITEM, or agent-queue
@@ -1302,7 +1305,7 @@ workflow_gate() {
   fail workflow "#$pr changes .github/workflows and this gh token's scopes ($scopes) have no workflow, so GitHub would refuse its merge after the checks: run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} from a host whose gh token has the scope, or ask the human to run gh auth refresh -s workflow here and re-run it"
 }
 
-HOLD_BIN="${AGENT_LAND_HOLD:-$(dirname "$(readlink -f "$0")")/agent-hold}"
+HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 # hold_gate: a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
 # in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
 # epic or plan: agent-queue grant-names) or this session. Checked before the checks and again on the
@@ -1336,7 +1339,7 @@ hold_gate() {
 tier='' body=''
 # gate: al-review-gate
 review_gate() {
-  tier=$("$(dirname "$(readlink -f "$0")")/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
+  tier=$("$LAND_BIN/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
   [ "$tier" = 3 ] || return 0
   local line
   line=$(grep -m1 '^Review: ' <<<"$body" || true)
@@ -1408,7 +1411,7 @@ validate_gate() {
   local files lv ev why vslug vhead vit vsha st desc vses s out cov=0
   files=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$files")), so whether its work is critical is unknown; re-run"
   PR_FILES=$files
-  out=$(judge_work_level "$(judge_conf PROMPT "$(dirname "$(readlink -f "$0")")/../../.config/agent-ask/policy.md")" \
+  out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
     "$(ask_root)" "$it" <<<"$files") ||
     fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"
   IFS=$'\t' read -r lv ev <<<"$out"
@@ -1452,7 +1455,7 @@ validate_gate() {
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug="validate-$item-${head:0:8}"
-  out=$("$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" 2>&1) &&
+  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
   printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
   exit "$VALIDATE_WAIT"
@@ -1464,7 +1467,7 @@ review_why() {
   local labels label n
   labels=$(pr_view labels '[.labels[].name] | join(" ")' 2>&1) || { echo "could not read #$pr's labels ($(lastline "$labels"))"; return 1; }
   if [ -n "$labels" ]; then
-    label=$("$(dirname "$(readlink -f "$0")")/gate-guard" label 2>&1) && [ -n "$label" ] || { echo "gate-guard label: $(lastline "$label")"; return 1; }
+    label=$("$LAND_BIN/gate-guard" label 2>&1) && [ -n "$label" ] || { echo "gate-guard label: $(lastline "$label")"; return 1; }
     if [[ " ${labels,,} " == *" ${label,,} "* ]]; then echo "the human applied $label, so it loosens a gate"; return 0; fi
   fi
   [ "$tier" = 3 ] || return 0
@@ -1558,7 +1561,7 @@ shape_gate() {
     return 0
   fi
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail shape "git merge-base HEAD $remote/$base: $(lastline "$mb")"
-  out=$("${SHAPE_GROW:-$(dirname "$(readlink -f "$0")")/shape-grow}" --body - "$mb" HEAD 2>&1 <<<"$body") || rc=$?
+  out=$("${SHAPE_GROW:-$LAND_BIN/shape-grow}" --body - "$mb" HEAD 2>&1 <<<"$body") || rc=$?
   list=$({ grep -v '^shape-grow: ' <<<"$out" || true; } | paste -sd';' | sed 's/;/; /g')
   case $rc in
     0) echo "shape: clean${list:+, covered: $list}" ;;
@@ -2053,13 +2056,13 @@ score_body
 # reading MERGED is not proof its content is on the branch (ticket contract, "done is a gate").
 merged=$(pr_view mergeCommit .mergeCommit.oid 2>&1) || fail proof "$api pr view: $(lastline "$merged")"
 # shellcheck source=../lib/agent-merge-proof.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/agent-merge-proof.sh"
+. "$LAND_BIN/../lib/agent-merge-proof.sh"
 out=$(MERGE_PROOF_REMOTE=$remote merge_proof . "$pr" "$base" "$merged" 2>&1) || fail proof "$(lastline "$out")"
 echo "proof: $out"
 # Stow serves the main checkouts, so a merged dotfiles PR is live only once its checkout moves:
 # fast-forward it now, in the background: its builds can take the pass lock for minutes, and the
 # landing waits on none of it (ar-4471). Prints nothing for any other repo, and never fails the landing.
-live=$("${DOTFILES_AUTOPULL:-$(dirname "$(readlink -f "$0")")/dotfiles-autopull}" --now . --bg 2>/dev/null) || true
+live=$("${DOTFILES_AUTOPULL:-$LAND_BIN/dotfiles-autopull}" --now . --bg 2>/dev/null) || true
 [ -z "$live" ] || printf '%s\n' "$live" | sed 's/^/live: /'
 # The PR store reads this merge now, not at its next poll, so its readers see it at once. A repo the
 # store does not list (exit 3) is in no `schedules-sync repos` list, so the run ledger never reads
