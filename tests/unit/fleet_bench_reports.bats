@@ -1497,7 +1497,7 @@ live_samples() {
     printf 'cc:pool_match_slots\tunity\t%s\t2\ncc:pool_match_busy\tunity\t%s\t2\ncc:pool_match_runners\tunity\t%s\t2\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
     printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/match.tsv"
   BENCH_PROM_TSV="$SANDBOX/match.tsv" eval_at 09:30
-  run jq -r 'select(.scope == "pool:unity") | "\(.fleet_taken)/\(.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.fleet_taken)/\(.evidence.numbers.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output "5/6"
 }
 
