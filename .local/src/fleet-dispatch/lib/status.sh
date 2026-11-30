@@ -299,12 +299,13 @@ cmd_sprint_stalled() {
 }
 
 # plan_wait -> why a #plan row waits, for the stalled probes: inbox-plan splits it, and when that runner is
-# off (`agentctl enabled` rc 1, the human's switch) the line says so, since nothing will split it until it is on
-# (ar-6987: three bnb-studios rows read "waits on inbox-plan" while the human had it off since 2026-11-29).
+# off or its override is malformed (`agentctl enabled` rc 1) the line adds agentctl's own words for it, since
+# nothing splits the row until it is fixed (ar-6987: three bnb-studios rows read "waits on inbox-plan" while
+# the human had it off since 2026-11-29). Any other failure (no agentctl) keeps the plain line.
 plan_wait() {
-  local s='#plan, waits on inbox-plan' rc=0
-  agentctl enabled inbox-plan >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 1 ] || s+=', which is off (agentctl enable inbox-plan turns it on)'
+  local s='#plan, waits on inbox-plan' why rc=0
+  why=$(agentctl enabled inbox-plan 2>&1 >/dev/null) || rc=$?
+  [ "$rc" != 1 ] || s+=", but ${why//;/,}"
   printf '%s' "$s"
 }
 

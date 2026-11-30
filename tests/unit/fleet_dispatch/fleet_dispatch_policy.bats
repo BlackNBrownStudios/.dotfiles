@@ -559,10 +559,10 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
   cmd_candidates() { jq -cn '{project: "game", lane: "agent", key: "gm-1", plan: true}'; }
-  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && exit 1; exit 0'
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
   run cmd_requested_stalled
   assert_failure 1
-  assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan, which is off \(agentctl enable inbox-plan turns it on\); never judged'
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan, but inbox-plan is off \(ENABLED=no\), agentctl enable inbox-plan turns it on; never judged'
   # Negative control: with the runner on, the row only waits on it.
   stub agentctl 'exit 0'
   run cmd_requested_stalled
