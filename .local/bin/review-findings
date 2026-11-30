@@ -54,6 +54,8 @@ REVIEW_WINDOW_D = 14
 FIX_SUBJECT = re.compile(r"^(fix|revert)\b|^Revert \"", re.I)
 # The transcript tail read for the review command: a review's turn is far smaller than this.
 TAIL_BYTES = 2_000_000
+# The record's timestamps, UTC.
+ISO = "%Y-%m-%dT%H:%M:%SZ"
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
 # A review command's name: each reviewer that reports through ReportFindings is its own lane.
 REVIEW_SKILL = re.compile(r"[a-z-]*review")
@@ -184,7 +186,7 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
         branch, head, from_tree = ref, git_out(top, "rev-parse", ref + "^{commit}"), False
     elif other and pr is not None:
         branch, head, from_tree = "", store_head(repo, pr) if repo else "", False
-    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    at = time.strftime(ISO, time.gmtime())
     base = {"at": at, "reviewer": reviewer, "repo": repo, "root": root, "branch": branch,
             "head": head, "pr": pr, "level": level}
     rid = hashlib.sha1(json.dumps(base, sort_keys=True).encode()).hexdigest()[:12]
@@ -217,7 +219,8 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
     return len(findings)
 
 
-def iso_epoch(v):
+def at_epoch(v):
+    """A record or PR-store timestamp as an epoch, or None."""
     try:
         return datetime.fromisoformat((v or "").replace("Z", "+00:00")).timestamp()
     except ValueError:
@@ -308,14 +311,10 @@ def pick_pr(r, prs):
         return next((p for p in prs if p.get("number") == r["pr"]), None)
     if not r.get("branch") or r["branch"] == "HEAD":
         return None
-    at = iso_epoch(r.get("at")) or 0
+    at = at_epoch(r.get("at")) or 0
     mine = [p for p in prs if p.get("branch") == r["branch"]
-            and (iso_epoch(p.get("closed_at") or p.get("merged_at")) or float("inf")) >= at]
-    return min(mine, key=lambda p: iso_epoch(p.get("created_at")) or 0, default=None)
-
-
-def stamp(epoch):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+            and (at_epoch(p.get("closed_at") or p.get("merged_at")) or float("inf")) >= at]
+    return min(mine, key=lambda p: at_epoch(p.get("created_at")) or 0, default=None)
 
 
 def fix_word(subject):
@@ -323,7 +322,7 @@ def fix_word(subject):
     return "revert" if subject.lower().startswith("revert") else "fix"
 
 
-def verdict(f, outcome, human="", answered=None, unscorable=None):
+def finding_row(f, outcome, human="", answered=None, unscorable=None):
     """A finding as judge-eval's verdict row: the reviewer is the agent, the category the rule."""
     return {"agent": f["reviewer"], "id": f"{f['repo']}#{f.get('pr_n') or '-'} {f.get('file')}:{f.get('line')}",
             "project": f["repo"], "question": f.get("summary") or "", "rule": f.get("category") or "",
@@ -336,22 +335,22 @@ def label_finding(f, p, repo, commits, now):
     """One finding's verdict row, and the sha of the commit that fixed it after merge, or None."""
     win = REVIEW_WINDOW_D * 86400
     if p is None:
-        young = now - (iso_epoch(f["at"]) or now) < win
-        return (verdict(f, "pending") if young else verdict(f, "unscorable", unscorable="no PR names its branch")), None
+        young = now - (at_epoch(f["at"]) or now) < win
+        return (finding_row(f, "pending") if young else finding_row(f, "unscorable", unscorable="no PR names its branch")), None
     if p.get("state") == "OPEN":
-        return verdict(f, "pending"), None
+        return finding_row(f, "pending"), None
     if p.get("state") != "MERGED":
-        return verdict(f, "unscorable", unscorable="PR closed unmerged"), None
+        return finding_row(f, "unscorable", unscorable="PR closed unmerged"), None
     if not f.get("ctx"):
-        return verdict(f, "unscorable", unscorable="no line, or a file the reviewer could not read"), None
+        return finding_row(f, "unscorable", unscorable="no line, or a file the reviewer could not read"), None
     merge = p.get("merge_sha") or ""
     final = p.get("head_sha") if repo.has(p.get("head_sha")) else merge
     if not repo.has(merge):
-        return verdict(f, "unscorable", unscorable="merge not in the clone"), None
+        return finding_row(f, "unscorable", unscorable="merge not in the clone"), None
     # The file as the PR left it, following a rename since the review.
     path = repo.renamed(f["head"], final, f["file"]) if repo.has(f.get("head")) else f["file"]
     if f["ctx"] not in windows(repo.show(final, path), f["ctx_n"]):
-        return verdict(f, "tp", f"changed before merge ({final[:7]})", p.get("merged_at")), None
+        return finding_row(f, "tp", f"changed before merge ({final[:7]})", p.get("merged_at")), None
     for sha, ct, subject, changes in commits:
         moved = [c for c in changes if c[1] == path]
         if not moved:
@@ -359,13 +358,13 @@ def label_finding(f, p, repo, commits, now):
         new = moved[0][2]
         if f["ctx"] not in windows(repo.show(sha, new), f["ctx_n"]):
             if FIX_SUBJECT.search(subject):
-                return verdict(f, "tp", f"{fix_word(subject)} after merge ({sha[:7]})", stamp(ct)), sha
+                return finding_row(f, "tp", f"{fix_word(subject)} after merge ({sha[:7]})", time.strftime(ISO, time.gmtime(ct))), sha
             # A feature or refactor rewrote the neighbourhood: no later fix can be of this finding.
             break
         path = new
-    if now - (iso_epoch(p.get("merged_at")) or now) < win:
-        return verdict(f, "pending"), None
-    return verdict(f, "fp", "untouched in the window"), None
+    if now - (at_epoch(p.get("merged_at")) or now) < win:
+        return finding_row(f, "pending"), None
+    return finding_row(f, "fp", "untouched in the window"), None
 
 
 def label_misses(r, p, repo, unit):
@@ -382,7 +381,7 @@ def label_misses(r, p, repo, unit):
             rows.append({"agent": r["reviewer"], "id": f"{r['repo']}#{p.get('number')} {sha[:7]}",
                          "project": r["repo"], "question": subject, "rule": "unflagged", "kind": "miss",
                          "want": "flagged", "human": f"{fix_word(subject)} after merge ({sha[:7]})", "reason": "",
-                         "at": stamp(ct), "answered_at": stamp(ct), "judge_call": "", "outcome": "fn",
+                         "at": time.strftime(ISO, time.gmtime(ct)), "answered_at": time.strftime(ISO, time.gmtime(ct)), "judge_call": "", "outcome": "fn",
                          "unscorable": None})
     return rows
 
@@ -412,7 +411,7 @@ def label(now):
         """The fix or revert commits in a merged PR's window, and who flagged or missed each."""
         key = (root, p["merge_sha"])
         if key not in units:
-            until = min((iso_epoch(p.get("merged_at")) or now) + REVIEW_WINDOW_D * 86400, now)
+            until = min((at_epoch(p.get("merged_at")) or now) + REVIEW_WINDOW_D * 86400, now)
             units[key] = {"commits": repos[root].after(p["merge_sha"], until), "fixed": {}, "missed": set()}
         return units[key]
 
@@ -422,7 +421,7 @@ def label(now):
         if root not in repos and os.path.isdir(root):
             repos[root] = Repo(root)
         if root not in repos:
-            labelled.append(verdict(f, "unscorable", unscorable="no clone of the repo"))
+            labelled.append(finding_row(f, "unscorable", unscorable="no clone of the repo"))
             continue
         merged = p is not None and p.get("state") == "MERGED" and bool(p.get("merge_sha"))
         row, by = label_finding(f, p, repos[root], unit(root, p)["commits"] if merged else [], now)
