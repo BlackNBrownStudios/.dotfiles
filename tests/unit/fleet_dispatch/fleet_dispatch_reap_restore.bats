@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, reap: harness run ends, orphan rows, lost hosts, and record and restore of sessions.
-# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its second half is fleet_dispatch_reap_restore_part2.bats (ar-6542).
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its fixtures are in common.bash. Its tests continue in fleet_dispatch_reap_rows.bats, fleet_dispatch_restore.bats and fleet_dispatch_reap_ended.bats (ar-6542, ar-6688).
 # The fixtures and setup they share are in common.bash beside it.
 
 load 'common'
