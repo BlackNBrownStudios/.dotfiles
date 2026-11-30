@@ -1538,6 +1538,31 @@ notes --profile bnb ptask level --agent start lv-4'
   assert_failure; assert_output --partial "agent or human"
 }
 
+# ar-6517: store-sync's board driver renumbered this host's row on a clash; its one item follows to the
+# new id, the other host's item keeps the old id, and nothing on the board is un-started.
+@test "rehome --to --slug moves one item to the row's new id and leaves the other on the old id" {
+  story_notes
+  "$AQ" add --project game --epic lv-3 --slug ours "feat(menu): ours" >/dev/null
+  "$AQ" add --project game --epic lv-3 --slug theirs "feat(menu): theirs" >/dev/null
+  "$AQ" set theirs row=level:lv-9 >/dev/null
+  "$AQ" move ours running >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours
+  assert_success; assert_output "ours: row level:lv-12"
+  [ "$(field "$(item running ours)" row)" = level:lv-12 ]
+  [ "$(field "$(item queued theirs)" row)" = level:lv-9 ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-9 --from level --board level --to nope --slug ours
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board level --to lv-12 --slug ours
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board arena --slug ours
+  assert_failure; assert_output --partial "--slug goes with --to"
+}
+
 # ar-1597: an item re-pointed with set row= left its first row started with no item, which read as
 # board_orphan_started until the orphan pass.
 @test "set row= or from=board: un-starts the row the item leaves and marks the one it works now" {
@@ -2877,11 +2902,11 @@ already"
   wait "$holder"
   log="$AGENT_QUEUE_DIR/lock-miss.jsonl"
   [ "$(wc -l < "$log")" = 2 ]
-  run jq -r --argjson me "$holder" -s '.[] | [.mode, (.cmd | test("agent-queue (add|show)")),
+  run jq -r --argjson me "$holder" -s '.[] | [.mode, .stage, (.cmd | test("agent-queue (add|show)")),
     (.locks | index(".lock holds WRITE \($me)") != null), (.procs | any(.pid == $me and .file == ".lock")),
     (.procs | all(.cmd | test("agent-queue") | not))] | map(tostring) | join(" ")' "$log"
-  assert_line --index 0 "exclusive true true true true"
-  assert_line --index 1 "shared true true true true"
+  assert_line --index 0 "exclusive lock true true true true"
+  assert_line --index 1 "shared lock true true true true"
   # Past 1 MB the log moves to .1 and starts again.
   head -c 1048576 /dev/zero > "$log"
   exec 9> "$AGENT_QUEUE_DIR/.lock"
@@ -3560,6 +3585,55 @@ EOS
   [ "$(cat "$SANDBOX/lock-state" 2>/dev/null)" = free ] || fail "the queue lock was held while backfill-outcome read the done files (or it never reached them)"
   assert_equal "$(cat "$SANDBOX/bf.out")" "$(sed -n 1p "$SANDBOX/bf.out")"
   grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
+}
+
+@test "a writer gets in within LOCK_WAIT under 16 overlapping shared readers, each stalled in its sizes read (ar-5532)" {
+  "$AQ" add --project game --slug one "one item" >/dev/null
+  "$AQ" add --project game --slug two "two item" >/dev/null
+  # Every reader stalls in `notes board` (sizing_join, the --points join hub and agent-web read), so all 16
+  # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
+  # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
+  # is a guard, so a reader the test never releases cannot outlive the run.
+  mkfifo "$SANDBOX/in.fifo"
+  sed -i "2i [ \"\$1\" != board ] || { echo in > '$SANDBOX/in.fifo'; flock -s -w 60 '$SANDBOX/go.lock' true; echo '{\"rows\": [], \"done\": []}'; exit 0; }" "$SANDBOX/bin/notes"
+  exec 5<> "$SANDBOX/in.fifo" 6> "$SANDBOX/go.lock"
+  flock 6
+  local i readers=()
+  for i in $(seq 8); do
+    "$AQ" show one --json --points > "$SANDBOX/show.$i" 3>&- 5>&- 6>&- &
+    readers+=($!)
+    "$AQ" list --json --points > "$SANDBOX/list.$i" 3>&- 5>&- 6>&- &
+    readers+=($!)
+  done
+  for i in $(seq 16); do read -t 60 -r -u 5 _ || { flock -u 6; fail "only $((i - 1)) of 16 readers reached their sizes read"; }; done
+  # All 16 are mid-read. A writer must not wait on any of them: one LOCK_WAIT of 2 s, under a guard.
+  AGENT_QUEUE_LOCK_WAIT=2 run timeout 20 "$AQ" set two note=written 3>&- 5>&- 6>&-
+  flock -u 6; exec 6>&-
+  for i in "${readers[@]}"; do wait "$i"; done
+  exec 5>&-
+  assert_success
+  [ "$(field "$(item queued two)" note)" = written ]
+  for i in $(seq 8); do
+    [ "$(jq -r .slug "$SANDBOX/show.$i")" = one ] || fail "show reader $i read: $(cat "$SANDBOX/show.$i")"
+    [ "$(jq -sr 'map(.slug) | sort | join(",")' "$SANDBOX/list.$i")" = one,two ] || fail "list reader $i read: $(cat "$SANDBOX/list.$i")"
+  done
+}
+
+@test "a child a lock holder starts does not keep .lock open: fuser on .lock lists only the holder (ar-5532)" {
+  command -v fuser >/dev/null || skip "no fuser"
+  # Every notes call asks fuser who has .lock open. The add records its event (item_event's notes ingest record)
+  # under the exclusive lock, so there the holder ($PPID) must be listed; no notes call may ever be, since an
+  # inherited fd 8 (and a detached child of it, such as lab-refresh) would keep .lock held after its holder let go.
+  story_notes
+  sed -i "2i printf '%s %s %s-%s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$1\" \"\${2-}\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"
+  run "$AQ" add --running --project game --row lv-2 --slug held "feat(menu): the row's work"
+  assert_success
+  grep -q ' ingest-record :' "$SANDBOX/holders" || fail "the add recorded no event: $(cat "$SANDBOX/holders")"
+  local self parent call pids
+  while read -r self parent call pids; do
+    [ "$call" != ingest-record ] || [[ " ${pids#:} " == *" $parent "* ]] || fail "the holder $parent did not have .lock open: ${pids#:}"
+    [[ " ${pids#:} " != *" $self "* ]] || fail "notes $call ($self) kept .lock open: ${pids#:}"
+  done < "$SANDBOX/holders"
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
