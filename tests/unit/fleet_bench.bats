@@ -1955,24 +1955,24 @@ tok_fixture() {
   assert_output 1
 }
 
-@test "triage: a hand systemd-run service left failed is reset, not filed; a scope or named unit is filed" {
+@test "triage: a hand systemd-run service left failed, auto-named or --unit named (ar-6975), is reset; a scope or unit file is filed" {
   triage_setup
-  printf '%s\n' 'run-p2794638-i409215738.service exit-code loaded' 'run-u77.service exit-code loaded' \
-    'run-p1-i2.scope resources loaded' 'run-me.service exit-code loaded' > "$SANDBOX/failed"
+  printf '%s\n' 'run-p2794638-i409215738.service exit-code loaded yes' 'run-u77.service exit-code loaded yes' 'hd-proof-ucp-3449.service exit-code loaded yes' \
+    'run-p1-i2.scope resources loaded yes' 'run-me.service exit-code loaded no' > "$SANDBOX/failed"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line 'fleet-bench: reset: run-p2794638-i409215738.service failed: exit-code, a hand systemd-run with no --collect; dry run, not reset'
-  assert_line 'fleet-bench: reset: run-u77.service failed: exit-code, a hand systemd-run with no --collect; dry run, not reset'
-  refute_line --partial 'fix(unit): run-p2794638'
-  refute_line --partial 'fix(unit): run-u77'
-  # a scope is a fleet caller's own (store-sync, fleet-dispatch), and a named unit is not a hand one
+  for u in run-p2794638-i409215738 run-u77 hd-proof-ucp-3449; do
+    assert_line "fleet-bench: reset: $u.service failed: exit-code, a hand systemd-run with no --collect; dry run, not reset"
+    refute_line --partial "fix(unit): $u"
+  done
+  # a scope is a fleet caller's own (ask-resume, fleet-shepherd), and a unit with a file is not transient
   assert_line 'fix(unit): run-p1-i2.scope failed: resources #high'
   assert_line 'fix(unit): run-me.service failed: exit-code #high'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cut -d' ' -f1 "$SANDBOX/failed"
   assert_output "$(printf '%s\n' run-p1-i2.scope run-me.service)"
-  run grep -c 'fix(unit): run-p2794638\|fix(unit): run-u77' "$BOARD"
+  run grep -c 'fix(unit): run-p2794638\|fix(unit): run-u77\|fix(unit): hd-proof' "$BOARD"
   assert_output 0
 }
 
@@ -3798,6 +3798,18 @@ final_item() {
   assert_line 'check(red): watch voice_kitchen_puck is red #low'
   refute_line --partial 'local_one'
   refute_line --partial 'runner alpha'
+}
+
+# red_item <slug> <state> <title> <queued offset> <finished offset|-> <pr|-> <merged|-> [status] [tags]
+red_item() {
+  iso() { [ "$1" = - ] && echo null || echo "\"$(date -u -d "@$((T0 + $1))" +%FT%TZ)\""; }
+  jq -cn --arg s "$1" --arg st "$2" --arg t "$3" --argjson q "$(iso "$4")" --argjson f "$(iso "$5")" \
+    --arg pr "$6" --arg m "$7" --arg ok "${8:-ok}" --arg tags "${9:-red cause:$1}" \
+    '{slug: $s, state: $st, title: $t, queued: $q, finished: $f, pr: (if $pr == "-" then null else $pr end),
+      merged: (if $m == "-" then null else $m end), status: $ok, tags: $tags}
+      # the outcome agent-queue stamps at close, which fleet-bench counts
+      + if $st != "done" then {} elif $ok == "cancelled" then {outcome: "cancelled"} elif $ok == "failed" then {outcome: "failed"}
+        elif $pr != "-" then {outcome: "landed"} else {outcome: "no-pr"} end' >> "$ITEMS"
 }
 
 @test "reds: each red fix's outcome is read against what is red now, and the unfixed merges are a KPI" {

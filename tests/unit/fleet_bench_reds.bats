@@ -15,9 +15,12 @@ load 'fleet_bench/common'
   # taken after the fix merged (T0 - 3600), as the human's Unity pause was
   printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$TRIAGE_WATCH_STATE/waits.quarantine"
   printf 'TRIP exit 1\nRED soak has no runner\n' > "$TRIAGE_WATCH_STATE/waits.quarantine.covers"
-  red_item a done 'check(watch): kept tripped since 2026-11-01, expected: kept' -7200 -3600 r#1 sha1
-  red_item b done 'check(watch): waits tripped since 2026-11-01, expected: waits' -7200 -3600 r#2 sha2
-  red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
+  # three merged red fixes, each closed ok an hour after it was queued (fleet_bench.bats red_item's shape)
+  for w in kept waits stuck; do
+    jq -cn --arg w "$w" --arg q "$(date -u -d "@$((T0 - 7200))" +%FT%TZ)" --arg f "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" \
+      '{slug: ({kept: "a", waits: "b", stuck: "c"}[$w]), state: "done", title: "check(watch): \($w) tripped since 2026-11-01, expected: \($w)",
+        queued: $q, finished: $f, pr: "r#\($w)", merged: "sha-\($w)", status: "ok", tags: "red cause:\($w)", outcome: "landed"}' >> "$ITEMS"
+  done
   for w in kept waits stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
   run "$SUBJECT" reds --json
   assert_success
