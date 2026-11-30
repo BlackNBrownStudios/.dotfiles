@@ -446,7 +446,7 @@ pub const FOLD_ROWS: usize = 50;
 ///   36 rows (6, 5, 9, 8, 8) draw under the 2,700 px budget (10 and 8 drew 2,781 px, 2026-11-24) and
 ///   a live queue's first screen holds Needs you and Stuck. Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
-/// - Infra's CI runs, a run's suites, the quarantine and the flake cases are one line a row: 100;
+/// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("work", 40),
@@ -469,7 +469,6 @@ pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("runs", 100),
     ("tests", 100),
     ("quarantine", 100),
-    ("flake", 100),
 ];
 
 /// How many rows a section of agent-web lists a page: its `PAGE_ROWS` entry, else `FOLD_ROWS`. A

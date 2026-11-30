@@ -176,7 +176,7 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
     let view = View::new::<flake_read::Entry>(&q.fq, &q.fs, &q.fsort, &q.fdir);
     let (mut rows, mut table) = view.summary(cases);
     let page = q.fpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("flake"));
+    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
     Flake {
         repo: repo
             .and_then(|n| file?.repos.keys().find(|k| k.eq_ignore_ascii_case(n)))
