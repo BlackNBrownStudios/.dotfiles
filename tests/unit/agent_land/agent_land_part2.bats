@@ -2081,37 +2081,37 @@ EOF
   assert_equal "$(merges)" 0
 }
 
-# GitHub refuses to merge a PR that changes .github/workflows for an OAuth token with no workflow scope,
-# and says so only at the merge, after the checks (platform#1672, ar-5191).
-@test "a PR that changes .github/workflows fails before the checks when the token lacks the workflow scope, and lands once it has it (ar-5191)" {
+# The human merges a PR that changes .github/workflows (capabilities.md workflow-merge, row ar-6313):
+# agent-land stops before the checks and parks the item in review for them (ar-6896).
+@test "a PR that changes .github/workflows stops before the checks: the item waits in review with pr_owner human, exit 6 (ar-6896)" {
   item ship
   printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: admin:org, gist, repo\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
   run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'agent-land: workflow failed: #42 changes .github/workflows and this gh token'"'"'s scopes (admin:org,gist,repo) have no workflow'
+  assert_failure 6
+  assert_output --partial 'agent-land: #42 changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged: ship waits in review on it'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
-  # Negative control: the same PR with a token that has the scope lands.
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: gist, repo, workflow\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr) \(.pr_owner)"' <<<"$output")" 'review o/r#42 human'
+  # Run again from review (a fix-ci session's landing): it stops the same way and lists the PR once.
   run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
+  assert_failure 6
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'review o/r#42'
 }
 
-@test "a token whose scopes lack workflow lands a PR that changes no workflow file (ar-5191)" {
-  item ship
-  printf '%s\n' README.md .github/actions/x.yml >"$NOTES_FIXTURE/files"
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
-}
-
-@test "a workflow PR lands when the token's scopes cannot be read: the merge itself says what it lacks (ar-5191)" {
+@test "a workflow PR the human merged is recorded and closes the item (ar-6896)" {
   item ship
   printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  touch "$NOTES_FIXTURE/user.fail"
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
+@test "a PR that changes no workflow file lands: .github/actions is not .github/workflows (ar-6896)" {
+  item ship
+  printf '%s\n' README.md .github/actions/x.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
