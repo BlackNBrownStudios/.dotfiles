@@ -404,6 +404,9 @@ reds_live() {
   watch_keys TRIP
 }
 
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
+watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
+
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
 watch_keys() {
   local f since

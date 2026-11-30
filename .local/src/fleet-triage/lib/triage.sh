@@ -305,8 +305,6 @@ watch_trip() {
   n=$(key_watch "$1") || return 0
   watch_since "$n"
 }
-# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
-watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
 # other row, or when the state dir cannot be read.
