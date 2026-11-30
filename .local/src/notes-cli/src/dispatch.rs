@@ -85,10 +85,9 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Log {
             steps: true,
             json,
-            from,
-            to,
+            window,
             ..
-        } => steps::print(prof, json, from, to)?,
+        } => steps::print(prof, json, window)?,
         Cmd::Log {
             trace: Some(words),
             json,

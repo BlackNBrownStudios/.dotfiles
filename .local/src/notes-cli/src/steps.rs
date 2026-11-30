@@ -262,6 +262,46 @@ fn pct(v: &[i64], p: usize) -> Option<i64> {
     (!v.is_empty()).then(|| v[((v.len() * p).div_ceil(100)).max(1) - 1])
 }
 
+/// One empty row per step; `done` also holds its ok and failed counts.
+fn blank_rows() -> Vec<Row> {
+    STEPS
+        .iter()
+        .map(|s| Row {
+            step: s,
+            done_ok: (*s == "done").then_some(0),
+            done_failed: (*s == "done").then_some(0),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Count an arrival at `r` by `e` as ok or failed, on the `done` row only.
+fn count_done(r: &mut Row, e: &Event) {
+    let (ok, failed) = (&mut r.done_ok, &mut r.done_failed);
+    if let Some(n) = if ended_failed(e) { failed } else { ok } {
+        *n += 1;
+    }
+}
+
+/// What the record holds in each step at `to`: the count, the oldest and the queue items.
+fn hold_open(
+    rows: &mut [Row],
+    at: &HashMap<Key, (&'static str, DateTime<FixedOffset>)>,
+    to: DateTime<FixedOffset>,
+) {
+    for (key, (s, since)) in at.iter().filter(|(_, (s, _))| *s != "done") {
+        let Some(r) = rows.iter_mut().find(|r| r.step == *s) else {
+            continue;
+        };
+        r.open += 1;
+        let age = (to - *since).num_minutes();
+        r.oldest_min = Some(r.oldest_min.map_or(age, |o| o.max(age)));
+        if let Key::Item(slug) = key {
+            r.items.push(slug.clone());
+        }
+    }
+}
+
 /// Replay `events`, oldest first, over the window (`from`, `to`]: events after `to` are not
 /// read, so open and oldest are the state at `to`. The 1h and 6h figures measure back from `to`
 /// and stop at `from`; the 24h figures, dwell and problems are the whole window.
@@ -271,15 +311,7 @@ pub fn replay(
     to: DateTime<FixedOffset>,
 ) -> Vec<Row> {
     let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
-    let mut rows: Vec<Row> = STEPS
-        .iter()
-        .map(|s| Row {
-            step: s,
-            done_ok: (*s == "done").then_some(0),
-            done_failed: (*s == "done").then_some(0),
-            ..Default::default()
-        })
-        .collect();
+    let mut rows = blank_rows();
     let mut dwell: Vec<Vec<i64>> = vec![vec![]; STEPS.len()];
     let idx = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
     let back = |h| (to - Duration::hours(h)).max(from);
@@ -332,10 +364,8 @@ pub fn replay(
                     r.in_24h += usize::from(ts > h24);
                     r.in_6h += usize::from(ts > h6);
                     r.in_1h += usize::from(ts > h1);
-                    if s == "done" && ts > h24 {
-                        let (ok, failed) = (&mut r.done_ok, &mut r.done_failed);
-                        let n = if ended_failed(e) { failed } else { ok };
-                        *n = Some(n.unwrap_or(0) + 1);
+                    if ts > h24 {
+                        count_done(r, e);
                     }
                     at.insert(m.key, (s, ts));
                 }
@@ -345,18 +375,7 @@ pub fn replay(
             }
         }
     }
-    for (key, (s, since)) in &at {
-        if *s == "done" {
-            continue;
-        }
-        let r = &mut rows[idx(s)];
-        r.open += 1;
-        let age = (to - *since).num_minutes();
-        r.oldest_min = Some(r.oldest_min.map_or(age, |o| o.max(age)));
-        if let Key::Item(slug) = key {
-            r.items.push(slug.clone());
-        }
-    }
+    hold_open(&mut rows, &at, to);
     for (r, d) in rows.iter_mut().zip(dwell.iter_mut()) {
         r.items.sort_unstable();
         d.sort_unstable();
@@ -387,6 +406,20 @@ fn since(events: &[Event], items: bool) -> Option<String> {
         })
 }
 
+/// `--from` and `--to` of `notes log --steps`: the window (from, to], `to` defaulting to now and
+/// `from` to 24 hours before `to`.
+#[derive(clap::Args, Debug, Default)]
+pub struct Window {
+    /// The window's start: an RFC 3339 time or a YYYY-MM-DD day (its local midnight)
+    #[arg(long, requires = "steps", value_parser = parse_when)]
+    pub from: Option<DateTime<FixedOffset>>,
+    /// The window's end, same forms, so a bare-day --to ends at that day's midnight and leaves
+    /// the day out; default now. Later events are not read, so open and oldest are the state
+    /// then; the 1h and 6h figures count back from it
+    #[arg(long, requires = "steps", value_parser = parse_when)]
+    pub to: Option<DateTime<FixedOffset>>,
+}
+
 /// A `--from` or `--to` value: an RFC 3339 instant, or a `YYYY-MM-DD` day read as its local
 /// midnight.
 pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
@@ -404,14 +437,9 @@ pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
 /// `notes log --steps`: one line per step, or with `--json` one object,
 /// `{since, items_since, from, to, steps}`. The window is (`from`, `to`], `to` defaulting to now
 /// and `from` to 24 hours before `to`; a `from` after `to` exits 2.
-pub fn print(
-    p: &crate::config::Profile,
-    json: bool,
-    from: Option<DateTime<FixedOffset>>,
-    to: Option<DateTime<FixedOffset>>,
-) -> anyhow::Result<i32> {
-    let to = to.unwrap_or_else(|| chrono::Local::now().fixed_offset());
-    let from = from.unwrap_or(to - Duration::hours(24));
+pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Result<i32> {
+    let to = w.to.unwrap_or_else(|| chrono::Local::now().fixed_offset());
+    let from = w.from.unwrap_or(to - Duration::hours(24));
     if from > to {
         eprintln!(
             "notes log --steps: --from {} is after --to {}",
@@ -1029,6 +1057,17 @@ mod tests {
         assert_eq!(get(&rows, "queued").done_ok, None);
         let rows = run(&[]);
         assert_eq!(get(&rows, "done").done_ok, Some(0));
+    }
+
+    #[test]
+    fn a_step_window_needs_steps() {
+        let parse = |a: &[&str]| {
+            <crate::Cli as clap::Parser>::try_parse_from(["notes", "log"].iter().chain(a))
+        };
+        assert!(parse(&["--from", "2026-11-24"]).is_err());
+        assert!(parse(&["--to", "2026-11-24"]).is_err());
+        assert!(parse(&["--steps", "--from", "2026-11-24", "--to", "2026-11-25"]).is_ok());
+        assert!(parse(&["--steps", "--from", "later"]).is_err());
     }
 
     #[test]
