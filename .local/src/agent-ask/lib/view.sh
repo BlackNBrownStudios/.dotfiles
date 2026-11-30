@@ -202,16 +202,6 @@ decision_line() {
   printf '%s Answer: %s%s\n' "${ASK[question]:-}" "$1" "${meaning:+ ($meaning)}"
 }
 
-live_sessions() {
-  local f pid live=()
-  for f in "$HOME"/.claude*/sessions/*.json; do
-    pid="${f##*/}"; pid="${pid%.json}"
-    [ -d "/proc/$pid" ] && live+=("$f")
-  done
-  [ "${#live[@]}" -gt 0 ] || return 0
-  grep -ho '"sessionId":"[^"]*"' "${live[@]}" | cut -d'"' -f4 | sort -u
-}
-
 # answer_route <ask file>: where the answer to a pending ask goes, first match wins: the queue items
 # it releases, its resume command, the asking session, a board row. The human reads this on the card.
 answer_route() {

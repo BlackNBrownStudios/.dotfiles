@@ -384,7 +384,6 @@ agent-ask	cmd_count	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_card	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_decision	.local/src/agent-ask/lib/view.sh
 agent-ask	decision_line	.local/src/agent-ask/lib/view.sh
-agent-ask	live_sessions	.local/src/agent-ask/lib/view.sh
 agent-ask	answer_route	.local/src/agent-ask/lib/view.sh
 agent-ask	render_story	.local/src/agent-ask/lib/view.sh
 agent-ask	story_line	.local/src/agent-ask/lib/view.sh

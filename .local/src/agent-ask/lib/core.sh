@@ -170,20 +170,11 @@ live_row() {
 # answer the dialog by accident.
 in_dialog() { [ -n "$1" ] && [ "$(jq -r .status <<< "$1" 2>/dev/null)" = waiting ]; }
 
-# session_alive <claude session id>: a Claude process holding that session is running. Reads
-# the per-process files Claude keeps in each account's sessions/ dir (one grep), so a card
-# does not wait half a second on `agent-panel list` just to say whether the session ended.
-session_alive() {
-  local f pid
-  while IFS= read -r f; do
-    pid="${f##*/}"; pid="${pid%.json}"
-    [ -d "/proc/$pid" ] && return 0
-  done < <(grep -lF "\"sessionId\":\"$1\"" "$HOME"/.claude*/sessions/*.json 2>/dev/null)
-  return 1
-}
+# session_alive <claude session id>: a Claude process holding that session is running
+# (.local/lib/live-sessions.sh reads the per-process files in each account's sessions/ dir, in bash,
+# so a card does not wait half a second on `agent-panel list` just to say whether the session ended).
+session_alive() { live_session_alive "$1"; }
 
-# live_sessions: every Claude session id with a running process, one per line; the questions
-# panel marks the rest dead. Same source as session_alive.
 # session_titles: Claude session ids on stdin -> "<id><TAB><title>", the newest titled registry
 # row per id. The card's request line and the questions panel's rows both read it here.
 session_titles() {

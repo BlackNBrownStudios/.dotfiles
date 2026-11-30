@@ -193,6 +193,10 @@ const pTimeline = (t) => pLines(t.notes, "muted") + t.lines.map((l) => {
   return `<div class="ptl${l.level === "ok" ? "" : ` ${esc(l.level)}`}">${text}</div>`;
 }).join("") + older(t.older);
 
+// A project card's count line from a releases::Badge: its words link to the page that holds the fact
+// in full (the badge's `link`, a hub_core::links address), hued by its level.
+const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(b.says)}</a>` : esc(b.says)}</div>` : "");
+
 // The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
 // gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
 // human and on Stage the failing checks.
@@ -203,9 +207,7 @@ function pOpened(c) {
   const got = pst.page[c.name], pg = got && got.data;
   if (pg) {
     if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
-    if (pg.releases) html += `<div class="cline">releases: <a class="${pg.releases.level === "ok" ? "" : pg.releases.level}" href="#releases?q=${encodeURIComponent("project:" + c.name)}">${esc(pg.releases.says)}</a></div>`;
-    if (pg.checks) html += `<div class="cline">checks: <a class="${pg.checks.level === "ok" ? "" : pg.checks.level}" href="#releases/apps/${encodeURIComponent(c.name)}">${esc(pg.checks.says)}</a></div>`;
-    if (pg.alerts) html += `<div class="cline">alerts: <a class="${pg.alerts.level === "ok" ? "" : pg.alerts.level}" href="#alerts?q=${encodeURIComponent("project:" + c.name)}">${esc(pg.alerts.says)}</a></div>`;
+    for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
     html += pg.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
   } else if (got && got.err) html += `<div class="panel down">${esc(got.err)}</div>`;
@@ -529,7 +531,7 @@ function renderProjects() {
   pOpenQ = st.views.projects || "";
   const c = pCard(pst.open);
   // The breadcrumb: Projects goes back to the list, the name says where this is.
-  paint($("p-head"), `<nav class="crumb" aria-label="breadcrumb"><a href="#projects" id="p-back">Projects</a>` +
+  paint($("p-head"), `<nav class="crumb" aria-label="breadcrumb"><a href="${hrefTo("tab", "projects")}" id="p-back">Projects</a>` +
     ` <span class="muted">&gt;</span> <b>${esc(c ? c.name : pst.open)}</b></nav>` + (c ? pOpened(c) : ""), pst.folds);
   const [top, rest] = c ? pPanes(c) : ["", ""];
   paint($("p-pane"), top, pst.folds);

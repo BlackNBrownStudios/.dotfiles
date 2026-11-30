@@ -264,6 +264,8 @@ ASKS_ROOT="$(ask_root)"
 . "$ASK_BIN/../lib/typed-prefixes.sh"
 # shellcheck source=../lib/mem0.sh
 . "$ASK_BIN/../lib/mem0.sh"
+# shellcheck source=../lib/live-sessions.sh
+. "$ASK_BIN/../lib/live-sessions.sh"   # live_session_ids, live_session_alive
 # KNOWLEDGE ASKS (post, after the judge names the type). A credential for a service we run is
 # minted through home-config's credentials table, and one in the rbw vault is reused, so an ask
 # for either is refused (policy.md, `credential_or_account`). A physical action is no decision:
@@ -431,7 +433,7 @@ case "$sub" in
   target) cmd_target "$@" ;;
   reopen-on-answer) cmd_reopen_on_answer "$@" ;;
   reopen) cmd_reopen "$@" ;;
-  live-sessions) live_sessions ;;
+  live-sessions) live_session_ids ;;   # the questions panel marks the rest dead
   titles) session_titles ;;
   answer) cmd_answer_cli "$@" ;;
   return) cmd_return "$@" ;;

@@ -77,7 +77,7 @@ test("a picked step opens its problems, five at most behind a count, and one tha
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
   assert.match(html, /Problems, 24h: 11 <a class="glink" href="#queue\/running">open<\/a>/);
-  assert.match(html, /<a class="rprob" href="#queue\?q=ucp-412">01:16  ucp-412  failed  died<\/a>/);
+  assert.match(html, /<a class="rprob" href="#queue\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
   assert.match(html, /<span class="rprob">00:01  a line  refused  no<\/span>/);
   const long = Array.from({ length: 8 }, (_, i) => ({ text: `p${i}`, item: null }));
   const many = drawStrip(rail({ nodes: { running: { problems_n: 8, problems: long } } }), null, "running");

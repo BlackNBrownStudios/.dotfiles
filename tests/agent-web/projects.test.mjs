@@ -178,8 +178,8 @@ const page = {
     { kind: "plan", says: "2 plans with no epic", items: ["plan with no epic: a", "plan with no epic: <b>"] },
     { kind: "stage", says: "1 beta check failing, 1 for a human", items: ["HUMAN sign off", "FAIL a soak test"] },
   ],
-  alerts: { says: "2 watches, 1 firing", level: "bad" },
-  checks: { says: "Partial outage: api", level: "bad" },
+  alerts: { says: "2 watches, 1 firing", level: "bad", link: "#alerts?q=project:demo" },
+  checks: { says: "Partial outage: api", level: "bad", link: "#releases/apps/demo" },
   systems: [
     { id: "ui", head: "ui  25%  1 feature, 0 done  criteria 5 of 7", percent: 25, closed: "+1 closed, 1 verified", criteria_met: 5, criteria_total: 7,
       features: 1, features_done: 0, standing: 1, open_rows: 3, behind: 1, wave: { id: "de-9", title: "Menus", percent: 25, more: 2 },
@@ -213,7 +213,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   ({ head, pane } = read());
   assert.match(head, /v0\.1\.0 window 1\/4 rows, due 11-22 \(4 days left\), closed 1 in 7d, 1 in 28d/, "every number is named");
   assert.match(head, /flow: ideas 3 \| briefs 1/);
-  assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project%3Ademo">2 watches, 1 firing<\/a><\/div>/);
+  assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project:demo">2 watches, 1 firing<\/a><\/div>/);
   // The checks line opens the app's status page, and sits between releases and alerts.
   assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
   assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta  4 of 12 met, 1 failing/);

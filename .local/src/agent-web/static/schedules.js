@@ -53,13 +53,12 @@ function scheduleRuns(runs) {
 }
 
 function scheduleDetail(r) {
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
   const list = (xs) => xs.map(esc).join("; ");
   const why = r.purpose ? esc(r.purpose) : `<span class="warn">no purpose written: it says what it is, not why it runs</span>`;
   return `<tr class="wdet"><td colspan="${Object.keys(SCHED_COLS).length}"><div class="sdet"><div class="muted">${esc(r.status)}</div>` +
-    line("Why it exists", why) + line("Inside", esc(r.inside)) + line("Before", esc(r.before)) +
-    line("After", list(r.after)) + line("Open triage", list(r.open)) +
-    line("Runs", r.runs.length ? scheduleRuns(r.runs) : "") + `</div></td></tr>`;
+    kvLine("Why it exists", why) + kvLine("Inside", esc(r.inside)) + kvLine("Before", esc(r.before)) +
+    kvLine("After", list(r.after)) + kvLine("Open triage", list(r.open)) +
+    kvLine("Runs", r.runs.length ? scheduleRuns(r.runs) : "") + `</div></td></tr>`;
 }
 
 function schedulesBody(d) {
@@ -84,7 +83,7 @@ $("schedules").addEventListener("click", (e) => {
   if (!tr) return;
   const r = (schst.data.rows || []).find((x) => schedKey(x) === tr.dataset.key);
   if (!r) return;
-  if (r.page) { location.hash = runnerHref(r.page); return; }
+  if (r.page) { location.hash = hrefTo("runner", r.page); return; }
   schst.sel = schst.sel === schedKey(r) ? null : schedKey(r);
   schst.render();
 });

@@ -402,12 +402,12 @@ check_owner_copies() { # <doc> <file>...
   local t="$BATS_TEST_TMPDIR"
   PRIVATE="$t/priv"
   git init -q "$PRIVATE"; mkdir -p "$PRIVATE/.local/bin" "$PRIVATE/.local/lib" "$PRIVATE/.claude/skills/s"
-  for f in .local/bin/a .local/lib/live-sessions.sh .claude/skills/s/feed.sh .claude/skills/s/SKILL.md; do : > "$PRIVATE/$f"; done
+  for f in .local/bin/a .local/lib/private-lib.sh .claude/skills/s/feed.sh .claude/skills/s/SKILL.md; do : > "$PRIVATE/$f"; done
   git -C "$PRIVATE" add -A
   run owned_files
   assert_success
   assert_output --partial "$PRIVATE/.local/bin/a"
-  assert_output --partial "$PRIVATE/.local/lib/live-sessions.sh"
+  assert_output --partial "$PRIVATE/.local/lib/private-lib.sh"
   assert_output --partial "$PRIVATE/.claude/skills/s/feed.sh"
   refute_output --partial "SKILL.md"
 }
