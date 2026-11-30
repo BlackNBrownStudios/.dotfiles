@@ -121,9 +121,10 @@ b="$board"
 text+="  $(paint "$(label_colour)" B:)$b"
 # Pinned projects, the config's `<project>=<label>` arguments: each one's rows on the board after
 # B:, its card's `agent_tiers.board`, amber when hub says it grew (`growing`, the Board row's rule).
-# A name with no card or no board count reads <label>:? in amber.
+# A name with no card or no board count, or a failed read, reads <label>:? in amber; a pin with no
+# =<label> is labelled with its project name.
 for pin in "$@"; do
-  name="${pin%%=*}" label="${pin#*=}"
+  name="${pin%%=*}" label="${pin#*=}" rows=- up=false
   read -r rows up < <(jq -r --arg n "$name" '[.cards[] | select(.name == $n)][0]
     | [(.agent_tiers.board // "-"), (.growing // false)] | @tsv' <<< "$raw")
   r="$rows"
