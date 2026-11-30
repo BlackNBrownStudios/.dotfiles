@@ -689,6 +689,7 @@ cmd_post() {
     command -v flock >/dev/null 2>&1 && flock "$blk"
     local shared; shared="$(blocker_ask "$blocker")"
     if [ -n "$shared" ] && { [ -z "$owner" ] || attach_session "$shared" "$owner"; }; then
+      add_context "$shared" "$context"
       exec {blk}>&-
       joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
       return
@@ -848,6 +849,22 @@ joined_reply() {
     echo "agent-ask post: $3 is already ask $id; this session waits on it too" >&2
   fi
   if [ "$4" -eq 1 ]; then wait_answer "$1"; else printf '%s\n' "$id"; fi
+}
+
+# add_context <file> <text>: a post that joined a blocker ask adds its context to that ask's, once,
+# so one ask lists every case its blocker holds (agent-land's gate-change ask lists each held PR on
+# one card instead of an ask per PR; 28 of those by 2026-11-29, ar-6743).
+add_context() {
+  local text; text="$(oneline "$2")"
+  [ -n "$text" ] || return 0
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    local cur tmp; cur="$(field "$1" context)"
+    case "$cur" in *"$text"*) exit 0 ;; esac
+    tmp="$(mktemp "$1.XXXXXX")"
+    awk -v v="${cur:+$cur; }$text" 'BEGIN { done = 0 } /^context: / && !done { print "context: " v; done = 1; next } { print } END { if (!done) print "context: " v }' "$1" > "$tmp" && mv "$tmp" "$1"
+  ) 9>"$(dirname "$1")/.lock"
+  queue_changed
 }
 
 # detach_session <file> <sid>: the session no longer waits on the ask; when it was the asker, the
