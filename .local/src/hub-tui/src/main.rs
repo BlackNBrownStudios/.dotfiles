@@ -594,16 +594,27 @@ fn cards(args: Vec<String>) -> i32 {
     }
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(Tab::Home, tx);
-    a.proposals = Some(hub_core::proposals::read(
-        &hub_core::session_actions::System,
-    ));
-    a.pipeline = Some(hub_core::pipeline::read());
-    a.boards = Some(app::Boards::read(&a.files, None));
-    a.queue = Some(hub_core::queue::Queue::read(
-        &hub_core::session_actions::System,
-    ));
-    a.infra = Some(hub_core::infra::gather());
-    a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
+    let sys = &hub_core::session_actions::System;
+    // Side by side, as `read_home_cards_now` reads the rest: in turn they were 11s at load 17.
+    std::thread::scope(|s| {
+        let files = &a.files;
+        let proposals = s.spawn(|| hub_core::proposals::read(sys));
+        let pipeline = s.spawn(hub_core::pipeline::read);
+        let boards = s.spawn(|| app::Boards::read(files, None));
+        let queue = s.spawn(|| hub_core::queue::Queue::read(sys));
+        let infra = s.spawn(hub_core::infra::gather);
+        let tasks = s.spawn(|| hub_core::tasks::feed(sys));
+        let (proposals, pipeline, boards, queue, infra, tasks) = (
+            proposals.join().ok(),
+            pipeline.join().ok(),
+            boards.join().ok(),
+            queue.join().ok(),
+            infra.join().ok(),
+            tasks.join().ok(),
+        );
+        (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
+        (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
+    });
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();

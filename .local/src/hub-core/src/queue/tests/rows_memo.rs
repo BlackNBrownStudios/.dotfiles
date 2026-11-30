@@ -814,3 +814,17 @@ fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
     }
     assert_eq!(r.runs(), 2);
 }
+
+#[test]
+fn a_one_state_list_comes_from_the_memo_with_only_that_states_items() {
+    let r = Rig::new("one-state", true);
+    for _ in 0..3 {
+        assert_eq!(list(&r, "queued").unwrap().len(), 1);
+        assert!(list(&r, "running").unwrap().is_empty());
+    }
+    assert_eq!(
+        r.runs(),
+        1,
+        "every state is picked from one memo list (ar-6913)"
+    );
+}

@@ -694,8 +694,10 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs =
-                s.spawn(|| hub_core::costs::read(runner, &hub_core::costs::Paths::from_env(), now));
+            // The card's sources only: the tab's own reads cost seconds of CPU the card never shows.
+            let costs = s.spawn(|| {
+                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
+            });
             let schedules =
                 s.spawn(|| hub_core::schedules::read(&hub_core::fleet::Paths::from_env(), runner));
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
