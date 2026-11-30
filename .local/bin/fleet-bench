@@ -2727,13 +2727,16 @@ chain_local() {
   if [ -n "$dups" ] && dups=$(jq -er '.pairs | numbers' "${dups}dups.json" 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
 }
 
-# chain_plans -> plans_unqueued: the orphans no open row or filing record carries (plan_carried), so the
-# count is what reconcile_plans could not file, not the plans it already put on the board (ar-6523); and
-# plan_rows_loose: the rows plans_loose finds, over every approved plan, a plan with a session too
+# chain_plans -> plans_unqueued: the orphans with an open phase that no open row or filing record carries
+# (plan_carried), so the count is what reconcile_plans could not file, not the plans it already put on the
+# board (ar-6523). An orphan returned for its loose rows alone (a `loose` field, no open phase) is not one:
+# plan_rows_loose counts those rows until reconcile_plans gives each a phase. plan_rows_loose: the rows
+# plans_loose finds, over every approved plan, a plan with a session too
 chain_plans() {
   local orphans rows c n=0 loose
   # no orphan needs no board: 0 stands even when the board cannot be read
-  if orphans=$(plans_orphaned) && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
+  if orphans=$(plans_orphaned) && orphans=$(jq -c 'select(has("loose") | not)' <<<"$orphans") \
+    && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
     while IFS= read -r c; do
       [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
     done <<<"$orphans"

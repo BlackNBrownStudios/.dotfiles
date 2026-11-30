@@ -424,6 +424,22 @@ load 'fleet_dispatch/main'
   refute_output --partial "pull-after ga-1"
 }
 
+@test "pull-after leaves an off project's rows on its board: DISPATCH_OFF_PROJECTS holds past an ok close" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
+  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  DISPATCH_OFF_PROJECTS=game run cmd_pull_after ga-1
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/started" ]
+  [ -z "$(agent-queue list --state queued --json)" ]
+  run grep -c 'pull-after ga-1: row ga-2 was not queued: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$LOG"
+  assert_output 1
+  # Negative control: back on, the same close queues and starts it.
+  DISPATCH_OFF_PROJECTS='' run cmd_pull_after ga-1
+  assert_equal "$(cat "$NOTES_FIXTURE/started")" "start --item ga-2"
+}
+
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
@@ -2428,6 +2444,10 @@ EOF
   run env -u DISPATCH_RED_FLOOR "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
   assert_output --partial "$DISPATCH_CONF does not set DISPATCH_RED_FLOOR (each a bare KEY=VALUE line, no trailing comment); that conf is the one home"
+  sed 's/^DISPATCH_CHAIN_FLOOR=/DISPATCH_CHAIN_FLOO=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
+  run env -u DISPATCH_CHAIN_FLOOR "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_failure 78
+  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_CHAIN_FLOOR (each a bare KEY=VALUE line"
   run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
   assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_PER_PASS DISPATCH_ORPHAN_HOURS"
