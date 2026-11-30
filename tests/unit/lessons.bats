@@ -371,15 +371,23 @@ EOF
   [ ! -e "$DIR/_archive" ]
 }
 
-@test "archive prunes delivery months wholly before the window" {
-  covered_log
-  old="$LESSONS_DELIVERED_DIR/$(date -d '-150 days' +%Y-%m).tsv" now="$LESSONS_DELIVERED_DIR/$(date +%Y-%m).tsv"
-  printf '%s\tproj\tabc\n' "$(date -d '-150 days' +%F)" > "$old"
+@test "archive prunes delivery months wholly before the window, all but the newest, which shows coverage" {
+  mkdir -p "$LESSONS_DELIVERED_DIR"
+  old="$LESSONS_DELIVERED_DIR/$(date -d '-200 days' +%Y-%m).tsv" last="$LESSONS_DELIVERED_DIR/$(date -d '-150 days' +%Y-%m).tsv"
+  now="$LESSONS_DELIVERED_DIR/$(date +%Y-%m).tsv"
+  printf '%s\tproj\tabc\n' "$(date -d '-200 days' +%F)" > "$old"
+  printf '%s\tproj\tabc\n' "$(date -d '-150 days' +%F)" > "$last"
   printf '%s\tproj\tabc\n' "$(date +%F)" >> "$now"
   run "$BIN" archive "$DIR"
   assert_success
   [ ! -e "$old" ]
+  [ -e "$last" ]
   [ -e "$now" ]
+  # The next run still sees a log that covers the window. Pruning every month before it left only
+  # this month's file, and archive then moved nothing for 90 days (a red on the 1st to 10th of a month's cutoff).
+  run "$BIN" archive "$DIR"
+  assert_success
+  refute_output --partial "nothing moves until"
 }
 
 # --- groups: a heading that labels bullets is no lesson; each bullet is one -------------------
