@@ -7,7 +7,7 @@
 # origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
 # (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not
 # recorded. r: a row moved to another project lands there after the pass read that board, so it was not
-# asked there (ucp-3079 to ucp-3081, 2026-11-30, ar-6525). pass: the start of
+# asked there (ucp-3079, ucp-3080 and ucp-3081, 2026-11-30, ar-6525; a rehome keeps the row's id). pass: the start of
 # the last priority pass (the nightly one in practice; any --priority run writes as inbox-priority), its
 # first tag: a pass reads the board once and tags over minutes, so a row filed after its first tag was
 # never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are

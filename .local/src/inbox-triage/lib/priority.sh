@@ -29,7 +29,7 @@ reason_levels() {
 priority_batch() {
   local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
   local -a ids raws cur curwhy st redo=()
-  mapfile -t ids < <(jq -r '.[] | .id // "line \(.line)"' <<<"$batch")
+  mapfile -t ids < <(jq -r '.[] | .id // "line \(.line) (\(.text | .[0:40]))"' <<<"$batch")
   mapfile -d '' -t raws < <(jq -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$batch")
   mapfile -t cur < <(jq -r '.[] | if .untriaged then "" else .priority end' <<<"$batch")
   mapfile -t curwhy < <(jq -r '.[] | .prio_why // ""' <<<"$batch")
@@ -54,7 +54,7 @@ priority_batch() {
     want="$(reason_priority "$why")"
     # --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag
     # names that priority: a reason of that priority is written at it, any other is asked again.
-    if [ "$REASONS" = 1 ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
+    if [ "$REASONS" = 1 ] && [ -n "$want" ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
       if [ "$want" = "${cur[n - 1]}" ]; then
         prio="$want"
       elif [ -z "$again" ]; then
@@ -80,17 +80,19 @@ priority_batch() {
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   [ "${#redo[@]}" -gt 0 ] || return 0
-  # The second ask is smaller than the batch budget_batch sized, so a cap on it is not the batch's:
-  # its rows wait for the next pass, and the batch is not asked again smaller.
+  # The second ask is smaller than the batch budget_batch sized, so a cap or a failed answer on it
+  # is not the batch's, whose answers are written: its rows wait for the next pass. Only a budget
+  # stop carries up, so lane_batches stops there.
   local r=0
   priority_batch "$p" "$lane" "$(jq -c '. as $b | [$ARGS.positional[] | $b[tonumber]]' --args "${redo[@]}" <<<"$batch")" again || r=$?
-  [ "$r" != "$CALLS_RC_CAPPED" ] || r=0
+  [ "$r" = "$EX_BUDGET" ] || r=0
   return "$r"
 }
 
 # The --priority pass: every managed board's open rows with no priority tag (and with
 # --retag <word> its open rows tagged #<word>), in batches, the boards with the most such rows first.
-# A row with no id is asked too, and written by its raw line.
+# A row with no id is asked too, and written by its raw line, unless that line has a twin in its
+# lane: `ptask --exact` cannot tell twins apart, so the write would fail every night.
 # A started row is never asked unless --reasons is on: agent-queue ranks its live item by the row's priority, and a
 # re-judge that turned a high plan phase #low queued the next phase behind every other item (ar-4436), so
 # priority_batch only ever raises it. --reasons adds every open or started row with no #why/, and keeps its priority.
@@ -100,7 +102,10 @@ priority_pass() {
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
-  rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '[.rows[]
+  rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
+    (reduce (.rows[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
+    | [.rows[]
+    | select(.id != null or $twins["\(.project)\u0000\(.lane)\u0000\(.raw)"] == 1)
     | select((.lane == "human" or .lane == "agent") and .type != "epic" and ($only == "" or .project == $only)
              and ((.state == "open" and (.untriaged or ($retag != "" and .priority == $retag)))
                   or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")"

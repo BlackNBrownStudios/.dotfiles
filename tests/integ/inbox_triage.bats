@@ -2368,11 +2368,14 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
 @test "--priority asks a row with no id and writes it by its line" {
   export INBOX_PRIORITY_CMD=model-stub
   # A hand sub-row under a reasoned row, as the person writes them (apociseum, 2026-11-03).
-  sheet '' '- [ ] the fog is thick #normal #why/feature <!-- id:sc-4 -->\n        - [ ] the dust is thin\n- [ ] the wind is loud\n'
+  # Two rows of the same words cannot be told apart by their line, so neither is asked: the write
+  # would fail every night.
+  sheet '' '- [ ] the fog is thick #normal #why/feature <!-- id:sc-4 -->\n        - [ ] the dust is thin\n- [ ] the wind is loud\n- [ ] the rain is wet\n- [ ] the rain is wet\n'
   answer '{"n": 1, "priority": "normal", "why": "feature"}' '{"n": 2, "priority": "low", "why": "nope"}'
   run "$TRIAGE" --backlog --priority --project scratch
   assert_success
   grep -qF '[-] the dust is thin' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  ! grep -qF 'the rain is wet' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
   run tasks
   assert_output --regexp '        - \[ \] the dust is thin .*#why/feature'
   # NEGATIVE CONTROL: an unlisted reason writes nothing on a row with no id either.
