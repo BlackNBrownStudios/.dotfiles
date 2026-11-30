@@ -62,7 +62,7 @@ past_reap_grace() {
 # left after claude exits keeps it, and an item in a hub window has none of its own. Exit 1 (keep
 # the item) when it cannot tell: an agent that is not Claude (its session ids are not a Claude's: a Codex
 # thread; a harness launched by claude-lazer is a Claude), a
-# parked pane (its claude exited on purpose), an item started in the last DISPATCH_REAP_GRACE
+# parked pane (park_ledger: its claude exited on purpose; a budget park only until park_lapsed), an item started in the last DISPATCH_REAP_GRACE
 # seconds (its claude may still be booting), or a panel it cannot read or that lists nobody.
 # An item that records its session ids is alive only while one of them is on the panel; the tmux
 # session counts only for one that records none: worktree lanes are recycled, and a new Claude in
@@ -73,7 +73,8 @@ claude_gone() {
   local server="$1" sess="$2" agent="$3" started="$4" sids="$5"
   panel_lists "$agent" || return 1
   if [ -n "$sess" ]; then
-    parked "$sess" && return 1
+    local ledger
+    if ledger=$(park_ledger "$sess" "$sids"); then park_lapsed "$ledger" || return 1; fi
   else
     [ -n "$sids" ] || return 1
   fi
@@ -86,6 +87,18 @@ claude_gone() {
                else $t != "/" and ((.target // "") | sub(":[^:/]*$"; "")) == $t end)
     | not' <<<"$REAP_PANEL" >/dev/null || return 1
   [ -z "$sids" ] || ! claude_pid_live "$sids"
+}
+
+# park_lapsed <ledger> -- exit 0 for a budget park (why=budget, fleet-shepherd's checkpoint) older than
+# DISPATCH_ORPHAN_HOURS. Every other park has an owner that resumes it (preempt and pr by fleet-dispatch,
+# human and park by a person's own unpark), but a budget park waits for an unpark by name after one page,
+# so an unanswered one held its item running with no Claude for good: ar-5774 from 2026-11-25 05:35 until
+# the human requeued it by hand on 11-30 (ar-7078). Lapsed, its Claude reads as gone and the item settles
+# as any ended run does, which a fresh session then takes over on its own item budget.
+park_lapsed() {
+  local why at
+  why=$(sed -n '/^why=/{s///p;q;}' "$1") at=$(sed -n '/^parked=/{s///p;q;}' "$1")
+  [ "$why" = budget ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -ge $(( DISPATCH_ORPHAN_HOURS * 3600 )) ]
 }
 
 # run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
@@ -476,13 +489,16 @@ after_cleared_since() {
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
-# review, where the human sees it, instead of looping. A parked one that waits after another item was held,
-# not failed: once its last after: item closes after it parked, it goes back for one more start (ucp-2350 sat
-# in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), and a run that ends without
-# the landing again parks for good. Like the two below, it runs inside settle_item and reads its st and it,
-# and its set_end and requeue_blocked.
+# review with its own note (PARTIAL_PARKED), where the human sees it, instead of looping; "second" is read from
+# note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
+# outside it goes back for one more start once that changes after it parked: its last after: item closes
+# (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
+# its PRs merged (partial_rest_merged: ar-4985's .dotfiles#3343 merged 11-24 03:02, 76 minutes after it parked,
+# and it sat a week, ar-7078). A run that ends without the landing again parks for good. Like the two below,
+# it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
+PARTIAL_REQUEUED='ended: its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
-  local cleared='' v a
+  local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
   v=$(jq -r '.validate // ""' <<<"$it")
@@ -511,15 +527,44 @@ settle_partial() {
     logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
   fi
-  [ "$st" != review ] || cleared=$(after_cleared_since "$it" "$(jq -r '.review // ""' <<<"$it")") || cleared=''
-  if [ -n "$cleared" ] || [[ "$(jq -r '.note // ""' <<<"$it")" != *"ended: its final landing"* ]]; then
-    set_end; requeue_blocked "$1" "$2" "its final landing, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}"
-    [ -z "$cleared" ] || reap_unstuck "$1"
+  if [ "$st" = review ]; then
+    since=$(jq -r '.review // ""' <<<"$it")
+    cleared=$(after_cleared_since "$it" "$since") || cleared=''
+    [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
+  fi
+  head=$(note_head "$it")
+  if [ -n "$cleared$merged" ] || [[ "$head" != *"$PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]]; then
+    set_end; requeue_blocked "$1" "$2" "its final landing, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
   [ "$st" = review ] || agent-queue move "$1" review --if "$st" >/dev/null || return 0
+  [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
+    note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+}
+
+# partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
+# one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
+# already acted on never sends it back twice). Those are the PRs its pr: and open_pr: name that landed_by
+# does not (agent-land records each landing there); fails when there are none, one is not merged or its
+# forge cannot be read (so_pr_view), or a ref names no repo.
+partial_rest_merged() {
+  local refs ref line st at last=0 n project
+  project=$(jq -r '.project // ""' <<<"$1")
+  refs=$(jq -r '((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
+    | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | unique
+    | map(select((ascii_downcase | IN($landed[])) | not)) | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
+  for ref in $refs; do
+    [[ "$ref" == */*#* ]] || return 1
+    line=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+    read -r st at <<<"$line"
+    [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
+    [ "$n" -le "$last" ] || last=$n
+  done
+  n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
+  echo "$refs"
 }
 
 # settle_waiting_noask <slug> <session> -- settle_item for a waiting item with no pending ask, PR or report.
@@ -527,7 +572,7 @@ settle_partial() {
 # would ever move it, so it goes back for its next start (ar-5661). Once: a run that ends waiting again after
 # that requeue stays parked, with one row.
 settle_waiting_noask() {
-  if [[ "$(jq -r '.note // ""' <<<"$it")" == *"ended: waiting with no ask, PR or report; requeued"* ]]; then
+  if [[ "$(note_head "$it")" == *"ended: waiting with no ask, PR or report; requeued"* ]]; then
     reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits again with no ask, PR or report after its requeue" \
       "chore(review): queue item $1 twice ended waiting with no ask, PR or report; find what it waits on or close it"
     return 0
