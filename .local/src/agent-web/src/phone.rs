@@ -6,7 +6,7 @@
 //! (`AGENT_WEB_HA_TOKEN`) from the LAN or the cluster. The token is its own secret: the widget
 //! key does not open this, this does not open `/widget.json`, and `require_auth` (cookie only)
 //! never sees it, so it opens no `/api/*` route. A token request that came through the
-//! Cloudflare tunnel (`CF-Connecting-IP` is set) or from a peer outside loopback, RFC1918 and
+//! Cloudflare tunnel (`CF-Connecting-IP` is set), whose proxy header names a client off the LAN, or from a peer outside loopback, RFC1918 and
 //! IPv6 unique-local space (the cluster's 10.42.0.0/16 pods and 10.43.0.0/16 services are in
 //! 10.0.0.0/8) gets a 403, so a leaked token is useless off the home network.
 //!
@@ -31,6 +31,8 @@ use crate::{auth, bad, signed_in, widget, ApiResult, Shared};
 pub const TOKEN_ACTOR: &str = "ha-token";
 /// The longest item text or line one request takes, in bytes: a checkbox line, not a note.
 const TEXT_MAX: usize = 1024;
+/// The longest `line` naming an existing item: a hand-written item may be longer than `TEXT_MAX`.
+const SELECTOR_MAX: usize = 16 * 1024;
 /// The longest a `notes` run may take. A hung CLI answers a 502 instead of holding the request.
 const RUN_MAX: Duration = Duration::from_secs(10);
 /// What `notes phone` exits with when no line matches.
@@ -85,6 +87,19 @@ fn off_lan(req: &Request) -> Option<&'static str> {
     if req.headers().contains_key("cf-connecting-ip") {
         return Some("came through the Cloudflare tunnel");
     }
+    // A proxy on this machine or in the cluster is a LAN peer whatever it relays, so every client
+    // it names must be on the LAN too: each hop appends to the list, so the first entry is the
+    // sender's own word and the last is the proxy's. The ingress names the LAN client; a public
+    // one, or something that is no address, is refused.
+    for v in ["x-forwarded-for", "x-real-ip"]
+        .iter()
+        .flat_map(|n| req.headers().get_all(*n))
+    {
+        let on_lan = |f: &str| f.trim().parse::<IpAddr>().ok().is_some_and(lan);
+        if !v.to_str().is_ok_and(|v| v.split(',').all(on_lan)) {
+            return Some("a proxy named a client that is not on the LAN");
+        }
+    }
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>();
     match peer {
         Some(ConnectInfo(a)) if lan(a.ip()) => None,
@@ -96,41 +111,52 @@ fn off_lan(req: &Request) -> Option<&'static str> {
 /// The only check on `/api/phone*`: the HA token from the LAN, or a session. A bearer that is
 /// not the token, and no session, is a 401.
 pub async fn gate(State(s): State<Shared>, req: Request, next: Next) -> Response {
+    let mut refused = None;
     if s.phone.keyed(req.headers()) {
-        return match off_lan(&req) {
-            None => next.run(req).await,
+        match off_lan(&req) {
+            None => return next.run(req).await,
             Some(why) => {
                 eprintln!("agent-web: phone token refused: {why}");
-                (
-                    StatusCode::FORBIDDEN,
-                    "the token opens this from the LAN only",
-                )
-                    .into_response()
+                refused = Some(why);
             }
-        };
+        }
     }
+    // A session that rides along with a refused token still opens the routes.
     if signed_in(&s, req.headers()).is_some() {
         return next.run(req).await;
     }
-    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+    match refused {
+        Some(_) => (
+            StatusCode::FORBIDDEN,
+            "the token opens this from the LAN only",
+        )
+            .into_response(),
+        None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
+    }
 }
 
-/// A line or text one request names: one line of text, no control byte, not empty, under `TEXT_MAX`.
-fn checked<'a>(what: &str, v: &'a str) -> ApiResult<&'a str> {
+/// A line or text one request names: one line, not empty, no control byte, under `max` bytes.
+fn checked<'a>(what: &str, v: &'a str, max: usize) -> ApiResult<&'a str> {
     let t = v.trim();
     if t.is_empty() {
         return Err(bad(StatusCode::BAD_REQUEST, format!("{what} is empty")));
     }
-    if t.len() > TEXT_MAX || t.chars().any(char::is_control) {
+    if t.len() > max || t.chars().any(char::is_control) {
         return Err(bad(
             StatusCode::BAD_REQUEST,
-            format!("{what} must be one line of at most {TEXT_MAX} bytes"),
+            format!("{what} must be one line of at most {max} bytes"),
         ));
     }
     Ok(t)
 }
 
-/// What a finished `notes phone` run means: its first stdout line on success, 409 when no line
+/// An item the list gave back, named to act on it: the list's own text may be longer than a new
+/// one may be, so only a new text is held to `TEXT_MAX`.
+fn selector(v: &str) -> ApiResult<&str> {
+    checked("line", v, SELECTOR_MAX)
+}
+
+/// What a finished `notes phone` run means: its stdout on success (a write's one-line report, or the list), 409 when no line
 /// matched, else 502 with the CLI's words.
 fn answer(code: Option<i32>, stdout: &str, stderr: &str) -> ApiResult<String> {
     let said = |fallback: String| {
@@ -205,13 +231,13 @@ pub async fn add(
     State(s): State<Shared>,
     Json(b): Json<Add>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let text = checked("text", &b.text)?;
+    let text = checked("text", &b.text, TEXT_MAX)?;
     Ok(wrote(run(&s, &["add", text]).await?))
 }
 
 /// `done`, `undo` and `rm` differ by their verb only.
 async fn on_line(s: &Shared, verb: &str, b: Line) -> ApiResult<Json<serde_json::Value>> {
-    let line = checked("line", &b.line)?;
+    let line = selector(&b.line)?;
     Ok(wrote(run(s, &[verb, "--exact", line]).await?))
 }
 
@@ -240,7 +266,7 @@ pub async fn edit(
     State(s): State<Shared>,
     Json(b): Json<Rename>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let (line, new) = (checked("line", &b.line)?, checked("new", &b.new)?);
+    let (line, new) = (selector(&b.line)?, checked("new", &b.new, TEXT_MAX)?);
     Ok(wrote(run(&s, &["edit", "--exact", line, new]).await?))
 }
 
@@ -278,7 +304,10 @@ mod tests {
 
     #[test]
     fn a_line_is_one_short_line() {
-        assert_eq!(checked("line", "  buy milk ").unwrap(), "buy milk");
+        assert_eq!(
+            checked("line", "  buy milk ", TEXT_MAX).unwrap(),
+            "buy milk"
+        );
         for bad in [
             "",
             "   ",
@@ -287,9 +316,15 @@ mod tests {
             "a\u{1b}[2J",
             &"x".repeat(TEXT_MAX + 1),
         ] {
-            assert_eq!(checked("line", bad).unwrap_err().0, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                checked("line", bad, TEXT_MAX).unwrap_err().0,
+                StatusCode::BAD_REQUEST
+            );
         }
-        assert!(checked("line", &"x".repeat(TEXT_MAX)).is_ok());
+        assert!(checked("line", &"x".repeat(TEXT_MAX), TEXT_MAX).is_ok());
+        // An item the list gave back may be longer than a new text may be.
+        assert!(selector(&"x".repeat(TEXT_MAX + 1)).is_ok());
+        assert!(selector(&"x".repeat(SELECTOR_MAX + 1)).is_err());
     }
 
     #[test]

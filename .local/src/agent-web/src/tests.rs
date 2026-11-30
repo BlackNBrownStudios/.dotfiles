@@ -978,6 +978,14 @@ mod phone_routes {
             .await;
             assert_eq!(code, StatusCode::UNAUTHORIZED, "{v:?}");
         }
+        // A session opens them from anywhere, as it opens every route, even one that carries a refused token.
+        let both = [
+            ("cookie", cookie.as_str()),
+            ("authorization", b.as_str()),
+            ("cf-connecting-ip", "203.0.113.7"),
+        ];
+        let (code, _) = call(&app, "GET", "/api/phone", &both, Some(LAN), "").await;
+        assert_eq!(code, StatusCode::OK);
         // A session opens them from anywhere, as it opens every route.
         let (code, _) = call(
             &app,
@@ -1028,6 +1036,23 @@ mod phone_routes {
             let (code, _) = call(&app, "GET", "/api/phone", h, peer, "").await;
             assert_eq!(code, StatusCode::FORBIDDEN, "{h:?} {peer:?}");
         }
+        // A proxy that relays a public client is a LAN peer, so the client it names counts.
+        for fwd in [
+            ("x-forwarded-for", "203.0.113.7"),
+            ("x-forwarded-for", "192.168.7.7, 8.8.8.8x"),
+            ("x-real-ip", "nope"),
+        ] {
+            let h = [("authorization", b.as_str()), fwd];
+            let (code, _) = call(&app, "GET", "/api/phone", &h, Some(POD), "").await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{fwd:?}");
+        }
+        // The ingress names the LAN client, which is fine.
+        let h = [
+            ("authorization", b.as_str()),
+            ("x-forwarded-for", "192.168.7.7"),
+        ];
+        let (code, _) = call(&app, "GET", "/api/phone", &h, Some(POD), "").await;
+        assert_eq!(code, StatusCode::OK);
         let body = r#"{"text":"x"}"#;
         let (code, _) = call(&app, "POST", "/api/phone/add", &tunnel, Some(LAN), body).await;
         assert_eq!(code, StatusCode::FORBIDDEN);
