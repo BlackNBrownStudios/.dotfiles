@@ -84,7 +84,7 @@ S
 }
 
 @test "the sheet's open version is NOT a field" {
-  # `notes projects` column 4 owns it (projects.rs::open_version), and that rule has a
+  # `notes projects` column 4 owns it (projects/versions.rs::open_version), and that rule has a
   # fallback this file cannot see: no `Version:` line means the next patch above the
   # highest recorded version. alpha's sheet says v1.11.0 and no field carries it — a
   # consumer that wants the open version asks the CLI, so there is only ever one answer.

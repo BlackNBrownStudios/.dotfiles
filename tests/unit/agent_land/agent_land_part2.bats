@@ -1843,6 +1843,22 @@ EOF
   assert_equal "$(ls "$AGENT_QUEUE_DIR"/*/*-validate-crit-* | wc -l)" 1
 }
 
+@test "validate: a Forgejo PR's validate item gets the Forgejo brief, carried from agent-land through fleet-dispatch validate --forgejo" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  item crit
+  echo '[{"filename":"README.md"},{"filename":".local/lib/judge.sh"}]' >"$NOTES_FIXTURE/fj.files"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_success
+  jq -r .task <<<"$output" >"$SANDBOX/brief"
+  run cat "$SANDBOX/brief"
+  assert_output --partial 'This PR is on Forgejo (forgejo.example/o/r), not GitHub'
+  refute_output --partial 'gh pr '
+}
+
 @test "validate: an item carrying out an ask the judge flagged human-only is critical whatever its diff" {
   item ext ask:a1
   mkdir -p "$AGENT_ASK_ROOT/dotfiles"

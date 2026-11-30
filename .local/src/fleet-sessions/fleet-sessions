@@ -76,6 +76,8 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
 # The board counts a session's PRs the way the nightly outcomes do (so_transcript_metrics).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"

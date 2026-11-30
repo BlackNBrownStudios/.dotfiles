@@ -80,7 +80,7 @@ The map of the whole agentic system, every plane with its one producer, document
 3. It scrubs transport variables before the role loads (`lib/scrub.sh`), so an ambient model id cannot satisfy the model-family check.
 4. `lib/role.sh` loads the role (`ROLE_WRITE`, `ROLE_TASK`, `ROLE_BASH`, `ROLE_MCP`, `ROLE_APPROVE`). A missing key, an unknown role or a harness that cannot enforce the denials is a refusal, never a default.
 5. `lib/route.sh` resolves the route (`routes/` here for the public one, the overlay for the rest) and `lib/budget.sh` checks the caps against `calls.jsonl`.
-6. A harness adapter (`harnesses/claude.sh`, `opencode.sh`, `raw.sh`; `binks.sh` is a stub that refuses) execs the model. `lib/calls.sh` appends one line to `calls.jsonl`.
+6. A harness adapter (`harnesses/claude.sh`, `codex.sh`, `agy.sh`, `opencode.sh`, `raw.sh`; `binks.sh` is a stub that refuses) execs the model; codex and agy read the prompt and its headless rule through `lib/harness.sh`. `lib/calls.sh` appends one line to `calls.jsonl`.
 
 ## Work to a merged PR
 
@@ -101,7 +101,7 @@ The 8 fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `
 
 ### Concerns
 
-One row per concern. The target lib file is where the concern's functions move; `docs/fleet-code.tsv` lists every function (tool, function, target lib file, 1,776 rows) and is what the splitter reads. Facts owned are the `fleet-states.md` Owners rows whose writer is in the concern. Test files counts the bats files (doc tests left out) that name one of the concern's functions or verbs, with the two that name the most.
+One row per concern. The target lib file is where the concern's functions move; `docs/fleet-code.tsv` lists every function (tool, function, target lib file, 1,774 rows) and is what the splitter reads. Facts owned are the `fleet-states.md` Owners rows whose writer is in the concern. Test files counts the bats files (doc tests left out) that name one of the concern's functions or verbs, with the two that name the most.
 
 | Tool | Concern | Target lib file | Functions | Lines | Facts owned | Test files | What it holds |
 |---|---|---|---|---|---|---|---|

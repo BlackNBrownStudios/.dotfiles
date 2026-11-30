@@ -44,7 +44,7 @@ STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays' 2>/dev/null
 
 is_ver() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 # has_sheet DIR: the project keeps a versioned working sheet, the rule `notes` uses for one
-# (projects.rs sheet_path: a README.md with a Version: line, else a tasks.md). The list's
+# (projects/versions.rs sheet_path: a README.md with a Version: line, else a tasks.md). The list's
 # second column is the index lane's link, which is summary.md for a whole profile (bnb), so
 # it cannot say whether a sheet exists.
 has_sheet() {

@@ -33,7 +33,7 @@
         "json_keys": ".config/fleet-dispatch/kinds.json"
       },
       "home": [
-        ".local/src/notes-cli/src/projects.rs"
+        ".local/src/notes-cli/src/projects/shape.rs"
       ]
     },
     {

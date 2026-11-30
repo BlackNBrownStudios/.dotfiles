@@ -78,6 +78,8 @@ LIB="$HERE/../lib"
 . "$LIB/chain-event.sh"
 # shellcheck source=../lib/door-allowance.sh
 . "$LIB/door-allowance.sh"   # door_load, door_room: the rows this door may file a day, by its ship rate
+# shellcheck source=../src/inbox-triage/held.sh
+. "$HERE/../src/inbox-triage/held.sh"   # hold, cap_load, cap_full, door_held, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh
 . "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -100,7 +102,7 @@ DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; SIZE=0; SCORED=0; RETAG=""; REASONS=0; LI
 declare -A WAITERS=()   # row id -> the open rows waiting on it with #after/<id> (backlog_pass fills it)
 declare -A ROW_WAS=()   # row id -> the session line it was filed from, its first `was:` with a #from/ (backlog_pass fills it)
 REWROTE=0; MOVED=0; DROPPED=0; RAISED=0; CLOSED_DONE=0; REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; VERDICT=keep; VDEST=""; VPRIO=""
-OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0
+OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
 FLAG=""; RECORD=""; OUTBOX=""
 STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 PAUSED="$STATE/PAUSED"
@@ -261,13 +263,16 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # file_line <project> <raw> <text> <args...>: one `ptask file`, counted, FILED_ID set to the id of
 # the first row it wrote (the CLI prints the rows on stdout). A refusal is recorded with the CLI's reason,
 # except the intake gate's (exit GATE_RC: a session's row a gated board takes only as an evidenced
-# fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and returns GATE_RC for the caller to keep the
-# line as an improvement.
+# fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and
+# returns GATE_RC for the caller to hold the line (the cap) or keep it as an improvement (the gate).
 GATE_RC=6
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID=""
-  if [ "$DRY" = 1 ]; then printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0; fi
+  FILED_ID="" FILED_ROWS=0
+  if [ "$DRY" = 1 ]; then
+    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
+    FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
+  fi
   errf="$(mktemp)"
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
@@ -276,6 +281,7 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
+    FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
@@ -514,32 +520,25 @@ row_types() {
   proof_why "notes row types failed"; return 1
 }
 
-# door_held <text> <file args>...: whether this routed line is over the door's allowance and so is
-# kept as an improvement, no board row. Never held: the person's words (--want), a dup (--dup, it joins
-# an open row and files none), a row on no agent
-# board, a row with an urgent #why (the board cap still holds it), or a door whose record was not
-# read (the board cap still holds).
-door_held() {
-  local text="$1" a; shift
-  [ -n "$DOOR_ALLOWANCE" ] || return 1
-  for a in "$@"; do [ "$a" = --want ] || [ "$a" = --dup ] && return 1; done
-  [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]] || return 1
-  ! grep -qiE "$(door_urgent_re "$REASONS_TSV")" <<<"$text" || return 1
-  [ "$(door_room)" = 0 ]
-}
-
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
-# rows and is dropped again when the intake gate refuses them, so no epic is left with none. 0 filed,
-# 2 kept as an improvement because the gate refused it (QUEUE.md "Admission"), 1 not filed.
+# rows and is dropped again when the intake gate refuses them, so no epic is left with none. A daily
+# quota (the board's cap, the door's allowance) holds the line in its inbox, HELD_WHY set, and never
+# demotes it: a quota is no verdict on the row. 0 filed, 2 held, or kept as an improvement because
+# the gate refused it (QUEUE.md "Admission"), 1 not filed.
 file_routed() {
-  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc; shift 6
+  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc new=0; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
-  # The door's own allowance (door-allowance.sh), before an epic is made for rows it would refuse.
+  HELD_WHY=""
+  agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
+  # The door's own allowance (door-allowance.sh) and the board's cap, before an epic is made for rows they would refuse.
   if door_held "$raw $text ${rows[*]}" "$@"; then
     say "$p: held, $(door_reason): $raw"
-    improve_line "$src" "$raw" "$text" "$p" "door allowance: $(door_reason)" && return 2
-    return 1
+    hold "$src" "$text" "door $DOOR_NAME: $(door_reason)"; return 2
+  fi
+  if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
+    say "$p: held, its board has room for $(cap_room "$p") new agent rows today (intake_daily_cap): $raw"
+    hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake_daily_cap)"; return 2
   fi
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
@@ -555,9 +554,16 @@ file_routed() {
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
   # Counted as the record will count it (a written row); a dup writes none, and a twin is counted anyway, never fewer.
   [ "$rc" != 0 ] || [[ " $* " == *" --dup "* ]] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
+  [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were kept as an improvement" -- "$made" >/dev/null \
+  [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the intake gate refused them"
+  # Exit 6 is the gate or the cap: a board another writer filled since the pass read it is the cap.
+  cap_load
+  if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
+    say "$p: held, its board took its last new agent row today while this pass ran (intake_daily_cap): $raw"
+    hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake_daily_cap)"; return 2
+  fi
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }
@@ -678,8 +684,8 @@ route() {
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
-  # the project of every line filed or joined, by n, for an outbox line left beside it.
-  local -A line_id=() line_dest=() left_why=()
+  # the project of every line filed or joined, by n, for an outbox line left beside it (or held: its why).
+  local -A line_id=() line_dest=() left_why=() line_held=()
   # leave <why>: a line passed over. An outbox one is recorded after the loop, when every line
   # beside it is filed, with their projects (see pass).
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
@@ -715,7 +721,7 @@ route() {
           # answers are sorted), so one board read after them holds the row: its project and lane,
           # as for any dup, since the CLI may file on a lane the model did not name (`#agent`).
           id="${line_id[$of]:-}"
-          [ -n "$id" ] || { leave "dup of line $of, which filed no row"; continue; }
+          [ -n "$id" ] || { [ -z "${line_held[$of]:-}" ] || HELD=$((HELD + 1)); leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
           if [ "$DRY" = 1 ]; then
             dest="${line_dest[$of]}"; args=(--dup "$id")
           else
@@ -760,7 +766,7 @@ route() {
         fi
         [ "$action" = file ] || { asv=(); epic=''; }
         file_routed "$src" "$raw" "$text" "${dest:-$from}" "$epic" "${#asv[@]}" "${asv[@]}" "${args[@]}" --why "$how" \
-          || { [ $? = 2 ] && line_dest[$n]="${dest:-$from}"; continue; }
+          || { [ $? = 2 ] && line_dest[$n]="${dest:-$from}" && line_held[$n]="$HELD_WHY"; continue; }
         if [ "$action" = file ]; then
           [ "$DRY" = 1 ] && FILED_ID="<the row of line $n>"
           line_id[$n]="$FILED_ID"
@@ -1432,25 +1438,9 @@ pass() {
   local ob board all seen near rc=0 mrc p lines from raw text size r details
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
-  # What the record says was left or refused, by where it waited and its words. A line the model
-  # left before this script last changed is asked once more, so a better router reaches what an
-  # older one passed over; a refusal is the CLI's, so it holds until the words change.
-  local since rec; since="$(stat -c %Y "$(readlink -f "${BASH_SOURCE[0]}")" 2>/dev/null || echo 0)"
-  # And for an outbox line asked again, the projects the lines written beside it were filed to
-  # (they left the outbox with their rows), from its newest left record that names them.
-  rec='{"seen": {}, "near": {}}'
-  # shellcheck disable=SC2016 # jq source, not shell
-  if [ -s "$RECORD" ]; then rec="$(jq -cn --argjson since "$since" '
-    def epoch: (.ts // "") as $t | try (
-      ($t[0:19] + "Z" | fromdateiso8601)
-      - (($t | capture("(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")? // {s: "+", h: "0", m: "0"})
-         | (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60))) catch 0;
-    [inputs | select((.action == "refused" or .action == "left") and (.text | type) == "string")] as $r
-    | {seen: ([$r[] | select(.action == "refused" or epoch >= $since) | {key: ((.from // "") + "\t" + .text), value: true}] | from_entries),
-       near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
-               | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD")" \
-    || { say "the ingest record did not parse; every line is asked as new"; rec='{"seen": {}, "near": {}}'; }
-  fi
+  # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
+  cap_load
+  local rec; rec="$(record_seen "${BASH_SOURCE[0]}")"
   seen="$(jq -c .seen <<<"$rec")" near="$(jq -c .near <<<"$rec")"
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -1536,7 +1526,7 @@ pass() {
 # inbox page and the proof.
 sweep() {
   local k before rc=0 verdict
-  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
+  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0
   if [ "$WATCH" = 1 ] && [ -e "$PAUSED" ]; then say "the fleet is paused; the sweep waits for the resume"; return 0; fi
   door_load "$NAME" "$RECORD" || say "the door allowance is unread (no ingest record): the board cap alone holds"
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
@@ -1547,7 +1537,7 @@ sweep() {
   done
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
-  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, held $HELD, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
   say "$SUMMARY"
   [ "$DRY" = 1 ] && return "$rc"
   notes ingest page >/dev/null 2>&1 || say "notes ingest page failed"

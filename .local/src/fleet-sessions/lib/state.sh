@@ -438,17 +438,6 @@ explain() {
     || { echo "fleet-sessions: no session in the state document matches '$who'" >&2; return 2; }
 }
 
-# state_stale_secs: FLEET_STATE_STALE_SECS from .config/fleet-sessions/state.conf, the one home of
-# how old the state document may be (hub-core home.rs includes the same file). No default here: a
-# conf without the number prints the fault and -1, which no age is under, so the document reads stale.
-state_stale_secs() {
-  local conf v
-  conf="${FLEET_STATE_CONF:-$SESSIONS_BIN/../../.config/fleet-sessions/state.conf}"
-  v="$(sed -n '/^FLEET_STATE_STALE_SECS=/{s///p;q;}' "$conf" 2>/dev/null)"
-  [[ "$v" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: FLEET_STATE_STALE_SECS is not set to a number in $conf" >&2; v=-1; }
-  printf '%s' "$v"
-}
-
 # close_view [--json]: every session in the state document by its close verdict, now first, then
 # after, then keep, each oldest-quiet first: where it is (bucket, phases, eta) and why. Reads the
 # document `tick` wrote a minute ago, so it costs no collect; one read, so counts and rows agree.
