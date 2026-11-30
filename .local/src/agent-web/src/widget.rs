@@ -174,7 +174,7 @@ pub async fn doc(
     let mut d = widget_doc::document(&shown, &missing, now, base.as_deref());
     d.push = base.as_deref().and_then(push_register);
     d.figures = q.figures.then(|| widget_doc::figures(&shown));
-    if by_key {
+    if by_key && !local_reader(&q, &headers) {
         let ua = user_agent(&headers);
         let hit = serde_json::json!({
             "at": now,
@@ -186,6 +186,14 @@ pub async fn doc(
         keep_hit(&headers, hit);
     }
     ([NO_STORE], Json(d)).into_response()
+}
+
+/// A `figures=true` read that came straight in (no forwarded address): a reader on this host or the
+/// LAN, agent-mqtt-publish's summary/cards, never the phone app, which asks for no figures. Its hits
+/// would keep `agent-web-widget-fresh` green with the app dead and fill the hits log, so they are not
+/// kept. A figures read through the tunnel or a proxy carries its address and is kept (ar-6913).
+fn local_reader(q: &WidgetQuery, headers: &HeaderMap) -> bool {
+    q.figures && client_ip(headers) == "-"
 }
 
 /// The register URL under `base`, which the format allows only as https; the app sends its auth
@@ -373,6 +381,22 @@ mod tests {
         // Negative control: the phone app's fetch names no figures and gets none.
         assert!(!q("/widget.json").figures);
         assert!(!q("/widget.json?t=k").figures);
+    }
+
+    #[test]
+    fn a_direct_figures_read_is_no_app_hit_and_a_forwarded_one_is() {
+        let q = |u: &str| {
+            Query::<WidgetQuery>::try_from_uri(&u.parse().unwrap())
+                .unwrap()
+                .0
+        };
+        let none = HeaderMap::new();
+        let mut tunnel = HeaderMap::new();
+        tunnel.insert("cf-connecting-ip", "203.0.113.9".parse().unwrap());
+        assert!(local_reader(&q("/widget.json?figures=true"), &none));
+        // Negative controls: the app's own read is kept, and so is a figures read through the tunnel.
+        assert!(!local_reader(&q("/widget.json"), &none));
+        assert!(!local_reader(&q("/widget.json?figures=true"), &tunnel));
     }
 
     #[test]
