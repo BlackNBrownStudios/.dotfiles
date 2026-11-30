@@ -98,6 +98,7 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6818')" = 1 ]
   assert_line --partial "its note"
   [ "$(printf '%s\n' "$output" | grep -c 'its note')" = 1 ]
+  assert_line --partial "- [x] base row #c1"
 }
 
 @test "a row started on this host and closed on the other keeps the close (ar-6521)" {

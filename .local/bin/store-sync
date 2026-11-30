@@ -498,7 +498,8 @@ proj_hi() {
 #  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
 #     when both do, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: a
 #     host's start beat the other host's merged close, and the row stood open with its work landed), else
-#     the first. A close on one side and a reopen of a closed row on the other keeps the reopen.
+#     the first. A reopen of a closed row beats an edit of it. The losing copy's text edit is dropped, logged
+#     as below.
 # So two hosts' rows both stay and the sync goes on. The old id is logged: a queue item that names it
 # (`--row`, `Task:`) must be pointed at the new one.
 cmd_merge_board() {
