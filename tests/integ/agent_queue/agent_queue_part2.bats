@@ -1967,7 +1967,7 @@ notes ptask game --agent unstart gm-5'
   echo 'level has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config), so nothing was added' > "$NOTES_FIXTURE/story.out"
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/cp.md"
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cp.md" --project level --slug cp
-  assert_failure
+  assert_failure 6
   assert_output --partial "the board's daily cap refused cp-p1"
   assert_output --partial "run the same add again the next day"
   refute_output --partial "approved.jsonl"
