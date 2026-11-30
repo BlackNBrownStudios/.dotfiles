@@ -162,10 +162,14 @@ setup() {
 # ar-6824: agentctl-inbox-triage sources each part from .local/src/inbox-triage/lib/ by a literal basename.
 @test "picker: a part of the inbox-triage lib picks the tests that name its entry" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
-  local lib
+  local lib f
   for lib in ask route backlog sizelink held priority; do
     run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage.bats <"$REPO_ROOT/tests/integ/inbox_triage.bats"
     assert_success
+  done
+  # Every part in the folder is sourced by name from the entry, or the list above and the entry drift apart.
+  for f in "$REPO_ROOT"/.local/src/inbox-triage/lib/*.sh; do
+    grep -qE "^\. .*/$(basename "$f")\"" "$REPO_ROOT/.local/bin/agentctl-inbox-triage" || fail "$f is not sourced by the entry"
   done
   run test_picked .local/src/inbox-triage/lib/ask.sh tests/unit/human_ask.bats <"$REPO_ROOT/tests/unit/human_ask.bats"
   assert_failure
