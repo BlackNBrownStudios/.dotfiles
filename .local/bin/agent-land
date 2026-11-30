@@ -608,53 +608,17 @@ strict_checks() { checks_policy && [ "$strict" = yes ]; }
 required_checks() { checks_policy && [ "$required" = yes ]; }
 
 # moved_misses_pick: what <base> gained since the head last had it (HEAD...<base>) can affect nothing
-# the head's own run ran, so a green run of the head stands for the merge. The repo's tests/pick.sh
-# answers both ways, over the tiers the gate runs (unit, integ, rust, ui, notes): the tests the head's
-# changes pick (all of ui; notes is the notes job's files, tests/pick.sh notes), and the tests the
-# base's new files pick (its PICK_CHANGED seam). The broad set is on every head's list, so its lines do
-# not count as shared. Not a miss, so the head is merged up and re-run as before: no picker, a picker
-# that fails or answers the whole tier (the harness), a base change to the gate's own machinery (CI
-# files, lint, the notes binary), a base test file the head's changed files can reach (it is absent
-# from the head's tree, so the picker never sees it), and skills changed on both sides (skill lint
-# reads the whole listing). Why: a green run that outlived main's next merge was re-run until a
-# saturated pool cut it (ar-6019: #3546 went green twice and never landed).
+# the head's own run ran, so a green run of the head stands for the merge. The predicate and its rules
+# are .local/lib/moved-misses-pick.sh, which tests/gated.sh applies to the squash this lands behind.
+# shellcheck source=../lib/moved-misses-pick.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/moved-misses-pick.sh"
 moved_misses_pick() {
-  local top mb moved own tier mine theirs picked errf f text moved_tests
+  local top mb moved own
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  [ -x "$top/tests/pick.sh" ] || return 1
   mb=$(git merge-base HEAD "$remote/$base" 2>/dev/null) || return 1
   moved=$(git diff --name-only --no-renames "HEAD...$remote/$base" 2>/dev/null) || return 1
-  [ -n "$moved" ] || return 0
-  ! grep -qE '^(\.github/|tests/(lint|skill-lint|Dockerfile|docker\.sh|unit-jobs)|\.local/src/notes-cli/)' <<<"$moved" || return 1
   own=$(git diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
-  ! { grep -q '^\.claude/skills/' <<<"$moved" && grep -q '^\.claude/skills/' <<<"$own"; } || return 1
-  mine='' theirs=''
-  errf=$(mktemp) || return 1
-  for tier in unit integ rust ui notes; do
-    if [ "$tier" = ui ]; then picked=$(cd "$top" && tests/pick.sh ui 2>/dev/null) || { rm -f "$errf"; return 1; }
-    else picked=$(cd "$top" && tests/pick.sh "$tier" "$mb" 2>/dev/null) || { rm -f "$errf"; return 1; }
-    fi
-    mine+=$'\n'"$picked"
-    picked=$(cd "$top" && PICK_CHANGED=$moved tests/pick.sh "$tier" "$mb" 2>"$errf") || { rm -f "$errf"; return 1; }
-    # "(full: <why>)" is the picker falling back to the whole tier, which a base change to the harness does
-    ! grep -q '(full:' "$errf" || { rm -f "$errf"; return 1; }
-    theirs+=$'\n'"$picked"
-  done
-  rm -f "$errf"
-  # A test file base added or changed runs against the head's changed files in the merged tree.
-  moved_tests=$(grep -E '^tests/(unit|integ|ui)/[^/]+\.bats$' <<<"$moved" || true)
-  if [ -n "$moved_tests" ]; then
-    (
-      # shellcheck source=../lib/test-pick.sh
-      . "$top/.local/lib/test-pick.sh" 2>/dev/null || exit 1
-      while read -r f; do
-        text=$(git show "$remote/$base:$f" 2>/dev/null) || continue
-        ! test_picked "$own" "$f" <<<"$text" || exit 1
-      done <<<"$moved_tests"
-    ) || return 1
-  fi
-  theirs=$(grep -vxFf <(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$top/tests/broad.txt" 2>/dev/null; echo) <<<"$theirs" | grep . || true)
-  [ -z "$theirs" ] || ! grep -qxFf <(printf '%s\n' "$theirs") <<<"$mine" || return 1
+  moved_misses_pick_files "$top" "$mb" "$moved" "$own" "$remote/$base"
 }
 
 # base_touches_head says which files both what <base> gained since the head last had it (HEAD...<base>)
