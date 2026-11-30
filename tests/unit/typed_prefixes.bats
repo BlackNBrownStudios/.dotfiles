@@ -100,3 +100,25 @@ EOF
   HARNESS_PREFIXES="$SANDBOX/none.conf" run -2 harness_text "[Cross-session idle notice] x"
   assert_output --partial 'typed-prefixes: no entries'
 }
+
+# Each /wind-down form the shepherd types has its mode in the wind-down skill, or the session reads
+# it as the human's own close (2026-11-24: a bare /wind-down closed a window told to keep watching).
+shepherd_modes_in_skill() {
+  local skill="$1" t n=0
+  while IFS= read -r t; do
+    n=$((n + 1))
+    grep -qF "\`$t\`" "$skill" || { echo "wind-down skill names no mode for: $t"; return 1; }
+  done < <(grep -oh 'cmd="/wind-down[^"]*"' "$REPO_ROOT"/.local/src/fleet-shepherd/lib/*.sh | sed 's/^cmd="//; s/"$//' | sort -u)
+  [ "$n" -ge 2 ] || { echo "found $n typed wind-down forms, want 2"; return 1; }
+}
+
+@test "every wind-down form the shepherd types is a mode the wind-down skill names" {
+  local skill="$REPO_ROOT/.claude/skills/memory/wind-down/SKILL.md"
+  run shepherd_modes_in_skill "$skill"
+  assert_success
+  # Negative control: a skill without the quiet mode fails.
+  sed 's|`/wind-down quiet`|wind-down|g' "$skill" > "$SANDBOX/skill.md"
+  run shepherd_modes_in_skill "$SANDBOX/skill.md"
+  assert_failure
+  assert_output --partial 'no mode for: /wind-down quiet'
+}
