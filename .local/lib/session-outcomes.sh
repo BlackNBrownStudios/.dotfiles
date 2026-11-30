@@ -615,6 +615,26 @@ so_pr_view() {
   fi
 }
 
+# so_branch_prs <checkout> <branch> -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
+# state, newest last by number) whose head branch is <branch>, read as so_pr_view reads: a Forgejo-canonical
+# checkout from its forge's API (the newest SO_FORGEJO_PAGE PRs, which holds a run's own just-opened one;
+# gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as a
+# recorded pr: names it. Fails when the forge cannot be read. fleet-dispatch branch_pr reads its
+# item's PR through it, so a settled branch finds its PR on either forge.
+so_branch_prs() {
+  local repo prs
+  if forge_canonical "$1"; then
+    repo=$(so_forgejo_repo "$1") && so_forgejo_auth "$repo" || return 1
+    prs=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE" 2>/dev/null) || return 1
+    jq -ce --arg b "$2" '[.[] | select(.head.ref == $b)
+      | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
+         headRefOid: .head.sha, repo: .base.repo.full_name}] | sort_by(.number)' <<<"$prs"
+  else
+    prs=$(cd "$1" && gh pr list --head "$2" --state all --json number,url,state,headRefOid 2>/dev/null) || return 1
+    jq -ce '[.[] | {number, state, headRefOid, repo: (.url | capture("github.com/(?<r>[^/]+/[^/]+)/pull/").r)}] | sort_by(.number)' <<<"$prs"
+  fi
+}
+
 # so_gh_pr_view <known> <N> <fields> <jq> [gh args] -- so_pr_view's gh read. Fails 3 when gh answers that
 # the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's pr:
 # named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702). A repo gh

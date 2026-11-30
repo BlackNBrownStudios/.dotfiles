@@ -1778,6 +1778,22 @@ esac'
   assert_not_called 'gh pr list'
 }
 
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+  branch_item OPEN
+  mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+case "$url" in */pulls\?state=all*) echo "[{\"number\":3,\"merged\":false,\"state\":\"closed\",\"head\":{\"ref\":\"work\",\"sha\":\"'"$WORK"'\"},\"base\":{\"repo\":{\"full_name\":\"o/game\"}}},{\"number\":7,\"merged\":true,\"state\":\"closed\",\"head\":{\"ref\":\"work\",\"sha\":\"'"$WORK"'\"},\"base\":{\"repo\":{\"full_name\":\"o/game\"}}},{\"number\":8,\"merged\":false,\"state\":\"open\",\"head\":{\"ref\":\"other\",\"sha\":\"'"$WORK"'\"},\"base\":{\"repo\":{\"full_name\":\"o/game\"}}}]" ;; *) exit 22 ;; esac'
+  : > "$NOTES_FIXTURE/calls.log"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  assert_not_called 'gh pr list'
+  grep -q 'git.example.test/api/v1/repos/o/game/pulls?state=all' "$NOTES_FIXTURE/fj.urls" || fail "the forge's PR list was not read"
+}
+
 @test "reap: a green PR parked in review whose validate item is live gets no lander; that item's session lands it (ar-1689)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
