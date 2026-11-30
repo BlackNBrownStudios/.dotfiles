@@ -184,7 +184,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/board-keys.sh
-. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench triage files by key, whose lane skip_exits leaves to it
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
 # shellcheck source=../src/agent-run/lib/sandbox.sh
@@ -393,24 +393,24 @@ ROW_JQ='
 def details_json($n): (.details // []) | join("\n") | .[0:$n] | tojson;
 def planned: any(.details[]?; test("^goal:"; "i"));
 def plan_tagged: any(.tags[]?; . == "plan");
-# triage_red: a red row fleet-bench triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
+# triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
-# triage_queued: a triage red row on the board fleet-bench files on (KPI_BOARD, lib/board-keys.sh), whose one
+# triage_queued: a triage red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh), whose one
 # promoter is triage_promote: it tags the item `red watch cause:<id>`, counts its tries, and on an owned: or
 # alert route queues nothing once one closed ok this trip. No fill takes one, since an untagged item is
 # invisible to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
 # owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096).
 def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
-# bench_keyed: a row fleet-bench triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
+# bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
-# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-bench triage owns it.
+# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
 # red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
 # it clear, so picks starts it and suggest lists it as dispatch.
@@ -504,7 +504,7 @@ declare -gA REAP_HOST=()
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
 # counts in n and total. `share_passes` (share_exempt names a door) is the test held_return also applies
 # to an item a finding holds.
-# The one canary predicate: `from: canary`, the field `fleet-bench canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
+# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'

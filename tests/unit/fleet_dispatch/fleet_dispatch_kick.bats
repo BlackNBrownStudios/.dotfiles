@@ -17,7 +17,7 @@ bats_require_minimum_version 1.5.0
   [ -n "$(qitem running mine)" ] || fail "the queued item is not running"
   # No reap, triage, judge or board fill: the board row stays a row, and nothing is published as a pass's outcome.
   assert_not_called 'judge called'
-  assert_not_called 'fleet-bench triage'
+  assert_not_called 'fleet-triage triage'
   [ -z "$(qitem queued gm-1)$(qitem running gm-1)" ] || fail "kick filled the queue from the board"
   [ -z "$(outcome)" ] || fail "kick published an outcome: $(outcome)"
   [ ! -e "$FLEET_DISPATCH_DIR/.kick" ] || fail "kick left its mark on the lock"
@@ -83,7 +83,7 @@ bats_require_minimum_version 1.5.0
   two_items
   export DISPATCH_TARGET_AWAY=1 REPO_ROOT
   # The pass's triage runs a kick, as a wake during its reap and triage would.
-  stub fleet-bench '[ "${1:-}" = triage ] || exit 0
+  stub fleet-triage '[ "${1:-}" = triage ] || exit 0
 [ -e "$FLEET_DISPATCH_DIR/.beside-open" ] && echo open > "$NOTES_FIXTURE/triage-mark"
 "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$NOTES_FIXTURE/triage-kick" 2>&1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -101,7 +101,7 @@ bats_require_minimum_version 1.5.0
   two_items
   export KICK_WAIT_S=0
   # The triage stub takes .beside and hands it to a child that lives until the pass ends, as a slow kick would.
-  stub fleet-bench '[ "${1:-}" = triage ] || exit 0
+  stub fleet-triage '[ "${1:-}" = triage ] || exit 0
 exec 9>"$FLEET_DISPATCH_DIR/.beside"; flock 9
 tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2>&1 3>&- &'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

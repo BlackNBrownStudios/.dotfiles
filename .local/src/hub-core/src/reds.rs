@@ -242,7 +242,7 @@ fn failed(e: &str) -> String {
     format!("{SOURCE}: {}", why.join("; "))
 }
 
-/// A route from `fleet-bench triage`'s table (TRIAGE_ROUTES), as `--route` prints it: where a red
+/// A route from `fleet-triage triage`'s table (TRIAGE_ROUTES), as `--route` prints it: where a red
 /// filed under its key goes, the skill that takes it and the row's tags.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -261,7 +261,7 @@ impl Route {
     }
 }
 
-/// `fleet-bench triage --route` lines by key; a key the table has no route for (`-`) is left out.
+/// `fleet-triage triage --route` lines by key; a key the table has no route for (`-`) is left out.
 pub fn parse_routes(out: &str) -> HashMap<String, Route> {
     out.lines()
         .filter_map(|l| {
@@ -276,7 +276,7 @@ pub fn parse_routes(out: &str) -> HashMap<String, Route> {
         .collect()
 }
 
-/// The route of each key (`watch X`, `runner X`, `unit X`), from one `fleet-bench triage --route`.
+/// The route of each key (`watch X`, `runner X`, `unit X`), from one `fleet-triage triage --route`.
 pub fn routes(
     runner: &dyn Runner,
     mut keys: Vec<String>,
@@ -286,7 +286,7 @@ pub fn routes(
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut argv: Vec<String> = ["fleet-bench", "triage", "--route"]
+    let mut argv: Vec<String> = ["fleet-triage", "triage", "--route"]
         .map(String::from)
         .to_vec();
     argv.extend(keys);
