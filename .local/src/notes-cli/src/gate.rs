@@ -18,8 +18,10 @@
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
-//! Only the person's own words (`--want`, a person at a terminal) pass it (the human, 2026-11-29:
-//! "remove the exempts causing it to go in, we need intake done now"); every other writer is held.
+//! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
+//! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
+//! the board, a story row or a plan's phase (`Writer::capped`); every
+//! other writer is held (the human, 2026-11-29: "remove the exempts causing it to go in").
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -211,7 +213,7 @@ fn admitted(events: &[Event], project: &str) -> usize {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
@@ -220,7 +222,7 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
 /// at 0 for this one board, with the way back named.
 fn paused_why(project: &str) -> String {
     format!(
-        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
     )
 }
 
