@@ -26,7 +26,7 @@ EMPTY='sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' 
 
 h16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
 
-pick() {
+pick_tag() {
   local k p all tag
   k=$(h16 "$1") p=$(h16 "$2")
   all=$(grep -E '^[0-9a-f]{16}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$' | sort || true)
@@ -42,7 +42,7 @@ pick() {
 paths() { printf '%s\n' .cargo-ci/registry .cargo-ci/git '.local/src/*/target'; }
 
 [ "${1-}" = paths ] && { paths; exit 0; }
-[ "${1-}" = pick ] && [ $# -eq 3 ] && { pick "$2" "$3"; exit 0; }
+[ "${1-}" = pick ] && [ $# -eq 3 ] && { pick_tag "$2" "$3"; exit 0; }
 case "${1-}" in lookup | restore | save) mode=$1 ;; *)
   echo "usage: cargo-cache.sh paths | pick <key> <restore-keys> | lookup|restore|save" >&2
   exit 2
@@ -52,7 +52,9 @@ esac
 RESTORE_KEYS=${RESTORE_KEYS-}
 base="http://$REGISTRY/v2/$NAME"
 tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cargo-cache.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+# A restore or lookup writes cache-hit once, on any way out.
+hit=false
+trap '[ "$mode" = save ] || echo "cache-hit=$hit" >>"$GITHUB_OUTPUT"; rm -rf "$tmp"' EXIT
 
 # The login goes to curl as a config file on a pipe, never on its command line. -q (first) skips a
 # ~/.curlrc, so the timeouts here are the whole story (tests/Dockerfile's retries 8 times).
@@ -65,7 +67,6 @@ reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 # miss <why>: a restore or lookup that got nothing, with a warning on the run's annotations.
 miss() {
   echo "::warning::cargo cache: registry miss, $*"
-  echo cache-hit=false >>"$GITHUB_OUTPUT"
   exit 0
 }
 
@@ -80,19 +81,18 @@ tags() {
   esac
 }
 
-if [ "$mode" != save ]; then
+# fetch: lookup or restore the tag pick_tag takes.
+fetch() {
+  local list tag how start digest size
   list=$(tags 2>"$tmp/err") || miss "listing $base failed: $(tail -n 1 "$tmp/err")"
-  read -r tag how <<<"$(pick "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
+  read -r tag how <<<"$(pick_tag "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
   if [ -z "${tag-}" ]; then
     echo "cargo cache: registry miss, no tag for $KEY or under $RESTORE_KEYS"
-    echo cache-hit=false >>"$GITHUB_OUTPUT"
     exit 0
   fi
-  hit=false
-  [ "$how" = exact ] && hit=true
   if [ "$mode" = lookup ]; then
+    [ "$how" != exact ] || hit=true
     echo "cargo cache: registry holds $tag ($how match)"
-    echo "cache-hit=$hit" >>"$GITHUB_OUTPUT"
     exit 0
   fi
   start=$SECONDS
@@ -106,10 +106,9 @@ if [ "$mode" != save ]; then
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
   tar -xzf "$tmp/layer.tgz" -C "${GITHUB_WORKSPACE:-.}" 2>"$tmp/err" || miss "unpacking $tag failed: $(tail -n 1 "$tmp/err")"
+  [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
-  echo "cache-hit=$hit" >>"$GITHUB_OUTPUT"
-  exit 0
-fi
+}
 
 # upload <file> <digest>: one blob, unless the repo holds it already.
 upload() {
@@ -122,31 +121,34 @@ upload() {
   reg --max-time 600 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
-start=$SECONDS
-shopt -s nullglob
-cd "${GITHUB_WORKSPACE:-.}"
-have=()
-# shellcheck disable=SC2046  # the globs in paths are meant to expand here
-for p in $(paths); do
-  if [ -e "$p" ]; then have+=("$p"); fi
-done
-[ ${#have[@]} -gt 0 ] || { echo "::error::cargo cache: none of $(paths | paste -sd' ') exists to save"; exit 1; }
-tar -czf "$tmp/layer.tgz" "${have[@]}"
-digest="sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)"
-size=$(stat -c %s "$tmp/layer.tgz")
-printf '{}' >"$tmp/config"
-tag="$(h16 "$RESTORE_KEYS")-$(date -u +%Y%m%dT%H%M%SZ)-$(h16 "$KEY")"
-jq -n --arg d "$digest" --argjson s "$size" --arg e "$EMPTY" '{
-  schemaVersion: 2,
-  mediaType: "application/vnd.oci.image.manifest.v1+json",
-  artifactType: "application/vnd.kblab.cargo-cache.v1",
-  config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
-  layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}]
-}' >"$tmp/manifest.json"
-if upload "$tmp/config" "$EMPTY" && upload "$tmp/layer.tgz" "$digest" &&
-  reg --max-time 60 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
-  echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
-else
-  echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s"
-  exit 1
-fi
+# save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
+save() {
+  local start=$SECONDS have=() p digest size tag
+  shopt -s nullglob
+  cd "${GITHUB_WORKSPACE:-.}"
+  # shellcheck disable=SC2046  # the globs in paths are meant to expand here
+  for p in $(paths); do
+    if [ -e "$p" ]; then have+=("$p"); fi
+  done
+  [ ${#have[@]} -gt 0 ] || { echo "::error::cargo cache: none of $(paths | paste -sd' ') exists to save"; exit 1; }
+  digest="sha256:$(tar -c "${have[@]}" | gzip -1 | tee "$tmp/layer.tgz" | sha256sum | cut -d' ' -f1)"
+  size=$(stat -c %s "$tmp/layer.tgz")
+  printf '{}' >"$tmp/config"
+  tag="$(h16 "$RESTORE_KEYS")-$(date -u +%Y%m%dT%H%M%SZ)-$(h16 "$KEY")"
+  jq -n --arg d "$digest" --argjson s "$size" --arg e "$EMPTY" '{
+    schemaVersion: 2,
+    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    artifactType: "application/vnd.kblab.cargo-cache.v1",
+    config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
+    layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}]
+  }' >"$tmp/manifest.json"
+  if upload "$tmp/config" "$EMPTY" && upload "$tmp/layer.tgz" "$digest" &&
+    reg --max-time 60 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
+    echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
+  else
+    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s"
+    exit 1
+  fi
+}
+
+case $mode in save) save ;; *) fetch ;; esac
