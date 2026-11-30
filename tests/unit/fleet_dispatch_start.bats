@@ -1542,7 +1542,7 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   w="$SANDBOX/wt4" && git -C "$m" worktree add -q -b game-c "$w" 2>/dev/null; printf 'k\n' > "$w/menu.txt"
   : > "$NOTES_FIXTURE/calls.log"
   LAND_RC=5 land d-crit
-  assert_success; assert_output --partial 'direct-land: #77 is critical, so it waits on a second agent'"'"'s review; d-crit is in review'
+  assert_success; assert_output --partial 'direct-land: #77 waits on a second agent'"'"'s review; d-crit is in review'
   assert_not_called 'gh pr close'
   assert_equal "$(jq -r .state <<<"$(agent-queue show d-crit --json)")" review
   # A row no direct run took, and one not running, are no run's tail.
@@ -2404,7 +2404,7 @@ EOF
   # NEGATIVE CONTROL: an author holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
   run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
-  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash` from this worktree'
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
 @test "start never runs a validate item as its author: no author item, itself, the author's conversation or session (ar-1689)" {
