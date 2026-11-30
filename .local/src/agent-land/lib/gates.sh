@@ -133,7 +133,7 @@ validate_gate() {
   fi
   # This session is the author's unless it is the validate item's: on the item now, so a later
   # verdict from it reads as the author's (a hand start may not have claimed it yet).
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "validate-$item-"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi
@@ -164,7 +164,7 @@ validate_gate() {
     aq_retry cancel "$vslug" --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
-  vslug="validate-$item-${head:0:8}"
+  vslug=$(validate_item_slug "$item" "$head")
   out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
   printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
