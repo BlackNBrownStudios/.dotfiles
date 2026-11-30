@@ -441,12 +441,12 @@ pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> boo
 pub(super) fn inbox_or_hold(
     p: &Profile,
     log: &Logger,
+    writer: &Writer,
     name: &str,
     lane: Lane,
     text: &str,
     want: Option<&str>,
     details: &[String],
-    writer: &Writer,
 ) -> Result<i32> {
     if writer.inboxes() || !writer.judged(lane, text, want.is_some(), false) {
         return inbox_followup(p, log, name, lane, text, want, details);
