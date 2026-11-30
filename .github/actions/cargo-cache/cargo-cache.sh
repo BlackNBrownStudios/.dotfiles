@@ -29,7 +29,8 @@ h16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
 pick_tag() {
   local k p all tag
   k=$(h16 "$1") p=$(h16 "$2")
-  all=$(grep -E '^[0-9a-f]{16}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$' | sort || true)
+  # Oldest first by the stamp (field 2), not by the prefix hash the tag starts with.
+  all=$(grep -E '^[0-9a-f]{16}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$' | sort -t- -k2,2 -k1,1 -k3,3 || true)
   tag=$(grep -E -- "-$k\$" <<<"$all" | tail -n 1 || true)
   if [ -n "$tag" ]; then
     echo "$tag exact"
@@ -98,8 +99,8 @@ cache_fetch() {
   start=$SECONDS
   reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" 2>"$tmp/err" ||
     miss "reading the manifest of $tag failed: $(tail -n 1 "$tmp/err")"
-  digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json")
-  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag names no layer"
+  digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
   # A stall below 1 MB/s for 30 s ends the transfer; the LAN moves the layer in seconds.
   reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" 2>"$tmp/err" ||
     miss "fetching $tag failed after $((SECONDS - start)) s: $(tail -n 1 "$tmp/err")"
