@@ -402,6 +402,19 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
     --options 'fix=fix billing|wait=wait for the runners' "$@" 'GitHub billing blocks the private checks: fix it?'
 }
 
+@test "post --blocker: a joined post adds its context to the ask once, so one card lists every held case" {
+  local first
+  first="$(blocked sid-1 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' 2>/dev/null)"
+  blocked sid-2 demo kblack0610/fleet:gate-change --context 'platform#2: label it' >/dev/null 2>&1
+  blocked sid-3 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' >/dev/null 2>&1
+  # A ref that only ends like a listed one is its own entry; one with a listed key replaces it.
+  blocked sid-4 demo kblack0610/fleet:gate-change --context 'x/dotfiles#1: label it' >/dev/null 2>&1
+  blocked sid-5 demo kblack0610/fleet:gate-change --context 'platform#2: re-add it' >/dev/null 2>&1
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
+  run "$AGENT_ASK" show "$first"
+  assert_line 'context: dotfiles#1: label it; x/dotfiles#1: label it; platform#2: re-add it'
+}
+
 @test "post --blocker: a second session on the same blocker is recorded on the first ask, not a new one" {
   local first id
   first="$(blocked sid-1 demo Kblack0610/.dotfiles-private:billing 2>/dev/null)"

@@ -3083,19 +3083,44 @@ EOF2
   [ "$(field "$(item queued takes-p4)" priority)" = high ]
 }
 
-@test "add --plan: a phase that takes rows files its story row tagged #takes/<id>, and a phase that takes none carries no #takes (ar-3886)" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+@test "add --plan: a phase runs on the rows it takes and files no stand-in: the rest wait on its row, a closed one adds nothing (ar-6672)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
-                 {project: "level", id: "lv-2", state: "open", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
-  printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n- [ ] P2 Second (independent), takes lv-2\n- [ ] P3 Third (independent)\n' > "$SANDBOX/tk.md"
+                 {project: "level", id: "lv-2", state: "open", priority: "low"},
+                 {project: "level", id: "lv-3", state: "done", priority: "low"},
+                 {project: "level", id: "lv-4", state: "open", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n- [ ] P2 Second (independent), takes lv-2 and takes lv-4\n- [ ] P3 Third (independent), takes lv-3\n- [ ] P4 Fourth (independent)\n' > "$SANDBOX/tk.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tk.md" --project level --priority high
   assert_success
+  # P1 runs on lv-1; P2 runs on lv-2, and lv-4 waits on lv-2 until P2's landing closes it.
+  [ "$(field "$(item queued tk-p1)" row)" = level:lv-1 ]
+  [ "$(field "$(item queued tk-p2)" row)" = level:lv-2 ]
+  run grep -c 'ptask level --agent tag --add after/lv-2 lv-4$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: a phase whose taken row is closed, and one that takes none, file their own row, and no row is a stand-in.
+  [ "$(field "$(item queued tk-p3)" row)" = level:lv-7 ]
   run grep '^notes --profile bnb ptask level --agent add' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 --regexp ' #high #takes/lv-1$'
-  assert_line --index 1 --regexp ' #high #takes/lv-2$'
-  # NEGATIVE CONTROL: the phase with no marker files its row with no #takes.
-  assert_line --index 2 --regexp ' #high( #c[0-9]+)?$'
-  refute_line --index 2 --partial '#takes/'
+  assert_equal "${#lines[@]}" 2
+  refute_output --partial '#takes/'
+}
+
+@test "add --plan: a held phase puts its gates on the row it takes; a row being worked is not taken (ar-6672)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
+                 {project: "level", id: "lv-2", state: "open", priority: "low"},
+                 {project: "level", id: "lv-3", state: "doing", priority: "low"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n- [ ] P2 Second (after 1; needs its fix), takes lv-2\n- [ ] P3 Third (independent), takes lv-3\n' > "$SANDBOX/tg.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tg.md" --project level --priority high
+  assert_success
+  # P2 waits on P1, so it is held on the row it takes, which waits on P1's row as a row it filed would.
+  assert_output --partial 'held tg-p2 -> level:lv-2 (#after/lv-1)'
+  run grep -c 'ptask level --agent tag --add after/lv-1 lv-2$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: a row already being worked is not taken; the phase files its own row, no stand-in.
+  [ "$(field "$(item queued tg-p3)" row)" = level:lv-7 ]
+  run grep '^notes --profile bnb ptask level --agent add' "$NOTES_FIXTURE/calls.log"
+  assert_equal "${#lines[@]}" 1
+  refute_output --partial '#takes/'
 }
 
 @test "add --plan: a phase that takes a row refuses when the board cannot be read, and queues nothing" {

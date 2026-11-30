@@ -1247,7 +1247,7 @@ EOF
 
 # A phase session finds work its plan needs and adds it as a phase line (planning.md, Found work:): the add
 # again keeps what is filed, files the new line once and gates the phase below it on that line's row.
-@test "add --plan on a filed chain, from a dispatched phase's own session: the new phase line is filed once with its takes, and the later phase's row waits on it" {
+@test "add --plan on a filed chain, from a dispatched phase's own session: the new phase line is held on the row it takes, and the later phase's row waits on it (ar-6672)" {
   story_notes
   echo 20 > "$NOTES_FIXTURE/story.seq"
   P="$SANDBOX/mid.md"
@@ -1268,22 +1268,22 @@ EOF
   AGENT_QUEUE_ITEM=mid-p2 run "$AQ" add --plan "$P" --project level --priority normal
   assert_success
   assert_output --partial "kept mid-p2, this session's own item"
-  assert_output --partial "held mid-p4 -> level:lv-20"
+  # The new phase takes the open row lv-50, so it is held there, waiting on P2's row: no stand-in row beside it.
+  assert_output --partial "held mid-p4 -> level:lv-50 (#after/lv-5)"
   assert_output --partial "kept mid-p3 on its board row lv-9"
-  assert_line 'gated row lv-9 (mid-p3) on after/lv-20'
+  assert_line 'gated row lv-9 (mid-p3) on after/lv-50'
   # lv-9 has no profile, so the tag call carries none (a tab-split read once shifted the lane into it).
-  run grep -x 'notes ptask level --agent tag --add after/lv-20 lv-9' "$NOTES_FIXTURE/calls.log"
+  run grep -x 'notes ptask level --agent tag --add after/lv-50 lv-9' "$NOTES_FIXTURE/calls.log"
   assert_success
-  # One row, the new phase's (held mid-p4 above), and none for the plan or the phases already filed.
+  # No row: not for the new phase, the plan, or the phases already filed.
   run grep -c ' add ' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  # Run again with that row on the board, it files nothing twice.
-  board "$(jq -nc --arg p "$P" '{project: "level", profile: "bnb", lane: "agent", id: "lv-20", state: "open", tags: ["after/lv-5"], details: ["Phase 4 of the plan \($p): fix what P2 found."]}')"
+  assert_output 0
+  # Run again with lv-50 held on the board: it files nothing twice (the taken row keeps its own brief, so
+  # the rerun puts the same gate on it again, which changes nothing).
+  board "$(jq -nc '{project: "level", profile: "bnb", lane: "agent", id: "lv-50", state: "open", tags: ["after/lv-5"], details: ["the blocker"]}')"
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=mid-p2 run "$AQ" add --plan "$P" --project level --priority normal
-  assert_failure
-  assert_output --partial "already queued or filed"
-  run grep -c ' add \| tag ' "$NOTES_FIXTURE/calls.log"
+  run grep -c ' add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
