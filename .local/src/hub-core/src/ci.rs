@@ -693,7 +693,7 @@ pub struct WaitRun {
     pub repo: String,
     pub pr: String,
     pub branch: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     /// Jobs of the run waiting for a runner.
     pub jobs: u32,
     /// Jobs of the same PR running now.
@@ -1007,7 +1007,7 @@ fn waiting_runs(infra: &Infra, running: &[Slot]) -> (Vec<WaitRun>, u32) {
             repo: s.label("repo").into(),
             pr: s.label("pr").into(),
             branch: s.label("branch").into(),
-            title: s.label("title").into(),
+            title: Shown::title(s.label("title")),
             ..Default::default()
         });
         r.jobs += 1;

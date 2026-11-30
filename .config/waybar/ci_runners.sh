@@ -169,7 +169,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
       + (.where | pad($ww) | esc) + "  " + .when]) as $next
   # RUNS WAITING: one row per run with jobs waiting, oldest first (hub_core::ci::WaitRun): the PR and its
   # title, or the branch, cut to RUNW, then its jobs waiting, the jobs of its PR running, how long it waited.
-  | ($g.waiting // [] | map(. + {what: ((if .pr != "" then "\(.repo) #\(.pr)" + (if .title != "" then " \(.title)" else "" end)
+  | ($g.waiting // [] | map(. + {what: ((if .pr != "" then "\(.repo) #\(.pr)" + ((.title | if type == "object" then .text else . end // "") as $t | if $t != "" then " \($t)" else "" end)
                                           else "\(.repo) \(.branch)" end)
                                          | if length > RUNW then .[:RUNW - 1] + "~" else . end)})) as $wr
   | ([$wr[].what | length] + [9] | max) as $rw
