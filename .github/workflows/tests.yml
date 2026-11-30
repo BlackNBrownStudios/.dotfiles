@@ -352,7 +352,7 @@ jobs:
       # its own steps (tests/pick.sh notes). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs.
-      - name: Pick the rust crates and the fix tests
+      - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -648,8 +648,8 @@ jobs:
   # The one check branch protection requires. It is green only when every gating job ran and
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job weights named idle,
-  # whose pick found nothing (rust, notes, fail-before), so weights is in needs and must succeed for that
-  # list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # whose pick found nothing (rust, notes, fail-before), so weights is in needs and must succeed
+  # for that list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
@@ -838,7 +838,8 @@ jobs:
   # test. So the weights job runs tests/pick.sh notes and this job skips when it picks nothing (no
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli and
-  # project-map match main's restores that one file and skips the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
+  # project-map match main's restores that one file and skips the shared restore and the build.
+  # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
@@ -862,8 +863,6 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # The weights job picked (its line, "picked N of M files" or "full: <why>", is on the Summary
       # page); with no file picked this job skips and takes no pod.
       - if: needs.image.outputs.rust-image == ''

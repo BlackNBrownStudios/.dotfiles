@@ -714,7 +714,7 @@ jq --arg e "$e" --arg s "$s" \
   <<<"${STUB_RUNS:-[]}" | jq -r "$q"
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
-  printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; echo "$1/a.bats"' >"$d/tests/pick.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
   [ "$2" != junit ] || cp "$BATS_TEST_DIRNAME/../shard.sh" "$d/tests/shard.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
@@ -765,6 +765,20 @@ EOF
   run run_weights "$BATS_TEST_TMPDIR/self.yml" plan push
   run grep '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output 'pick unit head0000'
+}
+
+@test "the weights job names a job idle exactly when its pick is empty (a push has no fix check)" {
+  run run_weights "$WF" jobs push
+  assert_success
+  run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'rust=true' 'notes=true' 'idle=["fail-before"]')"
+  STUB_EMPTY_PICK=notes run run_weights "$WF" jobs push
+  assert_success
+  run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'rust=true' 'notes=' 'idle=["notes","fail-before"]')"
+  STUB_EMPTY_PICK=rust run run_weights "$WF" jobs push
+  run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
 }
 
 @test "the shard weights come from the newest full main run, red or green, with the newer push run's times laid over" {
