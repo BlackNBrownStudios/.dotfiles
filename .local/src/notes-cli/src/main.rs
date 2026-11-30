@@ -790,6 +790,11 @@ enum PtaskCmd {
         /// agent sheet). Its old release tag goes unless --to names one
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
+        /// With --project: what happens to its open children, which stay behind. An id (like
+        /// ar-142) moves them under that row of this project, `drop` closes them. Without it,
+        /// open children refuse the move
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse, requires = "project")]
+        children: Option<project_tasks::Children>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },

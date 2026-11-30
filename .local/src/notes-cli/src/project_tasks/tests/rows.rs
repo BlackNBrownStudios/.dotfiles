@@ -741,9 +741,10 @@ fn transfer_writes_both_sheets() {
     let (s, t) = (d.join("src.md"), d.join("dest.md"));
     fs::write(&s, SRC).unwrap();
     fs::write(&t, DEST).unwrap();
-    let m = transfer(&s, &t, &w("spawn"), None, &HashSet::new())
+    let m = plan_move(&s, &t, &w("spawn"), None, &HashSet::new())
         .unwrap()
         .unwrap();
+    transfer(&s, &t, &m).unwrap();
     // Written swept: the same rows as returned, laid out in sections.
     let (src, dest) = (
         fs::read_to_string(&s).unwrap(),
@@ -766,17 +767,17 @@ fn transfer_writes_both_sheets() {
 
 // Every refusal must leave both sheets byte-identical.
 #[test]
-fn transfer_refusals_write_nothing() {
+fn plan_move_refusals_write_nothing() {
     let d = scratch("refuse");
     let (s, t) = (d.join("src.md"), d.join("dest.md"));
     fs::write(&s, SRC).unwrap();
     fs::write(&t, DEST).unwrap();
-    let same = transfer(&s, &s, &w("spawn"), None, &HashSet::new())
+    let same = plan_move(&s, &s, &w("spawn"), None, &HashSet::new())
         .unwrap_err()
         .to_string();
     assert!(same.contains("same sheet"), "{same}");
-    assert!(transfer(&s, &t, &w("spawn"), Some("next"), &HashSet::new()).is_err());
-    assert!(transfer(&s, &t, &w("no such row"), None, &HashSet::new())
+    assert!(plan_move(&s, &t, &w("spawn"), Some("next"), &HashSet::new()).is_err());
+    assert!(plan_move(&s, &t, &w("no such row"), None, &HashSet::new())
         .unwrap()
         .is_none());
     assert_eq!(fs::read_to_string(&s).unwrap(), SRC);
