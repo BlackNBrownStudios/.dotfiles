@@ -1,0 +1,9 @@
+{
+  "_comment": "project-map add --scaffold: how each type's new code is cut. A `git` template (+ optional `dest`) is cloned with its history dropped; a `run` template runs its generator in registry key `repo` and registers `path`. {name} is the project name. A type with no entry here is refused.",
+  "app": {
+    "repo": "bnb-platform",
+    "path": "apps/{name}",
+    "branch": "develop",
+    "run": ["pnpm", "create:mobile-app", "{name}"]
+  }
+}

@@ -1,0 +1,206 @@
+# shellcheck shell=bash
+# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, token scopes, branch protection, the cross-repo PR search, and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
+# beside an answer is never part of it; returns gh's status.
+gh_read() {
+  local var=$1 errf rc=0 got
+  shift
+  errf=$(mktemp) || fail checks "mktemp: no scratch for a gh read"
+  got=$(gh "$@" 2>"$errf") || rc=$?
+  gh_err=$(<"$errf")
+  rm -f "$errf"
+  printf -v "$var" '%s' "$got"
+  return "$rc"
+}
+
+# gh: gh with its stderr held back unless it fails. The steps capture 2>&1 so a failure's last line
+# names the error, and gh 2.105 writes an "event listen" hint to stderr on a SUCCESSFUL pr view and
+# api call, which read into the PR fields and the attributed file list (2026-11-19).
+gh() {
+  local err rc=0
+  err=$(mktemp) || return
+  command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
+  rm -f "$err"
+  return "$rc"
+}
+
+fj_detect() {
+  local r rc=0
+  r=$(so_forge_remote .) || rc=$?
+  case $rc in
+    0) ;;
+    1) return 0 ;;
+    2) die "$(git rev-parse --show-toplevel 2>/dev/null) is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)): add the Forgejo remote, or list its host in nightly-measure.conf" ;;
+    *) die "picking the forge failed (so_forge_remote rc $rc)" ;;
+  esac
+  remote=${r%% *} fj=${r#* } api=Forgejo forge=Forgejo
+}
+
+# fj_send METHOD PATH JSON: one authed write to the PR's Forgejo repo. A refusal ends stderr with
+# Forgejo's reason (a protected branch, a 409 stale head), or so_forgejo_get's line naming the proxy
+# that refused it before Forgejo saw it, which fail prints as its last line.
+fj_send() {
+  local out
+  out=$(so_forgejo_get "$fj" "$2" -X "$1" -H 'Content-Type: application/json' --data-binary "$3") && return 0
+  out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null || printf '%s' "$out")
+  [ -z "$out" ] || printf 'Forgejo: %s\n' "$out" >&2
+  return 1
+}
+
+# pr_view FIELDS JQ: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field names,
+# so one query reads both. Forgejo's mergeable reads false while it is still checking a pushed head,
+# so false is UNKNOWN: catch_up polls it out, and the merge step names a real conflict.
+pr_view() {
+  [ -n "$fj" ] || { gh pr view "$pr" "${R[@]}" --json "$1" -q "$2"; return; }
+  local raw
+  raw=$(so_forgejo_get "$fj" "pulls/$pr") || return 1
+  jq -r '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
+          baseRefName: .base.ref, url: .html_url, headRefOid: .head.sha, headRefName: .head.ref,
+          isCrossRepository: (.head.repo.full_name != .base.repo.full_name), body: (.body // ""),
+          mergeable: (if .mergeable then "MERGEABLE" else "UNKNOWN" end),
+          createdAt: .created_at, mergedAt: .merged_at, labels: [.labels[]? | {name}],
+          mergeCommit: {oid: (.merge_commit_sha // "")}} | '"$2" <<<"$raw"
+}
+
+# pr_edit_body: stdin becomes the PR body.
+pr_edit_body() {
+  [ -n "$fj" ] || { gh pr edit "$pr" "${R[@]}" --body-file -; return; }
+  fj_send PATCH "pulls/$pr" "$(jq -Rsc '{body: .}')"
+}
+
+# pr_merge HEAD: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one).
+pr_merge() {
+  [ -n "$fj" ] || { gh pr merge "$pr" "${R[@]}" "$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$1"; return; }
+  fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
+}
+
+# pr_files: the PR's changed paths, one a line, a rename's old path too (moving a file out of a
+# Judge authority name is critical, validate_gate).
+pr_files() {
+  [ -n "$fj" ] || { gh_pr_files; return; }
+  local page=1 got
+  while got=$(so_forgejo_get "$fj" "pulls/$pr/files?limit=$SO_FORGEJO_PAGE&page=$page"); do
+    jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$got"
+    [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || return 0
+    page=$((page + 1))
+  done
+  return 1
+}
+
+# gh_pr_files: pr_files on GitHub. GitHub answers 422 "diff is taking too long to generate"
+# (code not_available) for every page of a diff too big to render, so that one answer reads the
+# same list from git: the base...head diff GitHub shows, a rename's old path too. Why: a train
+# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24).
+gh_pr_files() {
+  local out oids base head
+  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
+  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  read -r base head <<<"$oids"
+  git fetch -q "$remote" "$base" "$head" || return 1
+  git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
+}
+
+# pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
+# verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
+# warning as a pass.
+pr_statuses() {
+  if [ -n "$fj" ]; then so_forgejo_statuses "$fj" "$1"
+  else gh api "repos/${pr_ref%#*}/commits/$1/statuses?per_page=100" --paginate | jq -cs 'add // []'; fi
+}
+
+# pr_post_status SHA STATE CONTEXT DESCRIPTION: one commit status on SHA; a refusal ends stderr with the forge's reason.
+pr_post_status() {
+  if [ -n "$fj" ]; then
+    fj_send POST "statuses/$1" "$(jq -nc --arg s "$2" --arg c "$3" --arg d "$4" '{state: $s, context: $c, description: $d}')"
+  else
+    gh api "repos/${pr_ref%#*}/statuses/$1" -X POST -f "state=$2" -f "context=$3" -f "description=$4" >/dev/null
+  fi
+}
+
+# pr_token_scopes: the token's OAuth scopes, comma-joined, on stdout. Status 1 when the forge lists
+# none: Forgejo has no scope for a workflow file, and a fine-grained or app token on GitHub sends no
+# X-OAuth-Scopes header.
+pr_token_scopes() {
+  [ -z "$fj" ] || return 1
+  local scopes
+  scopes=$(gh api -i user 2>/dev/null) || return 1
+  scopes=$(tr -d '\r' <<<"$scopes" | grep -i -m 1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || return 1
+  [ -n "$scopes" ] || return 1
+  printf '%s\n' "$scopes"
+}
+
+# pr_open_naming ITEM: the open PRs of the PR's owner whose body names ITEM, as gh's JSON (number,
+# repository, body). GitHub search only: Forgejo has none across repos, so it answers an empty list.
+pr_open_naming() {
+  [ -z "$fj" ] || { echo '[]'; return 0; }
+  gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1
+}
+
+# pr_runs: the workflow runs on HEAD as gh's JSON. GitHub only: Forgejo has no run list a script reads here.
+pr_runs() {
+  gh run list "${R[@]}" --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion,workflowName,event,createdAt,startedAt 2>&1
+}
+
+# pr_checks_read VAR GH-ARGS...: `gh pr checks` output into VAR (gh_read: stderr in gh_err, gh's status back).
+pr_checks_read() {
+  gh_read "$1" pr checks "$pr" "${R[@]}" "${@:2}"
+}
+
+# pr_runs_read VAR GH-ARGS...: `gh run list` for HEAD's runs into VAR, as pr_checks_read.
+pr_runs_read() {
+  gh_read "$1" run list "${R[@]}" "${@:2}"
+}
+
+# pr_rollup_read VAR: the PR's statusCheckRollup JSON into VAR, as pr_checks_read.
+pr_rollup_read() {
+  gh_read "$1" pr view "$pr" "${R[@]}" --json statusCheckRollup
+}
+
+# pr_scoped_tokens: whether this forge's token carries scopes pr_token_scopes can list.
+pr_scoped_tokens() { [ -z "$fj" ]; }
+
+# pr_checks_watch SECONDS: gh's own watch of the PR's checks, cut off after SECONDS; its output and status come back.
+pr_checks_watch() {
+  timeout "$1" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1
+}
+
+# pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
+pr_head_checks() {
+  so_forgejo_checks "$fj" "$1" 2>&1
+}
+
+# pr_wait_checks: wait for the PR's checks on its forge: gh's watch, or Forgejo's status polling.
+pr_wait_checks() {
+  [ -z "$fj" ] || { fj_wait_checks; return; }
+  wait_checks
+}
+
+# pr_branch_policy REPO BASE: what BASE asks of a head's checks, into strict (a head behind it is
+# refused), required (a head with no passing status is refused) and required_names (the contexts
+# GitHub names), each as checks_policy leaves it; strict and required start at yes and no.
+# Forgejo: the protection rule named BASE. enable_status_check refuses a head without passing
+# statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
+pr_branch_policy() {
+  local repo=$1 base=$2 out
+  if [ -n "$fj" ]; then
+    out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null) || return 0
+    ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
+    jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+    return 0
+  fi
+  out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
+  ! jq -e 'any(.[]; .type == "required_status_checks" and (.parameters.required_status_checks // [] | length) > 0)' <<<"$out" >/dev/null 2>&1 || required=yes
+  required_names=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]' <<<"$out" 2>/dev/null) || required_names='[]'
+  jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
+  if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
+    ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
+    required_names=$(jq -c --argjson r "$required_names" '$r + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
+    jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
+  else
+    case "$out" in *'(HTTP 404)'*) strict=no ;; esac
+  fi
+}
