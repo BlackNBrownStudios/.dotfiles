@@ -102,6 +102,7 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
+  DISPATCH_REGATE_HOURS
 )
 # dispatch_conf_load -- set each DISPATCH_* the conf names that the environment does not, then exit 78
 # (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset
@@ -5733,12 +5734,12 @@ row_newer_item() {
 }
 
 # PR_STATE_JSON, PR_STATE_JQ -- what one read of an item's PR asks for, and the line it prints:
-# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs>", - for a missing oid or mergeable, ci as
+# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>", - for a missing oid or mergeable, ci as
 # CI_JQ reads the checks except that a FAIL the runners caused (CI_JQ infra) reads INFRA, mergeable as gh
-# reads it (MERGEABLE, CONFLICTING, UNKNOWN), red runs as CI_JQ red_runs.
+# reads it (MERGEABLE, CONFLICTING, UNKNOWN), red runs as CI_JQ red_runs, red jobs as CI_JQ red.
 PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
-  (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs] | join(" ")'
+  (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
 # item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot
 # be read, 3 when a pr: of one PR names one its forge says does not exist (so_pr_view).
@@ -6139,7 +6140,7 @@ settle_provider() {
 # there for its next start.
 # Each note is added in front of the one the session left (note_add), never over it.
 settle_item() {
-  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' end=() why='' ask after; st=$(item_state "$1")
+  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1")
   # set_end -- why this run ended, asked only by the branches that record it.
   set_end() { why=$(item_end "$it"); [ -z "$why" ] || end=(--end "$why"); }
   # requeue_blocked <slug> <session> <reason> -- back to queued/, where the next start waits on what blocked
@@ -6155,7 +6156,7 @@ settle_item() {
   [ "$(jq -r '.partial // ""' <<<"$it")" != yes ] || { settle_partial "$1" "$2"; return 0; }
   IFS=$'\x1f' read -r pr report oid < <(jq -r '[.pr // "", .report // "", .merged // ""] | join("\u001f")' <<<"$it")
   if [ -n "$pr" ] && [ -n "$oid" ]; then state=MERGED
-  elif [ -n "$pr" ]; then info=$(item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
+  elif [ -n "$pr" ]; then info=$(item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
   fi
   # A run that filed a question for its item and stopped without `agent-queue requeue --ask` (4 of 24
   # Codex runs that asked, 2026-11-10) goes back to its board row gated #ask/<id> while its work is
@@ -6209,7 +6210,7 @@ settle_item() {
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
   # unless its checks finished with nobody on it (own_parked_pr).
-  [ "$state:$st" != OPEN:review ] || { own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns"; return 0; }
+  [ "$state:$st" != OPEN:review ] || { own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
   case "$st:$pr$report" in waiting: | review:)
     [ "$st" != waiting ] || [ -n "$ask" ] || { settle_waiting_noask "$1" "$2"; return 0; }
     [ -z "$(jq -r '.note // ""' <<<"$it")" ] || return 0
@@ -6378,6 +6379,62 @@ infra_rerun() {
   echo "rerun queue item $1 (PR $pr red at ${3:0:12} on runner timeouts, run${ran})"
 }
 
+# regate_wait <slug> <item json> <head> <red jobs> -- whether own_parked_pr leaves a red PR to its merge
+# gate: true while every red job is the gate's own re-gate (pr-ci.sh pr_ci_regate) and the wait, stamped
+# `regate_wait: <head> <epoch> <jobs>` at its first sight, is younger than DISPATCH_REGATE_HOURS. A
+# re-gate red says main moved under a green gate, which only the gate's next run clears (train.py conduct
+# re-gates a stale green); a fix-ci try finds nothing to fix and pushes a merge of main (21 of the last
+# 40 playground heads given a try were that red, #3227 spent 7; 2026-11-29, ar-6427). The stamp holds the
+# verdict, `-` for a code red, so the annotations are read once per head and set of red jobs; a re-gate
+# red again at the same head (the gate ran and main had moved again) keeps its first epoch. Past the wait
+# (a member the train dropped, which it never re-gates) the red reads FAIL and the fix-ci try counts.
+regate_wait() {
+  local h t j pr project dir rc now
+  # A pr: of several PRs: its red jobs are the picked PR's (item_pr_state), whose repo the line does not say.
+  [ -n "$PR_CI_REGATE" ] && [ "${4:--}" != - ] && [[ "$(jq -r '.pr // ""' <<<"$2")" != *" "* ]] || return 1
+  read -r h t j < <(jq -r '.regate_wait // ""' <<<"$2")
+  now=$(date +%s)
+  if [ "$h" != "$3" ] || [ "$j" != "$4" ]; then
+    IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
+    if [[ "$pr" == */*#* ]]; then pr_ci_regate "${pr%#*}" "$4"
+    elif dir=$(repo_dir "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
+    else (exit 2); fi
+    rc=$?
+    # A read that failed (gh, or no checkout to read from) is no verdict: nothing is stamped, and this
+    # pass counts the red as before, so an API that stays down costs the tries it did before ar-6427.
+    [ "$rc" != 2 ] || return 1
+    if [ "$rc" = 0 ]; then
+      [ "$h" = "$3" ] && [[ "$t" =~ ^[0-9]+$ ]] || t=$now
+    else t=-; fi
+    agent-queue set "$1" "regate_wait=$3 $t $4" >/dev/null || return 1
+    [ "$t" != - ] || return 1
+    [ "$h" = "$3" ] || {
+      agent-queue set "$1" "note=PR $pr waits on the merge gate's re-gate at ${3:0:12}: red only on main moving under its green gate; fix-ci takes it after ${DISPATCH_REGATE_HOURS}h" >/dev/null
+      logline "queue item $1: PR $pr red at ${3:0:12} only on the merge gate's re-gate, left to the gate for ${DISPATCH_REGATE_HOURS}h"
+    }
+  fi
+  [[ "$t" =~ ^[0-9]+$ ]] && [ $((now - t)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ]
+}
+
+# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
+# or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
+# first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
+# (agent-queue pr_twin), but `set pr=` never does, so two items can park on one PR: ucp-486 and
+# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
+# reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+pr_twin_owner() {
+  local refs
+  refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
+  [ "$refs" != '[]' ] || return 0
+  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --argjson refs "$refs" --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+    def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
+    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
+      | select(any(words[]; . as $w | $refs | any(. == $w)))] as $on
+    | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
+       // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
+    | .slug // empty'
+}
+
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
 # writes it when an owner's tries are spent) quiets <owner> (fix or land) at PR head <head>. Prints the
 # owners it names at that head, none when it is for another head (a push starts the count again). A stamp
@@ -6392,7 +6449,7 @@ fix_human_escalated() {
   return 1
 }
 
-# own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] -- a review item whose session is gone
+# own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
 # or closes it (land_brief), since a headless tier-3 run is --pr-only and fix-ci moves its
@@ -6411,16 +6468,17 @@ fix_human_escalated() {
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
-# is never read as gone here.
+# is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where twin why='' clear=()
   # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
   # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
   # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
   # once per head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
   if [ "$5" = INFRA ]; then
     [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
-    set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}"
+    set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"
   fi
   # cause: the requeue's cause on the run's outcome (MOVE_CAUSES): a green PR's lander merges the run's
   # diff unchanged, so that run is filed unrated (land); a red or conflicting PR rates as redo.
@@ -6434,6 +6492,7 @@ own_parked_pr() {
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] || return 0
+  [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
@@ -6444,6 +6503,15 @@ own_parked_pr() {
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
+  fi
+  # One owner per PR: an item another live item outranks on this PR stays in review, said once.
+  twin=$(pr_twin_owner "$slug" "$it")
+  if [ -n "$twin" ]; then
+    [ "$note" = "PR $pr is worked by queue item $twin" ] || {
+      agent-queue set "$slug" "note=PR $pr is worked by queue item $twin" >/dev/null
+      logline "queue item $slug: PR $pr $color at ${head:0:12}, left to queue item $twin, which owns it"
+    }
+    return 0
   fi
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     held="PR $pr $color at ${head:0:12}; $verb held by admission"
