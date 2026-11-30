@@ -98,7 +98,7 @@ mod tests {
             state,
             when: Some(when.into()),
             project: project.into(),
-            what: "w".into(),
+            what: hub_core::display::Shown::name("w"),
             plan: None,
             ci: None,
             kind: None,

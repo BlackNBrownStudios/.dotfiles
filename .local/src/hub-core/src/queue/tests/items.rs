@@ -234,7 +234,7 @@ fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
 #[test]
 fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
     let item = |title: &str, task: &str| Item {
-        title: title.into(),
+        header: title.into(),
         task: task.into(),
         ..Item::default()
     };
@@ -262,7 +262,7 @@ fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
         "{long}"
     );
     let parsed = parse(r#"{"slug":"s","state":"queued","title":"From the header","task":"x"}"#);
-    assert_eq!(parsed[0].title, "From the header");
+    assert_eq!(parsed[0].title.text(), "From the header");
 }
 
 #[test]

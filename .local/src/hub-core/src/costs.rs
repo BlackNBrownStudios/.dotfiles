@@ -479,7 +479,7 @@ fn names_eval(e: &Eval, alias: &str, model: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Slice {
     pub session: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub project: String,
     pub harness: String,
     /// As shown (`opus-5-5`); `alias` is fleet-bench's key for it.
@@ -503,7 +503,7 @@ impl Row for Slice {
     fn val(&self, col: &str) -> Val {
         match col {
             "session" => Val::word(&self.session),
-            "title" => Val::word(&self.title),
+            "title" => Val::word(self.title.full()),
             "project" => Val::word(&self.project),
             "harness" => Val::word(&self.harness),
             "model" => Val::word(&self.model),
@@ -563,11 +563,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: s
-                    .title
-                    .clone()
-                    .or_else(|| s.item.clone())
-                    .unwrap_or_default(),
+                title: crate::display::Shown::name(
+                    s.title.as_deref().or(s.item.as_deref()).unwrap_or_default(),
+                ),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -776,7 +774,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: of(&s.title),
+                title: of(s.title.full()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),

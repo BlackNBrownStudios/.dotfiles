@@ -140,7 +140,8 @@ pub struct Stats {
 #[serde(default)]
 pub struct EpicRollup {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    pub title: crate::display::Shown,
     /// The system it builds, the area in `epic(<system>):`.
     pub system: String,
     /// The release it is aimed at; empty when it spans releases.
@@ -834,7 +835,7 @@ pub fn version_epics(epics: &[EpicRollup]) -> Vec<VersionEpics> {
     let mut out: Vec<VersionEpics> = Vec::new();
     for e in epics
         .iter()
-        .filter(|e| !e.version.is_empty() && !crate::page::standing(&e.title, &e.system))
+        .filter(|e| !e.version.is_empty() && !crate::page::standing(e.title.full(), &e.system))
     {
         let i = match out.iter().position(|v| v.version == e.version) {
             Some(i) => i,

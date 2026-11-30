@@ -138,7 +138,7 @@ pub struct Page {
     /// and the rows aimed at it.
     pub version_href: String,
     /// The runs ledger keeps `builds::KEEP_DAYS`: a cut older than it has no runs to show.
-    pub note: String,
+    pub note: crate::display::Shown,
 }
 
 /// What started a run: the tag (a push of it, a dispatch on it) is stage 1, another run (a
@@ -146,6 +146,7 @@ pub struct Page {
 fn depth(r: &Run) -> usize {
     let of_run = r
         .title
+        .full()
         .rsplit_once(" of ")
         .and_then(|(_, w)| w.split_whitespace().next())
         .map(|w| w.trim_end_matches(')'))
@@ -318,12 +319,12 @@ pub fn build(
     let oldest = cuts.iter().filter_map(|s| s.at).min();
     let horizon = crate::jobs::now() - crate::builds::KEEP_DAYS * 86400;
     let note = if oldest.is_some_and(|a| a < horizon) {
-        format!(
+        crate::display::Shown::note(&format!(
             "runs older than {} days are out of the ledger: those cuts say no runs",
             crate::builds::KEEP_DAYS
-        )
+        ))
     } else {
-        String::new()
+        crate::display::Shown::default()
     };
     let cuts_rows = cuts
         .iter()
@@ -438,7 +439,7 @@ mod tests {
             id,
             attempt: 1,
             workflow: wf.into(),
-            title: wf.into(),
+            title: crate::display::Shown::name(wf),
             branch: tag.into(),
             event: event.into(),
             status: "completed".into(),
@@ -518,7 +519,7 @@ mod tests {
             "workflow_dispatch",
             50,
         );
-        steam.title = "Steam (game of 1)".into();
+        steam.title = crate::display::Shown::name("Steam (game of 1)");
         let runs = vec![
             run(
                 1,

@@ -164,7 +164,7 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
         project: c.project.clone(),
         profile: c.profile.clone(),
         id: e.id.clone(),
-        title: Shown::title(&e.title),
+        title: Shown::title(e.title.full()),
         system: e.system.clone(),
         done: e.done,
         total: e.done + e.open,

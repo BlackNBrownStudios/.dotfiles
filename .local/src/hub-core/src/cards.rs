@@ -379,9 +379,9 @@ pub fn queue(
         );
         let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
         let what = match (i.kind.as_str(), i.area.as_str()) {
-            ("", _) => i.title.clone(),
-            (k, "") => format!("{k}: {}", i.title),
-            (k, a) => format!("{k}({a}): {}", i.title),
+            ("", _) => i.title.full().to_string(),
+            (k, "") => format!("{k}: {}", i.title.full()),
+            (k, a) => format!("{k}({a}): {}", i.title.full()),
         };
         row(what, sub, Level::Ok, Some(link))
     });
@@ -555,7 +555,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
             },
             by => (format!("being fixed by {by}"), Level::Ok),
         };
-        row(x.what.clone(), sub, hue, None)
+        row(x.what.full(), sub, hue, None)
     }))
 }
 
@@ -1109,7 +1109,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
                 _ => None,
             };
             row(
-                r.title.clone(),
+                r.title.full(),
                 format!("{place} - {section}{due}"),
                 level,
                 link,

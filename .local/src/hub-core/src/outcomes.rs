@@ -21,7 +21,8 @@ pub const TOP: u32 = 20;
 pub struct Ranked {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub updated: String,
     pub friction: i64,
     pub why: String,
@@ -50,7 +51,7 @@ impl Ranked {
             wall,
             cost,
             prs,
-            cap(&headline(&self.title).0, TITLE_MAX),
+            cap(&headline(self.title.full()).0, TITLE_MAX),
             self.why,
         )
     }

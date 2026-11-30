@@ -48,7 +48,9 @@ pub fn fixture() -> Fleet {
                 next: Some(NOW + 3600),
                 score: Some(RunnerScore {
                     text: "81% kept".into(),
-                    title: "7d, 34 of 42 right, 0 pending, lessons-kept".into(),
+                    title: hub_core::display::Shown::note(
+                        "7d, 34 of 42 right, 0 pending, lessons-kept",
+                    ),
                 }),
                 registry: Registry {
                     kind: "oneshot".into(),

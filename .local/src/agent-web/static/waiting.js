@@ -121,11 +121,11 @@ function askCard(n) {
     `${a.judge_line ? `<div class="cline">${esc(a.judge_line)}</div>` : ""}${askOptions(a)}`;
   const kind = a.kind && a.kind !== "question" ? esc(a.kind) : "";
   const band = needBand(n.label, [esc(a.project), from ? `from ${esc(from)}` : "headless", kind, a.created ? waited(a.created) : "", esc(n.holds_line)]);
-  const body = a.title ? a.body : "";
+  const body = shownFull(a.title) ? a.body : "";
   const log = cfold(`trace:${a.id}`, "Full log", askst.trace[a.id] || '<div class="muted">Reading...</div>', askst.open);
   const more = cfold(`ask:${a.id}`, "Details", facts([["id", a.id], ["kind", a.kind], ["filed by", a.session], ["claude session", a.claude_session],
     ["judge", a.judge], ["rule", a.rule], ["reason", a.reason], ["answered by", a.answered_by], ["answer note", a.answer_note]]) + log, askst.open);
-  return `<div class="card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(a.title || a.question)}</div>` +
+  return `<div class="card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
     `${body ? `<div class="q md">${md(body)}</div>` : ""}${tail}${more}${statusLine(`ask:${a.id}`)}</div>`;
 }
 
@@ -229,7 +229,7 @@ function parkedSection() {
   const rows = [...(st.parked || [])].sort((a, b) => (a.parked_until < b.parked_until ? -1 : 1));
   if (!rows.length) return "";
   const row = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
-    `<td class="wrap">${esc(a.title || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
+    `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
   const table = `<div class="panel scroll"><table class="tbl"><tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>${rows.map(row).join("")}</table></div>`;
   const err = askst.parkErr ? errPanel(askst.parkErr) : "";
   return cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);

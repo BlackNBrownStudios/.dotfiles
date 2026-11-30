@@ -165,7 +165,7 @@ pub struct RunDetail {
     /// Every attempt of this run in the ledger, this one included.
     pub attempts: Vec<u32>,
     /// `#42871773354 Tests (affected)  red  46m`.
-    pub title: String,
+    pub title: crate::display::Shown,
     /// `end to end 46m | before first job 2m | runner time 1h42 | tested a1b2c3 | complete`.
     pub header: String,
     /// The run page's sections, filled when the run is opened (`builds::detail`).
@@ -329,7 +329,7 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         coverage_text,
         jobs: rows,
         attempts,
-        title,
+        title: crate::display::Shown::name(&title),
         header,
         page: Default::default(),
     }

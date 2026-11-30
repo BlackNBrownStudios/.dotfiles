@@ -291,7 +291,11 @@ impl Product {
                     worst,
                     crate::page::NeedGroup {
                         kind: format!("dept:{}", d.id),
-                        says: format!("{}: {}", d.title, needs.len()),
+                        says: crate::display::Shown::note(&format!(
+                            "{}: {}",
+                            d.title.full(),
+                            needs.len()
+                        )),
                         items: needs.iter().map(|n| n.says.full().to_string()).collect(),
                     },
                 ))
@@ -768,7 +772,7 @@ fn dept(
     };
     Dept {
         id: d.id.clone(),
-        title: Shown::title(&d.title),
+        title: Shown::title(d.title.full()),
         question: d.question.clone(),
         cell,
         due_at: due.map(|i| LADDER[i].to_string()),

@@ -54,7 +54,7 @@ const NOW = () => Math.round(Date.now() / 1e3);
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const red = {
-  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", title: "fix the gate", branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
+  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", title: { role: "title", text: "fix the gate" }, branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
   conclusion: "failure", prs: [12], url: "https://github.com/o/binks/actions/runs/77", owner: "agent-3", state: "red", level: "bad", started: NOW() - 300, took: 125, release: null,
 };
 const bdata = (o = {}) => ({
@@ -68,7 +68,7 @@ const prow = (o = {}) => ({
   pass: 60, runs: 5, usual: 1500, p90: 2400, running: 0, ...o,
 });
 const pdata = (o = {}) => ({
-  at: NOW() - 60, summary: "2 pipelines in 1 repo: 1 red", red: 1, errors: [],
+  at: NOW() - 60, summary: { role: "sub", text: "2 pipelines in 1 repo: 1 red" }, red: 1, errors: [],
   rows: [prow(), prow({ state: "green", why: "passing", pipeline: "Lint", file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], facets: [],
     columns: ["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"].map(bcol),
@@ -143,7 +143,7 @@ const job = (i, o = {}) => ({
   steps_text: "checkout 2s, PlayMode 32m40", ...o,
 });
 const rdetail = (o = {}) => ({
-  key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: "#77 Tests red 46m",
+  key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
   header: "end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial", coverage: "partial",
   coverage_text: "partial: the archive holds 2 of the run's jobs so far", attempts: [1, 2],
   jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted" })], ...o,
@@ -335,7 +335,7 @@ test("Infra shown before its reads answer says reading in Runs, Pipelines and Te
 
 const tcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const suite = (o) => ({ tier: "unit", suite: "a.bats", tests: 4, passed: 2, failed: 1, quarantined: 0, skipped: 1, time: 1.25, state: "failed", level: "bad", ...o });
-const pickRun = (id, o = {}) => ({ repo: "o/binks", id, attempt: 1, branch: "main", sha: "abc1234", title: "t", state: "red", level: "bad", started: NOW() - 600, prs: [], url: `https://github.com/o/binks/actions/runs/${id}`, ...o });
+const pickRun = (id, o = {}) => ({ repo: "o/binks", id, attempt: 1, branch: "main", sha: "abc1234", title: { role: "title", text: "t" }, state: "red", level: "bad", started: NOW() - 600, prs: [], url: `https://github.com/o/binks/actions/runs/${id}`, ...o });
 const TCOLS = ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"];
 const ttable = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "failed", n: 1 }, { name: "quarantined", n: 0 }, { name: "skipped", n: 0 }, { name: "passed", n: 1 }], columns: TCOLS.map(tcol), facets: [], ...o });
 const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
@@ -663,7 +663,7 @@ test("the Pipelines table states each pipeline with its why, its night's schedul
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
   showPipes();
   pdetail = { row: prow(), purpose: "Every test, nightly", crons: ["0 2 * * *"], jobs: "EditMode, PlayMode", night_title: "Tests (all) night",
-    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: "nightly", state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }] };
+    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }] };
   const KEY = "o/play|.github/workflows/test.yml";
   asked.length = 0;
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });

@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::builds::{timed_as, Builds, Run, KEEP_DAYS};
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::releases::{App, Releases};
@@ -58,7 +59,7 @@ pub struct Seg {
     pub b: i64,
     /// One of `KEYS`.
     pub key: &'static str,
-    pub title: String,
+    pub title: Shown,
     /// The web address it opens (`Link::href`): the run's record, or the app's page.
     pub link: String,
     /// How many runs it stands for: 1 unless runs merged into it.
@@ -207,7 +208,7 @@ fn run_seg(r: &Run, project: &str, what: &str) -> Seg {
         a,
         b,
         key: state_key(&r.state),
-        title: format!("{what} {} {}{took}", r.state, dated(a)),
+        title: Shown::note(&format!("{what} {} {}{took}", r.state, dated(a))),
         link: Link::to(Kind::CiRun, format!("{project}/{}", r.id)).href(),
         n: 1,
     }
@@ -228,7 +229,13 @@ fn merge(mut segs: Vec<Seg>, tol: i64) -> Vec<Seg> {
                 m.b = m.b.max(s.b);
                 m.n += s.n;
                 m.link = s.link;
-                m.title = format!("{} {} runs {} to {}", m.n, m.key, dated(m.a), dated(m.b));
+                m.title = Shown::note(&format!(
+                    "{} {} runs {} to {}",
+                    m.n,
+                    m.key,
+                    dated(m.a),
+                    dated(m.b)
+                ));
             }
             None => {
                 last.retain(|(k, _)| *k != s.key);
@@ -308,7 +315,7 @@ fn app_lanes(
         a: at,
         b: at,
         key,
-        title,
+        title: Shown::note(&title),
         link: page.clone(),
         n: 1,
     };
@@ -800,7 +807,7 @@ mod tests {
         let keys: Vec<(&str, usize)> = segs.iter().map(|s| (s.key, s.n)).collect();
         assert_eq!(keys, [("green", 5), ("red", 1), ("green", 1)]);
         assert_eq!(segs[0].link, "#infra/runs/app%2F4");
-        assert!(segs[0].title.starts_with("5 green runs"));
+        assert!(segs[0].title.text().starts_with("5 green runs"));
         assert_eq!(f.ci[0].sub, "7 runs, 1 red");
     }
 

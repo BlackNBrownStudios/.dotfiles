@@ -233,7 +233,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
     }
     if let Some(t) = &pg.timeline {
         out.push(Line::raw(""));
-        out.push(sec_head("TIMELINE", &t.says, "", p, w));
+        out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
         for n in &t.notes {
             out.extend(wrapped("  ", n, p.dim(), p, w));
         }
@@ -402,7 +402,13 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(Line::raw(""));
     out.push(sec_head("OPEN ASKS", &s.asks.len().to_string(), "", p, w));
     for k in s.asks.iter().take(KNOWLEDGE_SHOWN) {
-        out.extend(wrapped(&format!("  {}  ", k.id), &k.title, p.dim(), p, w));
+        out.extend(wrapped(
+            &format!("  {}  ", k.id),
+            k.title.full(),
+            p.dim(),
+            p,
+            w,
+        ));
     }
     out.extend(crate::fmt::older(
         s.asks.len(),

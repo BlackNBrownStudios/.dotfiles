@@ -770,7 +770,7 @@ fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
         }
     };
     let wave = s.wave.as_ref().map_or("-".to_string(), |v| {
-        let mut t = v.title.clone();
+        let mut t = v.title.text().to_string();
         if let Some(pc) = v.percent {
             t += &format!(" {pc}%");
         }

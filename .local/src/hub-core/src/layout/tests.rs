@@ -397,7 +397,7 @@ fn a_project_page_has_one_departments_tab_with_the_chips_its_type_gets_and_old_i
     assert_eq!(doc.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), nine);
     for d in &doc {
         let i = PROJECT_DEPTS.iter().find(|i| i.id == d.id).unwrap();
-        assert_eq!(i.title, d.title, "{}", d.id);
+        assert_eq!(i.title, d.title.text(), "{}", d.id);
         for part in ["needs", "numbers", "pipes"] {
             assert!(i.sections.contains(&format!("p-{}-{part}", d.id).as_str()));
         }

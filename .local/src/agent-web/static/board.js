@@ -177,12 +177,12 @@ const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i)
 // opened row has the whole line.
 function bLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = r.summary ? `<div class="bsum muted">${esc(r.summary)}</div>` : "";
+  const sum = shownFull(r.summary) ? `<div class="bsum muted">${esc(shownFull(r.summary))}</div>` : "";
   // A task under no epic says so, for triage.
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"><div class="bt">${esc(r.title)}</div>${sum}</td>` +
+    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
@@ -194,11 +194,11 @@ function bLine(r, i) {
 // them (hub-core `Kind::Children`), then priority, project and id. The opened record is bLine's.
 function bEpicLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = r.summary ? `<div class="bsum muted">${esc(r.summary)}</div>` : "";
+  const sum = shownFull(r.summary) ? `<div class="bsum muted">${esc(shownFull(r.summary))}</div>` : "";
   const c = r.children;
   const rows = c ? tblLink(tblLinks(bst.feed.table, i).rows, `${c.open} open / ${c.done} done`) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
-    `<td class="btitle"><div class="bt">${esc(r.title)}</div>${sum}</td><td class="n">${rows}</td>` +
+    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td><td class="n">${rows}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${bDash(r.project)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${E_ORDER.length}">${bRow(r, i)}</td></tr>` : line;

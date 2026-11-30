@@ -196,7 +196,7 @@ fn rundowns_come_newest_first_with_same_minute_records_in_order() {
     write("2026-11-03T1201Z-10.md", "tenth");
     std::fs::write(dir.join("2026-11-03T1300Z.md.tmp"), "half written").unwrap();
     let got = rundowns(&dir, 10);
-    let titles: Vec<&str> = got.iter().map(|r| r.title.as_str()).collect();
+    let titles: Vec<&str> = got.iter().map(|r| r.title.text()).collect();
     assert_eq!(titles, vec!["tenth", "second", "first", "yesterday"]);
     assert_eq!(got[0].stamp, "2026-11-03 12:01 UTC");
     assert_eq!(got[0].body, "line one\n\nline two");
@@ -659,7 +659,7 @@ fn parses_ask_rows() {
     let full = "F1\tbnb\t\tpending\tquestion\tShip it? CI is green.\ta|b\ttr-50\t\t\ta\t2026-11-05T05:51:30-0800\tshepherd\t\t\tsid\t\t\n";
     let a = &parse_asks(full)[0];
     assert_eq!(
-        (a.title.as_str(), a.body.as_str()),
+        (a.title.text(), a.body.as_str()),
         ("Ship it?", "CI is green.")
     );
     assert_eq!(
@@ -674,7 +674,7 @@ fn parses_ask_rows() {
     assert_eq!(asks[0].created, None);
     let q = format!("{}fix? More after it.", "which ".repeat(30));
     let a = &parse_asks(&format!("L1\tbnb\t\tpending\tquestion\t{q}\ta|b\n"))[0];
-    assert_eq!((a.title.as_str(), a.body.as_str()), (q.as_str(), ""));
+    assert_eq!((a.title.text(), a.body.as_str()), (q.as_str(), ""));
     // option_notes, context and recommend_why trail the row (agent-ask list appends only).
     let noted = "N1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\t\t\tdo a|do b\tthe background\tit is cheaper\n";
     let a = &parse_asks(noted)[0];

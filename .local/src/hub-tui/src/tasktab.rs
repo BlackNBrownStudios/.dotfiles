@@ -458,7 +458,7 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
     } else {
         cell(r.state.clone(), Default::default())
     };
-    let mut title = r.title.clone();
+    let mut title = r.title.text().to_string();
     if r.requested {
         title += "  #requested";
     }
@@ -690,7 +690,7 @@ pub(crate) mod tests {
             state: "open".into(),
             priority: prio.into(),
             text: text.into(),
-            title: hub_core::text::title(text).title,
+            title: hub_core::display::Shown::title(text),
             sheet: format!("/v/{profile}/{}/{lane}.md", project.unwrap_or_default()),
             raw: format!("- [ ] {text}"),
             ..Default::default()
@@ -1146,7 +1146,7 @@ pub(crate) mod tests {
     fn one_project_wraps_its_rows_whole_and_t_tags_the_selected_one() {
         let mut f = fixture();
         f.rows[1].text = "fix the menu so the back button maps".into();
-        f.rows[1].title = hub_core::text::title(&f.rows[1].text).title;
+        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].text);
         f.rows[1].size = Some("m".into());
         let mut v = TaskView {
             project: Some(("bnb".into(), "demo".into())),

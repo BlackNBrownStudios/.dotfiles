@@ -688,7 +688,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
             let p = store.iter().filter(mine).find(|p| p.number == n);
             ChangePr {
                 number: n,
-                title: Shown::name(p.map_or("", |p| p.title.as_str())),
+                title: Shown::name(p.map_or("", |p| p.title.full())),
                 url: p.map(|p| p.url.clone()).unwrap_or_default(),
             }
         })

@@ -101,7 +101,8 @@ pub struct Run {
     pub workflow: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: crate::display::Shown,
     pub branch: String,
     pub event: String,
     pub sha: String,
@@ -246,7 +247,7 @@ impl Row for Run {
             "usual" => self.usual.map_or(Val::None, |u| Val::Num(u.median as f64)),
             "eta" => self.eta.map_or(Val::None, |n| Val::Num(n as f64)),
             "owner" => text(&self.owner),
-            "title" => text(&self.title),
+            "title" => text(self.title.full()),
             "release" => self.release.as_ref().map_or(Val::None, |r| text(&r.tag)),
             "id" => Val::Text(self.id.to_string()),
             "pr" => text(&self.pr_refs().join(" ")),
@@ -288,7 +289,7 @@ impl Row for Run {
             &self.branch,
             &self.event,
             &self.owner,
-            &self.title,
+            self.title.full(),
             &self.sha,
             &prs.join(" "),
             tag,

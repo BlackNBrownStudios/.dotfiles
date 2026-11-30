@@ -261,7 +261,7 @@ function qSub(sec, i) {
   return "";
 }
 function qTitleCell(sec, i) {
-  const title = i.title || i.slug, sub = qSub(sec, i);
+  const title = shownFull(i.title) || i.slug, sub = qSub(sec, i);
   const bt = `<span class="bt">${esc(title)}</span>`;
   return ["needs", "stuck", "running"].includes(sec) ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
 }
@@ -340,7 +340,7 @@ function qDetail(i) {
       `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
       `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
     : "";
-  return `<div class="card qitem ${esc(i.state)}">${cardHead(i.title || i.slug, [prio])}` +
+  return `<div class="card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
     (line ? `<div class="cline">${line}</div>` : "") +
     (i.note ? `<div class="qhold">${esc(i.note)}</div>` : "") +

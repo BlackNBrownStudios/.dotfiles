@@ -16,6 +16,7 @@ use chrono::{DateTime, SecondsFormat};
 use serde::Serialize;
 
 use crate::cards::Card;
+use crate::display::Shown;
 use crate::home::Level as HubLevel;
 use crate::links::Link;
 use crate::reading::NO_DATA;
@@ -111,7 +112,9 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Section {
     pub id: String,
-    pub title: String,
+    /// Sent as its text: the widget-document schema holds a string.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub title: Shown,
     pub level: Level,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
@@ -155,7 +158,7 @@ pub fn document(cards: &[Card], missing: &[&str], now: i64, base: Option<&str>) 
     if !missing.is_empty() {
         sections.push(Section {
             id: "missing".into(),
-            title: "Unknown cards".into(),
+            title: Shown::name("Unknown cards"),
             level: Level::Warn,
             actions: vec![],
             items: vec![Item::Text {
@@ -236,7 +239,7 @@ fn section(c: &Card, base: Option<&str>) -> Section {
     let actions = open(&c.link, base);
     let head = |level, items| Section {
         id: cap(c.tab, ID_MAX),
-        title: cap(c.title, TITLE_MAX),
+        title: Shown::name(&cap(c.title, TITLE_MAX)),
         level,
         actions: actions.clone(),
         items,

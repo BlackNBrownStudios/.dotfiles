@@ -60,7 +60,7 @@ const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "NONE FIRING", nodata: NO
 // A health chip's level as Home's strip words it.
 const HEALTH_WORD = { red: "RED", warn: "WARN", ok: "OK", nodata: NO_DATA.toUpperCase() };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
-const alertKey = (a) => `${a.source}|${a.what}|${a.place}`;
+const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
 // The inner tabs, the tab's level, then each source it could not read. When it was read is a fact
 // in Health's box.
@@ -88,7 +88,7 @@ function alertRow(a) {
   const open = alertKey(a) === alst.sel;
   const owner = a.owner_href ? `<a href="${esc(a.owner_href)}">${esc(a.owner)}</a>` : esc(a.owner);
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(alertKey(a))}">` +
-    `<td class="${levelClass(a.sev_level)}">${esc(a.sev || "-")}</td><td class="wrap">${esc(a.what)}${alertCount(a)}</td>` +
+    `<td class="${levelClass(a.sev_level)}">${esc(a.sev || "-")}</td><td class="wrap">${esc(shownFull(a.what))}${alertCount(a)}</td>` +
     `<td class="muted">${esc(a.project || "-")}</td><td class="muted">${esc(a.system || "-")}</td><td class="muted">${esc(a.source)}</td><td class="n">${a.since ? ago(a.since) : "-"}</td><td class="wrap">${owner}</td>` +
     `<td>${cchip(levelClass(a.state_level), esc(a.state))}</td></tr>`;
   return open ? row + alertDetail(a) : row;
@@ -98,7 +98,7 @@ function alertRow(a) {
 function alertCount(a) {
   const pages = a.pages || [];
   if (pages.length > 1) return ` <span class="muted">(${pages.length} alerts)</span>`;
-  return pages.length && pages[0].what !== a.what ? ` <span class="muted">${esc(pages[0].what)}</span>` : "";
+  return pages.length && shownFull(pages[0].what) !== shownFull(a.what) ? ` <span class="muted">${esc(shownFull(pages[0].what))}</span>` : "";
 }
 
 function alertDetail(a) {
@@ -121,7 +121,7 @@ function alertsBody(d) {
 // worst first, with the description and what to do that are that alert's own.
 function alertPages(a) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(p.what)}${own(p)}</td>` +
+  const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
     `<table class="tbl"><tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>${rows}</table></div></td></tr>`;
