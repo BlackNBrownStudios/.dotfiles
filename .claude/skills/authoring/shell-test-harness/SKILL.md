@@ -6,11 +6,8 @@ metadata:
   category: authoring
   tags: [testing, shell, bats, dotfiles]
   system: [tests]
-  reviewed: "2026-11-26"
+  reviewed: "2026-11-30"
   # The local test-suite runs CI replaces, in any repo: hand_methods.py denies them in an agent
-  # session, except a run on a ~/.worktrees/dotfiles-verify-<pr> worktree (unless: &batch): the one
-  # CI-drain batch runner, the human's call on 2026-11-29, so one batch runs at a time and no other
-  # session's suite stacks on it. Drop the unless lines when the drain ends.
   # session (a human terminal never reaches the hook). Each row denies a suite and passes one named
   # test file, so a session iterates on a file here and CI runs the rest; lint is in no row. The
   # rows are the guard's data list: a suite runner found in another repo (plan P7) is one more row
@@ -23,7 +20,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?g?make(?=\s)[^;&|()`\n]{0,300}?\stest(?:-(?!files(?=[\s;&|)]|$))[\w-]+)?(?=[\s;&|)]|$)
       use: &ci "push the branch and let the PR's CI run the suite. To iterate here, name one test file, which passes, and so does lint: `bats <file>.bats`, `tests/run-bats.sh <file>.bats`, `make -C tests test-files FILES=<file>.bats` (unquoted: the guard cannot count files inside quotes), `vitest <file>.test.ts`, `pytest <file>.py`, `cargo test -p <crate> <name>`, `make -C tests lint`, and in the private repo `bash tests/<name>.sh` or `tests/ci-uncovered.sh --list`. In dotfiles `tests/pick.sh unit origin/main` (and `integ`, `rust`) lists what the PR's `shell tests` job will pick, and agent-land waits for those checks. A negative control is a pushed commit that breaks the subject, read red in CI, then reverted (shell-test-harness section 3)"
       mode: deny
-      unless: &batch 'dotfiles-verify-\d+'
       where: &has_ci '^(?!.*/playtest-bot(?:-[^/]*)?(?:/|$))'
       why: &load "agent test-suite runs held the workstation at load 40 on 28 cores, about 500% CPU of bats in dotfiles worktrees, which holds dispatch (2026-11-23, epic ar-4846); CI runs the same suites off it, and one named file takes seconds of one core"
     # test-files passes with one unquoted FILES=<file>.bats, given once.
@@ -31,7 +27,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?g?make(?=\s)(?!(?=[^;&|()`\n]*\sFILES=[^\s;&|()`\n*?'\"]*\.bats(?=[\s;&|)]|$))(?![^;&|()`\n]*\sFILES=[^;&|()`\n]*\sFILES=))[^;&|()`\n]{0,300}?\stest-files(?=[\s;&|)]|$)
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
     # a bats or run-bats.sh run passes when every argument is a .bats file (no glob), a flag but -r, a flag's value or a redirection.
@@ -39,7 +34,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?(?:bats|run-bats\.sh)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$))(?:\s+(?:(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
     # the dotfiles harness scripts that run suites, by a tests/ path or after a cd into tests, the
@@ -48,14 +42,12 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:[^\s=]*/)?tests/|cd\s+\S*tests/?\s*(?:&&|;)\s*(?:\./)?)(?:docker\.sh(?=[\s;&|)]|$)(?!\s+(?:lint|--image|--build|--shell)(?=[\s;&|)]|$))|(?:rust|rust-crates|fleet-agent-smoke)\.sh(?=[\s;&|)]|$)|ci-uncovered\.sh(?=[\s;&|)]|$)(?!\s+--list(?=[\s;&|)]|$)))
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:\./)?(?:docker\.sh(?=[\s;&|)]|$)(?!\s+(?:lint|--image|--build|--shell)(?=[\s;&|)]|$))|(?:rust|rust-crates|fleet-agent-smoke)\.sh(?=[\s;&|)]|$)|ci-uncovered\.sh(?=[\s;&|)]|$)(?!\s+--list(?=[\s;&|)]|$)))
       use: *ci
       mode: deny
-      unless: *batch
       where: '(?:^|/)tests/?$'
       why: *load
     # cargo test with no name filter, no --test target and no --no-run.
@@ -63,7 +55,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?cargo(?:\s+[-+][^\s;&|()`\n]+)*\s+(?:test|nextest\s+run)(?=[\s;&|)]|$)(?!(?:\s+(?:(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?=[\s=;&|)]|$))-[^\s;&|()`\n]*))*\s+(?:(?![-<>]|\d*[<>])[^\s;&|()`\n]+|--no-run(?=[\s;&|)]|$)))
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
     # vitest or jest passes the same way with *.test.*, *.spec.* or __tests__/ files.
@@ -71,7 +62,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:pnpm|npx|yarn|bunx|(?:pnpm|npm|yarn)\s+(?:exec|dlx))\s+)?(?:[^\s=]*/)?(?:vitest|jest)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$)|run(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$))(?:\s+(?:(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$)|run(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
     # pytest passes the same way with .py files.
@@ -79,7 +69,6 @@ metadata:
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:python3?(?:\.\d+)?|uv\s+run|poetry\s+run|pipenv\s+run)\s+(?:-m\s+)?)?(?:[^\s=]*/)?(?:pytest|py\.test)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$))(?:\s+(?:(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
       mode: deny
-      unless: *batch
       where: *has_ci
       why: *load
 ---
@@ -219,7 +208,7 @@ CI (`.github/workflows/tests.yml`), under the doctrine in `~/.local/src/docs/ci.
   - The `image` job names both the image and the job-pod pool (its `job-pod` output), and `&job-pod` reads only those, so the pool and the container always agree. A `--failed` rerun reuses the image job and its outputs, so it goes back to the job pods even after the variable is deleted: to roll a red run off them, rerun the whole run (`gh run rerun <id>`) or push a new head, so the `image` job reads the variable again. A run reads the variable when it is created, not when its `image` job starts, so a run queued before the delete still goes to the job pods: rerun it whole too (main run 45717307293, created 22:55:51Z, ran its fast shards on the job pods after the 22:57:11Z delete). Why: on 2026-11-25 two `--failed` reruns after the rollback (45699808153, 45700315154) took the old image but read the deleted variable for their runner, ran the job container on a `&pool` runner, and lint-files found no usable git repository.
 - `fail-before` on a pull request whose title type is `fix`: each new or changed case in `tests/unit` or `tests/integ` runs in a worktree of the merge base, and one must fail there, from the bug and not from a missing command, file or helper or a syntax error (`tests/fail-before.patterns`). The rule is in the header of `tests/fail-before.sh`, the verdict per case on the run's Summary. Red with "passed on base": the test does not reproduce the bug, so make it assert what the bug got wrong. Red with "a missing piece": the test calls something only the fix adds, so drive the bug through what the base already has, or the PR adds a feature and its title type is not `fix` (retitle it and re-run the job). A fix PR that changes no case (a flaky-test fix, a deleted test) passes with "nothing to check"; a bug whose own symptom is a shell error reads as a missing piece, so assert on the output the fix changes instead.
 - `ui` in the same image you used locally, `lint` likewise, plus a daily tmux-version drift sweep in the schedule run. `push` is restricted to `main` on purpose - `branches: ['**']` makes every job run twice.
-- `gated`, first on a main push: when `tests/gated.sh` shows that a green pull_request run already tested main's tree (one squash commit, the PR head up to date with main and holding its tree, a green run on that head, and main holding the caches only a main run saves), every other job skips and `gate` passes on that, naming the PR and tree on the Summary page. Anything else, a gh error included, runs the jobs, `fast` on its pick. A schedule, a dispatch and a pull request never skip. So a dependency the picker misses now shows at the next daily schedule run, not at the merge itself. Why: agent-land lands an up-to-date head once its run is green, so the main push re-ran all of it on the same tree (ar-5964). Every job after `gated` names the results it needs in its `if:`, because GitHub skips a job one of whose ancestors was skipped, and a pull request skips `gated`.
+- `gated`, first on a main push: when `tests/gated.sh` shows that a green pull_request run already tested main's tree (one squash commit, a green run on the PR head, main holding the caches only a main run saves, and the head either up to date with main and holding its tree or behind main by commits whose files can affect no test the head's run picked: `.local/lib/moved-misses-pick.sh`, the predicate agent-land lands such a head behind main on), every other job skips and `gate` passes on that, naming the PR and tree on the Summary page. Anything else, a gh error included, runs the jobs, `fast` on its pick. A schedule, a dispatch and a pull request never skip. So a dependency the picker misses now shows at the next daily schedule run, not at the merge itself. Why: agent-land lands a green head, up to date or behind a main that moved during its checks, so the main push re-ran what a PR run already ran (ar-5964, ar-6774). Every job after `gated` names the results it needs in its `if:`, because GitHub skips a job one of whose ancestors was skipped, and a pull request skips `gated`.
 
 The `rust` job runs `make test-rust CRATES=...` on what `tests/pick.sh rust` picks on a pull request: the crates whose directory or `tests/rust-inputs.txt` lines the change touches, plus the crates that depend on them by path; a change to the rust gate files runs all of them, and so does main. A crate that reads a new file outside its directory adds a line there (`unit/pick.bats` fails until it does). `fmt` and `clippy` block every run, pull requests included (clippy was main-only from #2086 to this change, and a lint then reached main red first); `shfmt` is gone. Measured 2026-11-16 from `~/.local/state/ci/jobs.jsonl` (successful jobs, started to completed), 24h windows around #2057 (test image built once per content hash), #2086 (fmt blocks, clippy main-only, shfmt deleted) and #2090 (toolchain pin; all three merged 2026-11-13 to 14, so a window cannot split them): the lint job went from p50 130 s / p90 149 s to 102 s / 126 s, all of it in the first window after #2057 (its `lint` step 122 s to 79 s, plus a 14 s image restore step); dropping shfmt moved it about 2 s. A rust job that runs the crates (Rust gate step at least 30 s) went from p50 272 s / p90 320 s to 224 s / 254 s on PRs (n=30 and 41) and from 290 s / 332 s to 270 s / 304 s on pushes (n=45 and 86), where clippy still runs. The PR figures are the clippy-free interval; with clippy back on PRs the PR job returns toward the push figure. Judge the rust job by those jobs only: most PRs skip the crates, so the all-jobs p50 follows the share that ran them (29% to 28%, 59% on 11-14).
 
