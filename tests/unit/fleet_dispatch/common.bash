@@ -72,9 +72,9 @@ srcs() {
 }
 
 setup() {
-  load '../../vendor/bats-support/load'
-  load '../../vendor/bats-assert/load'
-  load '../../helpers/sandbox'
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-support/load"
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-assert/load"
+  load "${BASH_SOURCE[0]%/*}/../../helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
