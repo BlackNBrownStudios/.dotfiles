@@ -19,6 +19,10 @@ pub const CI_TAINT: &str = ".+/ci";
 /// The taint home-config puts on a quarantined node, matched the same way.
 pub const DEGRADED_TAINT: &str = ".+/degraded";
 
+/// The taint `ci-node apply` puts on a node switched off for CI (`ci.<node>.ENABLED` no), matched
+/// the same way. Prometheus anchors a regex, so `.+/ci` never matches it.
+pub const CI_OFF_TAINT: &str = ".+/ci-off";
+
 /// Each job pod starting, running or waiting for room: its phase, its node (none while
 /// unscheduled) and its owner. Its requests are `requests_query`, apart, so a pod that requests
 /// nothing still counts.
@@ -57,10 +61,11 @@ pub fn alloc_query() -> String {
 }
 
 /// Each node's state, one series per state it is in: `NotReady` (its Ready condition is not
-/// true), `quarantined` (the home-config degraded taint, matched by name) or `cordoned`
-/// (unschedulable). A healthy node has none.
+/// true), `quarantined` (the home-config degraded taint, matched by name), `off for CI` (the
+/// `ci-node` taint) or `cordoned` (unschedulable). A healthy node has none.
 pub fn node_state_query() -> String {
     let degraded = format!(r#"max by (node) (kube_node_spec_taint{{key=~"{DEGRADED_TAINT}"}})"#);
+    let ci_off = format!(r#"max by (node) (kube_node_spec_taint{{key=~"{CI_OFF_TAINT}"}})"#);
     let tag =
         |q: &str, state: &str| format!(r#"label_replace({q}, "state", "{state}", "node", ".*")"#);
     [
@@ -69,6 +74,7 @@ pub fn node_state_query() -> String {
             "NotReady",
         ),
         tag(&degraded, "quarantined"),
+        tag(&ci_off, "off for CI"),
         tag(
             "max by (node) (kube_node_spec_unschedulable == 1)",
             "cordoned",
@@ -517,7 +523,7 @@ pub fn booked(infra: &Infra, pods: &[JobPod]) -> BTreeMap<String, Booked> {
     by
 }
 
-/// Each node's states by machine, worst first: `NotReady`, `quarantined`, `cordoned` (dropped
+/// Each node's states by machine, worst first: `NotReady`, `quarantined`, `off for CI`, `cordoned` (dropped
 /// beside `quarantined`, which cordons the node as part of it). A healthy node is absent.
 pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
     let alias = infra.aliases();
@@ -530,7 +536,7 @@ pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
     by.into_iter()
         .filter_map(|(h, have)| {
             let quarantined = have.contains(&"quarantined");
-            let order = ["NotReady", "quarantined", "cordoned"];
+            let order = ["NotReady", "quarantined", "off for CI", "cordoned"];
             let line: Vec<&str> = order
                 .into_iter()
                 .filter(|o| have.contains(o) && !(quarantined && *o == "cordoned"))

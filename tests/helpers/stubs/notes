@@ -67,10 +67,12 @@ case "${1:-}" in
       --release)
         [ -f "$FIX/roll.fail" ] && { echo "roll failed: no Version: line" >&2; exit 1; }
         froze="$(cat "$FIX/roll.frozen" 2>/dev/null)"
-        # `--family <file>`: the tag family it was handed, kept as roll.family for the test
+        # `--family <file>` and `--merges <file>`: the tag family and the PR merges it was
+        # handed, kept as roll.family and roll.merges for the test
         a=("$@")
         for i in "${!a[@]}"; do
           [ "${a[$i]}" = --family ] && cat "${a[$((i + 1))]}" > "$FIX/roll.family"
+          [ "${a[$i]}" = --merges ] && cat "${a[$((i + 1))]}" > "$FIX/roll.merges"
         done
         printf 'released %s: v1.0.0 -> v1.0.1%s\n' "${3:-x}" "${froze:+ (froze $froze)}"
         # `roll.window`: the `window ...` lines the real verb prints after a cut with a snapshot

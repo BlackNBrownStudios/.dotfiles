@@ -235,6 +235,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     env:
       FAST_SHARDS: unit=24 integ=6 editors=2
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
@@ -245,6 +246,10 @@ jobs:
       table: ${{ steps.junit.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      rust: ${{ steps.jobs.outputs.rust }}
+      crates: ${{ steps.jobs.outputs.crates }}
+      fail-before: ${{ steps.jobs.outputs.fail-before }}
+      idle: ${{ steps.jobs.outputs.idle }}
     steps:
       # A pull request checks out its merge commit; depth 2 brings its first parent, the base
       # tip, so HEAD^1..HEAD is exactly the change. The pick reads path names and text only, so
@@ -337,6 +342,44 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
+      # The rust and fail-before jobs take a pool pod only when they have work (ar-7070). At the
+      # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
+      # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
+      # Their picks run here, in the pod this job already holds; a job with nothing picked skips,
+      # and the gate reads a job named in idle (a JSON list) as passed when it skipped. A push to
+      # main still runs every crate (no base). fail-before needs a pull request titled fix whose
+      # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
+      # whole rerun after a retitle sees it; a --failed rerun reuses these outputs.
+      - name: Pick the rust crates and the fix tests
+        id: jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          base= fix= idle=()
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=HEAD^1
+          crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          [ -n "$crates" ] || idle+=(rust)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # Two steps, not a pipe: without pipefail a failed curl gave jq no input, an empty title
+            # and no fallback, and the fix went unchecked with the gate green.
+            pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
+              title=$(jq -er '.title' <<<"$pr") ||
+              { echo "::warning::could not read the PR title, so the event's is used"; title=$EVENT_TITLE; }
+            if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then
+              fix=$(tests/fail-before.sh --files HEAD^1)
+              [ -n "$fix" ] || echo "fail-before: no new or changed test file under tests/unit or tests/integ, nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "fail-before: not a fix pull request, nothing to check: $title" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          [ -n "$fix" ] || idle+=(fail-before)
+          { echo "rust=$([ -z "$crates" ] || echo true)"
+            echo 'crates<<EOF_CRATES'; printf '%s\n' "$crates"; echo EOF_CRATES
+            echo "fail-before=$([ -z "$fix" ] || echo true)"
+            echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
   # One pod per run holds the registry's copy of the image current, so the jobs behind it only pull.
   # On a tag the registry has (every run but the first after a Dockerfile change or a new ISO week)
@@ -345,8 +388,9 @@ jobs:
   # A hosted runner or a fork has no registry, so there it only checks out.
   # job-image is the lean stage's registry ref when the job-pod pool is on (the repo variable
   # LINUX_RUNNER_JOB_POD) and the registry holds the image, else empty: the jobs on &job-pod run in it.
-  # editors-image is the same for the editors stage, which the fast shards of the editors tier run in; the seed
-  # steps fail the job when either is missing, so the two are empty together and job-image alone gates the loads.
+  # editors-image is the same for the editors stage, which the fast shards of the editors tier run in, and
+  # rust-image for the rust stage, the notes job's; the seed steps fail the job when any is missing, so
+  # they are empty together and job-image alone gates the loads.
   # job-pod is that variable when job-image is set, else empty, so &job-pod reads its pool and its
   # image from this one job and a --failed rerun, which reuses these outputs, cannot put the image on
   # a &pool runner.
@@ -359,6 +403,7 @@ jobs:
     outputs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
+      rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -382,6 +427,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the rust stage
+        id: rust
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: rust
@@ -444,8 +490,9 @@ jobs:
   # (ar-6016): the job-pod pool (home-config arc-repo-dotfiles-pods) starts each as a job pod whose
   # image the node's containerd pulls once, where a dind pod docker-loaded its own 1 GB copy and ~60
   # at once held deskslim-1/2 at 31-54% iowait. tests/docker.sh then runs in place. With no job-image
-  # (the variable unset, a fork, a registry miss) they run on the pool as before. ui, rust and notes
-  # stay on the pool: the ui tier needs a docker container (tests/Makefile test-ui-inner).
+  # (the variable unset, a fork, a registry miss) they run on the pool as before. The notes job runs
+  # in the rust stage the same way (rust-image). ui and rust stay on the pool: the ui tier needs a
+  # docker container (tests/Makefile test-ui-inner).
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image]
@@ -594,8 +641,9 @@ jobs:
 
   # The one check branch protection requires. It is green only when every gating job ran and
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
-  # or a job a bad `if:` skipped cannot merge. weights gates through fast, which skips without
-  # its pick, so it is not in needs. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job weights named idle,
+  # whose pick found nothing (rust, fail-before), so weights is in needs and must succeed for that
+  # list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
@@ -611,7 +659,7 @@ jobs:
   # Summary page is the test run.
   gate:
     name: gate
-    needs: [gated, image, fast, ui, rust, notes, skills, lint, fail-before]
+    needs: [gated, weights, image, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 5
@@ -672,14 +720,15 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           SKIP: ${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}
+          IDLE: ${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg skip "${SKIP-}" 'del(.gated) | length > 0 and all(.[]; .result == (if $skip == "true" then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
+          jq -e --arg skip "${SKIP-}" --argjson idle "${IDLE:-[]}" 'del(.gated) | length > 0 and all(to_entries[]; .value.result == (if $skip == "true" or (.key | IN($idle[])) then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
 
   rust:
     name: rust crates (test + fmt + clippy)
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.rust == 'true' }}
     runs-on: *pool
     timeout-minutes: 20
     env:
@@ -691,28 +740,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      # The pick comes first, so a run that picked no crate loads neither the image nor the cache.
-      # Its line ("picked N of M crates" or "full: <why>") goes on the Summary page. A push to main
-      # still runs every crate: this job is on the light pool, not the job-pod pool the fast shards
-      # wait on, and its restored build output keeps a full run short.
-      - name: Pick the crates
-        id: pick
+      # The crates the weights job picked (its line, "picked N of M crates" or "full: <why>", is on
+      # the Summary page); with none this job skips. A push to main still runs every crate: this job
+      # is on the light pool, not the job-pod pool the fast shards wait on, and its restored build
+      # output keeps a full run short.
+      - name: The picked crates
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: |
-          crates=$(tests/pick.sh rust $BASE 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
-          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          printf '%s\n' "$crates" >"$RUNNER_TEMP/crates"
-          [ -z "$crates" ] || echo run=true >>"$GITHUB_OUTPUT"
+          CRATES: ${{ needs.weights.outputs.crates }}
+        run: printf '%s\n' "$CRATES" >"$RUNNER_TEMP/crates"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
-      - if: steps.pick.outputs.run == 'true'
-        uses: ./.github/actions/test-image
+      - uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - if: steps.pick.outputs.run == 'true'
-        uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/bats-vendor
       # The registry (tests/docker.sh's CARGO_HOME, .cargo-ci in the checkout) and every crate's
       # target/ in one cache. Cold, the Rust gate compiled six crates and their dependencies from
       # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
@@ -723,7 +765,6 @@ jobs:
       # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
         id: cargo
-        if: steps.pick.outputs.run == 'true'
         uses: ./.github/actions/cargo-cache
         with:
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
@@ -733,7 +774,6 @@ jobs:
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
       # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS).
       - name: Rust gate
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")"
       # agent-web's tabs drawn at phone width from fixtures (tests/agent-web/phone/render.mjs): a lead
       # cell off screen, a pageerror, an "undefined" cell, a fixture table that no longer matches
@@ -793,11 +833,23 @@ jobs:
   # (tests/unit/ci_gate.bats), and the built binary has a cache of its own keyed on the sources it is
   # built from: a run whose notes-cli, agent-core and project-map match main's restores that one file and skips
   # the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
+  # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
+  # because on a dind pod every step's `docker run` waited on the node's disk before its command
+  # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
+  # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
+  # (ar-6999). With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
+  # and tests/Makefile resolves it against the checkout.
   notes:
     name: notes bats (real notes binary)
     needs: image
     if: ${{ !cancelled() && needs.image.result == 'success' }}
-    runs-on: *pool
+    runs-on: *job-pod
+    container:
+      image: ${{ needs.image.outputs.rust-image }}
+      credentials:
+        username: ci
+        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # the notes build needs the toolchain, nothing else heavy
@@ -816,7 +868,7 @@ jobs:
           files=$(tests/pick.sh notes $BASE 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -z "$files" ] || echo run=true >>"$GITHUB_OUTPUT"
-      - if: steps.pick.outputs.run == 'true'
+      - if: steps.pick.outputs.run == 'true' && needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -841,7 +893,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - if: steps.pick.outputs.run == 'true'
         uses: ./.github/actions/bats-vendor
-      # The build and every run in the image; NOTES_BIN is the binary's path in there (/work).
+      # The build and every run in the image; NOTES_BIN is the binary's path from the checkout's root.
       - name: Build notes
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
         env:
@@ -856,10 +908,10 @@ jobs:
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
@@ -867,13 +919,13 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
@@ -934,50 +986,30 @@ jobs:
 
   # A fix's new or changed bats tests must fail on the merge base for the bug's reason
   # (tests/fail-before.sh, whose header holds the rule). It checks a pull request whose title type
-  # is fix and whose diff adds or changes a tests/unit or tests/integ file; any other run passes at
-  # the step that finds nothing to check, since the gate reads a skipped job as red. The title comes
-  # from the API when the step runs, so a re-run after a retitle sees it.
+  # is fix and whose diff adds or changes a tests/unit or tests/integ file. The weights job decides
+  # that (its fail-before output) and names the job idle otherwise, so it skips and the gate reads
+  # the skip as passed. After a retitle, rerun the whole run (`gh run rerun <id>`): a --failed rerun
+  # reuses the weights job's answer.
   fail-before:
     name: fix tests fail on the base
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.fail-before == 'true' }}
     runs-on: *pool
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: editors   # bats and git, as the fast tier, plus bun and nvim: it reruns any changed fast file, editors.txt's too, on the base
     steps:
-      - name: A fix pull request?
-        id: fix
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_API: ${{ github.event.pull_request.url }}
-          EVENT_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          title=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') ||
-            { echo "::warning::could not read the PR title, so the event's is used"; title=$EVENT_TITLE; }
-          if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then echo run=true >>"$GITHUB_OUTPUT"; else echo "not a fix pull request, nothing to check: $title"; fi
-      - if: steps.fix.outputs.run == 'true'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           # The merge commit and its first parent, the base tip; the script makes a worktree of that.
           fetch-depth: 2
-      - name: The new or changed test files
-        id: files
-        if: steps.fix.outputs.run == 'true'
-        run: |
-          files=$(tests/fail-before.sh --files HEAD^1)
-          if [ -n "$files" ]; then echo run=true >>"$GITHUB_OUTPUT"; printf '%s\n' "$files"; else echo "no new or changed test file under tests/unit or tests/integ, nothing to check"; fi
-      - if: steps.files.outputs.run == 'true'
-        uses: ./.github/actions/test-image
+      - uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - if: steps.files.outputs.run == 'true'
-        uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/bats-vendor
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
       - name: Each new or changed test on the merge base
-        if: steps.files.outputs.run == 'true'
         run: |
           rc=0
           tests/docker.sh --run tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?

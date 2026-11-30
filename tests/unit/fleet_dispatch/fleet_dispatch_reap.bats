@@ -495,6 +495,17 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
+@test "reap: a game with a playtest.md puts the look on that sheet, never an ask (zAXQz5)" {
+  project game beta "$SANDBOX/repos/game"
+  mkdir -p "$SANDBOX/lab/game" && : > "$SANDBOX/lab/game/playtest.md"
+  epics_fixture '[{"name": "game", "profile": "bnb", "dir": "'"$SANDBOX/lab/game"'", "epics": [{"id": "gm-5", "title": "hub", "system": "ui", "open": 0, "done": 3}]}]'
+  reconcile_epics
+  run jq -r .task <<<"$(agent-queue show verify-gm-5-3 --json)"
+  assert_output --partial 'never ask: add one playtest row'
+  assert_output --partial 'notes --profile bnb ptask game --playtest add --game'
+  refute_output --partial 'post one agent-ask'
+}
+
 @test "reap names the daily cap's reason once a pass for the verify adds it held, not 'the reason is above' (ar-6520)" {
   project game beta "$SANDBOX/repos/game"
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [

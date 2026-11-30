@@ -741,15 +741,30 @@ pub(crate) fn file(
         pick,
         how,
         lane,
-        Some(crate::standing::SYSTEMS_BIN),
-        None,
+        FilePass::Fresh(crate::standing::SYSTEMS_BIN),
     )
 }
 
-/// [`file`] with the systems command named (a test points it at a stub). The second pass,
-/// after [`link_standing`] wrote an epic, gets no command and the rows as `linked`, so it
-/// re-reads every sheet the epic may have changed and files them as they are.
-#[allow(clippy::too_many_arguments)]
+/// Which pass of [`file_via`] this is. The second, after [`link_standing`] wrote an epic, files
+/// the linked rows as they are and re-reads every sheet the epic may have changed.
+pub(super) enum FilePass<'a> {
+    /// Link each leaf to its system's standing epic through this systems command.
+    Fresh(&'a str),
+    /// File these rows, which a standing link already rewrote.
+    Linked(Vec<String>),
+}
+
+impl FilePass<'_> {
+    fn linked(&self) -> Option<&[String]> {
+        match self {
+            FilePass::Linked(rows) => Some(rows),
+            FilePass::Fresh(_) => None,
+        }
+    }
+}
+
+/// [`file`] on the given [`FilePass`]: take the line off the inbox, choose its board, then file it as
+/// rows or join it to the row it duplicates.
 pub(super) fn file_via(
     p: &Profile,
     log: &Logger,
@@ -757,8 +772,7 @@ pub(super) fn file_via(
     pick: &Pick,
     how: &Filing,
     lane: Lane,
-    systems: Option<&str>,
-    linked: Option<Vec<String>>,
+    pass: FilePass,
 ) -> Result<i32> {
     let Some((src, content)) = sheet_and_content(p, name, lane)? else {
         bail!("'{name}' has no task sheet, so no inbox");
@@ -768,108 +782,289 @@ pub(super) fn file_via(
         return Ok(1);
     };
     if matches!(how.how, How::Skip) {
-        write_sheet(&src, &rest)?;
-        let mut ev = crate::ingest::Event::new("dropped", name, "", &line.text);
-        ev.why = crate::ingest::set(how.why.as_deref());
-        crate::ingest::record(p, &ev);
-        log.info("ptask", &format!("dropped from {name}'s inbox"));
-        println!("dropped {}", line.text);
-        return Ok(0);
+        return drop_line(p, log, name, &src, &rest, &line, how);
     }
-    // The human's words, unless the line is filed as written.
-    let as_is = matches!(&how.how, How::Rows { texts, .. } if texts.is_empty());
-    let mut details = if as_is {
-        Vec::new()
-    } else {
-        vec![format!("was: {}", line.text)]
-    };
-    details.extend(line.details.iter().cloned());
-    // An `#agent` word files the line's rows on the agent board, and stays off them.
-    let to_agent = matches!(how.how, How::Rows { .. }) && md::agent_tag(&line.text);
-    let dest_lane = if to_agent { Lane::Agent } else { how.lane };
-    let dest_name = how.project.as_deref().unwrap_or(name);
-    let dest_proj = projects::project_dir(p, dest_name)?;
-    let dest_dir = dest_lane.dir(&dest_proj);
-    let dest = ensure_lane_sheet(p, &dest_proj, dest_name, dest_lane)?;
-    let same = same_sheet(&src, &dest);
-    let base = if same {
-        rest.clone()
-    } else {
-        fs::read_to_string(&dest)?
-    };
-    // A model-written row that twins an open row of the board joins that row, as `--dup` does.
-    let joined = match &how.how {
-        How::Rows { texts, .. } if !as_is && linked.is_none() => joined_twin(&base, texts, &line),
-        _ => None,
-    };
-    let dup_id = match &how.how {
-        How::Dup(id) => Some(id.as_str()),
-        _ => joined.as_deref(),
-    };
-    let (new_dest, written) = match &how.how {
-        How::Rows {
-            texts,
-            to,
-            details: extra,
-        } if dup_id.is_none() => {
-            let texts = filing_texts(linked.as_deref(), as_is, &line.text, texts)?;
-            let to = to.as_deref().map(parse_to).transpose()?;
-            let cur = version_in(&dest_dir, &base);
-            if let Some(v) = to {
-                refuse_behind(v, cur)?;
+    let as_is = files_as_written(&how.how);
+    let details = filing_details(&line, as_is);
+    let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
+    let linked = pass.linked().is_some();
+    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let spec = RowSpec::of(&how.how, &details, as_is);
+    let (new_dest, written) = match (dup_id.as_deref(), spec) {
+        (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
+        (None, Some(spec)) => match build_rows(p, log, &dest, &line, how, spec, &pass)? {
+            Step::Ready { new_dest, written } => (new_dest, written),
+            Step::Relink(rows) => {
+                return file_via(p, log, name, pick, how, lane, FilePass::Linked(rows))
             }
-            details.extend(extra.iter().cloned());
-            refuse_epic_on_board(
-                dest_lane,
-                &texts.iter().map(String::as_str).collect::<Vec<_>>(),
-            )?;
-            let today = chrono::Local::now().date_naive();
-            let mut block = new_rows(
-                dest_name,
-                &dest_proj,
-                &texts,
-                to,
-                cur,
-                &[filed_token(today)],
-                &details,
-            )?;
-            if how.want.is_some() && dest_lane == Lane::Agent {
-                for l in block.iter_mut().filter(|l| md::is_open_task(l)) {
-                    *l = md::add_tag(l, WANT_TAG);
-                }
-            }
-            if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
-                bail!("{why}, so nothing was filed");
-            }
-            if let Some(bin) = systems {
-                if let Some(l) = link_standing(p, log, dest_name, &dest_proj, &texts, bin)? {
-                    return file_via(p, log, name, pick, how, lane, None, Some(l));
-                }
-            }
-            // On the rows a standing link leaves: the call above re-enters here with them.
-            if let Some(why) = followup_refusal(p, &dest_proj, dest_lane, &line, &block, how)? {
+            Step::Gated(why) => {
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
             }
-            // A frozen release window takes these rows only through its interrupt lane (window::route).
-            let block = crate::window::admit(&dest_proj, cur, block);
-            (md::insert_under_heading(&base, sheet::TASKS, &block), block)
-        }
-        How::Rows { .. } | How::Dup(_) => join_row(
-            &base,
-            &dest,
-            dup_id.expect("a row arm without a dup id was taken above"),
-            &details,
-        )?,
-        How::Skip => unreachable!("a skip returns before a destination is chosen"),
+        },
+        (None, None) => unreachable!("a dup names its row and a skip returned above"),
     };
-    write_sheet(&dest, &new_dest)?;
-    note_ids(&dest_proj, &written)?;
-    if !same {
-        write_sheet(&src, &rest).map_err(|e| {
+    let filed = Filed {
+        new_dest,
+        written,
+        dup_id,
+    };
+    commit_filing(log, name, &src, &rest, &dest, &filed)?;
+    report_filing(p, name, how, &line, &dest, &filed);
+    Ok(0)
+}
+
+/// The skip: `rest` (the sheet without `line`) written in one write, and a `dropped` event with
+/// the sweep's why.
+fn drop_line(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    src: &Path,
+    rest: &str,
+    line: &sheet::InboxLine,
+    how: &Filing,
+) -> Result<i32> {
+    write_sheet(src, rest)?;
+    let mut ev = crate::ingest::Event::new("dropped", name, "", &line.text);
+    ev.why = crate::ingest::set(how.why.as_deref());
+    crate::ingest::record(p, &ev);
+    log.info("ptask", &format!("dropped from {name}'s inbox"));
+    println!("dropped {}", line.text);
+    Ok(0)
+}
+
+/// Whether `how` files the line as written: rows with no `--as` texts.
+pub(super) fn files_as_written(how: &How) -> bool {
+    matches!(how, How::Rows { texts, .. } if texts.is_empty())
+}
+
+/// The detail lines every filing of `line` carries: the human's words as `was: <words>` (none
+/// when filed as written), then the line's own detail lines.
+pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String> {
+    let was = (!as_is).then(|| format!("was: {}", line.text));
+    was.into_iter()
+        .chain(line.details.iter().cloned())
+        .collect()
+}
+
+/// The sheet a filing of `line` goes to: an `#agent` word files its rows on the agent board (and
+/// stays off them), else the lane the caller named.
+pub(super) fn dest_lane(how: &Filing, line: &str) -> Lane {
+    if matches!(how.how, How::Rows { .. }) && md::agent_tag(line) {
+        Lane::Agent
+    } else {
+        how.lane
+    }
+}
+
+/// Where a filing lands, and that sheet as it reads before the write.
+struct Dest {
+    lane: Lane,
+    /// The board's project name: `--project`, else the inbox's own.
+    name: String,
+    proj: PathBuf,
+    path: PathBuf,
+    /// Whether it is the inbox's own sheet, so one write carries both.
+    same: bool,
+    /// Its content: the inbox sheet's `rest` when `same`, else read from disk.
+    base: String,
+}
+
+/// The [`Dest`] for filing `line` off `name`'s inbox sheet `src` (whose content without the line
+/// is `rest`), creating the lane's sheet when it has none.
+fn resolve_dest(
+    p: &Profile,
+    name: &str,
+    how: &Filing,
+    line: &str,
+    src: &Path,
+    rest: &str,
+) -> Result<Dest> {
+    let lane = dest_lane(how, line);
+    let name = how.project.as_deref().unwrap_or(name).to_string();
+    let proj = projects::project_dir(p, &name)?;
+    let path = ensure_lane_sheet(p, &proj, &name, lane)?;
+    let same = same_sheet(src, &path);
+    let base = if same {
+        rest.to_string()
+    } else {
+        fs::read_to_string(&path)?
+    };
+    Ok(Dest {
+        lane,
+        name,
+        proj,
+        path,
+        same,
+        base,
+    })
+}
+
+/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
+/// `base` a model-written filing (not as written, not a standing link's rows) twins.
+pub(super) fn dup_target(
+    how: &How,
+    as_is: bool,
+    linked: bool,
+    base: &str,
+    line: &sheet::InboxLine,
+) -> Option<String> {
+    match how {
+        How::Dup(id) => Some(id.clone()),
+        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
+        _ => None,
+    }
+}
+
+/// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
+/// (the filing's own, then `--as`'s), and whether the line is filed as written.
+pub(super) struct RowSpec<'a> {
+    pub texts: &'a [String],
+    pub to: Option<&'a str>,
+    pub details: Vec<String>,
+    pub as_is: bool,
+}
+
+impl<'a> RowSpec<'a> {
+    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup or a skip.
+    pub(super) fn of(how: &'a How, details: &[String], as_is: bool) -> Option<Self> {
+        let How::Rows {
+            texts,
+            to,
+            details: extra,
+        } = how
+        else {
+            return None;
+        };
+        Some(RowSpec {
+            texts,
+            to: to.as_deref(),
+            details: [details, extra.as_slice()].concat(),
+            as_is,
+        })
+    }
+}
+
+/// What [`build_rows`] decided.
+enum Step {
+    /// The destination sheet with the rows in, and the rows as written.
+    Ready {
+        new_dest: String,
+        written: Vec<String>,
+    },
+    /// A standing epic was filed: file again with these linked rows.
+    Relink(Vec<String>),
+    /// The intake gate refused the rows, for this reason.
+    Gated(String),
+}
+
+/// The Rows filing on `dest`: the stamped block, then a standing link (which re-enters with the
+/// linked rows), the follow-up gate, and a frozen window's interrupt lane, in that order.
+fn build_rows(
+    p: &Profile,
+    log: &Logger,
+    dest: &Dest,
+    line: &sheet::InboxLine,
+    how: &Filing,
+    spec: RowSpec,
+    pass: &FilePass,
+) -> Result<Step> {
+    let texts = filing_texts(pass.linked(), spec.as_is, &line.text, spec.texts)?;
+    let to = spec.to.map(parse_to).transpose()?;
+    let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
+    if let Some(v) = to {
+        refuse_behind(v, cur)?;
+    }
+    let block = rows_block(dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    if let FilePass::Fresh(bin) = pass {
+        if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
+            return Ok(Step::Relink(rows));
+        }
+    }
+    // On the rows a standing link leaves: the pass above re-enters here with them.
+    if let Some(why) = followup_refusal(p, &dest.proj, dest.lane, line, &block, how)? {
+        return Ok(Step::Gated(why));
+    }
+    // A frozen release window takes these rows only through its interrupt lane (window::route).
+    let block = crate::window::admit(&dest.proj, cur, block);
+    let new_dest = md::insert_under_heading(&dest.base, sheet::TASKS, &block);
+    Ok(Step::Ready {
+        new_dest,
+        written: block,
+    })
+}
+
+/// The stamped rows of `texts` for `dest` (open version `cur`), each with `details` under it,
+/// tagged for a human's `want`; refused, before any write, when the grammar flags one.
+fn rows_block(
+    dest: &Dest,
+    texts: &[String],
+    to: Option<V>,
+    cur: Option<V>,
+    details: &[String],
+    want: bool,
+) -> Result<Vec<String>> {
+    refuse_epic_on_board(
+        dest.lane,
+        &texts.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    let today = chrono::Local::now().date_naive();
+    let block = new_rows(
+        &dest.name,
+        &dest.proj,
+        texts,
+        to,
+        cur,
+        &[filed_token(today)],
+        details,
+    )?;
+    let block = stamp_wants(block, want, dest.lane);
+    if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
+        bail!("{why}, so nothing was filed");
+    }
+    Ok(block)
+}
+
+/// `block` with each open row tagged [`WANT_TAG`] when a human's want files it on the agent board.
+pub(super) fn stamp_wants(block: Vec<String>, want: bool, lane: Lane) -> Vec<String> {
+    let stamp = want && lane == Lane::Agent;
+    block
+        .into_iter()
+        .map(|l| {
+            if stamp && md::is_open_task(&l) {
+                md::add_tag(&l, WANT_TAG)
+            } else {
+                l
+            }
+        })
+        .collect()
+}
+
+/// A filing ready to write: the destination sheet, the lines it adds, and the row it joined.
+struct Filed {
+    new_dest: String,
+    written: Vec<String>,
+    dup_id: Option<String>,
+}
+
+/// The writes: the destination first, its ids, then the inbox sheet when it is another one, so a
+/// failed second write leaves the line on both sheets and never on neither.
+fn commit_filing(
+    log: &Logger,
+    name: &str,
+    src: &Path,
+    rest: &str,
+    dest: &Dest,
+    filed: &Filed,
+) -> Result<()> {
+    write_sheet(&dest.path, &filed.new_dest)?;
+    note_ids(&dest.proj, &filed.written)?;
+    if !dest.same {
+        write_sheet(src, rest).map_err(|e| {
             anyhow::anyhow!(
                 "{e}\n  the line was FILED on {} but is still in {}'s inbox - file it again with --dup",
-                dest.display(),
+                dest.path.display(),
                 src.display()
             )
         })?;
@@ -877,31 +1072,46 @@ pub(super) fn file_via(
     log.info(
         "ptask",
         &format!(
-            "filed from {}'s inbox to {} ({dest_name})",
-            name,
-            dest.display()
+            "filed from {name}'s inbox to {} ({})",
+            dest.path.display(),
+            dest.name
         ),
     );
+    Ok(())
+}
+
+/// The `filed` or `dup` ingest event, and what a caller reads on stdout: the line, the twin it
+/// joined, the lines written.
+fn report_filing(
+    p: &Profile,
+    name: &str,
+    how: &Filing,
+    line: &sheet::InboxLine,
+    dest: &Dest,
+    filed: &Filed,
+) {
+    let dup_id = filed.dup_id.as_deref();
+    // A row joined without `--dup` was a model-written twin's.
+    let twin = dup_id.filter(|_| !matches!(how.how, How::Dup(_)));
     let mut ev = crate::ingest::Event::new(
         if dup_id.is_some() { "dup" } else { "filed" },
         name,
-        &dest_proj.file_name().unwrap_or_default().to_string_lossy(),
+        &dest.proj.file_name().unwrap_or_default().to_string_lossy(),
         &line.text,
     );
-    ev.lane = dest_lane.name().into();
+    ev.lane = dest.lane.name().into();
     ev.want = how.want.map(str::to_string);
     ev.why = crate::ingest::set(how.why.as_deref());
-    record_filed(&mut ev, dup_id, &written);
+    record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);
-    if joined.is_some() {
+    if let Some(id) = twin {
         // The row the line joined, for a caller (the triager) whose later line repeats this one.
-        println!("  twin of open row {}", dup_id.unwrap_or_default());
+        println!("  twin of open row {id}");
     }
-    for l in &written {
+    for l in &filed.written {
         println!("  {l}");
     }
-    Ok(0)
 }
 
 /// The open row every text of a model-written filing twins ([`twin_id`]), when it is one and the

@@ -226,3 +226,81 @@ intake_files() {
     grep -qF "QUEUE.md#$a" "$arch" || { echo "ARCHITECTURE.md has no Flows row for QUEUE.md#$a"; return 1; }
   done
 }
+
+# subsection <heading>: the body of `### <heading>` up to the next level-2 or level-3 heading.
+subsection() {
+  awk -v h="### $1" '$0 == h {f=1; next} f && /^##+ / {exit} f' "${2:-$DOC}"
+}
+
+# outbox_named <doc> <priv>: every `agents/<name>.conf` Outbox to board names is a runner conf.
+outbox_named() {
+  local body c
+  body=$(subsection 'Outbox to board' "$1")
+  grep -qE '`agents/[a-z0-9-]+\.conf`' <<<"$body" || { echo "Outbox to board names no runner conf"; return 1; }
+  for c in $(grep -oE '`agents/[a-z0-9-]+\.conf`' <<<"$body" | tr -d '`'); do
+    [ -f "$2/.config/agentctl/$c" ] || { echo "Outbox to board names $c, which is no conf"; return 1; }
+  done
+}
+
+# triage_named <doc> <priv>: every `~/.config/agentctl/<file>` Red triage names is in the overlay,
+# which holds all of `.config/agentctl` (the public repo has none).
+triage_named() {
+  local body f
+  body=$(subsection 'Red triage' "$1")
+  grep -qE '`~/\.config/agentctl/[a-z0-9.-]+`' <<<"$body" || { echo "Red triage names no routes file"; return 1; }
+  for f in $(grep -oE '`~/\.config/agentctl/[a-z0-9.-]+`' <<<"$body" | tr -d '`' | sed 's#^~/##'); do
+    [ -f "$2/$f" ] || { echo "Red triage names ~/$f, which the overlay does not have"; return 1; }
+  done
+}
+
+# alert_named <doc> <priv>: the `<DOC>.md` "<heading>" Alert ownership points at is a heading
+# there with a `Reaches an agent` column, and the watch it names has a triage-routes line.
+alert_named() {
+  local body ref file head w
+  body=$(subsection 'Alert ownership' "$1")
+  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | head -n 1)
+  [ -n "$ref" ] || { echo "Alert ownership names no runbook heading"; return 1; }
+  file=$(sed -E 's/^`([^`]+)`.*/\1/' <<<"$ref"); head=$(sed -E 's/^[^"]*"([^"]+)"$/\1/' <<<"$ref")
+  awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file" | grep -q '| Reaches an agent |' ||
+    { echo "$file has no \"$head\" section with a Reaches an agent column"; return 1; }
+  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | head -n 1 | sed -E 's/^the `([^`]+)`.*/\1/')
+  [ -n "$w" ] || { echo "Alert ownership names no watch"; return 1; }
+  grep -qF "): $w " "$2/.config/agentctl/triage-routes" || { echo "triage-routes has no line for the $w watch"; return 1; }
+}
+
+@test "Outbox to board: the triage runner it names is a conf, and agent-queue prints the inboxed line it quotes" {
+  run outbox_named "$DOC" "$PRIV"
+  assert_success
+  grep -qF 'inboxed <slug> -> inbox' <<<"$(subsection 'Outbox to board')" || { echo "Outbox to board no longer quotes the inboxed line"; return 1; }
+  grep -rqF 'echo "inboxed $8 -> inbox"' "$PUB/.local/src/agent-queue/lib" || { echo "agent-queue no longer prints 'inboxed <slug> -> inbox'"; return 1; }
+}
+
+@test "Red triage: the routes file is tracked and fleet-bench's default, --coverage is a triage flag, routes_unresolved a KPI" {
+  run triage_named "$DOC" "$PRIV"
+  assert_success
+  grep -qF ': "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"' "$PUB/.local/src/fleet-bench/fleet-bench" || { echo "fleet-bench no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
+  grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
+}
+
+@test "Alert ownership: the SENTINEL.md list it defers to exists with its column, and its watch has a triage route" {
+  run alert_named "$DOC" "$PRIV"
+  assert_success
+}
+
+@test "Outbox, Red triage, Alert ownership negative control: a renamed conf, routes file or heading fails each" {
+  local fx="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$fx/.config/agentctl/agents"
+  cp "$DOC" "$PRIV/.config/agentctl/SENTINEL.md" "$PRIV/.config/agentctl/triage-routes" "$fx/.config/agentctl/"
+  cp "$PRIV/.config/agentctl/agents/"*.conf "$fx/.config/agentctl/agents/"
+  run outbox_named "$DOC" "$fx"; assert_success
+  run triage_named "$DOC" "$fx"; assert_success
+  run alert_named "$DOC" "$fx"; assert_success
+  mv "$fx/.config/agentctl/agents/inbox-triage.conf" "$fx/.config/agentctl/agents/intake-triage.conf"
+  run outbox_named "$DOC" "$fx"; assert_failure; assert_output --partial 'agents/inbox-triage.conf, which is no conf'
+  mv "$fx/.config/agentctl/triage-routes" "$fx/.config/agentctl/red-routes"
+  run triage_named "$DOC" "$fx"; assert_failure; assert_output --partial 'triage-routes, which the overlay does not have'
+  cp "$fx/.config/agentctl/red-routes" "$fx/.config/agentctl/triage-routes"
+  sed -i 's/^## What can stall the fleet, and what catches it$/## Stall catchers/' "$fx/.config/agentctl/SENTINEL.md"
+  run alert_named "$DOC" "$fx"; assert_failure; assert_output --partial 'Reaches an agent column'
+}
