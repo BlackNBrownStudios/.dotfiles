@@ -25,13 +25,19 @@ decision() {
   if [ -z "$out" ]; then echo allow; else jq -r .hookSpecificOutput.permissionDecision <<<"$out"; fi
 }
 
+# diag: what the guard saw for a decision that missed (the guard fails open, so a raise reads as allow)
+diag() {
+  echo "diag: user=$(id -u):$(id -g) HOME=$HOME REPO=$REPO skills=$(ls -L "$CLAUDE_SKILLS/shell-test-harness" 2>&1 | head -3 | tr '\n' ' ')"
+  (cd "$REPO/.claude/hooks" && python3 -c 'import hand_methods as h; print("diag: rules", len(h.load_rules()))' 2>&1 | tail -4)
+}
+
 # expect <deny|allow> <cwd> <command...>: every command gets that decision; a miss names itself.
 expect() {
   local want=$1 w=$2 c got
   shift 2
   for c in "$@"; do
     got=$(decision "$w" "$c")
-    [ "$got" = "$want" ] || { echo "want $want, got $got, in $w: $c" >&2; return 1; }
+    [ "$got" = "$want" ] || { echo "want $want, got $got, in $w: $c" >&2; diag >&2; return 1; }
   done
 }
 
