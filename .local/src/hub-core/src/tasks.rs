@@ -103,6 +103,9 @@ pub struct Row {
     /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
     /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
     pub held_until: Option<String>,
+    /// An open row nothing is working and dispatch will not take: parked by a skip rule or by
+    /// the human's `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
+    pub parked: bool,
     pub priority: String,
     pub tier: Option<u8>,
     pub worker: Option<String>,
@@ -387,7 +390,11 @@ impl crate::table::Row for Row {
         match s {
             // The agent board: what dispatch pulls from, open or started.
             "agents" => {
-                self.lane == LANES[1] && self.state != "done" && !self.is_epic() && !self.held()
+                self.lane == LANES[1]
+                    && self.state != "done"
+                    && !self.is_epic()
+                    && !self.held()
+                    && !self.parked
             }
             "epics" => self.is_epic(),
             "all" => !self.is_epic() && !self.held(),
