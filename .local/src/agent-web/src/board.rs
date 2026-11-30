@@ -42,7 +42,7 @@ pub struct BoardQuery {
 /// `label`, its section cell (`NEXT UP (10)` over a section's first row, and over a page's first
 /// row so a later page still names its section), and `when`, its queue state and forecast or its
 /// close day and PRs. `rows` is the page and nothing else, so a write's row index is into it.
-/// `tiers` is the scope's agent board and backlog counts, the words the hub's Board heading shows.
+/// `tiers` is the scope's agent board and epic counts, the words the hub's Board heading shows.
 /// The release windows are Projects' Sprints inner tab's (`crate::sprints`), not the board's.
 fn shown(f: &Feed, q: &BoardQuery) -> Value {
     let rows = f.board_rows(q.scope.split_once('/'));
@@ -312,14 +312,13 @@ mod tests {
         let tiered = Feed {
             totals: Some(hub_core::tasks::Totals {
                 agent: 3,
-                backlog: 5,
                 ..Default::default()
             }),
             ..f.clone()
         };
         assert_eq!(
             shown(&tiered, &BoardQuery::default())["tiers"],
-            "Today 3 | Backlog 5 | Epics 0 | Epic backlog 0"
+            "Today 3 | Epics 0 | Epic backlog 0"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
 
