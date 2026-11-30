@@ -284,6 +284,12 @@ fn class_history_main(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    if json && (all || class.is_some()) {
+        eprintln!(
+            "hub-cases: --json prints every class: --all and --class are for the table\n{USAGE}"
+        );
+        return ExitCode::from(2);
+    }
     let Some(repo) = repo else {
         eprintln!("hub-cases: class-history needs --repo\n{USAGE}");
         return ExitCode::from(2);
@@ -300,7 +306,9 @@ fn class_history_main(args: &[String]) -> ExitCode {
     };
     let cache = hub_core::jobs::Paths::from_env().cache;
     let report = class_history::read(&runs, &repo, nights, &mut |run| {
+        // the quarantine as it stands now, the same view of it the Tests tab has
         junit::load(&cache, run, &System)
+            .map(|l| hub_core::run_page::applied(&ledger, &run.repo, &l))
     });
     if json {
         match serde_json::to_string(&report) {

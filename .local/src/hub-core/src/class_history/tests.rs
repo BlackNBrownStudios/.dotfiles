@@ -305,3 +305,32 @@ fn a_repo_is_named_by_its_slug_or_its_name_and_an_unknown_one_lists_the_repos() 
     let e = resolve_repo(&runs, None, "nope").unwrap_err();
     assert!(e.contains("repos with runs: o/game"), "{e}");
 }
+
+#[test]
+fn two_repos_of_one_name_are_ambiguous_unless_the_slug_is_exact() {
+    let mut other = nightly(2);
+    other.repo = "p/game".into();
+    let runs = vec![nightly(1), other];
+    assert_eq!(resolve_repo(&runs, None, "p/game").unwrap(), "p/game");
+    let e = resolve_repo(&runs, None, "game").unwrap_err();
+    assert!(
+        e.contains("ambiguous") && e.contains("o/game") && e.contains("p/game"),
+        "{e}"
+    );
+}
+
+#[test]
+fn each_lane_prints_under_its_own_workflow() {
+    let lane = |w: &str| fold(w, vec![night(1, vec![suite("A", &["failed"])])]);
+    let report = Report {
+        repo: REPO.into(),
+        lanes: vec![lane("test.yml"), lane("multi.yml")],
+        errors: vec![],
+    };
+    let t = report.says(false, None);
+    let (t1, m1) = (
+        t.find("\ntest.yml\n").unwrap(),
+        t.find("\nmulti.yml\n").unwrap(),
+    );
+    assert!(t1 < m1 && t[t1..m1].contains(" A "), "{t}");
+}

@@ -256,22 +256,27 @@ pub fn resolve_repo(
 ) -> Result<String, String> {
     let mapped = reg.map(|r| r.repos(arg)).unwrap_or_default();
     let repos = crate::junit::repos(runs);
-    repos
+    if let Some(exact) = repos.iter().find(|r| r.eq_ignore_ascii_case(arg)) {
+        return Ok(exact.to_string());
+    }
+    let hits: Vec<&str> = repos
         .iter()
-        .find(|r| {
-            r.eq_ignore_ascii_case(arg)
-                || r.rsplit('/')
-                    .next()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(arg))
+        .copied()
+        .filter(|r| {
+            r.rsplit('/')
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(arg))
                 || mapped.iter().any(|m| m.eq_ignore_ascii_case(r))
         })
-        .map(|r| r.to_string())
-        .ok_or_else(|| {
-            format!(
-                "{arg}: no finished run of a declared test workflow (repos with runs: {})",
-                repos.join(", ")
-            )
-        })
+        .collect();
+    match hits[..] {
+        [one] => Ok(one.to_string()),
+        [] => Err(format!(
+            "{arg}: no finished run of a declared test workflow (repos with runs: {})",
+            repos.join(", ")
+        )),
+        _ => Err(format!("{arg} is ambiguous: {}", hits.join(", "))),
+    }
 }
 
 /// The nights of `repo` in `runs` (from `junit::all_finished`): per declared workflow, in the
@@ -367,11 +372,11 @@ impl Report {
                 l.window
             );
         }
-        out += &format!(
-            "{:>4} {:>3} {:>5} {:>5}  {:<6} {:<5} {:<46} nights, old to new\n",
-            "fail", "of", "rate", "clean", "kind", "tier", "class"
-        );
         for l in &self.lanes {
+            out += &format!(
+                "\n{}\n{:>4} {:>3} {:>5} {:>5}  {:<6} {:<5} {:<46} nights, old to new\n",
+                l.workflow, "fail", "of", "rate", "clean", "kind", "tier", "class"
+            );
             for r in l.rows.iter().filter(|r| {
                 class.map_or(all || r.kind != Kind::Clean, |c| {
                     r.class == c || r.class.ends_with(&format!(".{c}"))
