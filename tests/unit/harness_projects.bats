@@ -68,3 +68,31 @@ setup() {
   run harness_run_dbs "$BATS_TEST_TMPDIR/missing.json"
   assert_output ''
 }
+
+@test "harness_has_allowlist is true for any harness that names a projects key, even an empty or malformed one" {
+  run harness_has_allowlist "$MAP" ocfree
+  assert_success
+  run harness_has_allowlist "$MAP" shut
+  assert_success
+  run harness_has_allowlist "$MAP" bare
+  assert_success
+  run harness_has_allowlist "$MAP" codex
+  assert_failure
+  # a harness the map lacks and a map that cannot be read are no allowlist here: harness_project_why refuses them (rc 2)
+  run harness_has_allowlist "$MAP" ghost
+  assert_failure
+  run harness_has_allowlist "$BATS_TEST_TMPDIR/nope.json" ocfree
+  assert_failure
+}
+
+@test "no script outside harness-projects.sh reads a harness's projects key" {
+  # Control: the lib itself reads it, so the pattern below can match and does not pass by matching nothing.
+  run grep -cE '\.projects|has\("projects"\)' "$REPO_ROOT/.local/lib/harness-projects.sh"
+  assert_success
+  # A harness's reads are `.harnesses[$h].projects` or a `has("projects")` on a harness; the stacks and classes
+  # carry their own `projects` and do not match.
+  run grep -rnE --exclude=harness-projects.sh -e '\.harnesses\[[^]]*\]\.projects' -e '\.harnesses\[[^]]*\] *\| *has\("projects"\)' \
+    "$REPO_ROOT/.local"
+  assert_failure 1
+  assert_output ''
+}
