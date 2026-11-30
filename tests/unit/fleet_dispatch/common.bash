@@ -72,9 +72,12 @@ srcs() {
 }
 
 setup() {
-  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-support/load"
-  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-assert/load"
-  load "${BASH_SOURCE[0]%/*}/../../helpers/sandbox"
+  # By this file's own path: a test one level up (queue_job_item.bats) loads it too.
+  local tests_dir
+  tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  load "$tests_dir/vendor/bats-support/load"
+  load "$tests_dir/vendor/bats-assert/load"
+  load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
@@ -86,6 +89,11 @@ setup() {
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
+  DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
@@ -205,7 +213,7 @@ case "${args[0]}" in
   row)   # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
     while IFS= read -r l; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$l"
+      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi
     done ;;
   board)
