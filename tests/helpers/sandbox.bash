@@ -150,6 +150,16 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
+# sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
+# $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
+# libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
+sandbox_split_tool() {
+  mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
+  rm -rf "${SANDBOX:?}/src/$1"
+  cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+  ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
+}
+
 # sandbox_detach_env -> every inherited name a suite must not read as its own: tmux, agentctl, session, notify and transport state
 sandbox_detach_env() {
   # Detach from any inherited tmux session. A test must never be able to address the server

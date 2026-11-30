@@ -6,9 +6,9 @@
 bats_require_minimum_version 1.5.0
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   source "$REPO_ROOT/.local/bin/agent-queue"
 }

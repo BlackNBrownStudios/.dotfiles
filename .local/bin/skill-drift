@@ -546,7 +546,7 @@ check_heading() {
 # placeholder (`--from <src>`, `--from "$x"`) names no source, and an add with no
 # --from depends on who calls it. A line that names the outcome (exit 5, Admission,
 # board-only), or a lead-in line ending in ":" right above it that does, is already
-# telling the truth. tests/unit/agent_queue_admission.bats pins pull_ok and hand_caller,
+# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pull_ok and hand_caller,
 # so a change there points back here.
 check_admit() {
   local hit
