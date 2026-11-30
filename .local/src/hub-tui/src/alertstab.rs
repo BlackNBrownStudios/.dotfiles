@@ -98,7 +98,7 @@ impl AlertsView {
         let (style, word) = match a.level {
             Level::Red => (p.status(Some(2.0)).0, "FIRING"),
             Level::Warn => (p.status(Some(1.0)).0, "WARN"),
-            Level::Ok => (p.status(Some(0.0)).0, "ALL CLEAR"),
+            Level::Ok => (p.status(Some(0.0)).0, "NONE FIRING"),
             Level::Nodata => (p.status(None).0, nodata.as_str()),
         };
         let c = &a.counts;
@@ -632,6 +632,21 @@ pub(crate) mod tests {
         use hub_core::table::Row;
         let lower: Vec<String> = HEADER.iter().map(|h| h.to_lowercase()).collect();
         assert_eq!(lower, Alert::COLUMNS);
+    }
+
+    #[test]
+    fn nothing_firing_reads_none_firing() {
+        let mut a = sample();
+        a.level = Level::Ok;
+        let (s, _) = page(&every(), &a, 160);
+        assert!(
+            s.lines()
+                .nth(1)
+                .unwrap()
+                .starts_with("ALERTS   NONE FIRING"),
+            "{s}"
+        );
+        assert!(!s.contains("ALL CLEAR"), "{s}");
     }
 
     #[test]
