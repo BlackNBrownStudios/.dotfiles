@@ -38,12 +38,13 @@ DEMO
 @test "a split writes the entry, the libs and the link, and says declare -f is identical" {
   run --separate-stderr "$SUBJECT" demo --root "$R"
   assert_success
-  assert_output --partial "demo: 2 functions in 2 libs"
+  assert_output --partial "demo: 3 functions in 2 libs"
   [ -L "$R/.local/bin/demo" ]
   [ "$(readlink "$R/.local/bin/demo")" = ../src/demo/demo ]
   grep -q '^greet() {' "$R/.local/src/demo/lib/core.sh"
   grep -q '^# greet says hello' "$R/.local/src/demo/lib/core.sh"
   grep -q '^helper() ' "$R/.local/src/demo/lib/util.sh"
+  # late is defined inside a top-level if: it stays in the entry, and the proof counts it with the other two.
   ! grep -q '^greet() ' "$R/.local/src/demo/demo"
   # The split tool behaves as the monolith did.
   run "$R/.local/bin/demo" greet w
