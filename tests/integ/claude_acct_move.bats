@@ -1047,6 +1047,26 @@ store_open1() {
   assert_output --partial 'Re-read\ o/r#1'
 }
 
+@test "unpark --event names what woke a pr park: merged winds down, red is fix-ci; a bad event resumes nothing" {
+  store_open1
+  session lab agent-1 %5 100 101 idle ""
+  "$ACCT" park agent-1 --server lab --why pr --pr o/r#1
+  run "$ACCT" unpark agent-1 --event sideways
+  assert_failure 2; assert_output 'claude-acct: unpark: --event is merged, closed or red'
+  [ -e "$(PARKED_LEDGER agent-1)" ] || fail "a bad --event resumed the park"
+  run "$ACCT" unpark agent-1 --event merged
+  assert_success
+  run cat "$FIX/started"
+  assert_output --partial 'Your\ PR\ o/r#1\ merged:\ settle'
+  refute_output --partial 'Re-read'
+  session lab agent-2 %6 110 111 idle ""
+  "$ACCT" park agent-2 --server lab --why pr --pr o/r#1
+  run "$ACCT" unpark agent-2 --event red
+  assert_success
+  run cat "$FIX/started"
+  assert_output --partial 'Your\ PR\ o/r#1\ is\ red:\ fix-ci'
+}
+
 @test "park --why pr is refused without a PR, with another why, on a bad ref, on a closed PR, and on a hand start; each types nothing" {
   store_open1
   session lab agent-1 %5 100 101 idle ""
@@ -1098,7 +1118,7 @@ store_open1() {
   run "$ACCT" unpark --all
   assert_success
   assert_line --partial 'claude-acct: unparked a2 on alt'
-  assert_line 'claude-acct: unpark: left to its owner: a1 (pr o/r#1: resumes on its merge or red)'
+  assert_line 'claude-acct: unpark: left to its owner: a1 (pr o/r#1: fleet-dispatch resumes it on its merge or red)'
   [ -e "$(PARKED_LEDGER a1)" ] || fail "--all resumed a pr park"
   run "$ACCT" unpark a1
   assert_success
