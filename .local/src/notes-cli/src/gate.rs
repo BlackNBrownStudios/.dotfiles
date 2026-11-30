@@ -176,11 +176,12 @@ fn board_of(e: &Event) -> &str {
     }
 }
 
-/// Whether `e` is a new agent row the cap counts against `project`: a row a session, a plan or a
-/// machine filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left
-/// out: a story row (the board's copy of an item already started, `ingest::ORIGIN_STORY`), the
-/// person's own add (no origin, writer `human`) and any `--want`, an epic, and a `dup`, which joins
-/// an open row and so is no new one.
+/// Whether `e` is a new agent row the cap counts against `project`: a row a session or a machine
+/// filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left out, as
+/// work already on the board: a story row (the board's copy of an item already started,
+/// `ingest::ORIGIN_STORY`), a plan's phase (`project_tasks::ORIGIN_PLAN`), the person's own add
+/// (no origin, writer `human`) and any `--want`, an epic, and a `dup`, which joins an open row and
+/// so is no new one.
 pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     let on_board = match e.action.as_str() {
         "added" => e.from == project,
@@ -190,7 +191,10 @@ pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     on_board
         && e.lane == "agent"
         && e.want.is_none()
-        && e.origin.as_deref() != Some(ingest::ORIGIN_STORY)
+        && !matches!(
+            e.origin.as_deref(),
+            Some(ingest::ORIGIN_STORY | crate::project_tasks::ORIGIN_PLAN)
+        )
         && !(e.origin.is_none() && e.by == "human")
         && !crate::epics::is_epic(&e.text)
 }
@@ -518,7 +522,7 @@ mod tests {
         assert!(c(&ev("added", "agent-runtime", "", row)));
         assert!(c(&ev("filed", "", "agent-runtime", row)), "triage's filing");
         // NEGATIVE CONTROLS: another board, a join (dup), a refusal, the person's want and own add,
-        // a story row, an epic and a human-lane row are no new agent row of this board.
+        // a story row, a plan's phase, an epic and a human-lane row are no new agent row of this board.
         assert!(!c(&ev("added", "other", "", row)));
         assert!(!c(&ev("filed", "", "other", row)));
         assert!(!c(&ev("dup", "agent-runtime", "", row)));
@@ -532,6 +536,9 @@ mod tests {
         let mut story = ev("added", "agent-runtime", "", row);
         story.origin = Some(ingest::ORIGIN_STORY.into());
         assert!(!c(&story));
+        let mut phase = ev("added", "agent-runtime", "", row);
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        assert!(!c(&phase), "a plan's phase is work already on the board");
         assert!(!c(&ev(
             "added",
             "agent-runtime",

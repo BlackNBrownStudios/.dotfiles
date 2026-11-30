@@ -397,18 +397,14 @@ repose_ask() {
 
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose today p
-  local -A capped=()
+  local orphans c plan project out rc board rows open loose
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  today=$(date +%F)
-  while IFS= read -r p; do capped[$p]=1; done < <(plans_capped_today "$today")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    [ -z "${capped[$project]-}" ] || continue
     loose=$(jq -c '.loose[]?' <<<"$c")
     if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
@@ -426,8 +422,6 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-    elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-      plan_cap_mark "$project" "$today" "$plan" "$out"
     elif plan_fix_row "$plan" "$project" "$out"; then
       mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     else
@@ -454,24 +448,9 @@ plan_file_loose() {
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
     mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
-  elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-    plan_cap_mark "$project" "$(date +%F)" "$plan" "$out"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
   fi
-}
-
-# plan_cap_mark <project> <day> <plan> <add output> -- the board's daily cap refused <plan>'s phases (a plan meets
-# no intake gate, so its exit 6 is the cap), so no plan of <project> is tried again before <day> ends: the cap
-# counts the local day and never frees inside it, and a retry each pass was one refused add a plan every 12
-# minutes (ar-4900). PLANS_CAPPED keeps only <day>'s lines. It sets the caller's `local -A capped` (reconcile_plans,
-# the only caller of it and of plan_file_loose), so a later plan of <project> in the same pass is skipped too.
-plan_cap_mark() {
-  capped[$1]=1
-  mkdir -p "$DIR"
-  { [ ! -s "$PLANS_CAPPED" ] || awk -F'\t' -v d="$2" '$2 == d' "$PLANS_CAPPED"; printf '%s\t%s\n' "$1" "$2"; } >"$PLANS_CAPPED.tmp" &&
-    mv "$PLANS_CAPPED.tmp" "$PLANS_CAPPED"
-  logline "left $(basename "$3") and $1's other plans for tomorrow: its board's daily cap is spent (${4##*$'\n'})"
 }
 
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases

@@ -302,8 +302,8 @@ AQ_EX_HELD=5
 # item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
 AQ_EX_SIMILAR=7
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
-# meets only the cap, so reconcile_plans reads this as "the board is full today" (ar-4900). It shares 6 with
-# move's AQ_EX_WATCH_OPEN: each is read only from its own verb.
+# meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
+# is read only from its own verb.
 AQ_EX_GATED=6
 AQ_CAP="${AGENT_QUEUE_CAP:-30}"
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
@@ -325,7 +325,7 @@ AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 # plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
 # phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
 # which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. The cap passes a --plan's phases, so it passes this pull too: held, a phase on the
+# pulls that row. The cap never holds a --plan's phases, nor this pull: held, a phase on the
 # backlog tier (retired, ar-4626) was never pulled again, since a pass skipped that tier and a pass's fill stops at the cap
 # (2026-11-18: six plan phases sat behind closed rows, chain-after-stuck). add_plan writes the path
 # through realpath, so it is absolute; the test files its brief through add_plan itself.

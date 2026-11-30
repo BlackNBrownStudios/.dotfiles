@@ -1979,25 +1979,14 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next machine row, plan phase and hand row are held by the cap alone:
-    // the gate is off for demo, so a hand row with no reason is no evidence-gate refusal.
+    // NEGATIVE CONTROL: the next machine row and hand row are held by the cap alone: the gate is
+    // off for demo, so a hand row with no reason is no evidence-gate refusal.
     let held = [
         add_as(
             &h,
             &[("AGENTCTL_NAME", "fleet-bench")],
             &[],
             "fix(z1): the twelfth breaks #size/s",
-        ),
-        add_from(
-            &h,
-            "agent-queue",
-            &[
-                ("AGENT_QUEUE_ITEM", "ar-9"),
-                ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-            ],
-            &["--agent"],
-            &["--origin", "plan"],
-            "feat(z2): a plan phase past the cap #size/s",
         ),
         add_as(&h, &[HAND], &[], "chore(z3): more polish #low #size/s"),
     ];
@@ -2009,15 +1998,26 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
             "{err}"
         );
     }
-    // Only the person's want passes, and `notes ingest cap` lists the board.
+    // Work already on the board passes: a plan's phase and the person's want, and neither counts.
+    ok(&add_from(
+        &h,
+        "agent-queue",
+        &[
+            ("AGENT_QUEUE_ITEM", "ar-9"),
+            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
+        ],
+        &["--agent"],
+        &["--origin", "plan"],
+        "feat(z2): a plan phase past the cap #size/s",
+    ));
     ok(&add_as(
         &h,
         &[HAND],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 11, "{}", h.board());
-    assert_eq!(h.cap_today(), (10, 3));
+    assert_eq!(ids(&h.board()).len(), 12, "{}", h.board());
+    assert_eq!(h.cap_today(), (10, 2));
 }
 
 #[test]
