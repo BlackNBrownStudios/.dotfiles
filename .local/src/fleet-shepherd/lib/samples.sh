@@ -281,7 +281,7 @@ close_sample() {
       continue
     fi
     fleet-sessions mark --close "$sid" >/dev/null 2>&1 || continue
-    cmd="/wind-down auto"; [ "$close" = CHAT ] && cmd="/wind-down"
+    cmd="/wind-down auto"; [ "$close" = CHAT ] && cmd="/wind-down quiet"
     # --wait 0: a pane another send holds is not waited on, so the screen just read is the one typed
     # into; nothing was typed, so the claim goes back and the next check types it.
     rc=0; pane_run "$host" agent-panel send --wait 0 --pane "$server/$pane" "$cmd" >/dev/null 2>&1 || rc=$?
