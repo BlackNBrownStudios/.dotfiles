@@ -94,6 +94,11 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 /// DEST resolves through `projects::project_dir` like every other name here, so it may live
 /// in another profile. `--agent` works because both ends go through the same `lane_dir`:
 /// agent sheet to agent sheet.
+///
+/// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
+/// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
+/// them under a row of SRC or drops them. Left alone, one closed on DEST (ucp-2590, dup-closed
+/// after its move) strands them under a closed parent no close of DEST can see (ar-6522).
 #[allow(clippy::too_many_arguments)]
 pub fn move_to_project(
     p: &Profile,
@@ -104,6 +109,7 @@ pub fn move_to_project(
     to: Option<&str>,
     lane: Lane,
     writer: &Writer,
+    children: Option<&Children>,
 ) -> Result<i32> {
     let src_dir = lane_dir(p, src, lane)?;
     let dest_dir = lane_dir(p, dest, lane)?;
@@ -133,6 +139,12 @@ pub fn move_to_project(
         crate::window::refuse_queued(&src_proj, &row, writer, &what)?;
     }
     let held = row_ids(&projects::project_dir(p, dest)?);
+    // Every refusal of the move itself comes before a child is written.
+    if lift(&src_sheet, &dest_sheet, pick, to, &held)?.is_none() {
+        eprintln!("no open task matches '{pick}' in {src}");
+        return Ok(1);
+    }
+    settle_left_children(p, log, src, dest, pick, lane, children)?;
     let Some(moved) = transfer(&src_sheet, &dest_sheet, pick, to, &held)? else {
         eprintln!("no open task matches '{pick}' in {src}");
         return Ok(1);
@@ -164,6 +176,31 @@ pub fn move_to_project(
         println!("  {why}");
     }
     Ok(0)
+}
+
+/// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
+/// (see [`move_to_project`]): with no `children`, any open one refuses the move.
+pub(super) fn settle_left_children(
+    p: &Profile,
+    log: &Logger,
+    src: &str,
+    dest: &str,
+    pick: &Pick,
+    lane: Lane,
+    children: Option<&Children>,
+) -> Result<()> {
+    let stamp = format!("dropped: its parent moved to {dest}");
+    let close = |l: &str| md::add_marker(&closed(l), &stamp);
+    let check = |_: &str| Ok(());
+    settle_children(
+        p,
+        log,
+        src,
+        pick,
+        lane,
+        children,
+        ("dropped", &stamp, &close, &check),
+    )
 }
 
 pub(super) const REHOME_BIN: &str = "agent-queue";
@@ -242,12 +279,9 @@ pub(super) struct Lifted {
     pub(super) unlinked: Option<String>,
 }
 
-/// File half of `move_to_project`: read both sheets, compute both edits, then write.
-///
-/// Every refusal happens before the first write. The DEST is written first and the SRC
-/// second, because if the second write fails the row then exists on BOTH sheets (a
-/// duplicate you can see and `rm`) rather than on NEITHER (a task silently gone).
-pub(super) fn transfer(
+/// Read half of [`transfer`]: both sheets read and both edits computed, every refusal and no
+/// write. `None` on no match.
+pub(super) fn lift(
     src_sheet: &Path,
     dest_sheet: &Path,
     pick: &Pick,
@@ -266,7 +300,22 @@ pub(super) fn transfer(
     if let Some(v) = to {
         refuse_behind(v, dest_cur)?;
     }
-    let Some(moved) = lift_into(&src, &dest, pick, to, dest_cur, held)? else {
+    lift_into(&src, &dest, pick, to, dest_cur, held)
+}
+
+/// File half of `move_to_project`: read both sheets, compute both edits, then write.
+///
+/// Every refusal happens before the first write. The DEST is written first and the SRC
+/// second, because if the second write fails the row then exists on BOTH sheets (a
+/// duplicate you can see and `rm`) rather than on NEITHER (a task silently gone).
+pub(super) fn transfer(
+    src_sheet: &Path,
+    dest_sheet: &Path,
+    pick: &Pick,
+    to: Option<&str>,
+    held: &HashSet<String>,
+) -> Result<Option<Lifted>> {
+    let Some(moved) = lift(src_sheet, dest_sheet, pick, to, held)? else {
         return Ok(None);
     };
     write_sheet(dest_sheet, &moved.dest)?;
