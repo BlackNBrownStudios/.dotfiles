@@ -23,6 +23,10 @@ ExecStartPost=-%h/.local/bin/hub needs --page
 # and sentinel triggers, not from this pass: a publish per pass cost about 15 CPU-hours a day.
 StandardOutput=null
 TimeoutStartSec=120
+# The tick costs 1.2-1.5 CPU-minutes and shares app.slice and the agent CPUs with every agent scope
+# at weight 100, so at load 2x it got under half a CPU and every run hit the timeout (2026-11-29,
+# ar-6765). Weight 1000 lets it take the one CPU it needs under any load; the timeout stays.
+CPUWeight=1000
 # Every scratch dir of the pass (fleet-sessions' $CACHE) lives here, and systemd removes it when the
 # unit stops: a timeout kills the whole cgroup, the EXIT trap's rm with it, and 22 timed-out passes
 # had left 158 MB in /tmp, which is RAM (nc-42).
