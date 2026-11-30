@@ -341,10 +341,10 @@ function costsBurn(d) {
     { k: key, id: "sec-burn", open });
 }
 
-// The Allowance and Pace config sections (hub_core::pace_conf, the TUI's coststab.rs): the burn
+// The Allowance and Pace config sections (hub_core::settings, the TUI's coststab.rs): the burn
 // allowance in force, what it lets through, its schedule (windows set from here or by hand with
-// `pace-conf`), and every pace.conf key with its value and where it came from. The form posts
-// /api/pace/set; a row's End posts /api/pace/end; both answer with pace-conf's own words on a refusal.
+// `settings`), and every pace.* setting with its value, where it came from and its range. The form
+// posts /api/pace/set; a row's End posts /api/pace/end; both answer with settings' own words on a refusal.
 // claude-acct recomputes allowed and spare on its timer, so they lag a change (the as-of line).
 const PACE_STATE = { Upcoming: "muted", Shadowed: "muted", "In force": "ok", Default: "muted" };
 const paceErr = (e) => `<div class="panel down">${esc(e)}</div>`;
@@ -366,7 +366,7 @@ function paceForm(a) {
     `<input id="pace-value" type="number" min="0"${max} step="1" placeholder="allowance %" value="${esc(f.value)}">` +
     `<label class="muted">from <input id="pace-from" type="datetime-local" value="${esc(f.from)}"></label>` +
     `<label class="muted">until <input id="pace-until" type="datetime-local" value="${esc(f.until)}"></label>` +
-    `<button class="btn primary" id="pace-set"${cost.paceBusy ? " disabled" : ""}>${cost.paceBusy ? "Setting..." : "Set"}</button></div>` +
+    `<button class="btn primary" id="pace-set" data-key="${esc(a.key)}"${cost.paceBusy ? " disabled" : ""}>${cost.paceBusy ? "Setting..." : "Set"}</button></div>` +
     errPanel(cost.paceMsg, { id: "pace-msg" }) +
     `<div class="muted fold">Times are on this browser's clock${zone ? ` (${esc(zone)})` : ""}. Empty from is now; empty until is a standing override that lasts until it is ended.${days}</div></div>`;
 }
@@ -390,9 +390,9 @@ function costsPace(d) {
   if (!p) return "";
   if (!p.keys.length) return secHead("pace", "Pace config") + paceErr(p.error || "no pace config");
   const rows = p.keys.map((k) => `<tr><td>${esc(k.key)}</td><td class="n">${esc(k.value)}</td><td class="${k.source === "default" ? "muted" : ""}">${esc(k.source)}</td>` +
-    `<td class="n muted">${esc(k.default)}</td><td class="muted">${k.editable ? "yes" : ""}</td></tr>`).join("");
-  return fold("csec", secHead("", "Pace config", p.keys.length), `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">key</th><th class="n" data-role="glance">value</th><th data-role="glance">source</th><th class="n">default</th><th>settable</th></tr>${rows}</table></div>` +
-    `<div class="muted fold">pace.conf holds the defaults; <code>pace-conf set KEY VALUE</code> overrides one, and only a key with a maximum can be set.</div>`,
+    `<td class="n muted">${esc(k.default)}</td><td class="muted">${esc(k.range)}</td></tr>`).join("");
+  return fold("csec", secHead("", "Pace config", p.keys.length), `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">key</th><th class="n" data-role="glance">value</th><th data-role="glance">source</th><th class="n">default</th><th>range</th></tr>${rows}</table></div>` +
+    `<div class="muted fold">pace.conf holds the defaults; <code>settings set KEY VALUE</code> overrides one within its range.</div>`,
     { k: "pace", id: "sec-pace", open: secOpen(cost.open, "pace") });
 }
 // The form's typing and its buttons. A poll repaints the tab, so the draft is kept as it is typed
@@ -567,7 +567,7 @@ $("costs").addEventListener("click", (e) => {
     if (!cost.paceDraft.value) { cost.paceMsg = "Type the allowance in percent."; cost.render(); return; }
     // The field is a minute on this browser's clock; the server reads in its own zone, so it gets the epoch.
     const { value, from, until } = cost.paceDraft;
-    paceAct("/api/pace/set", { key: "BURN_OVER_PCT", value, from: paceEpoch(from), until: paceEpoch(until) });
+    paceAct("/api/pace/set", { key: t.dataset.key, value, from: paceEpoch(from), until: paceEpoch(until) });
     return;
   }
   const end = t.closest && t.closest("[data-pace-end]");

@@ -1461,6 +1461,31 @@ close_run() {
   done
 }
 
+# ovr <machine> <rows...>: the settings overrides on that machine, one key|value|from|until|by a row.
+ovr() { local m="$1"; shift; mkdir -p "$SANDBOX/$m/settings"; printf '%s\n' "$@" > "$SANDBOX/$m/settings/overrides"; }
+
+@test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
+  peer a; peer b
+  ovr a 'pace.A|1|100||hand' 'pace.W|9|200|900|hand'
+  : > "$SANDBOX/a/settings/overrides.lock"
+  on a >/dev/null; on b >/dev/null
+  # a raises A and ends the window; b sets B and opens one of its own: each added a line at the end
+  ovr a 'pace.A|2|300||hand'
+  ovr b 'pace.A|1|100||hand' 'pace.W|9|200|900|hand' 'pace.B|7|400||agent-web' 'pace.W|5|1000|1100|hand'
+  on a >/dev/null
+  run on b
+  assert_success
+  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
+  run show "$ORIGIN" settings/overrides
+  assert_output 'pace.A|2|300||hand
+pace.B|7|400||agent-web
+pace.W|5|1000|1100|hand'
+  run cat "$SANDBOX/b/.git/info/attributes"
+  assert_line 'settings/overrides merge=overrides'
+  run git -C "$SANDBOX/a" ls-files settings
+  assert_output 'settings/overrides'
+}
+
 # ask <machine> <status> [key: value lines]: rewrite the ask asks/p/A1.md on that machine.
 ask() {
   local m="$1" st="$2"; shift 2

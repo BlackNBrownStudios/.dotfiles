@@ -187,7 +187,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         std::fs::create_dir_all(dir)?;
         targets.push((dir.to_path_buf(), flat));
     }
-    // schedules-sync's state.json (Infra's Pipelines) and pace-conf's overrides (Costs' Limits), each a rename.
+    // schedules-sync's state.json (Infra's Pipelines) and the settings overrides (Costs' Limits), each a rename.
     for dir in renamed_state_dirs() {
         std::fs::create_dir_all(&dir)?;
         targets.push((dir, flat));
@@ -305,18 +305,23 @@ pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;
 pub(super) fn schedules_state() -> PathBuf {
     hub_core::schedules::state_path(&session::home().to_string_lossy())
 }
-/// `pace-conf` wrote the overrides file, so Costs' Limits reads afresh. It replaces the file by a
-/// rename in `~/.agent`, which is watched for this one path.
-pub(super) fn pace_overrides() -> PathBuf {
-    std::env::var_os("PACE_OVERRIDES").map_or_else(
-        || session::home().join(".agent").join("pace-overrides"),
+/// `settings` wrote the overrides file, so Costs' Limits reads afresh. It replaces the file by a
+/// rename in `~/.agent/settings`, which is watched for this one path.
+pub(super) fn settings_overrides() -> PathBuf {
+    std::env::var_os("SETTINGS_OVERRIDES").map_or_else(
+        || {
+            session::home()
+                .join(".agent")
+                .join("settings")
+                .join("overrides")
+        },
         PathBuf::from,
     )
 }
 /// The directories of the state files that are replaced by a rename, so the watcher follows the
 /// directory and not the file.
 pub(super) fn renamed_state_dirs() -> Vec<PathBuf> {
-    [schedules_state(), pace_overrides()]
+    [schedules_state(), settings_overrides()]
         .iter()
         .filter_map(|p| p.parent().map(Path::to_path_buf))
         .collect()
@@ -347,7 +352,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     if p == schedules_state() {
         return Some(PIPELINES_EVENT.to_string());
     }
-    if p == pace_overrides() {
+    if p == settings_overrides() {
         return Some(COSTS_EVENT.to_string());
     }
     if p == *STAGES_FILE {

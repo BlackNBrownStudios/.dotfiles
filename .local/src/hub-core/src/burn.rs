@@ -366,8 +366,8 @@ pub struct Burn {
     pub total: Option<Total>,
     pub drip: Drip,
     pub pace: Pace,
-    /// The burn allowance in force (`pace_conf`), named in the headline; None until a surface
-    /// has read it, or when `pace-conf` could not be run.
+    /// The burn allowance in force (`settings`), named in the headline; None until a surface
+    /// has read it, or when `settings` could not be run.
     pub allowance: Option<Allowance>,
     /// What each term on the section means, in the order the surfaces print it.
     pub legend: &'static [(&'static str, &'static str)],
@@ -698,7 +698,7 @@ impl Burn {
     }
 
     /// Name the allowance in force on the headline. The figures come from claude-acct's
-    /// textfile and the value from `pace-conf`, so nothing is computed here.
+    /// textfile and the value from `settings`, so nothing is computed here.
     pub fn set_allowance(&mut self, mut allowance: Allowance) {
         // claude-acct's allowed is its sustainable rate times the allowance (one formula, its own):
         // a figure that is not that times the value now in force predates the change. This only

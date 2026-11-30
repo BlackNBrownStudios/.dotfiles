@@ -7,7 +7,7 @@
 # Walks every rbw entry and reads the `expires:` line of its notes. A date names a token this check
 # tracks; `expires: never` is skipped (cloudflare-api-token); any other value trips, because a note
 # nobody can read is a token nobody watches. One line per token that is expired or inside
-# TOKEN_WARN_DAYS (pace.conf, read by pace_get), naming the token, its date and the renew command;
+# pace.TOKEN_WARN_DAYS (a setting, read by settings_get), naming the token, its date and the renew command;
 # `N tokens good` when none is. A --require entry must exist and carry a date: a missing one prints
 # `no token: <entry>` (a Claude account with no token has no other sign-in).
 # Exit 0 clean, 1 something to renew, 2 rbw missing or locked (printed as `unreadable:`, which the
@@ -25,8 +25,8 @@
 set -uo pipefail
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-# shellcheck source=../lib/pace-conf.sh
-. "$here/../lib/pace-conf.sh"
+# shellcheck source=../lib/settings.sh
+. "$here/../lib/settings.sh"
 RENEW_FILE="${TOKEN_EXPIRY_RENEW:-$here/../../.config/token-expiry/renew}"
 now="${TOKEN_EXPIRY_NOW:-$(date +%s)}"
 
@@ -38,8 +38,8 @@ while (($#)); do
     esac
 done
 
-warn=$(pace_get TOKEN_WARN_DAYS) || warn=''
-[[ -n "$warn" ]] || { echo "unreadable: TOKEN_WARN_DAYS is not set"; exit 2; }
+warn=$(settings_get pace.TOKEN_WARN_DAYS) || warn=''
+[[ -n "$warn" ]] || { echo "unreadable: pace.TOKEN_WARN_DAYS is not set"; exit 2; }
 if ! command -v rbw >/dev/null 2>&1 || ! rbw unlocked >/dev/null 2>&1; then
     echo "unreadable: rbw is missing or locked, so no token was checked (rbw unlock)"; exit 2
 fi
