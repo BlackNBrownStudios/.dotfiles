@@ -228,14 +228,6 @@ fn only_a_focus_project_shows_sprints() {
         "the open sprint, then the queued one"
     );
     assert!(committed > 0, "the Sprint total counts the focus window");
-    // A focus project's open window is in `.windows` too, the queued one is not.
-    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let w = window_lines(std::slice::from_ref(&proj), (&rows, &[]), now);
-    assert_eq!(
-        w.iter().map(|s| s.version.as_str()).collect::<Vec<_>>(),
-        ["v0.2.0"],
-        "focus: the open window, as `.sprints` lists it first"
-    );
     // NEGATIVE CONTROL: the same windows, the project no longer focus.
     std::fs::write(dir.join("README.md"), focus.replace(" #prio/focus", "")).unwrap();
     assert_eq!(
@@ -244,22 +236,13 @@ fn only_a_focus_project_shows_sprints() {
         "not focus: no sprint"
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
-    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
     assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
-    // `.windows` still lists the open window, never the queued one: release-cut cuts it on its
-    // due day, focus or not (ar-6978: the playground lost focus and its window went uncut).
-    let w = window_lines(std::slice::from_ref(&proj), (&rows, &[]), now);
-    assert_eq!(
-        w.iter().map(|s| s.version.as_str()).collect::<Vec<_>>(),
-        ["v0.2.0"],
-        "not focus: the open window is still listed for the cut"
-    );
-    assert!(!w[0].tasks.is_empty(), "with the rows it holds");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `sheet <name>` -> a temp project dir holding that README body.
-fn sheet(name: &str, body: &str) -> std::path::PathBuf {
+pub(super) fn sheet(name: &str, body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "notes-board-{name}-{}-{:?}",
         std::process::id(),
@@ -446,7 +429,7 @@ fn a_version_feed_project_has_its_rows_and_window_days_and_none_with_no_row() {
 }
 
 /// Give a fixture project the agents' half, at the one path `Lane::Agent` resolves.
-fn write_agent_sheet(dir: &std::path::Path, body: &str) {
+pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
     let agent = dir.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
     std::fs::write(agent.join("README.md"), body).unwrap();

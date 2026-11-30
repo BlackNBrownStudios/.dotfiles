@@ -769,7 +769,7 @@ struct Feed {
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
-    /// Every project's open window, focus or not ([`window_lines`]), in `sprints`' shape: what
+    /// Every project's open window, focus or not ([`open_window`]), in `sprints`' shape: what
     /// `agentctl-release-cut` cuts, since a window is cut on its due day whether or not it is a
     /// sprint (stages.md, Release windows, Cut).
     windows: Vec<FeedSprint>,
@@ -912,20 +912,8 @@ fn sprint_lines(
         .collect()
 }
 
-/// The open window of every project, focus or not, in feed order: `.windows`, which release-cut
-/// reads. Queued sprints are left out: only the open window is ever cut.
-fn window_lines(
-    projects: &[FeedProject],
-    rows: (&[FeedRow], &[FeedRow]),
-    now: chrono::NaiveDateTime,
-) -> Vec<FeedSprint> {
-    projects
-        .iter()
-        .filter_map(|fp| open_window(fp, rows, now))
-        .collect()
-}
-
-/// Project `fp`'s open window as a [`FeedSprint`], `None` when its open version has none.
+/// Project `fp`'s open window as a [`FeedSprint`], `None` when its open version has none. Every
+/// project's, focus or not, is `.windows`, which release-cut reads; a queued sprint is never cut.
 fn open_window(
     fp: &FeedProject,
     rows: (&[FeedRow], &[FeedRow]),
@@ -1383,3 +1371,5 @@ fn done_for_dir(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod windows_tests;

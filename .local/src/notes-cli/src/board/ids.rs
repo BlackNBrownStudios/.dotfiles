@@ -216,7 +216,9 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
     feed.tiers = feed.totals.tiers();
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
-    feed.windows = window_lines(&feed.projects, (&feed.rows, &feed.done), now);
+    feed.windows = (feed.projects.iter())
+        .filter_map(|fp| open_window(fp, (&feed.rows, &feed.done), now))
+        .collect();
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
 }
