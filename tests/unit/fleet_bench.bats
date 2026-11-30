@@ -1836,7 +1836,7 @@ tok_fixture() {
   assert_success
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
-@test "triage: a TRIP this host no longer polls files no row and retires its row; a fresh one files (hc-1376)" {
+@test "triage: a TRIP this host no longer polls files no row and, unknown like ERROR, retires none; a fresh one files (hc-1376)" {
   triage_setup
   watch kcert TRIP -25200 high
   printf 'interval: 6h\n' >> "$TRIAGE_WATCHES/kcert.yaml"
@@ -1847,7 +1847,7 @@ tok_fixture() {
   board_row ' ' 'check(watch): kcert tripped since 2026-11-19, expected: kcert is healthy.'
   run "$SUBJECT" triage --dry-run
   assert_success
-  assert_line 'retire: check(watch): kcert tripped since'
+  refute_output --partial 'retire: check(watch): kcert'
   # negative control: the same trip polled an hour ago is a live red
   sed -i '/kcert tripped since/d' "$BOARD"
   printf '%s' $((T0 - 3600)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"
