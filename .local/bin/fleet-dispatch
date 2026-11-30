@@ -6603,6 +6603,8 @@ cmd_adopt_prs() {
     project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
     [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
+    # An off project gets no session from a probe either: its PR waits for the human or the project's return.
+    [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
     # Owner and repo in the slug, so two repos' PR #N never share one.
     slug=$(tr 'A-Z' 'a-z' <<<"pr-${repo%%/*}-${repo#*/}-${ref##*#}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
     [ -z "$(item_state "$slug")" ] || continue
@@ -10857,7 +10859,7 @@ cmd_promote() {
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err kept='' rc queue_only='' a
+  local id='' board c pri err kept='' rc queue_only='' a off
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -10877,6 +10879,10 @@ cmd_pull_after() {
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
+    # An off project's rows stay with the human here as in a pass (off_project): an ok close of a Unity
+    # item queued and started its next row past DISPATCH_OFF_PROJECTS (2026-11-29, the Unity pause).
+    off=$(off_project "$(jq -r .project <<<"$c")")
+    [ -z "$off" ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $off"; continue; }
     PROMOTED=''
     # Its reason goes to the log too: the closing session's stderr is gone once it ends. AQ_ROOM_KEEP
     # stops this pull's adds returning the rows it already queued to make room (agent-queue make_room).
