@@ -471,7 +471,7 @@ fn dispatch_list(d: &Dispatch, p: Palette, now: i64, w: usize) -> Vec<Line<'stat
     out.extend(
         Table {
             header: vec![
-                "WHEN", "PROJECT", "VERDICT", "TIER", "CLEAR", "ROW", "REASON",
+                "WHEN", "PROJECT", "VERDICT", "TIER", "DEFINED", "ROW", "REASON",
             ],
             rows,
             keep: vec![0, 2, 5, 1, 3, 4],
@@ -1297,6 +1297,23 @@ pub mod tests {
                 !head.contains(gone),
                 "{gone:?} is still a Runners column: {head}"
             );
+        }
+    }
+
+    #[test]
+    fn the_dispatch_table_heads_its_judge_column_defined() {
+        let p = Palette { no_color: true };
+        for w in [60, 160] {
+            let s: Vec<String> = dispatch_list(&fixture().dispatch, p, NOW, w)
+                .iter()
+                .map(plain)
+                .collect();
+            let head = s.iter().find(|l| l.starts_with("WHEN")).unwrap();
+            assert!(!head.contains("CLEAR"), "{head}");
+            if w == 160 {
+                assert!(head.contains("DEFINED"), "{head}");
+                assert!(s.iter().any(|l| l.contains("yes")), "{s:?}");
+            }
         }
     }
 
