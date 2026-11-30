@@ -145,7 +145,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
             l[7],
-            "[Overview 1] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
+            "[Overview 1] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
         );
     let body = l[9..].join("\n");
     assert!(
@@ -986,7 +986,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     // Departments, the last tab, starts the second line; its chips show only when it is open.
     assert_eq!(
         t[s],
-        "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge "
+        "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge "
     );
     assert!(t[s + 1].starts_with(" Departments"), "{t:#?}");
     let titles = layout::project_page(&pv.tabs);
@@ -1092,7 +1092,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     assert_eq!(
         t[s..s + 2],
         [
-            "[Overview] Sprint  Rows  Deliverables  Releases  Stage  Activity  Knowledge ",
+            "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge ",
             " Departments   <- -> switch"
         ]
     );
