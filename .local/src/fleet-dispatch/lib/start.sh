@@ -329,9 +329,6 @@ cmd_start() {
       # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
       [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
       gateway_launch "$harness" "$model" "$it" "$(item_brief "$it" "$harness")" "$drc" || return
-      # Every harness states when its pane is ready (harnesses.json ready): claude-lazer's mode text was set by
-      # gateway_launch's launch_mode; any other has no mode, and a headless run's brief is an argument, so none to wait for.
-      [ "$(harness_launcher "$harness")" = claude-lazer ] || set_ready "$harness" ''
       # What the run bills: the source the map names for the harness; a cloud session bills the claude
       # account gateway_launch chose (acct).
       [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
