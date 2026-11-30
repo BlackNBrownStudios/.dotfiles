@@ -1,0 +1,223 @@
+{
+ "modes": {
+  "headless": "a run goes to its end with no human at the pane (harnesses.json headless: true)",
+  "interactive": "a human can sit at the pane: the run holds an ask and takes the answer in its input box",
+  "cloud": "a vendor-hosted session reached only by its PR"
+ },
+ "use_cases": {
+  "ask_session": {
+   "why": "An ask carries the id of the session that filed it, so the pending-ask check, the panel and the answer know whose it is; a session never holds another's ask.",
+   "modes": {
+    "headless": "a headless run holds no ask of its own: its question files with requeue --ask and holds the item, which answer_reaches_work proves",
+    "interactive": [
+     {
+      "file": "tests/integ/ask_hooks.bats",
+      "test": "another session's pending ask does not satisfy the check",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "a cloud session has no session id the ask store sees; its run ends at its PR"
+   }
+  },
+  "answer_reaches_work": {
+   "why": "A human's answer reaches the work it was asked for: typed into the live session's pane, or the held item restarts on it and no board row is filed.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/integ/agent_ask.bats",
+      "test": "answer: the human's answer to an ask queue items hold files no board row and wakes a dispatch kick; a dead-end ask files one row"
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/integ/ask_hooks.bats",
+      "test": "an answer to a live session is typed into its pane through agent-panel send",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": [
+     {
+      "file": "tests/unit/fleet_dispatch.bats",
+      "test": "item_brief: an item held on an ask is told the human's answer, in the cloud brief too"
+     }
+    ]
+   }
+  },
+  "liveness": {
+   "why": "A run in progress is told from one that ended, so reap keeps a live run's item and settles a dead one's.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap settles an item whose claude exited though its tmux session lives; a parked pane, a live Codex run and a fresh start are kept",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap settles a claude-lazer item whose claude exited, like claude's; an opencode one waits for its session to end",
+      "launchers": [
+       "opencode"
+      ]
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap leaves a live session's item running while it neither waits nor asks",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "there is no stop or list API: a cloud run is known only by the PR its session opens"
+   }
+  },
+  "panel_state": {
+   "why": "The item's state follows what the run is doing (working, waiting on the human, in review), so the panel and the status bar show it.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap never moves a headless harness's item to waiting on a stale ask from its lane, and puts a stuck one back in review"
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap moves an item to waiting while its session waits on the human or stopped on a pending ask, and back after",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "a cloud run has no pane: its item rests in review at the session URL, which close_and_land proves"
+   }
+  },
+  "close_and_land": {
+   "why": "A run's item closes on its PR's merge (ok) or its absence (failed), and the work lands.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
+     }
+    ],
+    "cloud": [
+     {
+      "file": "tests/unit/fleet_dispatch_part2.bats",
+      "test": "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it"
+     }
+    ]
+   }
+  },
+  "limit_end": {
+   "needs": "reports.end_reason",
+   "why": "A run cut off by its plan's usage limit goes back to the queue unrated, never failed against the model; this needs the harness to report why its runs end.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: an opencode run's last assistant row is classified: a quota end is provider, unrated and requeued behind its source's hold, DISPATCH_FIX_TRIES times; a key refusal is refused",
+      "launchers": [
+       "opencode"
+      ]
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/integ/fleet_shepherd.bats",
+      "test": "an idle pane stopped on the usage limit is due, read on the session's own server",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "there is no stop or list API, so a cloud run's end is never read"
+   }
+  },
+  "ended_before_close": {
+   "why": "A run that ends without closing its item is settled by what it left (its PR, its report, its ask), never left running and never read as done.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)",
+      "launchers": [
+       "opencode"
+      ]
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "test": "reap fails a board item whose session ended without closing it, un-starts its row, records failed",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": [
+     {
+      "file": "tests/unit/fleet_dispatch_part2.bats",
+      "test": "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running"
+     }
+    ]
+   }
+  },
+  "resume": {
+   "needs": "resume",
+   "why": "A later run takes up an earlier run's thread (a limit requeue, an answered ask, a plan's approval); a harness that cannot says so in why_not.",
+   "modes": {
+    "headless": [
+     {
+      "file": "tests/unit/fleet_dispatch_run_part2.bats",
+      "test": "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may"
+     }
+    ],
+    "interactive": [
+     {
+      "file": "tests/integ/agent_ask.bats",
+      "test": "the card says a live session hears the answer and a prompt resume starts only once it has ended",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "claude-cloud-run has no API to reattach a cloud session"
+   }
+  }
+ }
+}
