@@ -425,6 +425,7 @@ main() {
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
+    requested-stalled) cmd_requested_stalled ;;
     stats) shift; cmd_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; PULL=$(start_pull) cmd_start "$@" ;;

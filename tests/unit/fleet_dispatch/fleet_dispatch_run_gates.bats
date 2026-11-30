@@ -339,6 +339,36 @@ load 'common'
   assert_failure 2
 }
 
+@test "stats --kick joins each kick start to its wake: p95 of wake-to-start, starts that started nothing left out (ar-6878)" {
+  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now i
+  mkdir -p "$d"
+  now=$(date +%s)
+  : > "$d/activity.log"
+  # ten starts that waited 10, 20, ... 100 s, a kick that started nothing 500 s after its wake, a start older than the window, a line with no wake
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    printf '[%s] outcome=WORKED kick: started queue item q%s on the run floor [wake %s item-added q%s]\n' \
+      "$(date -d "@$(( now - 3600 + i * 10 ))" --iso-8601=seconds)" "$i" "$(( now - 3600 ))" "$i" >> "$d/activity.log"
+  done
+  printf '[%s] outcome=NOOP kick: at the pace target (5 of 3 live), starting nothing [wake %s item-added x]\n' \
+    "$(date -d "@$(( now - 3000 ))" --iso-8601=seconds)" "$(( now - 3500 ))" >> "$d/activity.log"
+  printf '[%s] outcome=WORKED kick: started queue item old [wake %s item-added old]\n' \
+    "$(date -d "@$(( now - 9 * 86400 ))" --iso-8601=seconds)" "$(( now - 9 * 86400 - 400 ))" >> "$d/activity.log"
+  printf '[%s] outcome=WORKED started queue item nowake on the run floor\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
+  run cmd_stats --kick 7
+  assert_success
+  # wakes counts distinct wake epochs in the window; coverage is the whole log's span, so its 9-day-old wake fills 7 days and not 30
+  assert_equal "$(jq -c '[.starts, .p50_s, .p95_s, .max_s, .over_60s, .wakes, .full_window]' <<<"$output")" '[10,50,100,100,4,2,true]'
+  run cmd_stats --kick 30
+  assert_equal "$(jq -c '[.starts, .full_window]' <<<"$output")" '[11,false]'
+  run cmd_stats --kick 7 7
+  assert_failure 2
+  run cmd_stats --kick x
+  assert_failure 2
+  rm "$d/activity.log"
+  run cmd_stats --kick
+  assert_failure 1
+}
+
 @test "negative control: a fleet worker over its own load pace gets no session, and the pass says why" {
   game_ready
   worker '64.0 16 1 50'
