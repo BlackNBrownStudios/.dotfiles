@@ -14,9 +14,9 @@
 # still trips; dispatch keeps to its room either way. priority is the consumer class the source serves,
 # for a source the gateway does not label (a gateway team or key carries its own metadata.priority): the
 # Costs tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.
-# Priority split (2026-11-10): `codex` (dispatch sessions) keeps 30% of the Codex plan back, and
+# Priority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (30% until 2026-11-30: the human chose to fill the Pro plan, ask zxI9fj, plan ar-codex-fill, and a week that may end at 80% or more used cannot stop dispatch at 70%), and
 # `codex-core` reads the same rollouts with reserve=5, so priority-must headless work (agentctl-run
-# SOURCE=codex-core) runs on to 95%. Of the two Codex rows only codex-core alerts: codex inside its 30%
+# SOURCE=codex-core) runs on to 95%. Of the two Codex rows only codex-core alerts: codex inside its 15%
 # is priority-must work spending as intended, not a red. `core` is the gateway team lazer-core (priority
 # must: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key
 # in it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its
@@ -48,7 +48,7 @@
 # confidence, revisit when the first agy canaries show a run's window use). Logged in on the workstation only.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
 # ties a harness to its source with `source`. Edited by hand; claude-acct is the only reader.
-codex      codex         ~/.codex/sessions                        reserve=30 max_live=6 alert=off priority=low host=cachyos-x8664-main
+codex      codex         ~/.codex/sessions                        reserve=15 max_live=6 alert=off priority=low host=cachyos-x8664-main
 codex-core codex         ~/.codex/sessions                        reserve=5 priority=must host=cachyos-x8664-main
 core       litellm-team  ~/.local/state/agentctl/lazer-eval.key   reserve=10
 lazer      litellm-team  ~/.local/state/claude-lazer/key        reserve=20 alert=off
