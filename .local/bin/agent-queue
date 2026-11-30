@@ -324,7 +324,9 @@ lock() {
   take_lock
   AQ_HELD=excl
 }
-# Reads share the lock, so a list never sees an item a writer is moving between states.
+# Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
+# the lock is let go (items_json): an item reopened in that gap is in neither list, and its `after:` dependents
+# read its older done status; dispatch re-checks a start under the exclusive lock.
 lock_read() {
   [ -d "$AQ_DIR" ] || return 0
   take_lock -s
@@ -1647,7 +1649,7 @@ items_json() {
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
   local -A LIST_MEMO=() QI_LIVE=() QI_ST=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=()
-  local LIST_MEMO_ON=1 recs QI_DONE_ALL="" act=() old=()
+  local LIST_MEMO_ON=1 recs="" QI_DONE_ALL="" act=() old=()
   local -a QI_DONE_WANT=()
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac

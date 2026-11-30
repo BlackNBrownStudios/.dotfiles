@@ -3481,15 +3481,13 @@ EOS
   mkfifo "$d/20261107-000000-old.md"
   "$AQ" list --json --state all --date 2026-11-05 > "$SANDBOX/all.json" &
   lister=$!
-  exec {w}> "$d/20261107-000000-old.md"
-  # The reader has the fifo open, so it is past the lock it takes for the active states: an exclusive taker gets in.
-  # A failure waits for the end, so the reader is fed and exits: a killed lister would leave its awk at the fifo.
-  held=0
-  flock -n -x "$AGENT_QUEUE_DIR/.lock" true || held=1
-  printf 'slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\nold\n' >&"$w"
-  exec {w}>&-
+  # The writer is its own bounded process, so a listing that never reaches the fifo fails the test at the timeout, not the CI job.
+  # Its open returns once the reader has the fifo, so the reader is past the lock it takes for the active states: an exclusive
+  # taker gets in. It feeds the reader after the check, so a failed check still lets the reader exit.
+  timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
   wait "$lister"
-  [ "$held" = 0 ] || fail "the shared lock was held while the done index was read"
+  [ "$(cat "$SANDBOX/lock-state")" = free ] || fail "the shared lock was held while the done index was read (or the listing never reached it)"
   run jq -rs 'map(.slug) | sort | join(",")' "$SANDBOX/all.json"
   assert_output live,shown
 }
