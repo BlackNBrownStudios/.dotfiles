@@ -293,7 +293,6 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
         );
     }
 
-    // Merges by hour sit under the sessions table they explain, the timeline last.
     let grid = hub_core::boards::merges_by_hour(rec, &Local);
     out.extend(hour_grid(&grid, p, w));
 
@@ -457,11 +456,16 @@ pub mod tests {
         );
         assert!(at("SESSIONS (1)") < at("TIMELINE (2)"));
         let rows: Vec<String> = pg.lines.iter().map(plain).collect();
-        let line = |from: usize, f: &dyn Fn(&str) -> bool| from + rows[from..].iter().position(|l| f(l)).unwrap();
+        let line = |from: usize, f: &dyn Fn(&str) -> bool| {
+            from + rows[from..].iter().position(|l| f(l)).unwrap()
+        };
         let sessions = line(0, &|l| l.starts_with("SESSIONS (1)"));
         let grid = line(sessions, &|l| l.starts_with("unity-core"));
         let timeline = line(sessions, &|l| l.starts_with("TIMELINE (2)"));
-        assert!(grid < timeline, "merges by hour sit under the sessions table, before the timeline\n{t}");
+        assert!(
+            grid < timeline,
+            "merges by hour sit under the sessions table, before the timeline\n{t}"
+        );
         assert_eq!(pg.sections.len(), 2);
         for i in &pg.sections {
             assert!(plain(&pg.lines[*i])
