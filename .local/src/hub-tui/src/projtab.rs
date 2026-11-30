@@ -11,7 +11,6 @@
 use hub_core::deliverables::{Deliverable, Deliverables};
 use hub_core::departments::{self, Coverage};
 use hub_core::display::Shown;
-use hub_core::home::Running;
 use hub_core::layout::{self, Inner, Tab};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
@@ -873,12 +872,18 @@ fn overview(
     }
     out.push(Line::raw(""));
     out.push(sec_head("IN FLIGHT", &projects::counts(c), "", p, w));
-    if !c.running.is_empty() {
-        // The Running table scoped to the project, so a phase reads the same in both.
-        let rows: Vec<&Running> = c.running.iter().collect();
-        let t = crate::hometab::running_table(&rows, p, hub_core::jobs::now(), None, true);
-        out.extend(t.fit_wrapped(w, p.dim()).0);
-    }
+    // The Running table is the Queue tab's, filtered to the project: the page links to it.
+    let flight = projects::flight_line(c);
+    let to = flight.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
+    out.extend(wrapped(
+        "  ",
+        &format!("{}{to}", flight.says()),
+        p.dim(),
+        p,
+        w,
+    ));
     out.push(Line::raw(""));
     out.push(sec_head(
         "SYSTEMS",
@@ -2196,37 +2201,25 @@ pub(crate) mod tests {
             t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Backlog 12 | Epics 2 | Epic backlog 5"),
             "{t}"
         );
-        // In flight is the Running table scoped to the project: the phase as `Phases::shown`
-        // words it, the next phase its own column, and no PROJECT column or sentence.
+        // In flight is a linked count to the Queue filtered to the project, never a table.
         let mut busy = pr.cards[0].clone();
         busy.running = vec![hub_core::home::Running {
             slug: "s1".into(),
             title: "wire the bar".into(),
             project: busy.name.clone(),
-            phases: Some(hub_core::boards::Phases {
-                done: 1,
-                total: 3,
-                next: Some("web".into()),
-                eta: None,
-                eta_epoch: None,
-                overdue: None,
-            }),
             ..Default::default()
         }];
         let flight = draw(&busy, Some(&pg), &pv).join("\n");
         assert!(
-            flight.contains("wire the bar") && flight.contains("PHASE"),
+            flight.contains(&format!(
+                "In flight: 1 running -> Queue (project:{0})  (hub --tab queue --q 'project:{0}')",
+                busy.name
+            )),
             "{flight}"
         );
         assert!(
-            flight
-                .lines()
-                .any(|l| l.contains("1/3") && l.contains("web")),
-            "{flight}"
-        );
-        assert!(
-            !flight.contains("PROJECT") && !flight.contains("phase 2 of"),
-            "{flight}"
+            !flight.contains("wire the bar") && !flight.contains("PHASE"),
+            "the running table is the Queue's: {flight}"
         );
         assert!(
             !body.contains("Menus"),

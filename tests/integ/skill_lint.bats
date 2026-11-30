@@ -100,7 +100,10 @@ lint() { run "$DRIFT" --lint "$REPO"; }
   for i in $(seq 15000); do pad+=("  # padding line $i, long enough that fifteen thousand of them run past a megabyte"); done
   mkskill ops big "${pad[@]}" >/dev/null
   lint
-  assert_success
+  # its only finding is its length, LONGSKILL
+  assert_failure
+  assert_output --partial "LONGSKILL"
+  assert_output --partial "1 error(s)"
   refute_output --partial "NOFRONTMATTER"
 }
 
@@ -316,6 +319,19 @@ desc() { printf 'x%.0s' $(seq 1 "$1"); }
   sed -i "s/^description: .*/description: $(desc 300)/" "$d/SKILL.md"
   lint
   assert_success
+}
+
+@test "LONGSKILL: a SKILL.md over 500 lines fails; one of 500 passes" {
+  d=$(mkskill ops long)
+  n=$(wc -l <"$d/SKILL.md")
+  seq $((500 - n)) >>"$d/SKILL.md"
+  lint
+  assert_success
+  echo 501 >>"$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "LONGSKILL"
+  assert_output --partial "501 lines"
 }
 
 # A folded block counts its folded value, not its raw lines. Six 49-byte lines
