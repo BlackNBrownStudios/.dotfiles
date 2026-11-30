@@ -225,7 +225,7 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
         out.push(Line::styled(title, p.head()));
     };
 
-    // What waits on you is Home's to list and answer; the day says how much, under the grid.
+    // What waits on you is Home's to list and answer; the day says how much, under the headline.
     let n = hub_core::boards::waiting_total(rec);
     if n > 0 {
         out.push(clip_line(
