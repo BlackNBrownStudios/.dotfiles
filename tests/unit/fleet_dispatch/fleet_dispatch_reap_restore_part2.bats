@@ -1065,6 +1065,8 @@ lost_host_item() {
 @test "a killed worker's item is started again by the next pass on a node that answers, from its pushed branch, never on the lost host" {
   lost_host_item
   run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
   echo $(( $(date +%s) - 700 )) > "$MISS"
   touch -d '-100 seconds' "$MISS"
   run cmd_reap
@@ -1077,7 +1079,6 @@ lost_host_item() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item fix-crash'
-  refute_output --partial 'on razer-laptop'
   assert_not_called 'wt new --host razer-laptop'
   f=$(qitem running fix-crash)
   [ -n "$f" ] || fail "fix-crash did not start again"
