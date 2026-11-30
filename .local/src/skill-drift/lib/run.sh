@@ -106,7 +106,7 @@ doc_set() {
   # readlink -e drops missing paths and unmatched globs; -f below drops directories.
   if [ -n "${DRIFT_DOCS:-}" ]; then printf '%s\n' "$DRIFT_DOCS"
   else printf '%s\n' "$CLAUDE_MD" "$PUB/CLAUDE.md" "$PUB/AGENTS.md" "$PRIV/AGENTS.md" \
-    "$PUB"/docs/*.md "$PUB"/.claude/rules/*.md \
+    "$PUB"/docs/*.md "$PUB"/docs/*/*.md "$PUB"/.claude/rules/*.md \
     "$HOME"/.local/src/docs/*.md "$AGENTCTL_DIR"/*.md \
     "$HOME"/.agent/anchors/*.md "$HOME"/.agent/lessons/*.md \
     "$HOME"/.claude*/projects/*/memory/*.md
