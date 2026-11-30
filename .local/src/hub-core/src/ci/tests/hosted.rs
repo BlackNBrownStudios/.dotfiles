@@ -146,13 +146,25 @@ fn github_hosted_is_a_machine_row_counted_once() {
     // Its jobs by repo are its work, so the dropdown's row says what runs there.
     let work: Vec<(&str, u32)> = row.work.iter().map(|w| (w.repo.as_str(), w.n)).collect();
     assert_eq!(work, [(".dotfiles", 32), ("web", 8)]);
-    // Negative control: every machine of ours keeps its own runners' work, each with its set.
-    let ours = i.ci.glance.machines.iter().filter(|h| h.host != HOSTED);
+    // Negative control: every machine of ours keeps the work it has with no hosted job at all.
+    let mut plain = crate::machines::tests::fleet();
+    plain.derive();
+    let ours = |i: &Infra| -> Vec<(String, Vec<Work>)> {
+        let g = &i.ci.glance;
+        let mut v: Vec<_> = g
+            .machines
+            .iter()
+            .filter(|h| h.host != HOSTED)
+            .map(|h| (h.host.clone(), h.work.clone()))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
     assert!(
-        ours.clone().any(|h| !h.work.is_empty()),
+        ours(&plain).iter().any(|(_, w)| !w.is_empty()),
         "the fixture runs work of ours"
     );
-    assert!(ours.flat_map(|h| &h.work).all(|w| !w.set.is_empty()));
+    assert_eq!(ours(&i), ours(&plain));
     // With a kind unread the head is the machine rows' count: the hosted row once, not twice.
     let mut u = crate::machines::tests::fleet();
     hosted(&mut u);
@@ -183,8 +195,11 @@ fn github_hosted_jobs_running_are_by_repo_the_most_first() {
         series(vec![
             (json!({"repo": "platform"}), "1"),
             (json!({"repo": "web"}), "3"),
+            (json!({"repo": "platform", "pool": "other"}), "3"),
+            (json!({"repo": "tiny"}), "0.3"),
         ]),
     );
+    // A repo's kinds sum to one row, and one that rounds to 0 is none.
     let h: Vec<(String, u32)> = hosted(&i).into_iter().map(|h| (h.repo, h.n)).collect();
-    assert_eq!(h, [("web".into(), 3), ("platform".into(), 1)]);
+    assert_eq!(h, [("platform".into(), 4), ("web".into(), 3)]);
 }

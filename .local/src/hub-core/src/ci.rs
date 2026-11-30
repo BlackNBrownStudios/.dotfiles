@@ -25,6 +25,10 @@ use crate::links::{Kind, Link};
 use crate::prom::Series;
 use crate::table::{Row, Val};
 
+mod github_hosted;
+use github_hosted::hosted;
+pub use github_hosted::{hosted_running, hosted_unread, Hosted};
+
 /// A running job past this is amber whatever its usual: playground `ci.md` calls a gate that
 /// runs past about an hour a bug to fix, not a wait.
 const LONG_RUN_SECS: i64 = 3600;
@@ -1906,10 +1910,6 @@ impl Row for Queued {
         }
     }
 }
-
-mod github_hosted;
-use github_hosted::hosted;
-pub use github_hosted::{hosted_running, hosted_unread, Hosted};
 
 #[cfg(test)]
 mod tests {

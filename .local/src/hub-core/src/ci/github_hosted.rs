@@ -9,15 +9,18 @@ pub struct Hosted {
     pub n: u32,
 }
 
-/// GitHub's own runners running jobs now, by repo, the most first.
+/// GitHub's own runners running jobs now, by repo, the most first: a repo's series of every kind
+/// summed, one row each, and none that rounds to 0.
 pub(super) fn hosted(infra: &Infra) -> Vec<Hosted> {
-    let mut out: Vec<Hosted> = infra
-        .get("hosted")
-        .iter()
-        .map(|s| Hosted {
-            repo: s.label("repo").into(),
-            n: s.value.unwrap_or(0.0).max(0.0).round() as u32,
-        })
+    let mut by: BTreeMap<String, u32> = BTreeMap::new();
+    for s in infra.get("hosted") {
+        *by.entry(s.label("repo").into()).or_default() +=
+            s.value.unwrap_or(0.0).max(0.0).round() as u32;
+    }
+    let mut out: Vec<Hosted> = by
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(repo, n)| Hosted { repo, n })
         .collect();
     out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.repo.cmp(&b.repo)));
     out
@@ -37,21 +40,21 @@ pub fn hosted_running(infra: &Infra) -> Option<u32> {
 
 /// What runs on machine `host`, taken from `work` (`work_by_host`); for `HOSTED`, GitHub's own
 /// runners' jobs by repo, the most first (`hosted`), with no set, since the machine is the place.
+/// `HOSTED` is read from `hosted` alone, so its work always matches its busy.
 pub(super) fn work_of(
     work: &mut BTreeMap<String, Vec<Work>>,
     infra: &Infra,
     host: &str,
 ) -> Vec<Work> {
-    match work.remove(host) {
-        Some(w) => w,
-        None if host == HOSTED => hosted(infra)
-            .into_iter()
-            .map(|h| Work {
-                repo: h.repo,
-                n: h.n,
-                ..Default::default()
-            })
-            .collect(),
-        None => Vec::new(),
+    if host != HOSTED {
+        return work.remove(host).unwrap_or_default();
     }
+    hosted(infra)
+        .into_iter()
+        .map(|h| Work {
+            repo: h.repo,
+            n: h.n,
+            ..Default::default()
+        })
+        .collect()
 }
