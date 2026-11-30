@@ -50,7 +50,7 @@ fn green() -> Inputs {
         state: json!({
             "generated_epoch": NOW,
             "counts": {"WORKING": 14, "NEEDS": 0, "STALLED": 0},
-            "sessions": [], "asks": [], "main": [], "budget": [], "mail": [], "janitor": [],
+            "sessions": [], "asks": [], "main": [], "budget": [], "janitor": [],
         }),
         queue: Some(Queue::default()),
         watches: Some(vec![
@@ -311,14 +311,12 @@ fn needs_fold_by_kind_in_rank_order() {
         "budget:dream",
         "dream stopped at its budget: $10.",
     ));
-    rows.push(need(Kind::Mail, "mail:a:b", "Critical mail from a: b (x)."));
     let lines = needs(&rows, NOW);
     assert_eq!(
         lines,
         [
             "Answer 9 asks, 1 holding up a session; top: Question 0? (ask ask0A).",
             "dream stopped at its budget: $10.",
-            "Critical mail from a: b (x).",
         ]
     );
 }
@@ -401,7 +399,6 @@ fn the_briefing_fixture_passes_its_lint() {
         need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval"),
         need(Kind::Queue, "ar-4381", "Pick the cap"),
         sheet,
-        need(Kind::Mail, "mail:a:b", "Critical mail from a: b."),
     ];
     i.sales = Some(vec![]);
     i.trader = Some(vec![]);
@@ -571,7 +568,7 @@ fn past_five_kinds_the_last_slot_points_at_home() {
         need(Kind::Session, "lab/s:1", "Dialog"),
         need(Kind::Queue, "q1", "Do q1"),
         need(Kind::Budget, "budget:dream", "dream stopped."),
-        need(Kind::Mail, "mail:a:b", "Critical mail."),
+        need(Kind::Janitor, "janitor:pvc", "pvc stuck."),
     ];
     let lines = needs(&rows, NOW);
     assert_eq!(lines.len(), NEEDS_SHOWN);
@@ -987,9 +984,8 @@ fn projects_say_when_nothing_moved_and_never_read_a_missing_record_as_quiet() {
 }
 
 #[test]
-fn overnight_names_critical_mail_failed_product_work_and_a_red_product_watch() {
+fn overnight_names_failed_product_work_and_a_red_product_watch() {
     let mut i = green();
-    i.home.needs = vec![need(Kind::Mail, "m1", "The prod load balancer alarm fired")];
     let mut bad = item("orb-fix", "orbit:orb-1", "normal");
     bad.project = "orbit".into();
     bad.title = "fix(orb): login (orb-1)".into();
@@ -1006,11 +1002,10 @@ fn overnight_names_critical_mail_failed_product_work_and_a_red_product_watch() {
     }];
     i.releases = Some(vec![r]);
     let o = build(&i).overnight;
-    assert_eq!(o.len(), 3, "{o:?}");
-    assert!(o[0].contains("load balancer"), "{o:?}");
-    assert_eq!(o[1], "orbit: fix(orb): login failed.");
+    assert_eq!(o.len(), 2, "{o:?}");
+    assert_eq!(o[0], "orbit: fix(orb): login failed.");
     assert!(
-        o[2].starts_with("orbit: watch orb-api-health is tripped for 2h"),
+        o[1].starts_with("orbit: watch orb-api-health is tripped for 2h"),
         "{o:?}"
     );
     // negative control: a quiet night says so
@@ -1189,11 +1184,19 @@ fn a_busy_day_of_builds_folds_inside_the_section_cap() {
 #[test]
 fn overnight_folds_a_flood_of_one_kind_after_three() {
     let mut i = green();
-    i.home.needs = (0..7)
-        .map(|k| need(Kind::Mail, &format!("m{k}"), "Alarm"))
-        .collect();
+    i.done = Some(
+        (0..7)
+            .map(|k| {
+                let mut it = item(&format!("orb-{k}"), &format!("orbit:orb-{k}"), "normal");
+                it.project = "orbit".into();
+                it.title = format!("fix(orb): step {k} (orb-{k})");
+                it.status = Some("failed".into());
+                it
+            })
+            .collect(),
+    );
     i.releases = Some(vec![]);
     let o = build(&i).overnight;
     assert_eq!(o.len(), OVERNIGHT_EACH + 1, "{o:?}");
-    assert_eq!(o[OVERNIGHT_EACH], "and 4 more critical mail threads.");
+    assert_eq!(o[OVERNIGHT_EACH], "and 4 more failed work items.");
 }

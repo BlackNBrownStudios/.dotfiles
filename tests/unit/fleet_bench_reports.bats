@@ -3674,12 +3674,12 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-# loose_fixture -- chain_fixture plus a ledger plan whose phases all landed, with epic ar-9, a board feed of two open rows
+# loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
-  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' > "$SANDBOX/done.md"
+  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n- [ ] P4 later\n' > "$SANDBOX/done.md"
   jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
@@ -3708,8 +3708,28 @@ loose_fixture() {
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
 }
 
-@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+@test "chain: plan_rows_loose counts no row of the epic of a plan whose phases all landed (ar-6541)" {
   loose_fixture
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  # NEGATIVE CONTROL above: the open phase makes ar-91 loose; ticked, the epic's row is its own work
+  sed -i 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+}
+
+# loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
+# is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
+loose_from_item_fixture() {
+  loose_fixture
+  sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+}
+
+@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+  loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   run "$SUBJECT" chain --json
@@ -3725,7 +3745,7 @@ loose_fixture() {
 }
 
 @test "chain: a ledger plan whose file is gone counts nothing and writes no error to the probe evidence (ar-6523)" {
-  loose_fixture
+  loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   jq -nc --arg p "$SANDBOX/gone.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"

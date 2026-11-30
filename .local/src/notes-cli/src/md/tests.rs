@@ -671,11 +671,8 @@ fn remove_marker_token_takes_one_key_and_an_empty_comment() {
     assert_eq!(remove_marker_token("- [/] a", "run:"), "- [/] a");
     // a key without a colon is one whole token
     assert_eq!(
-        remove_marker_token(
-            "- [ ] a <!-- tier:backlog-x tier:backlog -->",
-            "tier:backlog"
-        ),
-        "- [ ] a <!-- tier:backlog-x -->"
+        remove_marker_token("- [ ] a <!-- ask-x ask -->", "ask"),
+        "- [ ] a <!-- ask-x -->"
     );
 }
 

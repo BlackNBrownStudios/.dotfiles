@@ -15,6 +15,14 @@
       whole run fits in DEADLINE_S, so the hook's timeout never drops a review. A re-report after fixes
       (a finding with an `outcome`) records nothing. Never fails the tool call: an error goes to
       stderr and exits 0.
+  review-findings lanes
+      the reviewers the record names, one a line: judge-eval's review-fixed lanes.
+  review-findings label [--now EPOCH]
+      every finding and miss in the record labelled against git and the PR store, a JSON array of
+      judge-eval's verdict rows (agent is the reviewer, rule the category, outcome tp, fp, fn,
+      pending or unscorable). judge-eval is the scorer; this is the reader of its truth. The
+      verdicts of a merged PR past its window are kept in REVIEW_FINDINGS_CACHE (default
+      ~/.cache/review-findings/label.json) and not read again; a --now run skips that cache.
 
 The record (REVIEW_FINDINGS, default ~/.agent/reviews/findings.jsonl) is append-only, one JSON
 object a line. A review line: {kind: "review", rid, at, reviewer, repo, root, branch, head, pr,
@@ -33,6 +41,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 RECORD = os.environ.get("REVIEW_FINDINGS") or os.path.expanduser("~/.agent/reviews/findings.jsonl")
 LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
@@ -44,14 +53,36 @@ CTX_LINES = 3
 # written before the hook's own timeout (settings.json, 30) kills it. Past the deadline a call is
 # skipped, and a finding it would have hashed keeps no neighbourhood.
 CALL_TIMEOUT = 8
+# Days after a merge in which a fix or revert commit on the default branch that changes a flagged
+# neighbourhood makes the finding right, and one that changes an unflagged merged line is a miss. A
+# finding is pending until the window closes. Revisit when misses land later than this.
+REVIEW_WINDOW_D = 14
+# A commit subject that fixes or reverts: conventional `fix:`/`fix(x):`, `Fixes`, `Fixed`, `Fixing`,
+# `hotfix`, `bugfix`, `revert` and git's `Revert "..."`.
+FIX_SUBJECT = re.compile(r"^(fix(e[sd]|ing)?|hotfix|bugfix|revert(s|ed)?)\b", re.I)
+# A line shorter than this, stripped, or with no letter or digit (a brace, a blank, `});`), names no
+# code: it is never flagged text and never a miss, so a fix that also touches the brace next to a
+# flagged line is not charged. Revisit when misses on keyword-only lines (else, done) show up.
+MIN_CODE = 3
 DEADLINE_S = 20
 _DEADLINE = time.monotonic() + DEADLINE_S
+# Seconds one label run may spend on the PR store and git: judge-eval and fleet-bench kpi wait on it.
+# Past it every read left is unscorable, never right or wrong. Revisit when a full record needs longer.
+LABEL_S = 30
+# The verdicts of a merged PR whose window has closed, per (clone, merge): final once no read of it
+# failed, so a label run reads git only for PRs still open or in their window. Keyed by this
+# script's hash, so a change to how label scores relabels everything.
+CACHE = os.environ.get("REVIEW_FINDINGS_CACHE") or os.path.expanduser("~/.cache/review-findings/label.json")
 # Seconds the transcript scan may take of DEADLINE_S, leaving the rest for the git calls. A scan
 # cut short records the review with no target and no neighbourhood rather than none at all.
 SCAN_S = 8
 # The transcript is read backwards this many bytes at a time, up to the review command or the
 # ReportFindings call before it, however far back that is.
 CHUNK_BYTES = 1_000_000
+# A reviewer name is a lane name: judge-eval splits its lane list on white space.
+REVIEWER = re.compile(r"[A-Za-z0-9._-]+")
+# The record's timestamps, UTC.
+ISO = "%Y-%m-%dT%H:%M:%SZ"
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
 # The review commands that report through ReportFindings, each its own lane. Another *review
 # command (stack-review returns prose) names the reviewer only when none of these came after the
@@ -75,12 +106,19 @@ ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes -o ConnectTimeout=5"}
 
 
-def bounded(cmd, text=True):
+class Unknown(Exception):
+    """A read label cannot score on: git or the PR store failed or ran out of time."""
+
+
+def bounded(cmd, text=True, strict=False):
     """A command's stdout within call_timeout(), or None when it fails, is missing or the time is
-    up. It runs in its own process group, killed whole on timeout: a grandchild (git's ssh) would
+    up; strict raises Unknown when the time is up, so a cut-short read is never taken for an empty
+    one. It runs in its own process group, killed whole on timeout: a grandchild (git's ssh) would
     otherwise hold the pipes open and keep the wait going past the timeout."""
     t = call_timeout()
     if t <= 0:
+        if strict:
+            raise Unknown("git ran out of time")
         return None
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
@@ -92,6 +130,8 @@ def bounded(cmd, text=True):
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, 9)
         p.communicate()
+        if strict:
+            raise Unknown("git ran out of time")
         return None
     return stdout if p.returncode == 0 else None
 
@@ -130,6 +170,11 @@ def ctx_hash(lines):
     """The neighbourhood's identity: its lines with trailing space dropped, joined. label reads
     every window of a later version of the file the same way."""
     return hashlib.sha1("\n".join(s.rstrip() for s in lines).encode()).hexdigest()[:16]
+
+
+def is_code(s):
+    """Whether a stripped line names code: MIN_CODE long and holding a letter or a digit."""
+    return len(s) >= MIN_CODE and any(c.isalnum() for c in s)
 
 
 def as_line(v):
@@ -268,7 +313,7 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
         branch, head, from_tree = ref, git_out(top, "rev-parse", ref + "^{commit}"), False
     elif other and pr is not None:
         branch, head, from_tree = "", remote_head(top, pr), False
-    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    at = time.strftime(ISO, time.gmtime())
     base = {"at": at, "reviewer": reviewer, "repo": repo, "root": root, "branch": branch,
             "head": head, "pr": pr, "level": level}
     # The clock in ns and the pid keep two reviews of one head in one second apart.
@@ -313,6 +358,470 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
     return len(findings)
 
 
+def at_epoch(v):
+    """A record or PR-store timestamp as an epoch, or None."""
+    try:
+        return datetime.fromisoformat((v or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def read_record():
+    """The record's objects. A line cut short by a kill or a full disk is skipped, never the rest."""
+    rows = []
+    try:
+        with open(RECORD, encoding="utf-8", errors="replace") as f:
+            for x in f:
+                try:
+                    rows.append(json.loads(x))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def line_runs(text, n):
+    """Every run of n consecutive lines in text, first to last."""
+    if text is None or n < 1:
+        return []
+    rows = text.split("\n")
+    if text.endswith("\n"):
+        rows.pop()
+    return [rows[i:i + n] for i in range(0, max(0, len(rows) - n + 1))]
+
+
+def windows(text, n):
+    """The hash of every run of n consecutive lines in text, as ctx_hash reads a neighbourhood."""
+    return {ctx_hash(r) for r in line_runs(text, n)}
+
+
+class Repo:
+    """One clone's git history, read through git and cached for one label run. A read that fails or
+    runs out of time raises Unknown: an empty answer would score a finding right or wrong."""
+
+    def __init__(self, root):
+        self.root = root
+        self.files, self.renames, self.seen_to = {}, {}, None
+        self.ref = out("bash", "-c", '. "$1" && merge_proof_ref "$2"', "review-findings",
+                       os.path.join(LIB, "agent-merge-proof.sh"), root)
+
+    def git(self, *args, text=True):
+        r = bounded(["git", "-C", self.root, *args], text=text, strict=True)
+        if r is None:
+            raise Unknown(f"git {args[0]} failed")
+        return r
+
+    def has(self, sha):
+        """Whether sha is a commit in the clone; a failed rev-parse is a commit it does not have."""
+        return bool(sha) and bool(bounded(["git", "-C", self.root, "rev-parse", "--verify", "--quiet",
+                                           sha + "^{commit}"], strict=True))
+
+    def show(self, sha, path):
+        """The file at sha:path as text, "" when sha has no such file (deleted: its lines are gone)."""
+        key = (sha, path)
+        if key not in self.files:
+            try:
+                self.files[key] = self.git("show", f"{sha}:{path}", text=False).decode("utf-8", "replace")
+            except Unknown:
+                # Absent from the tree, or a failed git: only ls-tree, which lists nothing for a path
+                # the tree lacks, tells them apart.
+                if self.git("ls-tree", "--name-only", sha, "--", path).strip():
+                    raise
+                self.files[key] = ""
+        return self.files[key]
+
+    def renamed(self, old, new, path):
+        """path as it is at `new`, following a rename from `old`; one diff per pair, kept."""
+        key = (old, new)
+        if key not in self.renames:
+            self.renames[key] = {f[1]: f[2] for f in (ln.split("\t") for ln in
+                                 self.git("diff", "--name-status", "-M", old, new).splitlines())
+                                 if f[0].startswith("R") and len(f) == 3}
+        return self.renames[key].get(path, path)
+
+    def observed(self):
+        """The newest time the clone's default branch is known to hold: its tip's commit time or the
+        last fetch, whichever is later. A window ending after it is not read yet. 0 when unknown."""
+        if self.seen_to is None:
+            ct = bounded(["git", "-C", self.root, "log", "-1", "--format=%ct", self.ref or "HEAD"])
+            gd = git_out(self.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            try:
+                fetched = os.path.getmtime(os.path.join(gd, "FETCH_HEAD")) if gd else 0
+            except OSError:
+                fetched = 0
+            self.seen_to = max(int((ct or "0").strip() or 0), fetched)
+        return self.seen_to
+
+    def after(self, merge, until):
+        """[(sha, epoch, subject, [(status, old, new)])] of the default branch's first-parent
+        commits after `merge` up to epoch `until`, oldest first."""
+        if not self.ref:
+            raise Unknown("no default branch ref in the clone")
+        log = self.git("log", "--first-parent", "--reverse", "-M", "--name-status",
+                      f"--until=@{int(until)}", "--format=%x00%H%x09%ct%x09%s", f"{merge}..{self.ref}")
+        commits = []
+        for block in log.split("\0")[1:]:
+            head, _, rest = block.partition("\n")
+            sha, ct, subject = (head.split("\t", 2) + ["", ""])[:3]
+            changes = []
+            for ln in rest.splitlines():
+                f = ln.split("\t")
+                if len(f) >= 2:
+                    changes.append((f[0], f[1], f[-1]))
+            commits.append((sha, int(ct or 0), subject, changes))
+        return commits
+
+    def blamed(self, commit, old, new, merge, read):
+        """Whether `commit` changes a line of `old` (`new` after a rename) that `merge` added and the
+        reviewer saw: blame --first-parent of its parent, the line code (is_code), its text in the
+        file the reviewer read and not in the text it flagged, both from read() -> (text, flagged),
+        called only once a line blames to `merge`."""
+        diff = self.git("diff", "-U0", "-M", f"{commit}^", commit, "--", old, new)
+        seen = flagged = None
+        for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M):
+            n = 1 if count == "" else int(count)
+            if n == 0:
+                continue
+            b = self.git("blame", "--first-parent", "--porcelain", "-L", f"{start},+{n}", f"{commit}^", "--", old)
+            sha = ""
+            for ln in b.splitlines():
+                if re.match(r"^[0-9a-f]{40} ", ln):
+                    sha = ln.split(" ")[0]
+                elif ln.startswith("\t") and sha == merge and is_code(ln[1:].strip()):
+                    if seen is None:
+                        text, flagged = read()
+                        seen = {x.strip() for x in text.split("\n")}
+                    if ln[1:].strip() in seen and ln[1:].strip() not in flagged:
+                        return True
+        return False
+
+
+def pick_pr(r, prs):
+    """The PR a review line was of: its number, else the first PR of its branch still open when it ran."""
+    if r.get("pr") is not None:
+        return next((p for p in prs if p.get("number") == r["pr"]), None)
+    if not r.get("branch") or r["branch"] == "HEAD":
+        return None
+    at = at_epoch(r.get("at")) or 0
+    mine = [p for p in prs if p.get("branch") == r["branch"]
+            and (at_epoch(p.get("closed_at") or p.get("merged_at")) or float("inf")) >= at]
+    return min(mine, key=lambda p: at_epoch(p.get("created_at")) or 0, default=None)
+
+
+def fix_word(subject):
+    """`fix` or `revert`: the word of a fix or revert commit's subject that made it one."""
+    return "revert" if subject.lower().startswith("revert") else "fix"
+
+
+def finding_row(f, outcome, human="", answered=None, unscorable=None):
+    """A finding as judge-eval's verdict row: the reviewer is the agent, the category the rule."""
+    return {"agent": f["reviewer"], "id": f"{f['repo']}#{f.get('pr_n') or '-'} {f.get('file')}:{f.get('line')}",
+            "project": f["repo"], "question": f.get("summary") or "", "rule": f.get("category") or "",
+            "kind": "answer", "want": "fixed", "human": human, "reason": f.get("severity") or "",
+            "at": f["at"], "answered_at": answered, "judge_call": "", "outcome": outcome,
+            "unscorable": unscorable if outcome == "unscorable" else None}
+
+
+def label_finding(f, p, repo, commits, now):
+    """One finding's verdict row, and the sha of the commit that fixed it after merge, or None."""
+    win = REVIEW_WINDOW_D * 86400
+    if p is None:
+        young = now - (at_epoch(f["at"]) or now) < win
+        why = "no PR names its branch" if f.get("pr") is None else f"PR #{f['pr']} not in the PR store"
+        return (finding_row(f, "pending") if young else finding_row(f, "unscorable", unscorable=why)), None
+    if p.get("state") == "OPEN":
+        return finding_row(f, "pending"), None
+    if p.get("state") != "MERGED":
+        return finding_row(f, "unscorable", unscorable="PR closed unmerged"), None
+    if not f.get("ctx"):
+        return finding_row(f, "unscorable", unscorable="no line, or a file the reviewer could not read"), None
+    merge = p.get("merge_sha") or ""
+    final = p.get("head_sha") or ""
+    if not repo.has(merge):
+        return finding_row(f, "unscorable", unscorable="merge not in the clone"), None
+    # The squash merge also holds every PR merged since the review: only the PR head shows this PR's fix.
+    if not repo.has(final):
+        return finding_row(f, "unscorable", unscorable="PR head not in the clone"), None
+    # The file as the PR left it, following a rename since the review.
+    path = repo.renamed(f["head"], final, f["file"]) if repo.has(f.get("head")) else f["file"]
+    if f["ctx"] not in windows(repo.show(final, path), f["ctx_n"]):
+        return finding_row(f, "tp", f"changed before merge ({final[:7]})", p.get("merged_at")), None
+    for sha, ct, subject, changes in commits:
+        moved = [c for c in changes if c[1] == path]
+        if not moved:
+            continue
+        new = moved[0][2]
+        if f["ctx"] not in windows(repo.show(sha, new), f["ctx_n"]):
+            if FIX_SUBJECT.search(subject):
+                return finding_row(f, "tp", f"{fix_word(subject)} after merge ({sha[:7]})", time.strftime(ISO, time.gmtime(ct))), sha
+            # A feature or refactor rewrote the neighbourhood: it may or may not have fixed the
+            # finding, and no later fix can be of it.
+            return finding_row(f, "unscorable", unscorable=f"rewritten by {sha[:7]}, no fix or revert"), None
+        path = new
+    # Untouched counts only once the window has passed, in time and in what the clone has fetched.
+    end = (at_epoch(p.get("merged_at")) or now) + win
+    if end > now or end > repo.observed():
+        return finding_row(f, "pending"), None
+    return finding_row(f, "fp", "untouched in the window"), None
+
+
+def flagged_text(repo, f, final):
+    """The stripped text of a finding's neighbourhood, found by its hash at the head the reviewer
+    read, else at the PR's last head `final`: a review of a working tree numbered its lines with
+    edits the head lacks. Empty when neither has it (changed before merge: none of it merged); a
+    line under MIN_CODE names no code and is left out."""
+    if not f.get("ctx") or not f.get("file"):
+        return set()
+    tries = []
+    if repo.has(f.get("head")):
+        tries.append((f["head"], f["file"]))
+        if repo.has(final):
+            tries.append((final, repo.renamed(f["head"], final, f["file"])))
+    elif repo.has(final):
+        tries.append((final, f["file"]))
+    for sha, path in tries:
+        for rows in line_runs(repo.show(sha, path), f["ctx_n"]):
+            if ctx_hash(rows) == f["ctx"]:
+                return {s.strip() for s in rows if is_code(s.strip())}
+    return set()
+
+
+def label_misses(r, p, repo, unit, flagged):
+    """A reviewer's misses on one merged PR: each fix or revert commit in the window that changes a
+    line the merge added, that the reviewer saw at its head, that no finding of this reviewer moved
+    with, and that is in no neighbourhood the reviewer flagged ({file at its head: text})."""
+    rows, missed = [], set()
+    # Without the head the reviewer read, every line the merge added would read as seen and unflagged.
+    head = r.get("head")
+    if not repo.has(head):
+        raise Unknown("review head not in the clone")
+    for sha, ct, subject, changes in unit["commits"]:
+        if not FIX_SUBJECT.search(subject) or sha in unit["fixed"].get(r["reviewer"], set()):
+            continue
+        if (r["reviewer"], sha) in unit["missed"]:
+            continue
+        hit = False
+        for c in changes:
+            if c[0].startswith("A"):
+                continue
+            def read(c=c, sha=sha):
+                # The file as the reviewer read it, back across any rename since its head.
+                at_head = repo.renamed(f"{sha}^", head, c[1])
+                return repo.show(head, at_head), flagged.get(at_head, frozenset())
+            if repo.blamed(sha, c[1], c[2], p["merge_sha"], read):
+                hit = True
+                break
+        if hit:
+            missed.add((r["reviewer"], sha))
+            rows.append({"agent": r["reviewer"], "id": f"{r['repo']}#{p.get('number')} {sha[:7]}",
+                         "project": r["repo"], "question": subject, "rule": "unflagged", "kind": "miss",
+                         "want": "flagged", "human": f"{fix_word(subject)} after merge ({sha[:7]})", "reason": "",
+                         "at": time.strftime(ISO, time.gmtime(ct)), "answered_at": time.strftime(ISO, time.gmtime(ct)), "judge_call": "", "outcome": "fn",
+                         "unscorable": None})
+    # Kept only once the whole review is read, so a cut-short one leaves no half its misses behind.
+    unit["missed"] |= missed
+    return rows
+
+
+def pr_store(repo):
+    """Every PR of `repo` in the PR store (schedules-sync prs, its one reader), or None when it
+    cannot run or runs out of time: no PR would leave every finding pending or unscorable for want of one."""
+    # A store over 30 minutes old exits 1 and still prints; a finding waits out far longer than that.
+    # One store may take CALL_TIMEOUT, never the whole budget: it reads a local file (0.1 s, 2026-11-30).
+    t = call_timeout()
+    if t <= 0:
+        return None
+    try:
+        r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True,
+                           timeout=t)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # A failed run that printed nothing, or printed what is no JSON, is unread, never an empty store.
+    if r.returncode != 0 and not r.stdout.strip():
+        return None
+    try:
+        rows = json.loads(r.stdout or "[]")
+    except ValueError:
+        return None
+    # A malformed body (not a list, or a row that is not an object) is no PRs, never a crash.
+    return [p for p in rows if isinstance(p, dict)] if isinstance(rows, list) else []
+
+
+def script_hash():
+    """This script's hash: a cache another version of label wrote is not read."""
+    try:
+        with open(os.path.realpath(__file__), "rb") as fh:
+            return hashlib.sha1(fh.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def read_cache(version):
+    """{unit key: {rids, rows}} this version of label kept for this record, or {}."""
+    try:
+        with open(CACHE, encoding="utf-8") as fh:
+            c = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(c, dict) or c.get("version") != version or c.get("record") != RECORD:
+        return {}
+    return {k: v for k, v in (c.get("units") or {}).items()
+            if isinstance(v, dict) and isinstance(v.get("rids"), list) and isinstance(v.get("rows"), list)}
+
+
+def write_cache(version, units):
+    """Replace the cache whole; a failed write leaves the next run to label those PRs again."""
+    try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        tmp = f"{CACHE}.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"version": version, "record": RECORD, "units": units}, fh, separators=(",", ":"))
+        os.replace(tmp, CACHE)
+    except OSError:
+        pass
+
+
+def merged(p):
+    """Whether a PR store row is a merged PR with its merge commit."""
+    return p is not None and p.get("state") == "MERGED" and bool(p.get("merge_sha"))
+
+
+def unit_key(x, pr_of):
+    """The cache key of a review or finding line: its clone and its PR's merge, or None."""
+    p = pr_of.get(x.get("rid"))
+    return f"{x.get('root') or ''}\t{p['merge_sha']}" if merged(p) else None
+
+
+def reviews_by_unit(reviews, pr_of):
+    """({key: {rid}}, {key: PR}) of every review of a merged PR: a key whose reviews changed since
+    it was kept is read again."""
+    rids_of, p_of = {}, {}
+    for r in reviews:
+        k = unit_key(r, pr_of)
+        if k:
+            rids_of.setdefault(k, set()).add(str(r.get("rid")))
+            p_of[k] = pr_of.get(r.get("rid"))
+    return rids_of, p_of
+
+
+def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos, rids):
+    """The cache to keep: every key whose window closed, in time and in what its clone has fetched
+    (Repo.observed), with every read good and no row pending, as {rids, rows}. A kept key this run
+    could not reach (its store unread) stays while its reviews are in the record (`rids`); one whose
+    reviews changed is replaced or dropped."""
+    keep = {k: v for k, v in kept.items() if k in reuse or (k not in rids_of and set(v["rids"]) <= rids)}
+    for k, idx in rows_of.items():
+        end = (at_epoch(p_of[k].get("merged_at")) or now) + REVIEW_WINDOW_D * 86400
+        repo = repos.get(k.split("\t")[0])
+        closed = repo is not None and end <= now and end <= repo.observed()
+        if closed and k not in transient and all(labelled[i]["outcome"] != "pending" for i in idx):
+            keep[k] = {"rids": sorted(rids_of[k]), "rows": [labelled[i] for i in idx]}
+    return keep
+
+
+def label(now, cache=True):
+    """Every finding's verdict and every miss in the record, as judge-eval's verdict rows. The run
+    has LABEL_S of its own, from its start; a read past it is unscorable. With `cache`, a merged PR
+    whose window closed with every read good is read from CACHE, and kept there."""
+    global _DEADLINE
+    _DEADLINE = time.monotonic() + LABEL_S
+    rows = read_record()
+    reviews = [r for r in rows if r.get("kind") == "review"]
+    stores, repos, units, pr_of, labelled, of_rid, flagged, unread = {}, {}, {}, {}, [], {}, {}, {}
+    for r in reviews:
+        if r.get("repo") and r["repo"] not in stores:
+            stores[r["repo"]] = pr_store(r["repo"])
+        pr_of[r.get("rid")] = pick_pr(r, stores.get(r.get("repo")) or [])
+
+    def repo_of(root):
+        if root not in repos and root and os.path.isdir(root):
+            repos[root] = Repo(root)
+        return repos.get(root)
+
+    def unit(root, p):
+        """The fix or revert commits in a merged PR's window, and who flagged or missed each."""
+        key = (root, p["merge_sha"])
+        if key not in units:
+            until = min((at_epoch(p.get("merged_at")) or now) + REVIEW_WINDOW_D * 86400, now)
+            units[key] = {"commits": repos[root].after(p["merge_sha"], until), "fixed": {}, "missed": set()}
+        return units[key]
+
+    rids_of, p_of = reviews_by_unit(reviews, pr_of)
+    version = script_hash() if cache else ""
+    kept = read_cache(version) if cache else {}
+    reuse = {k: v for k, v in kept.items() if k in rids_of and set(v["rids"]) == rids_of[k]}
+    # Indices of each key's rows in `labelled`, and the keys a failed read or a clone lacking a
+    # commit makes no final verdict of.
+    rows_of, transient = {k: [] for k in rids_of if k not in reuse}, set()
+
+    for f in (r for r in rows if r.get("kind") == "finding"):
+        k = unit_key(f, pr_of)
+        if k in reuse:
+            continue
+        p, root = pr_of.get(f.get("rid")), f.get("root") or ""
+        f["pr_n"] = p.get("number") if p else f.get("pr")
+        repo, by = repo_of(root), None
+        if f.get("repo") in stores and stores[f["repo"]] is None:
+            row = finding_row(f, "unscorable", unscorable="PR store unreadable")
+        elif repo is None:
+            row = finding_row(f, "unscorable", unscorable="no clone of the repo")
+            transient.add(k)
+        else:
+            # The lines a finding flagged shield them from its reviewer's misses whatever its own
+            # verdict; flagged lines that cannot be read leave that reviewer's misses on the PR unknown.
+            if merged(p):
+                key = (f["reviewer"], root, p["merge_sha"])
+                try:
+                    flagged.setdefault(key, {}).setdefault(f.get("file"), set()).update(
+                        flagged_text(repo, f, p.get("head_sha") or ""))
+                except Unknown as e:
+                    unread.setdefault(key, str(e))
+                    transient.add(k)
+            try:
+                row, by = label_finding(f, p, repo, unit(root, p)["commits"] if merged(p) else [], now)
+            except Unknown as e:
+                row, by = finding_row(f, "unscorable", unscorable=str(e)), None
+                transient.add(k)
+            if row["unscorable"] in ("merge not in the clone", "PR head not in the clone"):
+                transient.add(k)
+        of_rid.setdefault(f.get("rid"), []).append(len(labelled))
+        if k:
+            rows_of[k].append(len(labelled))
+        labelled.append(row)
+        if by:
+            unit(root, p)["fixed"].setdefault(f["reviewer"], set()).add(by)
+    # Misses only for a review that left its review line, so a reviewer that never saw the PR has
+    # none; a review with no findings has them too.
+    for r in reviews:
+        p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", unit_key(r, pr_of)
+        repo = repo_of(root) if k not in reuse else None
+        if not merged(p) or repo is None:
+            continue
+        key = (r["reviewer"], root, p["merge_sha"])
+        try:
+            if key in unread:
+                raise Unknown(f"flagged lines: {unread[key]}")
+            misses = label_misses(r, p, repo, unit(root, p), flagged.get(key, {}))
+            rows_of[k] += range(len(labelled), len(labelled) + len(misses))
+            labelled += misses
+        except Unknown as e:
+            transient.add(k)
+            # Its misses unknown, the review's findings are not scored either: a recall over the
+            # findings alone would be too high.
+            for i in of_rid.get(r.get("rid"), []):
+                if labelled[i]["outcome"] in ("tp", "fp"):
+                    labelled[i].update(outcome="unscorable", human="", answered_at=None, unscorable=f"misses unread: {e}")
+    if cache:
+        keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos,
+                           {str(r.get("rid")) for r in reviews})
+        if keep != kept:
+            write_cache(version, keep)
+    for v in reuse.values():
+        labelled += v["rows"]
+    return labelled
+
+
 def cmd_record(argv):
     hook, reviewer, pr, level = False, None, None, None
     while argv:
@@ -335,12 +844,15 @@ def cmd_record(argv):
         other = pr is not None
         reviewer = name or "code-review"
         data = data.get("tool_input") or {}
+    reviewer = reviewer or "code-review"
+    if not REVIEWER.fullmatch(reviewer):
+        raise SystemExit(f"reviewer name {reviewer!r} is not letters, digits, dot, dash or underscore")
     findings = data.get("findings", []) if isinstance(data, dict) else data
     if not isinstance(findings, list):
         raise SystemExit("stdin holds no findings list")
     if any(isinstance(f, dict) and f.get("outcome") for f in findings):
         return
-    append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other,
+    append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer, pr, level, ref, other,
                   pr_repo, blind)
 
 
@@ -348,6 +860,18 @@ def main():
     argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
+        return 0
+    if argv[0] == "lanes":
+        print("\n".join(sorted({r.get("reviewer") for r in read_record()
+                                if r.get("kind") == "review" and REVIEWER.fullmatch(str(r.get("reviewer") or ""))})))
+        return 0
+    if argv[0] == "label":
+        if argv[1:] and not (len(argv) == 3 and argv[1] == "--now" and re.fullmatch(r"[0-9]{1,12}", argv[2])):
+            print("usage: review-findings label [--now EPOCH]", file=sys.stderr)
+            return 2
+        # A --now run is no run of today, so it neither reads nor keeps the cache.
+        now = int(argv[2]) if argv[1:] else time.time()
+        print(json.dumps(label(now, cache=not argv[1:]), separators=(",", ":")))
         return 0
     if argv[0] != "record":
         print(f"review-findings: unknown command {argv[0]}", file=sys.stderr)

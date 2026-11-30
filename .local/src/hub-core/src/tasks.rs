@@ -30,11 +30,8 @@ pub struct Project {
     pub dir: String,
     pub version: Option<String>,
     pub open: usize,
-    /// The agent sheet's open rows on its board: the backlog tier (`agent_backlog`) left out.
+    /// The agent sheet's open rows on its board.
     pub agent_open: usize,
-    /// The agent sheet's open rows still carrying the retired `tier:backlog` token, which the sweep
-    /// strips.
-    pub agent_backlog: usize,
     /// The human sheet's open feature epics aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones aimed at none; standing `<system> to standard` epics are in neither.
     pub epic_open: usize,
@@ -57,12 +54,11 @@ pub struct Sprint {
 }
 
 impl Project {
-    /// Its window, agent board, Backlog tier and feature epics, as the tiers line shows them.
+    /// Its window, agent board and feature epics, as the tiers line shows them.
     pub fn tiers(&self) -> Tiers {
         Tiers {
             sprint: self.sprint.unwrap_or_default(),
             board: self.agent_open,
-            backlog: self.agent_backlog,
             epics: self.epic_open,
             epic_backlog: self.epic_backlog,
         }
@@ -98,6 +94,9 @@ pub struct Row {
     /// That prefix's area (`ci`, `gameplay`, ...).
     pub area: Option<String>,
     pub state: String,
+    /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
+    /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
+    pub held_until: Option<String>,
     pub priority: String,
     pub tier: Option<u8>,
     pub worker: Option<String>,
@@ -149,9 +148,6 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
-    /// The agent row carries the retired `tier:backlog` token, which the sweep strips, so
-    /// no Board count holds it, and its `section` is `backlog`, after the board's `board` rows.
-    pub backlog: bool,
 }
 
 /// The sections in sheet order, then a row in none (a playtest check). `board` is the agent
@@ -220,7 +216,7 @@ pub const ACTION_DROP: &str = "drop";
 impl Row {
     /// The actions an open row takes: a closed row is the record and takes none; a playtest
     /// check has no version and no edit, so `notes` takes add, done and drop there; any other
-    /// open row can also be started (when `open`, not yet doing), moved a release, edited,
+    /// open row can also be started (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
@@ -228,7 +224,7 @@ impl Row {
         }
         let mut a = Vec::new();
         let versioned = self.lane != "playtest";
-        if versioned && self.state == "open" {
+        if versioned && self.state == "open" && !self.held() {
             a.push("start");
         }
         a.push(ACTION_DONE);
@@ -259,8 +255,12 @@ impl Row {
                 .chain(prs)
                 .collect()
         } else {
+            let held = self.held_words();
             let at = forecast.map(|f| format!("~{}", short_day(f)));
-            self.queue.clone().into_iter().chain(at).collect()
+            held.into_iter()
+                .chain(self.queue.clone())
+                .chain(at)
+                .collect()
         };
         words.join("  ")
     }
@@ -269,6 +269,22 @@ impl Row {
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
         self.section.as_deref() == Some("epics")
+    }
+
+    /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
+    pub fn held(&self) -> bool {
+        self.state == "open" && self.held_until.is_some()
+    }
+
+    /// `held to 12-01 02:00`: what a board draws for a held row, None for any other.
+    pub fn held_words(&self) -> Option<String> {
+        let at = self.held_until.as_deref().filter(|_| self.held())?;
+        let (day, time) = at.split_once('T').unwrap_or((at, ""));
+        Some(
+            format!("held to {} {time}", crate::text::short_day(day))
+                .trim_end()
+                .to_string(),
+        )
     }
 
     /// Started (`[/]`).
@@ -302,6 +318,7 @@ impl crate::table::Row for Row {
     const STATES: &'static [&'static str] = &[
         "all",
         "in progress",
+        "held",
         "epics",
         "filed today",
         "urgent",
@@ -324,6 +341,7 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "lane" => text(&self.lane),
+            "state" if self.held() => text("held"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
             "version" => some(self.release()),
@@ -346,15 +364,18 @@ impl crate::table::Row for Row {
     }
 
     /// Every chip but `epics` lists tasks: an epic is a deliverable, listed on its own chip with
-    /// what hangs under it. An `id:=` term still finds one on the default chip (`PIN`).
+    /// what hangs under it. A held row is not work that can start, so it lists on `held`. An
+    /// `id:=` term still finds either on the default chip (`PIN`).
     fn in_default(&self) -> bool {
-        !self.is_epic()
+        !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
             "epics" => self.is_epic(),
             "in progress" => self.doing() && !self.is_epic(),
+            // Open rows dispatch holds until their `#at/` date: off the default chip, here.
+            "held" => self.held() && !self.is_epic(),
             "filed today" => self.filed_today && !self.is_epic(),
             // Asks of work still open: a closed row is Done's, not the chip's.
             "urgent" => self.state != "done" && self.priority == "urgent" && !self.is_epic(),
@@ -458,8 +479,7 @@ pub struct FocusOpen {
 /// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line. `sprint` is every release window summed, the
-/// tiers line's Sprint and waybar's `S`. No reader counts for itself. An agent row on the backlog
-/// tier is in `backlog` alone, never in the others. `epic_open` and `epic_backlog` are every project's.
+/// tiers line's Sprint and waybar's `S`. No reader counts for itself. `epic_open` and `epic_backlog` are every project's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
@@ -468,27 +488,25 @@ pub struct Totals {
     pub human: usize,
     pub agent: usize,
     pub playtest: usize,
-    pub backlog: usize,
     pub epic_open: usize,
     pub epic_backlog: usize,
     pub sprint: Sprint,
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
-/// windows' Sprint, the board (Today), its Backlog tier, epics aimed at a release, and epics
+/// windows' Sprint, the board (Today), epics aimed at a release, and epics
 /// aimed at none (notes-cli `epics::strip_counts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
-    pub backlog: usize,
     pub epics: usize,
     pub epic_backlog: usize,
 }
 
 impl Tiers {
     /// The one form every surface shows, the words `notes board` and `notes doctor` print
-    /// (notes-cli `board::tiers`): `Sprint 12/71 | Today 75 | Backlog 210 | Epics 4 | Epic
+    /// (notes-cli `board::tiers`): `Sprint 12/71 | Today 75 | Epics 4 | Epic
     /// backlog 12`, the Sprint left out when no window is recorded.
     pub fn words(&self) -> String {
         let head = if self.sprint.committed > 0 {
@@ -497,8 +515,8 @@ impl Tiers {
             String::new()
         };
         format!(
-            "{head}Today {} | Backlog {} | Epics {} | Epic backlog {}",
-            self.board, self.backlog, self.epics, self.epic_backlog
+            "{head}Today {} | Epics {} | Epic backlog {}",
+            self.board, self.epics, self.epic_backlog
         )
     }
 }
@@ -764,7 +782,7 @@ impl Feed {
             .sum()
     }
 
-    /// The release windows, agent board and backlog counts and the feature epics in
+    /// The release windows, agent board count and the feature epics in
     /// [`Tiers::words`]: every project's from `totals`, one project's from its `projects` entry.
     /// None when the feed carries neither (an older notes, or a project it does not list), so a
     /// view shows nothing rather than a 0. The epic pair and the sprint default to 0 on a notes
@@ -774,7 +792,6 @@ impl Feed {
             None => self.totals.map(|t| Tiers {
                 sprint: t.sprint,
                 board: t.agent,
-                backlog: t.backlog,
                 epics: t.epic_open,
                 epic_backlog: t.epic_backlog,
             })?,
