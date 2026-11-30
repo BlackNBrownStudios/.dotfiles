@@ -168,10 +168,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
             (focus_keep, focus_defer) = route_by_due(&carried, today);
         }
 
-        phone_block = crate::phone::block(
-            &p.phone_heading,
-            &crate::phone::carried(&content, &p.phone_heading),
-        );
+        phone_block = crate::phone::carry_block(&content, &p.phone_heading);
 
         // `## Due` is GONE — one task list, not two. It existed as "on deck" beside Focus's
         // "now", but the split cost more than it bought: two lists in one note means every

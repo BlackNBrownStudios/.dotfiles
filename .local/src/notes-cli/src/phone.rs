@@ -329,7 +329,7 @@ fn write(p: &Profile, log: &Logger, op: &Op) -> Result<i32> {
 
 /// The open lines of the previous note's section, as they are: what `notes today` carries. A
 /// ticked line stays in the note it was ticked in, and prose and a repeat are not items.
-pub(crate) fn carried(prev: &str, heading: &str) -> Vec<String> {
+fn carried(prev: &str, heading: &str) -> Vec<String> {
     let mut keep: Vec<String> = Vec::new();
     for l in md::section_lines(prev, heading).unwrap_or_default() {
         if md::is_open_task(&l) && !keep.contains(&l) {
@@ -341,7 +341,8 @@ pub(crate) fn carried(prev: &str, heading: &str) -> Vec<String> {
 
 /// The section a new note opens with, or nothing when no line carried (`add` creates the
 /// heading on first use).
-pub(crate) fn block(heading: &str, lines: &[String]) -> String {
+pub(crate) fn carry_block(prev: &str, heading: &str) -> String {
+    let lines = carried(prev, heading);
     if lines.is_empty() {
         return String::new();
     }
