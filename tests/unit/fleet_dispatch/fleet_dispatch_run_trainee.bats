@@ -268,7 +268,7 @@ load 'fleet_dispatch_run_trainee'
   row agent-runtime agent t3-a '- [ ] wt done never reaps (worktree.sh:213) #tier/3 #high'
   pr_lane_verdict t3-a wt
   # No verdict: no claude session pulls it, a trainee does.
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok tier:backlog -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   run trainee_rows
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok

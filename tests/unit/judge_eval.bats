@@ -11,6 +11,8 @@ setup() {
   sandbox_init basic
   JUDGE_EVAL="$REPO_ROOT/.local/bin/judge-eval"
   export AGENTCTL_CONF_DIR="$HOME/conf" AGENTCTL_CALLS="$HOME/calls.jsonl" FLEET_DISPATCH_DIR="$HOME/dispatch"
+  # The findings record: empty unless review_fixture writes one, so no review lane by default.
+  export REVIEW_FINDINGS="$HOME/findings.jsonl"
   unset AGENT_ASK_DELAY_RULES
   mkdir -p "$AGENTCTL_CONF_DIR" "$FLEET_DISPATCH_DIR" "$HOME/.agent/asks/demo"
   echo 'ask policy v2' > "$HOME/ask-policy.md"; echo 'dispatch policy v1' > "$HOME/dispatch-policy.md"
@@ -250,7 +252,7 @@ ask_fixture() {
   assert_equal "$(jq -Sc . <<<"$output")" "$(jq -Sc . <<'EOF'
 {"ask_answered_pct":{"28d":30.8,"7d":30.8},"ask_human_only_pct":{"28d":0,"7d":0},"ask_unclear_pct":{"28d":7.7,"7d":7.7},
  "dispatch_false_defer_pct":{"28d":null,"7d":null},"judge_errors":{"28d":3,"7d":2},"judge_human_only_live_pct":{"28d":null,"7d":null},
- "judge_precision":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
+ "judge_precision":{"28d":null,"7d":null},"review_precision":{"28d":null,"7d":null},"review_recall":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
  "runner_score_inbox_priority":{"28d":null,"7d":null},"runner_score_inbox_triage":{"28d":null,"7d":null}}
 EOF
 )"
@@ -834,4 +836,264 @@ prompts_fixture() {
   assert_success
   assert_line 'no conf named a-script (it is a script)'
   assert_line --partial 'b@repo=0"'
+}
+
+# rc <days ago> <subject>: commit everything in the review fixture repo, dated that many days ago
+rc() {
+  local at; at="$(date -d "$1 days ago" -Iseconds)"
+  git -C "$R" add -A && GIT_AUTHOR_DATE="$at" GIT_COMMITTER_DATE="$at" git -C "$R" -c user.name=t -c user.email=t@t commit -qm "$2"
+}
+
+# flag <pr> <file> <line>: /code-review's one finding on <file>:<line> of the checkout as it is now
+flag() {
+  (cd "$R" && printf '[{"file":"%s","line":%s,"category":"correctness","severity":"important","summary":"pr %s"}]' "$2" "$3" "$1" \
+    | "$REPO_ROOT/.local/bin/review-findings" record --reviewer code-review --pr "$1")
+}
+
+# merge <pr> <days ago>: squash-merge branch p<pr> onto main then, and add the PR to the store
+merge() {
+  local head; head="$(git -C "$R" rev-parse "p$1")"
+  git -C "$R" checkout -q main && git -C "$R" merge -q --squash "p$1" && rc "$2" "feat: pr $1"
+  jq -cn --argjson n "$1" --arg h "$head" --arg m "$(git -C "$R" rev-parse HEAD)" --arg at "$(date -u -d "$2 days ago" +%FT%TZ)" \
+    '{number: $n, branch: "p\($n)", state: "MERGED", created_at: $at, merged_at: $at, closed_at: $at, head_sha: $h, merge_sha: $m}' >> "$HOME/store.jsonl"
+}
+
+# review_fixture: a repo of squash-merged PRs and the commits after them, one /code-review finding
+# on each PR, and the PR store (schedules-sync prs, canned). Every finding is on correctness.
+#   PR 1: the flagged line changes on the PR before it merges: right.
+#   PR 2: merged 32 days ago, its file renamed after and the line never fixed: wrong.
+#   PR 3: its file moved, then a fix changes the flagged line: right; a second fix changes a line
+#         PR 3 added that nothing flagged: a miss. A fix of a line added after the review, a fix
+#         of another line in the flagged neighbourhood, and a fix that only renames, are no miss.
+#   PR 4: still open; PR 5: merged a day ago and untouched: both pending.
+review_fixture() {
+  R="$HOME/rr"
+  git init -q -b main "$R"
+  git -C "$R" remote add origin https://github.com/o/r.git
+  for f in a b c; do seq 1 20 | sed "s/^/$f /" > "$R/$f.sh"; done
+  rc 40 "init"
+  git -C "$R" checkout -qb p1 main; sed -i 's/^a 10$/a 10 bug/' "$R/a.sh"; rc 37 "feat: a"
+  flag 1 a.sh 10
+  sed -i 's/^a 10 bug$/a 10 ok/' "$R/a.sh"; rc 36 "review: a"; merge 1 35
+  git -C "$R" checkout -qb p2 main; sed -i 's/^b 5$/b 5 new/' "$R/b.sh"; rc 33 "feat: b"
+  flag 2 b.sh 5; merge 2 32
+  git -C "$R" mv b.sh bb.sh; rc 31 "refactor: rename b"
+  git -C "$R" checkout -qb p3 main; sed -i 's/^c 5$/c 5 new/; s/^c 10$/c 10 new/; s/^c 12$/c 12 new/; s/^c 15$/c 15 new/' "$R/c.sh"; rc 31 "feat: c"
+  flag 3 c.sh 10
+  sed -i 's/^c 17$/c 17 late/' "$R/c.sh"; rc 31 "feat: c 17, after the review"; merge 3 30
+  mkdir "$R/d"; git -C "$R" mv c.sh d/c.sh; rc 29 "chore: move c"
+  sed -i 's/^c 10 new$/c 10 fixed/' "$R/d/c.sh"; rc 28 "fix: c 10"
+  sed -i 's/^c 15 new$/c 15 fixed/' "$R/d/c.sh"; rc 27 "fix(c): c 15"
+  sed -i 's/^c 12 new$/c 12 fixed/' "$R/d/c.sh"; rc 27 "fix: c 12, in the flagged lines"
+  sed -i 's/^c 17 late$/c 17 fixed/' "$R/d/c.sh"; rc 26 "fix: c 17"
+  git -C "$R" mv d/c.sh d/cc.sh; rc 25 "fix: name c"
+  git -C "$R" checkout -qb p4 main; sed -i 's/^a 3$/a 3 new/' "$R/a.sh"; rc 2 "feat: a 3"
+  flag 4 a.sh 3
+  jq -cn '{number: 4, branch: "p4", state: "OPEN", created_at: "2026-01-01T00:00:00Z"}' >> "$HOME/store.jsonl"
+  git -C "$R" checkout -qb p5 main; sed -i 's/^a 18$/a 18 new/' "$R/a.sh"; rc 2 "feat: a 18"
+  flag 5 a.sh 18; merge 5 1
+  git -C "$R" update-ref refs/remotes/origin/main main
+  printf '#!/usr/bin/env bash\njq -sc . "%s"\n' "$HOME/store.jsonl" > "$SANDBOX/bin/schedules-sync"
+  chmod +x "$SANDBOX/bin/schedules-sync"
+}
+
+@test "review-fixed: each finding is right, wrong or pending by what git did to its lines, and an unflagged fix is a miss" {
+  review_fixture
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  run -0 jq -c 'map([(.id | sub(" .*"; "")), .outcome, .rule, (.human | sub(" [(].*"; ""))]) | sort' <<<"$output"
+  assert_output '[["o/r#1","tp","correctness","changed before merge"],["o/r#2","fp","correctness","untouched in the window"],["o/r#3","fn","unflagged","fix after merge"],["o/r#3","tp","correctness","fix after merge"],["o/r#4","pending","correctness",""],["o/r#5","pending","correctness",""]]'
+  # The miss is the c 15 fix, the hit the c 10 one, each named by its commit.
+  assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
+}
+
+# rf_label <python>: review-findings label over the fixture after <python> ran with the module as m
+# (to make a git read fail or run out of time), as [id, outcome, unscorable] sorted.
+rf_label() {
+  timeout 60 python3 - "$REPO_ROOT/.local/bin/review-findings" <<PY | jq -c 'map([(.id | sub(" .*"; "")), .outcome, .unscorable]) | sort'
+import importlib.machinery, importlib.util, json, sys, time
+loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
+loader.exec_module(m)
+$1
+print(json.dumps(m.label(time.time())))
+PY
+}
+
+@test "review-fixed: a review with no findings still has its misses, and a reviewer's own flagged lines are no miss" {
+  review_fixture
+  # code-review's c 10 neighbourhood holds c 12, so the c 12 fix is not its miss.
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  run -0 jq -c '[.[] | select(.outcome == "fn") | [.agent, .question]] | sort' <<<"$output"
+  assert_output '[["code-review","fix(c): c 15"]]'
+  # kb-reviewer read PR 3 at its last head and flagged nothing, in a record with no finding on this
+  # clone: every fix of a line the PR added is its miss, the c 12 fix among them.
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  run -0 jq -c '[.[] | [.agent, .outcome, .question]] | sort' <<<"$output"
+  assert_output '[["kb-reviewer","fn","fix(c): c 15"],["kb-reviewer","fn","fix: c 10"],["kb-reviewer","fn","fix: c 12, in the flagged lines"],["kb-reviewer","fn","fix: c 17"]]'
+}
+
+@test "review-fixed: a neighbourhood rewritten by a commit that is no fix is unscorable, never untouched" {
+  review_fixture
+  git -C "$R" checkout -q main
+  sed -i 's/^b 5 new$/b 5 rewritten/' "$R/bb.sh"; rc 20 "refactor: b"
+  git -C "$R" update-ref refs/remotes/origin/main main
+  run -0 rf_label ''
+  assert_line --partial '["o/r#2","unscorable","rewritten by '
+  refute_output --partial '"fp"'
+}
+
+@test "review-fixed: a git read that fails or runs out of time is unscorable, never right or wrong" {
+  review_fixture
+  # The default branch's log runs out of time: every merged PR's findings are unscorable, and no miss is read.
+  run -0 rf_label '
+b = m.bounded
+def slow(cmd, *a, **k):
+    if "log" in cmd and k.get("strict"):
+        raise m.Unknown("git ran out of time")
+    return b(cmd, *a, **k)
+m.bounded = slow'
+  assert_output '[["o/r#1","unscorable","git ran out of time"],["o/r#2","unscorable","git ran out of time"],["o/r#3","unscorable","git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","git ran out of time"]]'
+  # git show fails on a file the tree has: PR 1's finding was right only because its neighbourhood read as gone.
+  run -0 rf_label '
+b = m.bounded
+m.bounded = lambda cmd, *a, **k: None if "show" in cmd else b(cmd, *a, **k)'
+  assert_line --partial '["o/r#1","unscorable","git show failed"]'
+  refute_output --partial '"tp"'
+  # A finding unscorable on its own reads still shields the lines it flagged: the c 10 and c 12 fixes
+  # are no miss of code-review, though its c 10 finding was not scored.
+  run -0 rf_label '
+def lost(*a, **k):
+    raise m.Unknown("git ran out of time")
+m.label_finding = lost'
+  assert_line --partial '"fn",null]'
+  run -0 jq -c '[.[] | select(.[1] == "fn")] | length' <<<"$output"
+  assert_output 1
+  # Flagged lines that cannot be read leave the reviewer's misses unknown, so its findings are not scored either.
+  run -0 rf_label '
+def lost(*a, **k):
+    raise m.Unknown("git ran out of time")
+m.flagged_text = lost'
+  refute_output --partial '"fn"'
+  refute_output --partial '"tp"'
+  assert_line --partial '["o/r#3","unscorable","misses unread: flagged lines: git ran out of time"]'
+  # The hook's deadline, long past by the time a label run imports the module, is not label's: it has its own.
+  run -0 rf_label 'm._DEADLINE = time.monotonic() - 1'
+  assert_line --partial '["o/r#1","tp",null]'
+  # Out of time from the start: the PR store is not even read.
+  run -0 rf_label 'm.LABEL_S = 0'
+  assert_output '[["o/r#1","unscorable","PR store unreadable"],["o/r#2","unscorable","PR store unreadable"],["o/r#3","unscorable","PR store unreadable"],["o/r#4","unscorable","PR store unreadable"],["o/r#5","unscorable","PR store unreadable"]]'
+}
+
+@test "review-fixed: a deleted file's lines are gone, and label refuses a --now that is not an epoch" {
+  review_fixture
+  run -0 timeout 20 python3 - "$REPO_ROOT/.local/bin/review-findings" "$R" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
+loader.exec_module(m)
+r = m.Repo(sys.argv[2])
+assert r.show("main", "gone.sh") == ""
+assert r.show("main", "a.sh").startswith("a 1\n")
+try:
+    m.Repo(sys.argv[2] + "/no-such-dir").show("main", "a.sh")
+    raise SystemExit("a failed git read was taken for a deleted file")
+except m.Unknown:
+    pass
+PY
+  run -2 "$REPO_ROOT/.local/bin/review-findings" label --now soon
+  assert_output --partial 'usage: review-findings label'
+  run -2 "$REPO_ROOT/.local/bin/review-findings" label --now
+}
+
+@test "review-fixed: Fixes, Fixed, hotfix and bugfix subjects are fixes, and a PR the review named that the store lacks says so" {
+  run -0 timeout 20 python3 - "$REPO_ROOT/.local/bin/review-findings" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
+loader.exec_module(m)
+for s in ("fix: a", "fix(x): a", "Fixes #12", "fixed the thing", "Fixing x", "hotfix: a", "bugfix: a", 'Revert "x"', "revert: x", "reverts a"):
+    assert m.FIX_SUBJECT.search(s), s
+for s in ("fixture: a", "prefix: a", "feat: fix a", "reverting soon"):
+    assert not m.FIX_SUBJECT.search(s), s
+PY
+  review_fixture
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  git -C "$R" checkout -q p3
+  (cd "$R" && printf '[{"file":"c.sh","line":10}]' | "$REPO_ROOT/.local/bin/review-findings" record --pr 99)
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(( $(date +%s) + 30 * 86400 ))"
+  run -0 jq -c 'map(.unscorable)' <<<"$output"
+  assert_output '["PR #99 not in the PR store"]'
+}
+
+@test "review-fixed: a review head the clone lacks leaves the review's misses unread, never every merged line a miss" {
+  review_fixture
+  jq -c --arg z "$(printf '%040d' 0)" 'if .pr == 3 then .head = $z else . end' "$REVIEW_FINDINGS" > "$HOME/f.tmp"
+  mv "$HOME/f.tmp" "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
+  run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
+  assert_output '[["unscorable","misses unread: review head not in the clone"]]'
+}
+
+@test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {
+  review_fixture
+  # PR 6 adds a 6 and a brace under it; its finding is fixed, then a fix deletes only the brace.
+  git -C "$R" checkout -qb p6 main; sed -i 's/^a 6$/a 6 new\n}/' "$R/a.sh"; rc 24 "feat: a 6"
+  flag 6 a.sh 6; merge 6 23
+  sed -i 's/^a 6 new$/a 6 ok/' "$R/a.sh"; rc 22 "fix: a 6"
+  sed -i '/^}$/d' "$R/a.sh"; rc 21 "fix: a 6 brace"
+  # PR 7 is reviewed with 8 lines above its change not yet committed: the finding's line 13 is
+  # f 5 new, line 5 at the head. Its neighbourhood holds f 7 new, so the f 7 fix is no miss.
+  seq 1 20 | sed 's/^/f /' > "$R/f.sh"; rc 20 "chore: f"
+  git -C "$R" checkout -qb p7 main; sed -i 's/^f 5$/f 5 new/; s/^f 7$/f 7 new/' "$R/f.sh"; rc 19 "feat: f"
+  { seq 1 8 | sed 's/^/head /'; cat "$R/f.sh"; } > "$HOME/f.tmp" && mv "$HOME/f.tmp" "$R/f.sh"
+  flag 7 f.sh 13; rc 19 "feat: f header"; merge 7 18
+  sed -i 's/^f 5 new$/f 5 ok/' "$R/f.sh"; rc 17 "fix: f 5"
+  sed -i 's/^f 7 new$/f 7 ok/' "$R/f.sh"; rc 16 "fix: f 7, in the flagged lines"
+  git -C "$R" update-ref refs/remotes/origin/main main
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
+  run -0 jq -c '[.[] | select(.id | test("#[67] ")) | [(.id | sub(" .*"; "")), .outcome]] | sort' <<<"$output"
+  assert_output '[["o/r#6","tp"],["o/r#7","tp"]]'
+}
+
+@test "review-fixed: label keeps a merged PR's verdicts once its window closed, and reads it again for a new review" {
+  review_fixture
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert [ -s "$HOME/.cache/review-findings/label.json" ]
+  # git now fails on every read: PRs 1 to 3 come from the cache, PR 5 (in its window) is read again
+  # and is unscorable (the default-branch lookup fails first).
+  broke='
+def broke(cmd, *a, **k):
+    if k.get("strict"):
+        raise m.Unknown("git broke")
+    return None
+m.bounded = broke'
+  run -0 rf_label "$broke"
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","no default branch ref in the clone"]]'
+  # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  run -0 rf_label "$broke"
+  assert_output --partial '["o/r#1","tp",null]'
+  assert_output --partial '["o/r#3","unscorable",'
+  refute_output --partial '"fn"'
+}
+
+@test "review-fixed: judge-eval scores each reviewer as a lane, precision next to recall" {
+  review_fixture
+  run -0 "$JUDGE_EVAL" code-review --json
+  run -0 jq -c '.agents[0] | [.score, .total.verdicts, .total.tp, .total.fp, .total.fn, .total.pending, .total.coverage, .total.precision, .total.recall,
+    .total.false_defer_pct, (.rules | map([.rule, .recall]))]' <<<"$output"
+  assert_output '["review-fixed",6,2,1,1,2,100,66.7,66.7,null,[["correctness",null],["unflagged",null]]]'
+  run -0 "$JUDGE_EVAL" code-review
+  assert_line 'code-review  reviewer'
+  assert_line --partial 'precision [95%] recall f-defer'
+  # scored counts the miss: 2 right, 1 wrong, 1 missed.
+  assert_line --regexp '^  all +6 +0 +100% +4 +66.7% \[[0-9.]+-[0-9.]+\] +66.7% +- '
+  refute_output --partial 'shadow'
+  # Under 10 scored findings the pooled KPIs stay unset.
+  run -0 "$JUDGE_EVAL" kpi --json
+  assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
 }
