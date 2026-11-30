@@ -1279,6 +1279,11 @@ pub fn channels(runner: &dyn Runner, project: &str) -> Result<Vec<Release>, Stri
     }
 }
 
+/// A project's [`badge`], leading to its releases (`Kind::ProjectReleases`).
+pub fn project_badge(rows: &[Release], project: &str) -> Option<Badge> {
+    badge(rows).map(|b| b.linked(crate::links::Kind::ProjectReleases, project))
+}
+
 /// The badge for a project's [`channels`], the same words as its row on the tab; None when it
 /// has none.
 pub fn badge(rows: &[Release]) -> Option<Badge> {
