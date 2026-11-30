@@ -264,6 +264,14 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" 'STALLED'
 }
 
+@test "the STALLED promotion logs its why, so a triage row has detail (ar-6922)" {
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  SERVICE_RESULT=exit-code EXIT_STATUS=1 run "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_success
+  run tail -1 "$AGENTCTL_STATE_DIR/probe/activity.log"
+  assert_output --regexp '^\[[0-9T:+-]+\] outcome=STALLED why: exited without reporting an outcome \(result=exit-code exit=1\)$'
+}
+
 @test "a runner's own verdict survives the stop envelope" {
   # The whole point: the engine only fills the gap. A runner that DID report must
   # not have its answer overwritten with STALLED.
