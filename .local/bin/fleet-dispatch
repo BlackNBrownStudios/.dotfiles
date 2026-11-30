@@ -9028,7 +9028,7 @@ headroom_last() {
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
-# the board's today, negative once overdue, null with no due day), left out with the totals; held_s, how long a
+# the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310).
@@ -9046,7 +9046,7 @@ cmd_stats() {
   hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
-  board=$(notes board --json 2>/dev/null | jq -c 'select(.totals.open != null)
+  board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
     | def day: strptime("%Y-%m-%d") | mktime;
       (try (.today | day) catch null) as $today
       | {board_agent: .totals.agent, board_backlog: .totals.backlog}
@@ -9055,7 +9055,7 @@ cmd_stats() {
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
                rows_out: $s.done, opened: $s.opened, due: $s.due,
                days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
-         else {} end)' 2>/dev/null)
+         else {} end) + board_projects' 2>/dev/null)
   load_focus
   read -r held_since _ < <(held_state)
   started=$(last_run_start); [ -z "$started" ] || started=$(date -d "$started" +%s 2>/dev/null)
