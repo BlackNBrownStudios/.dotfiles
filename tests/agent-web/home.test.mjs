@@ -59,7 +59,7 @@ const WHAT = { stopped: "dispatch", red: "nightly failed" };
 const ranked = (needs) => needs.map((n, i) => {
   const holds = (n.score && n.score.holds) || (n.score && n.score.priority ? `#${n.score.priority}` : "");
   return { rank: i + 1, label: LABELS[n.need], holds, holds_line: n.score && n.score.holds ? `holds ${n.score.holds}` : holds, what: WHAT[n.need] || "",
-    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: n.text, question: n.text } } : {}), ...n };
+    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: n.text } } : {}), ...n };
 });
 // The one row per stream the server sends (hub_core::proposals::by_stream), from the fixture's rows.
 const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => {
@@ -71,8 +71,8 @@ const home = (o = {}) => {
   return { proposals: [], proposals_head: "", proposals_table: table(0), streams: streamsOf(o.proposals || []), health: [], errors: [], ...o, needs, table: ntable(needs, o.table) };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
-const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: "Ship it?", body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
-const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: `Keep ${id}`, why: "said twice", evidence: "", verb: "queue",
+const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
+const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: "said twice", evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
 
 test("Needs you is the shared table: the columns, the server's chips, the rank as the order", () => {
@@ -529,7 +529,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
   // A red one leads the sections after Needs you, ahead of Parked; the cards, Vitals and the Needs
   // you head stay above it, inside the first phone screen.
   ctx.list = cards();
-  vm.runInContext("hst.cards = list; hst.cardsErr = null; st.parked = [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: 'later' }]", ctx);
+  vm.runInContext("hst.cards = list; hst.cardsErr = null; st.parked = [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }]", ctx);
   drawNight(night({ rows: [area("Workers overnight", "bad")] }));
   const red = draw(home({ vitals: vitals() }));
   const at = (t) => red.indexOf(t);

@@ -47,7 +47,8 @@ pub struct Plan {
 pub struct Row {
     pub id: String,
     pub kind: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    pub title: crate::display::Shown,
     pub size: String,
     pub state: String,
     pub prs: Vec<String>,
@@ -77,7 +78,8 @@ pub struct Eta {
 #[serde(default)]
 pub struct Epic {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    pub title: crate::display::Shown,
     /// The system it builds, the area in its `epic(<system>):` row; empty from an older reader.
     pub system: String,
     pub version: String,

@@ -143,7 +143,8 @@ pub struct Stats {
 #[serde(default)]
 pub struct EpicRollup {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    pub title: crate::display::Shown,
     /// The system it builds, the area in `epic(<system>):`.
     pub system: String,
     /// The release it is aimed at; empty when it spans releases.
@@ -879,7 +880,7 @@ pub fn version_epics(epics: &[EpicRollup]) -> Vec<VersionEpics> {
     let mut out: Vec<VersionEpics> = Vec::new();
     for e in epics
         .iter()
-        .filter(|e| !e.version.is_empty() && !crate::page::standing(&e.title, &e.system))
+        .filter(|e| !e.version.is_empty() && !crate::page::standing(e.title.full(), &e.system))
     {
         let i = match out.iter().position(|v| v.version == e.version) {
             Some(i) => i,
@@ -997,6 +998,11 @@ pub fn wait_word(min: Option<i64>) -> String {
     min.map_or_else(|| "-".to_string(), |m| crate::display::fmt::age(m * 60))
 }
 
+/// A running item no card owns, as the unlinked list words it: its project and whole title.
+fn unlinked(r: &Running) -> String {
+    format!("{}: {}", r.project, r.title.full())
+}
+
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
 /// `now` dates the queue's waits and its done-today count.
 pub fn build(
@@ -1050,7 +1056,7 @@ pub fn build(
             let item = by_slug[r.slug.as_str()];
             match owner(item, &labs).and_then(|o| at(&mut cards, &o)) {
                 Some(k) => cards[k].running.push(r),
-                None => out.unlinked.push(format!("{}: {}", r.project, r.title)),
+                None => out.unlinked.push(unlinked(&r)),
             }
         }
         let midnight = crate::text::local_day_start(now.timestamp());

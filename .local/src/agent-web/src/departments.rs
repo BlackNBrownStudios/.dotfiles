@@ -83,7 +83,7 @@ fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
         departments: c
             .departments
             .iter()
-            .map(|d| [d.id.as_str(), d.title.as_str()])
+            .map(|d| [d.id.as_str(), d.title.text()])
             .collect(),
         table,
     })
@@ -169,7 +169,7 @@ mod tests {
         .into_iter()
         .map(|(id, title)| Department {
             id: id.into(),
-            title: title.into(),
+            title: hub_core::display::Shown::name(title),
             ..Default::default()
         })
         .collect();
@@ -183,7 +183,7 @@ mod tests {
                 .iter()
                 .map(|d| Dept {
                     id: d.id.clone(),
-                    title: Shown::title(&d.title),
+                    title: Shown::title(d.title.full()),
                     cell: if d.id == "legal" { legal } else { Cell::Off },
                     ..Default::default()
                 })

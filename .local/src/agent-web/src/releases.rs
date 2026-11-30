@@ -401,7 +401,7 @@ mod tests {
         Releases {
             at: 300,
             question: "What is deployed where?".into(),
-            summary: "2 apps: 1 drift, 1 ok".into(),
+            summary: hub_core::display::Shown::sub("2 apps: 1 drift, 1 ok"),
             gaps: "1 channel not read: steam 403 (1)".into(),
             coverage: "prev 2/2, deployed 1/2".into(),
             apps: vec![

@@ -466,7 +466,7 @@ fn a_run_joins_the_tag_its_title_or_log_names_and_an_upload_the_run_it_uploads()
         // A push run's title is its commit message: never read for a tag.
         Run {
             workflow: "Release builds".into(),
-            title: "chore: bump of v0.5.0-game7".into(),
+            title: crate::display::Shown::name("chore: bump of v0.5.0-game7"),
             ..run("Acme/app", 50, "main", "x", "")
         },
     ];
