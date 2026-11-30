@@ -3435,6 +3435,17 @@ STUB
   [[ ! -L "$HOME/.claude/plans" ]]
 }
 
+@test "with no settings registry plans-store and link still run, and room exits 1 naming it" {
+  export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
+  run "$ACCT" plans-store
+  assert_success
+  run "$ACCT" link
+  assert_success
+  run "$ACCT" room
+  assert_failure
+  assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
+}
+
 @test "plans-store --init moves the plans into _live and links to it, once" {
   mkdir -p "$HOME/.claude/plans/sub" && echo mine > "$HOME/.claude/plans/a.md"
   run "$ACCT" plans-store --init
