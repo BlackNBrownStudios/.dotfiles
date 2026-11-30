@@ -2114,13 +2114,13 @@ launch_files() {
 }
 
 # launches_unlisted -> one line per launch file (launch_files) with no launch_rows row (by file
-# name, as the table names them; a lib of a tool folder, .local/src/<tool>/lib/, by the tool's name), and per row no launch file has that name; exit 1 on any, 2 with
+# name, as the table names them), and per row no launch file has that name; exit 1 on any, 2 with
 # no table. The rows are the per-file allowlist of launches outside agentctl-run.
 launches_unlisted() {
   local rows
   rows=$(launch_rows) || return 2
   launch_files | awk 'NR == FNR { if ($0 != "") row[$0] = 1; next }
-    $0 != "" { b = $0; sub(/.*\//, "", b); if (match($0, /\/\.local\/src\/[^\/]+\/lib\//)) b = substr($0, RSTART + 12, RLENGTH - 17); seen[b] = 1; if (!(b in row)) { print "launch with no PIPELINES.md row: " $0; bad = 1 } }
+    $0 != "" { b = $0; sub(/.*\//, "", b); seen[b] = 1; if (!(b in row)) { print "launch with no PIPELINES.md row: " $0; bad = 1 } }
     END { for (k in row) if (!(k in seen)) { print "PIPELINES.md row with no launch: " k; bad = 1 }; exit bad }' <(printf '%s\n' "$rows") -
   return "${PIPESTATUS[1]}"   # awk's word: an empty scan exits 1 from its grep -v, and that is no fault
 }
