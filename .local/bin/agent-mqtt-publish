@@ -87,15 +87,16 @@ web_key() {
     command -v curl >/dev/null 2>&1 || return 1
     printf '%s\n' --variable "key@$f" --expand-header 'Authorization: Bearer {{key:trim}}'
 }
+WEB_AUTH=()
+mapfile -t WEB_AUTH < <(web_key)
 
 # Tilecast push: a poke to agent-web, which pushes "fetch now" to the phone widget when what it
 # draws changed, at most once every 30s (agent-web src/push.rs). It goes before the broker check,
 # since it needs no broker, and in the background with a short timeout, so a stopped agent-web
 # never slows a hook. No widget key, no poke.
 poke_widget_push() {
-    local -a auth
-    mapfile -t auth < <(web_key) && [ "${#auth[@]}" -gt 0 ] || return 0
-    curl -sS -o /dev/null -m 2 -X POST "${auth[@]}" "$AGENT_WEB/widget/push-send" >/dev/null 2>&1 &
+    [ "${#WEB_AUTH[@]}" -gt 0 ] || return 0
+    curl -sS -o /dev/null -m 2 -X POST "${WEB_AUTH[@]}" "$AGENT_WEB/widget/push-send" >/dev/null 2>&1 &
 }
 [ "$mode" = dry ] || poke_widget_push
 
@@ -289,9 +290,7 @@ snapshot() {
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
     bar_here && slow_reader bfd summary/bar hub bar --json
-    local -a auth=()
-    bar_here && mapfile -t auth < <(web_key) && [ "${#auth[@]}" -gt 0 ] &&
-        slow_reader cfd summary/cards curl -sSf "${auth[@]}" "$AGENT_WEB/widget.json?figures=true"
+    bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
     for f in "$CONFIG_DIR"/*.conf; do
