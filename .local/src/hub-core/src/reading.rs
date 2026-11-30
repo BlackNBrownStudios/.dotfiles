@@ -280,12 +280,26 @@ mod tests {
             .sum()
     }
 
+    /// A Rust test module split out of its file (`tests.rs`, `inbox_tests.rs`, `tests/x.rs`): the
+    /// text `count` cuts off at `#[cfg(test)]` inside a file.
+    fn is_split_tests(p: &std::path::Path) -> bool {
+        p.extension().is_some_and(|x| x == "rs")
+            && p.components()
+                .rev()
+                .take_while(|c| c.as_os_str() != "src")
+                .any(|c| {
+                    let c = c.as_os_str().to_string_lossy();
+                    let c = c.strip_suffix(".rs").unwrap_or(&c);
+                    c.starts_with("tests") || c.ends_with("_tests")
+                })
+    }
+
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
             if p.is_dir() {
                 files(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs" || x == "js") {
+            } else if p.extension().is_some_and(|x| x == "rs" || x == "js") && !is_split_tests(&p) {
                 out.push(p);
             }
         }

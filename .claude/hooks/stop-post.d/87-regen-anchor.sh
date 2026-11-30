@@ -30,6 +30,9 @@
 
 set -uo pipefail
 
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "87-regen-anchor: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+
 # The DEPLOYED path, not the repo path. ~/.claude/skills is flat and stable:
 # skill-deploy flattens <category>/<name> while linking, so this keeps resolving
 # across a re-categorisation and across a skill moving between the public and
@@ -39,19 +42,8 @@ REGEN="$HOME/.claude/skills/project-index/regen-anchor.sh"
 [ -x "$REGEN" ] || exit 0
 
 # --- project ---
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"
-# Guarded source, same reason as 85-sync-plans.sh: under stow --no-folding this hook can
-# run from a commit that lands before the symlink does.
-if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
-  # shellcheck source=/dev/null
-  . "$HOME/.config/shared-hooks/project-name.sh"
-fi
-if declare -F resolve_project_name >/dev/null 2>&1; then
-  PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
-else
-  PROJECT_NAME=$(basename "$PROJECT_DIR")
-  PROJECT_NAME=${PROJECT_NAME#.}
-fi
+hook_context ""
+hook_project_name
 [ -n "$PROJECT_NAME" ] || exit 0
 
 # Only refresh an anchor that already exists. Scaffolding one is a deliberate act

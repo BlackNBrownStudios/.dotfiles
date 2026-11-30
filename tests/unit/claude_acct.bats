@@ -3130,6 +3130,7 @@ V="$SANDBOX/vault"
 echo "$*" >> "$V/argv.log"
 case "$1" in
   unlocked) [[ ! -e "$V/locked" ]] ;;
+  list) [[ ! -e "$V/locked" ]] && for f in "$V"/*; do [[ "${f##*/}" == @(argv.log|locked) ]] || printf '%s\t%s\n' "${f##*/}" "${f##*/}"; done ;;
   get)
     if [[ "$2" == --raw ]]; then
       [[ -f "$V/$3" ]] || exit 1
@@ -3281,7 +3282,7 @@ STUB
 
 @test "check tokens: good, no token (its only sign-in), inside the warn window, expired, and unread when rbw is locked" {
   rbw_stub
-  export CLAUDE_ACCT_NOW=$(date -d 2026-11-17 +%s)
+  export TOKEN_EXPIRY_NOW=$(date -d 2026-11-17 +%s)
   vault_put claude-oauth-main "$TOK_MAIN" 'expires: 2027-11-17'
   vault_put claude-oauth-alt "$TOK_ALT" 'expires: 2027-11-17'
   run "$ACCT" check tokens
@@ -3290,15 +3291,20 @@ STUB
   rm "$SANDBOX/vault/claude-oauth-alt"
   run "$ACCT" check tokens
   assert_failure 1
-  assert_output 'no token: alt (claude-acct setup-token <name>)'
+  assert_output 'no token: claude-oauth-alt (claude-acct setup-token --renew alt)'
   vault_put claude-oauth-alt "$TOK_ALT" 'expires: 2026-12-01'
   run "$ACCT" check tokens
   assert_failure 1
-  assert_output --partial 'alt expires 2026-12-01, in 14d'
+  assert_output 'token: claude-oauth-alt expires 2026-12-01, in 14d: claude-acct setup-token --renew alt'
   vault_put claude-oauth-alt "$TOK_ALT" 'expires: 2026-11-01'
   run "$ACCT" check tokens
   assert_failure 1
-  assert_output --partial 'alt expired 2026-11-01'
+  assert_output 'token: claude-oauth-alt expired 2026-11-01: claude-acct setup-token --renew alt'
+  # negative control: an account whose entry lost its expires note still trips, it is not read as good
+  vault_put claude-oauth-alt "$TOK_ALT" 'minted: 2026-11-01'
+  run "$ACCT" check tokens
+  assert_failure 1
+  assert_output --partial 'claude-oauth-alt carries no expires date'
   touch "$SANDBOX/vault/locked"
   run "$ACCT" check tokens
   assert_failure 2

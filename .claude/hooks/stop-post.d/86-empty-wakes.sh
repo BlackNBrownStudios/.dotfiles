@@ -35,7 +35,9 @@ PAYLOAD=""
 [ ! -t 0 ] && PAYLOAD=$(cat 2>/dev/null || true)
 [ -n "$PAYLOAD" ] || exit 0
 [ "$(jq -r '.stop_hook_active // false' <<<"$PAYLOAD" 2>/dev/null)" = true ] && exit 0
-SID=$(jq -r '.session_id // empty' <<<"$PAYLOAD" 2>/dev/null)
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "86-empty-wakes: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_context "$PAYLOAD"
 TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$PAYLOAD" 2>/dev/null)
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 [ -f "$TRANSCRIPT" ] || exit 0
