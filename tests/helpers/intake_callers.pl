@@ -5,7 +5,7 @@
 # and a hint with a <placeholder> argument are skipped, and so is notes-cli, which implements the writer.
 #
 # intake_callers.pl --exit4 <root>: the `file:line` of each `ptask add` that dies on a nonzero exit
-# (`|| die`, `|| fail`, `|| exit N`, `|| return N`). The writer's exit 4 means "sent to the outbox", which
+# (`|| die`, `|| fail`, `|| exit [N]`, `|| return [N]`, on the add's own line). The writer's exit 4 means "sent to the outbox", which
 # is filed, so a caller that must not fail on it lists the exits it takes (`case $?` or `|| rc=$?`);
 # QUEUE.md "Intake channels" ("a caller reads exit 4 as filed"). A direct filer that needs the row's id marks its
 # line `# exit4-ok: <why>`.
@@ -24,7 +24,7 @@ my $sh   = qr/(?:^|[;&|({]|\$\(|\b(?:then|do|else)\b)\s*$env$cmd/;
 my $argv = qr/"ptask"[^#]*"add"|argv\(&\["add"|"ptask", &w\.project|"agent-queue"\s*,\s*"add"/;
 
 my $ptask = qr/ptask|_board|\$NOTES|\$BENCH_NOTES_CMD|\bnp\s/;
-my $dies  = qr/\|\|\s*(?:die|fail|exit\s+[1-9]|return\s+[1-9])\b/;
+my $dies  = qr/\|\|\s*(?:die|fail|exit|return)\b(?!\s+0)/;
 
 my %seen;
 find({ no_chdir => 1, wanted => sub {
