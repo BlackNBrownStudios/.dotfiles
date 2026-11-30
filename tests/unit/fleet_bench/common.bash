@@ -190,7 +190,8 @@ kpi_fixture() {
 }
 
 # triage_setup: kpi_setup plus a canned systemctl (failed units from $SANDBOX/failed, one
-# "unit Result LoadState" a line) and an empty Sentinel state and manifest dir
+# "unit Result LoadState [Transient]" a line, Transient no when left out) and an empty Sentinel state
+# and manifest dir
 triage_setup() {
   kpi_setup
   export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true
@@ -199,7 +200,7 @@ triage_setup() {
   cat >> "$SANDBOX/bin/systemctl-stub" <<'SC'
 case "$2" in
   list-units) awk '{ print $1, "loaded failed failed", $1 }' "$F" ;;
-  show) awk -v u="$6" -v p="$4" '$1 == u { print (p == "Result" ? $2 : $3) }' "$F" ;;
+  show) awk -v u="$6" -v p="$4" '$1 == u { print (p == "Result" ? $2 : p == "LoadState" ? $3 : ($4 == "" ? "no" : $4)) }' "$F" ;;
   reset-failed) [ "$3" != stuck.service ] || exit 1; awk -v u="$3" '$1 != u' "$F" > "$F.new"; mv "$F.new" "$F" ;;
 esac
 SC
