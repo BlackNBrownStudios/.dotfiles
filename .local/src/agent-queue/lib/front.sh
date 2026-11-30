@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # front.sh - agent-queue's ci-front label: the PR of an urgent item runs at the front of CI.
-# Sourced by agent-queue, which supplies find_item, fm_get, fm_set, header_del, state_of, forge_canonical and so_pr_dir.
+# Sourced by agent-queue, which supplies find_item, fm_get, fm_set, header_del, state_of, so_forgejo_repo and so_pr_dir.
 
 # front_sync <slug> -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
 # GitHub-hosted runners, so urgent work never waits behind the pool's backlog; ci.md, Runners). The label is a
@@ -19,7 +19,8 @@ front_sync() {
     [[ "$ref" =~ ^[^/#]+/[^/#]+#[0-9]+$ ]] || continue
     case " $refs " in *" $ref "*) continue ;; esac
     refs+="$ref "
-    forge_canonical "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" && continue
+    # A PR on Forgejo (rc 0), or on a Forgejo-canonical checkout with no Forgejo remote here (rc 2), has no GitHub label.
+    { so_forgejo_repo "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" >/dev/null || [ $? -eq 2 ]; } && continue
     had=''; case " $had_refs " in *" $ref "*) had=1 ;; esac
     if [ -n "$want" ]; then
       [ -n "$had" ] || front_label --add-label "$ref" || { echo "agent-queue: $FRONT_LABEL not put on $ref; the next set of priority, open_pr or pr retries it" >&2; continue; }

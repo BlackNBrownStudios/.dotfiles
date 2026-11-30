@@ -2,12 +2,14 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! per key, when a row opens.
+//! per key, when a row opens. The Apps group is `hub_core::app_flags`: the flags of home-config's
+//! apps read from Forgejo master, and one audited write, a commit that Flux rolls out.
 
 use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::routing;
 use axum::{Json, Router};
+use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_page::{self, Event, Page};
@@ -24,6 +26,12 @@ const SETTINGS_SECS: u64 = 120;
 
 static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
 
+/// The Apps group reads Forgejo and the cluster, so no event moves it: a flip drops the read, and
+/// this bounds how long a rollout state shown as pending stays so after Flux applied it.
+const APPS_SECS: u64 = 30;
+
+static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
+
 /// The Settings tab's routes: the page, one key's history, and the two audited writes.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
@@ -31,6 +39,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/history", routing::get(history))
         .route("/api/settings/set", routing::post(set))
         .route("/api/settings/end", routing::post(end))
+        .route("/api/settings/apps", routing::get(apps))
+        .route("/api/settings/apps/set", routing::post(flip))
 }
 
 /// The overrides file changed, or a write was made: the next read is afresh.
@@ -87,4 +97,25 @@ pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
 fn written() {
     LAST.clear();
     crate::costs::outdate();
+}
+
+/// The Apps group: every app's flags on master, the rollout and the links to in-app flag screens.
+/// An unread page is answered and tried again on the next request.
+pub async fn apps() -> ApiResult<Json<app_flags::Page>> {
+    let read = off(|| app_flags::read(&System));
+    let p = APPS
+        .get_if((), read, |p| p.error.is_none())
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json((*p).clone()))
+}
+
+/// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
+/// it pending until the cluster holds it.
+pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
+    let r = act(move || app_flags::set(&System, &b)).await;
+    if r.is_ok() {
+        APPS.clear();
+    }
+    r
 }
