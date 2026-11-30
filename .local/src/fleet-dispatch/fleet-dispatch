@@ -196,7 +196,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
-: "${DISPATCH_RUN_TYPES:=$HOME/.config/fleet-dispatch/run-types.json}"   # one profile per run type (run_types_check, cmd_profiles)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
@@ -516,8 +515,8 @@ def share_doors: map((.share_door // "") as $d
       elif $d == "gated" or $d == "let-go" then {g: "through", d: $d} else {g: "passed", d: $d} end)
   | group_by(.g) | map({key: .[0].g, value: (map(.d) | share_tally)}) | from_entries;'
 
-# shellcheck source=../src/fleet-dispatch/run-types.sh
-. "$HERE/../src/fleet-dispatch/run-types.sh"   # cmd_profiles, run_type_get, run_type_of_harness
+# shellcheck source=../lib/run-types.sh
+. "$HERE/../lib/run-types.sh"   # cmd_profiles, run_type_get, run_type_of_harness, run_type_item_mode
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
 . "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
 
@@ -707,10 +706,10 @@ REPOSED="$DIR/reposed"
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. One still open after that shows in plans_unqueued.
-# `- [-]` is how a human drops a phase. A plan whose orphan line carries loose rows (plans_orphaned: an open row
-# of its epic or one its items filed that no phase takes) gets one `takes <row>` phase line a row, appended to its
-# checklist, and a second agent-queue add --plan files them (plan_file_loose); a row so taken is no longer loose,
-# so the next pass files nothing (read-1-file-ctrl-o-jiggly-quasar P3).
+# `- [-]` is how a human drops a phase. A plan whose orphan line has loose rows (plans_orphaned: an open row one of its
+# items filed that no phase takes; a finished plan claims no row of its epic, one with an open phase is an ordinary orphan)
+# gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
+# (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
 
 # shellcheck source=../src/fleet-dispatch/epics.sh

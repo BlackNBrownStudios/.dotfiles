@@ -1,0 +1,120 @@
+//! A row's `#at/` gate: when dispatch may start it. The board forms are `#at/<YYYY-MM-DD>/<HHMM>`
+//! and `#at/<HHMM>` (today), local time, the forms agent-queue's `gate` reads
+//! (`agent-queue/lib/gates.sh` `gate_queue_tag` and `hold_for`), which is the hold dispatch obeys.
+//! This is notes-cli's one reader of them: the board feed's `held_until`, a window's snapshot
+//! ([`crate::window`]) and the sweep's soon pin and release cut ([`crate::project_sweep`]).
+//! `tests/fixtures/at-gates.tsv` holds both readers to the same answers.
+
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+
+/// The `#at/` gates in a row's text before its `<!--` marker, each as written after `#at/`.
+pub(crate) fn tags(line: &str) -> impl Iterator<Item = &str> {
+    let head = line.find("<!--").map_or(line, |i| &line[..i]);
+    head.split_whitespace()
+        .filter_map(|w| w.strip_prefix("#at/"))
+}
+
+/// `HHMM` as a clock time, `None` unless it is four digits, hours under 24 and minutes under 60.
+pub(crate) fn hhmm(t: &str) -> Option<NaiveTime> {
+    if t.len() != 4 || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    NaiveTime::from_hms_opt(t[..2].parse().ok()?, t[2..].parse().ok()?, 0)
+}
+
+/// When gate `at` (as written after `#at/`) opens: `<YYYY-MM-DD>/<HHMM>` on its date, `<HHMM>` on
+/// `today`. None for a gate it cannot read (agent-queue calls that one dead, not dated).
+pub(crate) fn opens(at: &str, today: NaiveDate) -> Option<NaiveDateTime> {
+    match at.split_once('/') {
+        Some((day, time)) => Some(
+            NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .ok()?
+                .and_time(hhmm(time)?),
+        ),
+        None => Some(today.and_time(hhmm(at)?)),
+    }
+}
+
+/// The dated gate of a row, `#at/<YYYY-MM-DD>/<HHMM>`. A plain `#at/<HHMM>` has no date and is
+/// `None`.
+pub(crate) fn dated(line: &str) -> Option<NaiveDateTime> {
+    tags(line)
+        .filter(|at| at.contains('/'))
+        .find_map(|at| opens(at, NaiveDate::MIN))
+}
+
+/// Until when the row's `#at/` gates hold it at `now`: the latest gate still ahead, since dispatch
+/// starts it only once every gate has opened. None when none is ahead.
+pub(crate) fn held_until(line: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    tags(line)
+        .filter_map(|at| opens(at, now.date()))
+        .filter(|at| *at > now)
+        .max()
+}
+
+/// The board feed's `held_until` for row `line` read on `today`: `YYYY-MM-DDTHH:MM` while an open
+/// row's gate is ahead, None on a closed row or a clear one.
+pub(crate) fn feed_label(line: &str, today: NaiveDate) -> Option<String> {
+    if crate::md::is_checked(line) {
+        return None;
+    }
+    held_until(line, feed_clock(today)).map(|t| t.format("%Y-%m-%dT%H:%M").to_string())
+}
+
+/// The moment a feed judges a gate against: now when `today` is the clock's day, else the start
+/// of `today`, so a feed read for a fixed day (a test, a replay) reads the same every time.
+fn feed_clock(today: NaiveDate) -> NaiveDateTime {
+    let now = chrono::Local::now().naive_local();
+    if now.date() == today {
+        now
+    } else {
+        today.and_time(NaiveTime::MIN)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STAMP: &str = "%Y-%m-%dT%H:%M";
+
+    #[test]
+    fn held_until_matches_the_gate_fixture() {
+        let rows = include_str!("../../../../tests/fixtures/at-gates.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+        let mut n = 0;
+        for l in rows {
+            let [tag, now, want] = l.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("three columns: {l}")
+            };
+            let now = NaiveDateTime::parse_from_str(now, STAMP).unwrap();
+            let got =
+                held_until(&format!("- [ ] x #{tag}"), now).map(|t| t.format(STAMP).to_string());
+            assert_eq!(got.as_deref(), (want != "-").then_some(want), "{l}");
+            n += 1;
+        }
+        assert!(n >= 6, "the fixture lost its rows");
+    }
+
+    #[test]
+    fn the_latest_gate_ahead_holds_and_the_marker_is_not_read() {
+        let now = NaiveDateTime::parse_from_str("2026-11-30T07:00", STAMP).unwrap();
+        let line = "- [ ] x #at/2026-12-01/0200 #at/2026-12-03/0900 <!-- #at/2026-12-09/0900 -->";
+        assert_eq!(
+            held_until(line, now)
+                .map(|t| t.format(STAMP).to_string())
+                .as_deref(),
+            Some("2026-12-03T09:00")
+        );
+        assert_eq!(held_until("- [ ] x #at/2599", now), None);
+        assert_eq!(held_until("- [ ] x #high", now), None);
+        assert_eq!(dated("- [ ] x #at/1300"), None);
+        assert_eq!(
+            dated("- [ ] x #at/1300 #at/2026-12-01/0200")
+                .map(|t| t.format(STAMP).to_string())
+                .as_deref(),
+            Some("2026-12-01T02:00")
+        );
+    }
+}

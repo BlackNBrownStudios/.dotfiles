@@ -248,6 +248,8 @@
 set -uo pipefail
 # shellcheck source=../lib/end-reasons.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
+# shellcheck source=../lib/run-types.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/run-types.sh"   # run_type_by_judge, run_type_outside_end: the ends a canary scores not run
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
 # shellcheck source=/dev/null
@@ -564,7 +566,7 @@ def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "";
 def canary_control($t): canary_base and .model == "opus" and $t.pts == 1 and ($t.merge // null) == null;
 # An end that says nothing about the model (UNRATED_ENDS, lib/end-reasons.sh) is no evidence for or against it.
 def unrated: (.end_reason // "") | IN('"$(unrated_json)"'[]);
-# A canary score whose session ended outside the model (canary_score, OUTSIDE_ENDS) has pass null: not run, in no pass rate.
+# A canary score whose session ended outside the model (canary_score, the canary profile outside_ends) has pass null: not run, in no pass rate.
 def canary_ran: .pass != null;
 # canary_batch: the ISO week a score ran in, as its run slug names it (canary_slug), else as its epoch falls.
 def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w) // (.epoch // 0 | strflocaltime("%Gw%V"));
@@ -2320,9 +2322,9 @@ ledger_systems() {
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried).
-# plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row or one its items filed that no
-# phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files each a `takes` phase once
-# the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
+# plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
+# phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
+# rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board, playtest_waiting_d and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
@@ -7943,10 +7945,8 @@ canary_keep() {
     git -C "$1" reset -q || { say "canary score: could not save the run's diff, so $1 stays as the run left it"; return 1; }
 }
 
-# OUTSIDE_ENDS (lib/end-reasons.sh): a session end that leaves a canary run not run (pass null), out of every pass rate:
-# UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the
-# lane's minutes already show a slow model. 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19
-# were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
+# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate: UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the lane's minutes already show a slow model.
+# 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19 were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
 
 # canary score <id>: run the oracle over the session's tree and append one score row, then put the tree
 # back where canary start found it (its branch, canary_mark), clean, so wt reaps it as landed (a dirty one was held forever: 23 of 134
@@ -7955,7 +7955,7 @@ canary_keep() {
 # the first was not run (pass null): that run is queued again (fleet-dispatch canary-close), and its next run scores.
 # Why the session ended is the item's end_reason, which fleet-dispatch's canary tail writes from the harness's
 # record once the run is over (record-end); none is unknown, and the oracle alone scores it. The row keeps it
-# as end_reason, and an end in OUTSIDE_ENDS scores pass null, not run, whatever the oracle said. A
+# as end_reason, and an end in the canary profile's outside_ends scores pass null, not run, whatever the oracle said. A
 # positive control run (canary_control) is marked control, and when it fails it says that its whole week now
 # reads instrument (canary_graded).
 canary_score() {
@@ -7996,7 +7996,7 @@ canary_score() {
     say "canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it"
   pass=false verdict=fail
   [ "$rc" != 0 ] || { pass=true verdict=pass; }
-  ! outside_end "$end" || { pass=null verdict="not run (the session ended: $end)"; }
+  run_type_outside_end "$(run_type_by_judge fleet-bench)" "$end" && { pass=null verdict="not run (the session ended: $end)"; }; [ $? -lt 2 ] || return 1
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
     --argjson pass "$pass" --arg end "$end" --argjson control "$control" \

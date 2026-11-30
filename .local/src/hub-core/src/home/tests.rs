@@ -94,8 +94,6 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
     st["janitor"] = json!([{"when": "Fri 06:30", "who": "janitor", "what": "pvc stuck"}]);
     st["holds"] = json!([{"resource": "critical", "since": NOW - 2 * 86400,
             "held": "held 2d by human", "reason": "lockdown."}]);
-    st["mail"] =
-        json!([{"from": "alarm@aws", "subject": "ALARM: 5xx", "acct": "gigantic", "copies": 5}]);
     let mut failed = item("night-1", State::Done, None);
     failed.tags = "tier3".into();
     failed.status = Some("failed".into());
@@ -126,7 +124,6 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
             (Kind::Budget, "budget:dream"),
             (Kind::Night, "night-1"),
             (Kind::Janitor, "janitor:pvc stuck"),
-            (Kind::Mail, "mail:alarm@aws:ALARM: 5xx"),
             (Kind::Nightly, "repo"),
         ]
     );
@@ -147,10 +144,6 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
         text(Kind::Janitor),
         "Home cluster needs you: pvc stuck (janitor, Fri 06:30)."
     );
-    assert_eq!(
-        text(Kind::Mail),
-        "Critical mail from alarm@aws: ALARM: 5xx (gigantic), 5 copies."
-    );
     assert!(h
         .needs
         .iter()
@@ -166,7 +159,7 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
         .needs
         .iter()
         .any(|n| n.kind == Kind::Hold));
-    for k in [Kind::Night, Kind::Janitor, Kind::Mail] {
+    for k in [Kind::Night, Kind::Janitor] {
         assert_eq!(need(k), NeedKind::Red, "{k:?}");
     }
 }
@@ -174,12 +167,11 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
 #[test]
 fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
     let mut st = state();
-    st["unreadable"] = json!(["comms", "notes", "agentctl", "something-else"]);
+    st["unreadable"] = json!(["notes", "agentctl", "something-else"]);
     let h = build(Some(&st), None, None, None, NOW);
     assert_eq!(
-        h.errors[..3],
+        h.errors[..2],
         [
-            "comms could not be read, so no critical mail is shown",
             "notes could not be read, so no janitor lines are shown",
             "agentctl could not be read, so no budget stops are shown",
         ]
@@ -829,7 +821,6 @@ fn every_kind_has_one_owner_and_the_agent_kinds_are_exactly_these() {
         Kind::Sheet,
         Kind::Budget,
         Kind::Janitor,
-        Kind::Mail,
     ];
     assert!(agent.iter().all(|k| k.owner() == Owner::Agent));
     assert!(human.iter().all(|k| k.owner() == Owner::Human));
@@ -977,6 +968,42 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
         .map(|n| n.kind)
         .collect();
     assert_eq!(without, [Kind::Ask, Kind::Session, Kind::Nightly]);
+}
+
+#[test]
+fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
+    let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
+    mail.project = Some("agent-runtime".into());
+    mail.text = "check(mail): answer \"Security alert\" from google #high".into();
+    let feed = |m: &Row| {
+        Ok(Feed {
+            rows: vec![m.clone()],
+            ..Feed::default()
+        })
+    };
+    // A surfaced mail in the state document is no source: the row is the only need.
+    let mut st = state();
+    st["mail"] =
+        json!([{"from": "google", "subject": "Security alert", "acct": "personal", "copies": 1}]);
+    let open = build(Some(&st), None, Some(&feed(&mail)), None, NOW);
+    let ids: Vec<&str> = open
+        .needs
+        .iter()
+        .filter(|n| n.text.contains("Security alert"))
+        .map(|n| n.id.as_str())
+        .collect();
+    assert_eq!(ids, ["ar-9"]);
+    // Negative control: the same row closed leaves nothing about the mail on Needs you.
+    mail.state = "done".into();
+    let closed = build(Some(&st), None, Some(&feed(&mail)), None, NOW);
+    assert!(
+        !closed
+            .needs
+            .iter()
+            .any(|n| n.text.contains("Security alert")),
+        "{:?}",
+        closed.needs
+    );
 }
 
 #[test]
