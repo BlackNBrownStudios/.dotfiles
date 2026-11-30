@@ -62,7 +62,8 @@ the new logic as a pure function (inputs in, result out) and call it: a helper t
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
 touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
-function or block moved is no copy. Measured
+function or block moved is no copy. The block fleet-split generates into each entry (`# >>> fleet-split` to
+`# <<< fleet-split`) is no constant or block copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
@@ -449,6 +450,12 @@ def top_defs(path, text):
     return out
 
 
+def in_generated(raw, gen):
+    """Whether line `raw` is inside the block fleet-split generates into every split tool's entry (that block is one text by
+    design, not a copy); `gen` is the answer for the line before."""
+    return raw.startswith('# >>> fleet-split') or (gen and not raw.startswith('# <<< fleet-split'))
+
+
 def consts(lang, text):
     """(NAME, value) -> first line, for each UPPER_CASE constant assigned at column 0 to a value with
     content (empty, 0/1, true/false and the like are left out)."""
@@ -482,11 +489,14 @@ def significant(lang, text):
     and those were the block hits that were no copy over 200 merged PRs. A Rust line is read without its
     leading `pub`, `pub(crate)` or `pub(super)`: widening an item for the module it moved to makes it no
     other text."""
-    out = []
+    out, gen = [], False
     lines = text.split('\n')
     for i, raw in enumerate(lines, 1):
         if lang == 'rs' and heads_test_module(lines, i - 1):
             break
+        gen = in_generated(raw, gen)
+        if gen:
+            continue
         s = ' '.join(raw.split())
         if lang == 'rs':
             s = RUST_VISIBILITY.sub('', s)

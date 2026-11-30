@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fixtures and setup every tests/unit/fleet_dispatch*.bats file loads. Everything that could
+# The fixtures and setup every tests/unit/fleet_dispatch/*.bats file loads. Everything that could
 # launch, claim or judge is a stub; calls.log records what it would do.
 
 # fleet-dispatch: which rows may start an unattended session, and the bookkeeping around it.
@@ -72,9 +72,9 @@ srcs() {
 }
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-support/load"
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-assert/load"
+  load "${BASH_SOURCE[0]%/*}/../../helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds

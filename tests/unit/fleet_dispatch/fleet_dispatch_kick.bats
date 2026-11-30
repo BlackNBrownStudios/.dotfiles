@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-dispatch kick: the fast start-only path an event runs. It starts what is already queued under the
-# pass's own gates and room, and does none of the pass's slow work. One of the tests/unit/fleet_dispatch*.bats
-# files; the fixtures and setup they share are in fleet_dispatch/common.bash.
+# pass's own gates and room, and does none of the pass's slow work. One of the tests/unit/fleet_dispatch/*.bats
+# files; the fixtures and setup they share are in common.bash beside it.
 
-load 'fleet_dispatch/common'
+load 'common'
 bats_require_minimum_version 1.5.0
 
 @test "kick starts a queued item on a detached session and leaves the pass's own work alone" {

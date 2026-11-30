@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch_reap_restore.bats (see its header), split so CI shards can spread them (ar-6542).
-# The setup and fixtures both use are in fleet_dispatch/common.bash.
+# The setup and fixtures both use are in common.bash beside it.
 # shard-seconds: 215 (measured, PR run 46315453443; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/common'
+load 'common'
 
 @test "reap: an item with one PR per repo closes its row on its first PR's merge proof" {
   # NEGATIVE CONTROL: the whole list as one ref gave merge_proof "pr 9" and a two-sha commit, so no proof.

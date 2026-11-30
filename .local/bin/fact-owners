@@ -153,6 +153,22 @@ def regex_ok(re_):
     return subprocess.run(["grep", "-qE", "-e", re_], input="", capture_output=True, text=True).returncode != 2
 
 
+def tool_folder_files(path):
+    """The files of the split tool folder `path` is in (fleet-split: `<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
+
+    A split moved a monolith's functions into libs; the tool is still one writer, so a copy in a sibling lib is no
+    new copy."""
+    d = os.path.dirname(path)
+    if os.path.basename(d) == "lib":
+        d = os.path.dirname(d)
+    entry = os.path.join(d, os.path.basename(d))
+    if not os.path.isfile(entry):
+        return {os.path.realpath(path)}
+    lib = os.path.join(d, "lib")
+    libs = [os.path.join(lib, f) for f in os.listdir(lib) if f.endswith(".sh")] if os.path.isdir(lib) else []
+    return {os.path.realpath(f) for f in [entry] + libs}
+
+
 def writer_files(r):
     """The real paths of every file the writer cell names a function in: a writer and its twin. A writer in a
     split tool's lib (.local/src/<tool>/lib/x.sh) brings the tool's entry point, which holds its top-level constants."""
@@ -160,10 +176,7 @@ def writer_files(r):
     for s in spans(r["writer"]):
         root, p = root_of(s)
         if root and ":" in p and os.path.isfile(os.path.join(root, p.split(":")[0])):
-            out.add(os.path.realpath(os.path.join(root, p.split(":")[0])))
-            m = re.match(r"(\.local/src/([^/]+))/lib/[^/]+\.sh:", p)
-            if m and os.path.isfile(os.path.join(root, m.group(1), m.group(2))):
-                out.add(os.path.realpath(os.path.join(root, m.group(1), m.group(2))))
+            out |= tool_folder_files(os.path.join(root, p.split(":")[0]))
     return out
 
 
@@ -247,8 +260,14 @@ def check_pins(doc):
     return bad
 
 
+def entry_covers(entry, file):
+    """Whether a Debt `entry` names `file`: the file itself, or a folder (the entry ends in `/`) the file is under."""
+    e, f = os.path.realpath(entry), os.path.realpath(file)
+    return f.startswith(e + os.sep) if entry.endswith("/") else f == e
+
+
 def covered(r, path):
-    return any(os.path.realpath(f) == os.path.realpath(path) for p, _ in debt_entries(r) for f in entry_files(p))
+    return any(entry_covers(f, path) for p, _ in debt_entries(r) for f in entry_files(p))
 
 
 def copy_hits(r, files):
@@ -333,7 +352,7 @@ def check_debt(doc, files):
                 continue
             if not any(os.path.exists(f) for f in entry_files(path)):
                 bad.append(f"{r['fact']}: debt {path} does not exist")
-            elif not any(os.path.realpath(f) in hits for f in entry_files(path)):
+            elif not any(entry_covers(f, h) for f in entry_files(path) for h in hits):
                 bad.append(f"{r['fact']}: debt {path} ({row}) is no longer a copy: delete the entry and lower Debt pinned")
     pin = pinned_count(doc)
     if pin is None:

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch_run_trainee.bats and fleet_dispatch_run_trainee_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_trainee.bats and fleet_dispatch_run_trainee_part2.bats both load, so CI shards can spread the two halves.
 
-load 'fleet_dispatch/common'
+load 'common'
 bats_require_minimum_version 1.5.0
 
 # over_pace_here -- this machine's 1-minute load is twice its cores, over any MAX_LOAD pace.

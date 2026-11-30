@@ -186,13 +186,13 @@ SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 # The functions live in parts by concern; this file keeps the globals, the argument parsing and the modes.
 SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
 # shellcheck source=../src/skill-drift/lib/static.sh
-. "$SD_LIB/static.sh"
+. "$SD_LIB/static.sh" || exit 2
 # shellcheck source=../src/skill-drift/lib/refs.sh
-. "$SD_LIB/refs.sh"
+. "$SD_LIB/refs.sh" || exit 2
 # shellcheck source=../src/skill-drift/lib/usage.sh
-. "$SD_LIB/usage.sh"
+. "$SD_LIB/usage.sh" || exit 2
 # shellcheck source=../src/skill-drift/lib/run.sh
-. "$SD_LIB/run.sh"
+. "$SD_LIB/run.sh" || exit 2
 # The agentctl runbooks and runner confs (private repo): the dups pass and the KNOB table read it.
 AGENTCTL_DIR="${AGENTCTL_CONF:-$HOME/.config/agentctl}"
 COMMANDS="${CLAUDE_COMMANDS:-$HOME/.claude/commands}"

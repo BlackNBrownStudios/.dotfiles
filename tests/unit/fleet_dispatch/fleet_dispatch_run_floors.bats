@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass against its floors: the run, human, sprint and red floors, and the other-source pass.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 # One of two files, split so CI shards can spread them (the other is fleet_dispatch_run_floors_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_floors.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch_run_floors.bash beside it.
 
-load 'fleet_dispatch/fleet_dispatch_run_floors'
+load 'fleet_dispatch_run_floors'
 
 @test "run starts nothing over the load pace" {
   game_ready
