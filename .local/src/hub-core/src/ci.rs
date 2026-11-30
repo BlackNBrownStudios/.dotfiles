@@ -857,6 +857,16 @@ pub fn glance(infra: &Infra) -> Glance {
     } else {
         Level::Ok
     };
+    g.long = long_runs(infra);
+    g.unity = unity(infra);
+    g.hosted = hosted(infra);
+    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
+    g.pending_line = g.pending_line();
+    g
+}
+
+/// The busy runs past `LONG_RUN_SECS`, the longest first.
+fn long_runs(infra: &Infra) -> Vec<Long> {
     let mut long: Vec<Long> = infra
         .ci
         .rows
@@ -874,12 +884,7 @@ pub fn glance(infra: &Infra) -> Glance {
         })
         .collect();
     long.sort_by_key(|a| std::cmp::Reverse(a.ran));
-    g.long = long;
-    g.unity = unity(infra);
-    g.hosted = hosted(infra);
-    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
-    g.pending_line = g.pending_line();
-    g
+    long
 }
 
 /// The pool the exporter files Forgejo jobs under.
