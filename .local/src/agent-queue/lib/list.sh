@@ -84,10 +84,16 @@ cmd_show() {
   fi
   lock_read
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
-  if [ "${2:-}" = --json ] && [ "${3:-}" = --points ]; then sizing_join "[$(item_json "$f")]" | jq -c '.[0]'; return 0; fi
+  if [ "${2:-}" = --json ] && [ "${3:-}" = --points ]; then
+    local show_j
+    item_json "$f" show_j || return
+    sizing_join "[$show_j]" | jq -c '.[0]'
+    return 0
+  fi
   if [ "${2:-}" = --json ]; then item_json "$f"; return; fi
   printf 'state: %s\nfile: %s\n' "$(state_of "$f")" "$f"
   cat -- "$f"
+  unlock_read
 }
 
 # The item this session is working, so agent-land can close it with no slug: exit 1 when none,

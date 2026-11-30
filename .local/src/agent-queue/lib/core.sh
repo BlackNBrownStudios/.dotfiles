@@ -109,9 +109,11 @@ item_event() {
   for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
+  # 8>&-: the record runs under the writer's lock, and notes, or anything it starts, would hold .lock
+  # through an inherited fd 8 for as long as it lives; bash keeps the lock in a close-on-exec copy meanwhile (ar-5532).
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@"
+    --sha "$(fm_get "$f" merged)" "$@" 8>&-
 }
 
 slugify() {

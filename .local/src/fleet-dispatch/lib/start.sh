@@ -105,12 +105,13 @@ start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
 # under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
 # one wait on the queue lock, as long as a start waits for the start lock, so a start never holds that lock past
-# what the next one waits.
+# what the next one waits. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then .lock,
+# agent-queue take_lock), so each gets half of what is left.
 start_record() {
   local item=$1 server=$2 session=$3 host=$4 end=$((SECONDS + DISPATCH_START_WAIT))
   shift 4
-  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 1 ? DISPATCH_START_WAIT : 1)) agent-queue set "$item" "$@" >/dev/null &&
-    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 1 ? end - SECONDS : 1)) agent-queue move "$item" running >/dev/null && return 0
+  AGENT_QUEUE_LOCK_WAIT=$((DISPATCH_START_WAIT > 3 ? DISPATCH_START_WAIT / 2 : 1)) agent-queue set "$item" "$@" >/dev/null &&
+    AGENT_QUEUE_LOCK_WAIT=$((end - SECONDS > 3 ? (end - SECONDS) / 2 : 1)) agent-queue move "$item" running >/dev/null && return 0
   if on_host "$host" tmux-close -L "$server" session "$session" >/dev/null 2>&1; then
     say "started $session, but could not mark queue item $item running; closed $session, so $item stays queued with no session on it (wt gc reaps its empty worktree)"
   else
