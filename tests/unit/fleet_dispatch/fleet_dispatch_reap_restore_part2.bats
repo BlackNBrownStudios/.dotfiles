@@ -879,13 +879,36 @@ partial_park() {
 }
 
 # ar-6980: db-423 and db-519 parked behind open final PRs, and nothing gave those PRs an owner.
-@test "reap: a parked partial whose final PR reads green gets a lander, as any parked PR does" {
+@test "reap: a parked partial whose final PR reads green gets a lander on that PR, and parks again, unrequeued, when the lander ends" {
   local h1=1111111111111111111111111111111111111111
   partial_park "OPEN - $h1 PASS"
   run cmd_reap
   assert_success
-  assert_output --partial "land queue item fix-crash (PR o/game#12 o/game#13 green at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .partial] | join("|")')" 'queued|land|yes'
+  assert_output --partial "land queue item fix-crash (PR o/game#13 green at ${h1:0:12}, try 1 of 2)"
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .pr_owner, .partial, .open_pr] | join("|")' <<<"$it")" 'queued|land|yes|o/game#13'
+  run land_brief "$it" claude
+  assert_output --partial 'Its PR o/game#13 is open and green'
+  assert_output --partial 'agent-land 13 --repo o/game --item fix-crash'
+  refute_output --partial 'o/game#12'
+  # The lander ends without merging: it parks for the next owner try, with no partial-brief requeue between.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#13 green at ${h1:0:12}, try 2 of 2)"
+}
+
+@test "reap: a parked partial whose final PR reads red gets fix-ci on that PR" {
+  local h1=1111111111111111111111111111111111111111
+  partial_park "OPEN - $h1 FAIL"
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#13 red at ${h1:0:12}, try 1 of 2)"
+  run fix_ci_brief "$(agent-queue show fix-crash --json)" claude
+  assert_output --partial '/fix-ci o/game#13'
+  assert_output --partial 'gh pr checkout 13 -R o/game'
 }
 
 # ar-5334: ar-5237's partial waited on validate-ar-5237-8f7334d4, and reap requeued it (a session with

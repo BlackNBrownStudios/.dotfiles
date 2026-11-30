@@ -641,12 +641,12 @@ resume_brief() {
 }
 
 # fix_ci_brief <item json> <harness> -- the brief of an item own_parked_pr requeued red: its work is already
-# its open PR, red at the head `fix_tries:` names, so the session owns that red through the fix-ci skill on
+# its open PR (a partial's is its final PR, open_pr:, settle_partial), red at the head `fix_tries:` names, so the session owns that red through the fix-ci skill on
 # the PR's own branch. It never merges: the PR goes back to where it was parked, and a green one gets
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
   local slug pr n head repo=''
-  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
+  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (if .partial == "yes" and (.open_pr // "") != "" then .open_pr else .pr end), $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || repo=" -R ${pr%#*}"
   if headless "$2"; then printf 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR %s.\n' "$pr"
   else printf '/fix-ci %s\n' "$pr"; fi
@@ -658,12 +658,12 @@ fix_ci_brief() {
 }
 
 # land_brief <item json> <harness> -- the brief of an item own_parked_pr requeued green, or in conflict
-# with its base (`land_tries: <n> <head> conflict`): its work is its open PR at the head `land_tries:`
+# with its base (`land_tries: <n> <head> conflict`): its work is its open PR (a partial's open_pr:, as above) at the head `land_tries:`
 # names, and its session ended without merging it (a --pr-only run, fix-ci, or a window closed for takeover). This session decides it as one row of ingest-prs: land it through
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
   local slug pr n head why repo='' land_repo=''
-  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
+  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (if .partial == "yes" and (.open_pr // "") != "" then .open_pr else .pr end), $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
   if [ "$why" = conflict ]; then
     echo "This is agent-queue item $slug. Its PR $pr is open and in conflict with its base${head:+ at ${head:0:12}}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try $n of $DISPATCH_FIX_TRIES)."
