@@ -347,6 +347,22 @@ claude_end_item() {
   assert_equal "$(qfield "$(qitem running cl)" end_reason)" provider
 }
 
+@test "item_end: a harness only a profile names is classified by its profile's end_classifier, and one no profile names says nothing" {
+  claude_end_item qk-1 '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
+  jq '.run_types.quokka = {kind: "harness", harnesses: ["quokka-h"], default: false, item_match: "", liveness: "none", judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}' \
+    "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
+  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
+  agent-queue set cl agent=quokka-h >/dev/null
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
+  assert_output provider
+  # the same item on a harness no profile names reads as no classifier (negative control)
+  agent-queue set cl agent=nobody-h >/dev/null
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
+  assert_output ''
+}
+
 @test "backfill-end: a failed close with no end_reason takes the one its harness's record says, and one with no record, or an end already, is left (negative controls)" {
   claude_end_item cl-bf '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
   started_item nr lab:game-agent-2 run
