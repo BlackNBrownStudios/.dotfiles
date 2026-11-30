@@ -77,6 +77,13 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   assert_failure
 }
 
+@test "the lib reads the registry under a caller's set -e: a file with no trailing newline is no failure" {
+  reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
+  run bash -ec ". '$REPO_ROOT/.local/lib/live-sessions.sh'; live_session_rows >/dev/null; live_session_alive aaaa-1111; live_session_ids"
+  assert_success
+  assert_output "aaaa-1111"
+}
+
 @test "live_session_alive reads the pid the file records, not its name" {
   reg .claude 1 "{\"pid\":$LIVE,\"sessionId\":\"s-pid-in-file\"}"
   run live_session_alive s-pid-in-file

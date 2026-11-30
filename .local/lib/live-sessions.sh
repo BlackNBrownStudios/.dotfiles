@@ -9,7 +9,7 @@
 # agent-usage, tmux/scratch.sh and the private reapers (agentctl-tmp-gc, agentctl-cache-scratch-scan) all read
 # this one rule; the Owners row in fleet-states.md fails a second loop over the registry.
 #
-# Each file is read alone and in bash, so one half-written file hides no other. A caller sources this from its
+# Each file is read alone and in bash, so one half-written file hides no other. Safe under a caller's set -e. A caller sources this from its
 # own real path. LIVE_SESSIONS_PROC is the /proc a test points at a fake one.
 
 # live_pid_alive <pid> [procStart] -- exit 0 when the process runs and is not a zombie; with procStart, also
@@ -41,7 +41,7 @@ live_session_rows() {
       name="${f##*/}"; name="${name%.json}"
       [[ "$name" =~ ^[0-9]+$ ]] || continue   # Claude names each file for its pid; anything else is no registry file
       body=""   # a file gone since the test above leaves no body, not the last file's
-      IFS= read -r -d '' body 2>/dev/null <"$f"   # no trailing newline: read ends at EOF with status 1
+      IFS= read -r -d '' body 2>/dev/null <"$f" || true   # no trailing newline: read ends at EOF with status 1, which a caller's set -e must not see
       [ -n "$body" ] || continue
       pid="$name" sid="" start=""
       [[ "$body" =~ $pid_re ]] && pid="${BASH_REMATCH[1]}"
@@ -51,6 +51,7 @@ live_session_rows() {
       printf '%s\t%s\t%s\n' "$f" "$pid" "$sid"
     done
   done
+  return 0
 }
 
 # live_session_files -- the registry file of each running session, one path per line.
