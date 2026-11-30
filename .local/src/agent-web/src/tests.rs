@@ -460,9 +460,12 @@ fn a_retry_drops_gone_projects_and_a_late_start_adds_new_ones() {
 }
 
 #[test]
-fn pace_overrides_is_costs_and_its_temp_file_is_nothing() {
-    assert_eq!(classify(&pace_overrides()).as_deref(), Some(COSTS_EVENT));
-    assert_eq!(classify(&pace_overrides().with_extension("tmp")), None);
+fn settings_overrides_is_costs_and_its_temp_file_is_nothing() {
+    assert_eq!(
+        classify(&settings_overrides()).as_deref(),
+        Some(COSTS_EVENT)
+    );
+    assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
 
 #[test]

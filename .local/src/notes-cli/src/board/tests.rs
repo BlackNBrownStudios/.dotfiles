@@ -103,7 +103,7 @@ fn each_board_reads_its_own_sheet() {
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
     // The agent board lists its board rows under the tiers line.
     assert!(
-        agent.contains("## demo · v0.3.0 — Today 1 | Epics 0 | Epic backlog 0\n"),
+        agent.contains("## demo · v0.3.0 — Today 1 | Release epics 0 | Epic backlog 0\n"),
         "{agent}"
     );
     assert!(agent.contains("- [ ] agent subtask"), "{agent}");
@@ -237,7 +237,7 @@ fn only_a_focus_project_shows_sprints() {
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    assert!(proj.tiers().starts_with("Sprint "), "{}", proj.tiers());
+    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
     // `.windows` still lists the open window, never the queued one: release-cut cuts it on its
     // due day, focus or not (ar-6978: the playground lost focus and its window went uncut).
     let w = window_lines(std::slice::from_ref(&proj), (&rows, &[]), now);
@@ -540,8 +540,8 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
-        "Today 2 | Epics 2 | Epic backlog 1",
-        "the agent lane reads its feed entry, not the rows passed in"
+        "Today 1 | Release epics 2 | Epic backlog 1",
+        "the agent lane reads its feed entry, not the rows passed in; the agent epic is no row on it"
     );
     // Negative control: no human sheet, no epics.
     let bare = sheet("feed-epics-bare", "");
@@ -1172,7 +1172,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     // and the same project on the agent board shows what it left in flight
     let a = project_rollup_line("folded", &dir, Lane::Agent).unwrap();
     assert!(
-        a.contains("v0.0.1 - Today 1 | Epics 0 | Epic backlog 0"),
+        a.contains("v0.0.1 - Today 1 | Release epics 0 | Epic backlog 0"),
         "{a}"
     );
     assert!(

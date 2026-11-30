@@ -159,6 +159,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         open_of: Default::default(),
         sprints: Vec::new(),
         windows: Vec::new(),
+        tiers: String::new(),
     };
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
@@ -212,6 +213,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
     feed.totals = Totals::of(&feed.rows, &feed.projects);
+    feed.tiers = feed.totals.tiers();
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
     feed.windows = window_lines(&feed.projects, (&feed.rows, &feed.done), now);
