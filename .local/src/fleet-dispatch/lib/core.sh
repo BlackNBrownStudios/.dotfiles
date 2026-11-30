@@ -31,7 +31,7 @@ dispatch_conf_load() {
   done
 }
 
-say() { printf 'fleet-dispatch: %s\n' "$*" >&2; }
+SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 

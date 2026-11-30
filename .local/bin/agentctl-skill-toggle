@@ -22,7 +22,9 @@ set -uo pipefail
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-skill-toggle: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
 NAME="${AGENTCTL_NAME:-skill-toggle}"
-REPO="${DOTFILES:-$HOME/.dotfiles}"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+REPO="$PUB"
 BRANCH_PREFIX=chore/skill-toggle-
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 # Provisional: the largest nightly hide so far was 3 (#1581), medium confidence; revisit when a

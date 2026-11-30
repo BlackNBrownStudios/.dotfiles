@@ -161,7 +161,7 @@ worker_pull_live() {
   [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
   [ -n "$refs" ] || return 0
   [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-  for dir in "${DOTFILES_DIR:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
+  for dir in "$PUB" "$PRIV"; do
     want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
     "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
       { ok=''; say "record: $name: dotfiles-autopull --now $dir failed to start; the next read tries again"; }

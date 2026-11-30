@@ -677,6 +677,32 @@ load 'agent_queue/common'
   assert_failure
 }
 
+# ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
+# classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
+@test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a held phase, a plain --after follow-up and a low phase keep their place (ar-4436)" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  today="$(date +%F)"
+  jq -n '{on: true, window_days: 7, classes: [
+    {name: "gamework", share: 10, projects: ["game"], min_live: 2},
+    {name: "other", share: 10, default: true}]}' > "$SANDBOX/classes.json"
+  "$AQ" add --project app --slug p0 --priority high "p0" >/dev/null
+  "$AQ" move p0 running; "$AQ" move p0 done --status ok
+  for s in g1 g2; do "$AQ" add --project game --from shepherd --priority high --slug "$s" "game $s" >/dev/null; done
+  legacy f1 "after: p0" --project app --from shepherd --priority high "a plain follow-up of p0"
+  legacy ph "after: p0" --project app --from shepherd --priority high "Phase 2 of the plan /plans/x.md: two."
+  legacy v1 $'after: p0\ntags: validate' --project app --from shepherd --priority high "review p0"
+  legacy lo "after: p0" --project app --from shepherd --priority low "Phase 3 of the plan /plans/y.md: three."
+  legacy hp "after: g1" --project app --from shepherd --priority high "Phase 3 of the plan /plans/x.md: three."
+  n=0; for s in hp g1 g2 f1 ph v1 lo; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
+  # The phase and the validate item, both ready, go first in the high tier; gamework, under its min_live, next,
+  # then the plain follow-up in its class place. A held phase (hp, behind queued g1) and the low phase keep theirs.
+  run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
+  assert_success
+  assert_output 'ph v1 g1 g2 hp f1 lo'
+  run "$AQ" next --json
+  [ "$(jq -r .slug <<<"$output")" = ph ]
+}
+
 @test "the class mix is elastic: lag_places bounds how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
@@ -3437,4 +3463,86 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   run "$AQ" add --project game --mode job --run "game-build all beta" --after gm-7 --slug on-row
   assert_failure
   assert_output --partial "waits on queue items"
+}
+
+# ci-front P1 (plan fix-ci-sparkling-rabbit): the PR label ci-front is a projection of priority: urgent, with its item live.
+# front_sync is its one writer; gh logs one line per call, and an edit that carries "fail" in $FRONT_GH_FAIL fails.
+front_gh() {
+  : > "$SANDBOX/gh.log"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ -z \"\${FRONT_GH_FAIL-}\" ] || [[ \"\$*\" != *\"\$FRONT_GH_FAIL\"* ]] || { echo 'GraphQL: boom' >&2; exit 1; }"
+}
+front_log() { cat "$SANDBOX/gh.log"; }
+
+@test "an urgent item's GitHub PR carries ci-front: a bump or an open_pr on an urgent item puts it on, a bump down or a close takes it off" {
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  # Normal work costs no gh call (negative control), whether it sets a PR or closes.
+  "$AQ" set own open_pr=Org/game#8 >/dev/null
+  assert_equal "$(front_log)" ""
+  # Urgent adds it, once: a second sync of the same PR is no second write.
+  "$AQ" bump own urgent >/dev/null
+  assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
+  [ "$(field "$(item running own)" front)" = "Org/game#8" ]
+  "$AQ" set own open_pr=Org/game#8 >/dev/null
+  assert_equal "$(front_log | wc -l)" 1
+  # A new PR on the urgent item gets it too.
+  "$AQ" set own open_pr="Org/game#8 Org/game#9" >/dev/null
+  assert_equal "$(front_log | tail -1)" "gh pr edit 9 -R Org/game --add-label ci-front"
+  # Down takes both off and clears the record.
+  "$AQ" bump own normal >/dev/null
+  front_log | grep -qx "gh pr edit 8 -R Org/game --remove-label ci-front"
+  front_log | grep -qx "gh pr edit 9 -R Org/game --remove-label ci-front"
+  [ -z "$(field "$(item running own)" front)" ]
+  # Up again, then a close takes it off.
+  "$AQ" bump own urgent >/dev/null
+  : > "$SANDBOX/gh.log"
+  "$AQ" move own done --status failed >/dev/null
+  front_log | grep -qx "gh pr edit 8 -R Org/game --remove-label ci-front"
+  [ -z "$(field "$(done_item own)" front)" ]
+}
+
+@test "a cancelled urgent item gives its PR's ci-front back" {
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null
+  assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
+  CLAUDE_CODE_SESSION_ID=sess-1 run "$AQ" cancel own --why "superseded"
+  assert_success
+  front_log | grep -qx "gh pr edit 8 -R Org/game --remove-label ci-front"
+}
+
+@test "a failed label write leaves the item unrecorded and the next set retries it, never failing the set" {
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  FRONT_GH_FAIL="--add-label" run "$AQ" set own open_pr=Org/game#8 priority=urgent
+  assert_success
+  assert_output --partial "ci-front not put on Org/game#8"
+  [ -z "$(field "$(item running own)" front)" ]
+  # An error that is not about the label never rewrites the repo's label (negative control for the create below).
+  ! front_log | grep -q "label create"
+  run "$AQ" bump own urgent
+  assert_success
+  [ "$(field "$(item running own)" front)" = "Org/game#8" ]
+  # A label the repo lacks is made on first use.
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug two "two" >/dev/null
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [[ \"\$*\" != 'pr edit 4 '* ]] || [ -e \"$SANDBOX/made\" ] || { echo \"could not add label: 'ci-front' not found\" >&2; exit 1; }; [[ \"\$*\" != 'label create'* ]] || : > \"$SANDBOX/made\""
+  "$AQ" set two open_pr=Org/game#4 priority=urgent >/dev/null
+  front_log | grep -q "^gh label create ci-front -R Org/game"
+  [ "$(field "$(item running two)" front)" = "Org/game#4" ]
+}
+
+@test "a Forgejo-canonical PR gets no ci-front: gh is never called for it" {
+  front_gh
+  mkdir -p "$REPO/.forgejo/workflows"; : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  # so_pr_dir names the checkout only when one of its remotes is the PR's repo.
+  git -C "$REPO" remote add origin https://github.com/Org/game.git
+  "$AQ" set own open_pr=Org/game#8 priority=urgent >/dev/null
+  assert_equal "$(front_log)" ""
+  [ -z "$(field "$(item running own)" front)" ]
+  # Negative control: the same item on a GitHub repo is labelled.
+  rm "$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  "$AQ" bump own urgent >/dev/null
+  assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
 }
