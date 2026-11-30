@@ -428,7 +428,7 @@ pub struct Card {
     /// nine for a game or app, engineering and ops for infra, none for an untyped project.
     pub dept_tabs: Vec<&'static str>,
     /// The agent sheet's open rows on its board and the human sheet's
-    /// feature epics (`tasks::Project::tiers`); None until the feed joins in.
+    /// feature epics (`tasks::Project::agent_tiers`); None until the feed joins in.
     pub agent_tiers: Option<crate::tasks::Tiers>,
     /// The targeted version against its net-rate ETA; None when no target is set.
     pub on_time: Option<OnTime>,
@@ -1024,7 +1024,7 @@ pub fn build(
                 .find(|c| c.name == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
-                c.agent_tiers = Some(p.tiers());
+                c.agent_tiers = Some(p.agent_tiers());
             }
         }
         for r in &f.rows {
@@ -1181,8 +1181,8 @@ pub fn counts(c: &Card) -> String {
         c.requested,
         c.inbox
     );
-    if let Some(t) = c.agent_tiers {
-        s += &format!("; {}", t.words());
+    if let Some(w) = c.agent_tiers.as_ref().and_then(|t| t.words.as_deref()) {
+        s += &format!("; {w}");
     }
     s
 }
