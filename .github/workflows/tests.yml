@@ -97,17 +97,17 @@ jobs:
   # predicate agent-land lands it behind on) and says why on the Summary page; anything it cannot
   # show, a gh error included, is a full run. The keys are the caches only a main run saves (the rust
   # and notes restores below; ci_gate.bats keeps them equal), so a tree whose caches main lacks runs
-  # in full and saves them. The sparse list is every file those keys hash; a
-  # head behind main makes the checkout full before the picker reads it. Why: agent-land lands a green
-  # head, up to date or behind a main that moved during its checks, and the main push re-ran all of
-  # it, waits on the GitHub-hosted pool included (ar-5168, ar-5964, ar-6774). The schedule, a manual run and a pull request skip this job, so every job
-  # after it names the results it needs: GitHub skips a job one of whose ancestors was skipped.
+  # in full and saves them. Why: agent-land lands a green head, up to date or behind a main that
+  # moved during its checks, and the main push re-ran all of it, waits on the GitHub-hosted pool
+  # included (ar-5168, ar-5964, ar-6774). The schedule, a manual run and a pull request skip this
+  # job, so every job after it names the results it needs: GitHub skips a job one of whose
+  # ancestors was skipped.
   gated:
     name: main tree already gated
     if: ${{ github.event_name == 'push' }}
     runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    # A head behind main fills the checkout and runs the picker up to ten times, about 25 s a tier on
-    # the workstation; a timeout is a full run, the safe side.
+    # A head behind main runs the picker up to ten times, about 25 s a tier on the workstation; a
+    # timeout is a full run, the safe side.
     timeout-minutes: 6
     permissions:
       contents: read
@@ -117,18 +117,23 @@ jobs:
       # A step that wrote skip=true and then failed is a full run, as the gate reads it.
       skip: ${{ steps.check.outcome == 'success' && steps.check.outputs.skip || 'false' }}
     steps:
+      # The text-only checkout the weights and fast jobs share, defined here as the first job: the
+      # picker reads every text file, and the binaries it leaves out are in no key's inputs.
       - uses: actions/checkout@v4
-        with:
+        with: &text-only
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /tests/gated.sh
-            /tests/rust-toolchain
-            /tests/cargo-prune.sh
-            /tests/Dockerfile
-            /.local/src/*/Cargo.lock
-            /.local/src/notes-cli/
-            /.local/src/project-map/
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
       - name: Did a green pull_request run test this tree
         id: check
         env:
@@ -219,22 +224,9 @@ jobs:
       # the binaries (fonts, wallpapers, most of the tree's bytes) stay out of the fetch: on ARC
       # pods, with a run's jobs fetching at once, the full fetch ran past this job's timeout
       # (ar-5643). The weights step warns when the objects pass 20 MB, the sign that a new binary
-      # type needs a line here. The fast job checks out the same way (&text-only).
+      # type needs a line here. The gated and fast jobs check out the same way (&text-only, in gated).
       - uses: actions/checkout@v4
-        with: &text-only
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !*.ttf
-            !*.jpeg
-            !*.jpg
-            !*.png
-            !*.woff2
-            !*.webp
-            !*.wav
-            !*.pb
+        with: *text-only
       # A push the gated job skipped has no JUnit, so its download fails and the full table stands.
       # A red full run counts too: every shard uploads its JUnit unless cancelled, and its times
       # are as good as a green run's, so one red night does not leave the table to age out.
