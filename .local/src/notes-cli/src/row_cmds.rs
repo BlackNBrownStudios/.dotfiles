@@ -1,6 +1,8 @@
 //! the ptask, row, knowledge and playtest subcommand handlers
 
 use super::*;
+use config::Profile;
+use logging::Logger;
 
 /// `--game` and `--pr` belong to the playtest sheet's add; anywhere else they are refused.
 pub(super) fn refuse_playtest_flags(game: Option<&String>, pr: Option<&u64>) -> Result<()> {
@@ -104,11 +106,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
 }
 
 /// `notes knowledge ...`.
-pub(super) fn knowledge_cmd(
-    prof: &config::Profile,
-    log: &logging::Logger,
-    sub: KnowledgeCmd,
-) -> Result<i32> {
+pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> Result<i32> {
     Ok(match sub {
         KnowledgeCmd::Init { force } => {
             knowledge::init(prof, log, force)?;
