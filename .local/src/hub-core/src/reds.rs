@@ -405,6 +405,8 @@ mod tests {
         "\n",
         r#"{"slug":"ar-10","red":"watch chain-doctor_fail","state":"done","queued":"2026-11-05T12:00:00Z","merged":"fed","outcome":"alert route"}"#,
         "\n",
+        r#"{"slug":"ar-11","red":"watch mkt-costs-stale","state":"done","queued":"2026-11-05T13:00:00Z","merged":"fee","outcome":"owned"}"#,
+        "\n",
     );
 
     #[test]
@@ -420,12 +422,12 @@ mod tests {
         );
         assert_eq!(
             slugs(&r.settled),
-            ["ar-9", "ar-6", "ar-10", "ar-1"],
+            ["ar-9", "ar-6", "ar-11", "ar-10", "ar-1"],
             "newest first"
         );
         assert_eq!(
             r.summary.full(),
-            "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route in 7d, fix p50 34m"
+            "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route, 1 owned in 7d, fix p50 34m"
         );
     }
 

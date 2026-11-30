@@ -431,26 +431,30 @@ red_titles() {
 # routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
 # alert ("alert route": its watch pages the human on a KPI past its bound) or to owned:<row> ("owned":
 # that row is the red's owner, as triage reads both, triage.sh cause_tries), so no merge can clear it.
+# A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
 routed_titles() {
   jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
     while IFS= read -r title; do
       triage_line "$title" || continue
       case "$route" in
-        alert) printf '%s\talert route\n' "$title" ;;
-        owned:?*) printf '%s\towned\n' "$title" ;;
+        alert) jq -cn --arg k "$title" '{($k): "alert route"}' ;;
+        owned:?*) jq -cn --arg k "$title" '{($k): "owned"}' ;;
       esac
-    done | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'
+    done | jq -cs 'add // {}'
 }
 
-# quarantined_watches -> the watches a live quarantine holds now (watch_quarantined: open, and
-# covering every red line), as a JSON array: their red waits on the owner the quarantine names.
+# quarantined_watches <now> -> {<watch>: <taken epoch>} for each watch a live quarantine holds at <now>
+# (watch_quarantined: open, and covering every red line): its red waits on the owner the quarantine
+# names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
 quarantined_watches() {
-  local f n
+  local f n at
   for f in "$TRIAGE_WATCH_STATE"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
-    ! watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "${BENCH_NOW:-}" || printf '%s\n' "$n"
-  done | jq -Rsc 'split("\n") | map(select(. != ""))'
+    watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
+    read -r _ _ at _ < "$f"
+    [[ "$at" =~ ^[0-9]+$ ]] && jq -cn --arg n "$n" --argjson at "$at" '{($n): $at}'
+  done | jq -cs 'add // {}'
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
@@ -459,8 +463,8 @@ quarantined_watches() {
 # fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
 # after the merge is "came back", red the whole time is "still red", red now with its row routed
 # to alert is "alert route" (its watch pages, and the KPI it trips on is not a merge's to clear), and
-# red now with its row routed to owned:<row> or its watch held by a live quarantine is "owned" (its
-# owner is that row or the quarantine's, so no merge of this item clears it).
+# red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
+# merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
 # which the overviews read as past its ETA (hub_core::alerts). Counted, never judged.
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
@@ -470,7 +474,7 @@ reds_json() {
   items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
   alerted=$(routed_titles "$items") || return 1
-  quarantined=$(quarantined_watches) || return 1
+  quarantined=$(quarantined_watches "$t") || return 1
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
   for f in "$TRIAGE_WATCH_STATE"/*.since; do
@@ -512,7 +516,7 @@ reds_json() {
          elif .merged != null then
            (if $red | not then "fixed"
             elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]
-            elif $r.area == "watch" and ($r.name | IN($quarantined[])) then "owned"
+            elif $r.area == "watch" and $fin != null and ($quarantined[$r.name] // 0) > $fin then "owned"
             elif $r.area == "watch" and $fin != null and ($w[$r.name] // 0) > $fin then "came back"
             else "still red" end)
          elif .status == "cancelled" then "cancelled"

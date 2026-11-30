@@ -148,8 +148,8 @@
 #                                came back (red again after the merge), alert route (red, but
 #                                TRIAGE_ROUTES sends it to alert: its watch pages on a KPI no merge
 #                                clears, so reds_unfixed leaves it out), owned (red, but its route is
-#                                owned:<row> or a live quarantine covers it: that owner holds it, and
-#                                reds_unfixed leaves it out too), cancelled (closed cancelled
+#                                owned:<row> or a live quarantine taken after the merge covers it: that
+#                                owner holds it, and reds_unfixed leaves it out too), cancelled (closed cancelled
 #                                with no merge, as when handed to an owner), cleared (ok with no PR)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
