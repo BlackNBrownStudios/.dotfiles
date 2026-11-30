@@ -459,7 +459,13 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' 'let a = ["DONE", "STALLED"];' > "$t/hub-core/src/ok.rs"
   # a comment does not count
   printf '%s\n' '// ["NEEDS", "STALLED", "DONE"]' > "$t/hub-core/src/note.rs"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs"
+  # a word list that holds neither whole bucket set, pair maps and a then/else branch are not the vocabulary
+  printf '%s\n' 'let a = ["NEEDS", "STALLED", "CHAT"];' > "$t/hub-core/src/subset.rs"
+  printf '%s\n' '("bug", "NEEDS"),' '("fix", "STALLED"),' '("doc", "DONE"),' '("ops", "LANDED"),' > "$t/hub-core/src/pair.rs"
+  printf '%s\n' 'x=$(if a; then echo "NEEDS"; else echo "DONE"; fi)' > "$t/hub-core/src/branch.rs"
+  # a read of status that never compares it, next to a pr, is not the landed test
+  printf '%s\n' "jq -r '.status, .pr' \"\$f\"" > "$t/no-compare"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare"
   assert_failure
   assert_output --partial "buckets: a copy outside its home"
   assert_output --partial "$t/hub-core/src/cards.rs:1: a list of 4 session-bucket words"
@@ -468,6 +474,10 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial "$t/fresh-shipped.py:1: reads status and pr|merged together"
   refute_output --partial "ok.rs"
   refute_output --partial "note.rs"
+  refute_output --partial "subset.rs"
+  refute_output --partial "pair.rs"
+  refute_output --partial "branch.rs"
+  refute_output --partial "no-compare"
 }
 
 @test "negative controls for debt: a copy not listed, a stale entry, a missing file, a count above the pin and one below it all fail" {

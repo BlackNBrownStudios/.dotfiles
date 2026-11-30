@@ -313,6 +313,8 @@ home_config_fixture() {
   git -C "$pusher" "${g[@]}" commit -qm one
   git -C "$pusher" push -q forgejo master
   git clone -q -o forgejo "$up" "$HC"
+  # As home-config's: origin is a mirror, and origin/HEAD points at the forge's master.
+  git -C "$HC" symbolic-ref refs/remotes/origin/HEAD refs/remotes/forgejo/master
   printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        razer-laptop:\n          ansible_host: 192.0.2.26\n          fleet_place: true\n' > "$pusher/ansible/inventory.yml"
   git -C "$pusher" "${g[@]}" commit -qam two
   git -C "$pusher" push -q forgejo master
@@ -342,17 +344,17 @@ roster_lists() {
   grep -q 'hosts: {}' "$HC/ansible/inventory.yml"
 }
 
-@test "a checkout with no tracked mainline, or a fetch that fails, is said on stderr; no roster comes from the tree" {
+@test "a checkout with no default branch on a remote, or a fetch that fails, is said on stderr; no roster comes from the tree" {
   home_config_fixture
   git -C "$HC" remote set-url forgejo "$SANDBOX/gone.git"
   run --separate-stderr fleet_roster_fetch
   assert_failure 1
   assert_equal "$stderr" "fleet-hosts: fetching forgejo/master in $HC failed, so the roster is as last fetched"
-  git -C "$HC" branch -q --unset-upstream master
+  git -C "$HC" symbolic-ref --delete refs/remotes/origin/HEAD
   run --separate-stderr fleet_hosts
   assert_success
   assert_output ''
-  assert_equal "$stderr" "fleet-hosts: $HC has no main or master tracking a remote, so the fleet roster reads as empty"
+  assert_equal "$stderr" "fleet-hosts: $HC has no default branch on a remote, so the fleet roster reads as empty"
 }
 
 @test "a worker's panel rows carry the worker and a host@ target; a gap (3) still prints, a down worker (255) prints none" {

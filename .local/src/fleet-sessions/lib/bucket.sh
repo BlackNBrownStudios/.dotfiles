@@ -755,7 +755,7 @@ salvaged_here() {
 }
 
 # superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on from
-# this session closed done ok with merged commits (another run of it landed the work), every file this branch
+# this session landed (outcome landed, agent-queue's one rule) with merged commits (another run of it landed the work), every file this branch
 # holds ahead of the base is one those commits changed, and HEAD (committer time) is no newer than the newest
 # of them: the commits here were a draft the landing came after, so nothing is left to land. An edit made
 # after the merge, a merged commit <clone> lacks, or a path no merge changed holds the branch. Each merge
@@ -766,7 +766,7 @@ salvaged_here() {
 superseded_here() {
   local d="$3" paths="$4" head_at="${5:-}" m c t newest=0 changed=""
   [ -n "$paths" ] && [ "$d" != - ] && [[ "$head_at" =~ ^[0-9]+$ ]] || return 1
-  m="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s and .state == "done" and (.status // "") == "ok")
+  m="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s and .outcome == "landed")
     | .merged // empty)' <<<"$1" 2>/dev/null)"
   [ -n "$m" ] || return 1
   for c in $m; do
