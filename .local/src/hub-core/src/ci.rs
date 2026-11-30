@@ -32,7 +32,7 @@ const LONG_RUN_SECS: i64 = 3600;
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
 /// The pool the exporter files a job GitHub runs on its own runners under.
-const HOSTED: &str = "github-hosted";
+pub const HOSTED: &str = "github-hosted";
 
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
@@ -910,6 +910,14 @@ pub fn forgejo_running(infra: &Infra) -> Option<u32> {
         .filter(|s| s.label("pool") == FORGEJO_POOL)
         .collect();
     (!rows.is_empty()).then(|| rows.iter().filter_map(|s| s.value).sum::<f64>() as u32)
+}
+
+/// The jobs GitHub's own runners run now, every repo's (`hosted`): the github-hosted row's count,
+/// which no pod or runner row of ours says. None while Prometheus or that query is unread: the
+/// query keeps only repos above 0, so an empty answer is 0 only once it was read.
+pub fn hosted_running(infra: &Infra) -> Option<u32> {
+    (infra.ok && !infra.unread.iter().any(|(q, _)| *q == "hosted"))
+        .then(|| hosted(infra).iter().map(|h| h.n).sum())
 }
 
 /// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
@@ -3165,6 +3173,55 @@ mod tests {
                 n,
             )]),
         );
+    }
+
+    /// The github-hosted row runs what GitHub says its own runners run, every repo summed, and the
+    /// head counts it: no pod or runner row of ours carries those jobs.
+    #[test]
+    fn the_github_hosted_row_runs_the_hosted_jobs() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.insert(
+            "hosted",
+            series(vec![
+                (json!({"repo": ".dotfiles"}), "39"),
+                (json!({"repo": "platform"}), "1"),
+            ]),
+        );
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(running_of(g, HOSTED), 40, "{:?}", g.kinds);
+        let sum: u32 = g
+            .kinds
+            .iter()
+            .map(|k| k.running.unwrap_or(0.0) as u32)
+            .sum();
+        assert_eq!(g.busy, sum);
+    }
+
+    /// An unread `hosted` query leaves the github-hosted row's running unread, never a guessed 0.
+    #[test]
+    fn an_unread_hosted_query_leaves_the_github_hosted_row_unread() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.get_mut("cc").unwrap().extend(series(vec![(
+            json!({"__name__": "cc:pool_waiting", "pool": HOSTED}),
+            "5",
+        )]));
+        i.unread.push(("hosted", "timeout".into()));
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, None);
+        i.unread.clear();
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, Some(0.0));
     }
 
     fn running_of(g: &Glance, kind: &str) -> u32 {

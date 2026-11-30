@@ -3703,7 +3703,8 @@ cmd_provider_holds() {
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
 # ended `provider` holds its source until its end plus the harness's provider_hold_min
 # (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; a run item_end cannot read (a worker that does not answer) is asked again next pass.
+# than the window; a queued item a trainee or direct run was sent back from (ladder_back, agent claude) is read as a run on its
+# `trainee:`/`direct:` harness, its hold counted from the requeue that follows the end within minutes; a run item_end cannot read (a worker that does not answer) is asked again next pass.
 # The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
 provider_hold_scan() {
   local win now it slug src agent end ended hold file sessions reason key
@@ -3733,7 +3734,14 @@ provider_hold_scan() {
     [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
   done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
     agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider")'; } |
-    jq -c --slurpfile H "$HARNESSES" 'select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
+    jq -c --slurpfile H "$HARNESSES" '
+      # A ladder run sent back (ladder_back) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
+      # session (only the ladder run has run, its id no claude uuid) and the end recorded provider, the run on the stamp'"'"'s harness is what ended. A
+      # second session is a claude run, whose own end is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs
+      # ended on a refusal with no hold, since the scan read the claude item).
+      (if .state == "queued" and .end_reason == "provider" and (([.trainee, .direct] | map(select(. != null and . != "")) | first // "") != "") and ((.sessions // "" | tostring | split(" ") | map(select(. != "")) | (length <= 1 and (last // "" | test("^[0-9a-f]{8}-[0-9a-f]{4}-") | not))))
+        then .agent = ([.trainee, .direct] | map(select(. != null and . != "")) | first | split(":")[0]) else . end)
+      | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
   mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
 }
@@ -9017,8 +9025,9 @@ replay_mark() { on_host "${3:-}" tmux -L "$1" show-options -qv -t "=$2:" @headle
 # reap_replays -- close each headless run's replay once its item has left the run: cmd_start records
 # the session as DIR/replay/<slug>@<session> (server, session, host), one per run of the slug, since a
 # move to queued/ drops the item's own session:. An item running, waiting or in review on that session
-# keeps it; any other state or another session closes it, and only once its @headless names the item,
-# so the run itself is never cut short. A session already gone drops the record.
+# keeps it (reap_once reads a review one on a PR as ended, so own_parked_pr gives the PR an owner); any other
+# state or another session closes it, and only once its @headless names the item, so the run itself is
+# never cut short. A session already gone drops the record.
 reap_replays() {
   local f slug server sess host it
   for f in "$DIR"/replay/*; do
@@ -9130,9 +9139,14 @@ reap_once() {
     [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
-    # A headless run whose replay opened while its item is still running: the run and its tail ended,
-    # and the tail did not move the item, as a closed window used to say (gateway_launch).
-    elif [ "$state" = running ] && [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ]; then gone=1
+    # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
+    # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
+    # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
+    # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
+    # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
+    # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
+    elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
+      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
     elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif codex_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "Codex run is not live" || continue; gone=1
