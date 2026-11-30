@@ -721,10 +721,14 @@ impl App {
                 }
                 KeyCode::Char(c @ ('[' | ']')) if !names.is_empty() => {
                     let n = names.len();
-                    let next = match names.iter().position(|x| *x == page) {
-                        None => 0,
-                        Some(at) if c == '[' => (at + n - 1) % n,
-                        Some(at) => (at + 1) % n,
+                    // A scheduled runner's page, opened from Schedules, is not in this list.
+                    let Some(at) = names.iter().position(|x| *x == page) else {
+                        return true;
+                    };
+                    let next = if c == '[' {
+                        (at + n - 1) % n
+                    } else {
+                        (at + 1) % n
                     };
                     let name = names[next].clone();
                     self.open_runner(&name);
