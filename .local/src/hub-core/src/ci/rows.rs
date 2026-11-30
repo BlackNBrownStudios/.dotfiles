@@ -126,7 +126,7 @@ impl Row for Queued {
             "free" => self
                 .can
                 .iter()
-                .any(|f| f.state == "idle" || f.state == "pool"),
+                .any(|f| f.state == "idle" || f.state == POOL_FIT),
             _ => false,
         }
     }

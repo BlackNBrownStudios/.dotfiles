@@ -20,25 +20,61 @@ const pst = tblTab({
   tab: "projects", id: "projects", el: "p-cards", refresh: () => refreshProjects(),
   shown: () => st.tab === "projects" && !pst.open && pTab() === "list", wait: "Reading notes projects...", hint: "search, or stage:alpha profile:personal -prio:focus",
   state: { open: null, inner: "overview", dept: "", sprint: "", unlinked: true, page: {}, folds: {}, viewed: "" },
-  head: (t) => secHead("cards", "Projects", tblCount(t.data.table)) + pFocus(t.data.focus) + (t.data.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join(""),
+  head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + (t.data.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join(""),
   body: () => pList(),
 });
 
-// The Focus strip (hub_core::projects::focus_json): who is on focus and until when, Clear (off
-// focus, where an ended focus reads), and a project and length to focus (a project already on
-// focus gets a new end; "default length" sends no hours, so notes' default applies). A focus always ends:
-// notes writes its `Focus until:` and past it the project runs no sprints. pfocus keeps the picks
-// across a redraw; pfmsg is the last write's refusal.
-pst.pfocus = { key: "", hours: "" }; pst.pfmsg = "";
+// Focus (hub_core::projects::focus_json): a line under the head says who is on focus and until
+// when, with Clear on each (off focus, where an ended focus reads); the head's Focus a project opens
+// the dialog that picks a project and how long (a project already on focus gets a new end; "default
+// length" sends no hours, so notes' default applies). A focus always ends: notes writes its `Focus
+// until:` and past it the project runs no sprints. pfocus keeps the picks across a close; pfmsg is
+// the last line write's refusal.
+const P_FOCUS_DLG = "p-focus";
+pst.pfocus = { key: "", hours: "" }; pst.pfmsg = ""; pst.pfkey = null; pst.pff = null;
+const pFocusKey = (o) => o.profile + "/" + o.name;
 function pFocus(f) {
   if (!f) return "";
-  const k = (o) => o.profile + "/" + o.name, pick = pst.pfocus;
-  return `<div class="card pfocus"><div class="cline">${esc(f.says)}</div>` +
-    (f.on.length ? `<div class="cline">${f.on.map((o) => `<button class="btn" data-pfclear="${esc(k(o))}" title="off focus">Clear ${esc(o.name)}</button>`).join(" ")}</div>` : "") +
-    (f.all.length ? `<div class="cline"><select data-pfpick="key" title="project">${f.all.map((o) => `<option value="${esc(k(o))}"${k(o) === pick.key ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select> ` +
-      `<select data-pfpick="hours" title="how long the focus lasts"><option value="">default length</option>${f.hours.map((h) => `<option value="${h}"${String(h) === pick.hours ? " selected" : ""}>${h} hours</option>`).join("")}</select> ` +
-      `<button class="btn" data-pfset>Focus</button></div>` : "") +
-    (pst.pfmsg ? `<div class="cline warn">${esc(pst.pfmsg)}</div>` : "") + `</div>`;
+  pFocusDialog(f);
+  return `<div class="cline">${esc(f.says)}${f.on.map((o) => ` <button class="btn sm" data-pfclear="${esc(pFocusKey(o))}" title="off focus">Clear ${esc(o.name)}</button>`).join("")}</div>` +
+    (pst.pfmsg ? errPanel(pst.pfmsg) : "");
+}
+function pFocusFields(f) {
+  const pick = pst.pfocus;
+  return `<div class="kb-dlg-row"><label>Project<select data-pfpick="key"><option value="">Pick one</option>${f.all.map((o) => `<option value="${esc(pFocusKey(o))}"${pFocusKey(o) === pick.key ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` +
+    `<label>For<select data-pfpick="hours"><option value="">default length</option>${f.hours.map((h) => `<option value="${h}"${String(h) === pick.hours ? " selected" : ""}>${h} hours</option>`).join("")}</select></label></div>` +
+    `<div class="muted">A focus always ends; past its end the project runs no sprints. A project already on focus gets a new end.</div>`;
+}
+// Mount the dialog once; draw its fields again when the projects or lengths change, never while it
+// is open (a change that came while it was open is drawn when it closes). A picked project that
+// left the list is dropped, so Focus never posts one the select no longer shows.
+function pFocusDialog(f) {
+  const dlg = dialogMount(P_FOCUS_DLG, "Focus a project", "", { submit: "Focus" });
+  pst.pff = f;
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(P_FOCUS_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); pFocusGo(); });
+    dlg.addEventListener("change", (e) => { const w = e.target.dataset?.pfpick; if (w) pst.pfocus[w] = e.target.value; });
+    dlg.addEventListener("close", () => { pst.pfkey = null; pFocusDialog(pst.pff); });
+  }
+  if (pst.pfocus.key && !f.all.some((o) => pFocusKey(o) === pst.pfocus.key)) { pst.pfocus.key = ""; pst.pfkey = null; }
+  const key = f.all.map(pFocusKey).join(",") + "|" + f.hours.join(",");
+  if ((key === pst.pfkey && $(P_FOCUS_DLG + "-body").innerHTML) || dlg.open) return;
+  pst.pfkey = key;
+  $(P_FOCUS_DLG + "-body").innerHTML = pFocusFields(f);
+}
+// Focus from the dialog: a refusal stays in it, a success closes it and the list reads again.
+async function pFocusGo() {
+  const { key, hours } = pst.pfocus;
+  if (!key) { dialogSay(P_FOCUS_DLG, "Pick a project."); return; }
+  const [profile, name] = key.split("/");
+  dialogSay(P_FOCUS_DLG, "", true, "Focusing...");
+  try {
+    await post("/api/projects/prio", { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) });
+  } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
+  pst.pfmsg = "";
+  dialogClose(P_FOCUS_DLG);
+  refreshProjects();
 }
 // An opened card's intake switch: paused, the project's board takes no new agent row (only the
 // person's own words); the rows already on it still run. notes writes `#intake/paused` on its page.
@@ -47,9 +83,9 @@ async function pIntakeSet(key, intake) {
   try { await post("/api/projects/intake", { profile, name, intake }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   refreshProjects();
 }
-async function pFocusSet(key, prio, hours) {
+async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await post("/api/projects/prio", { profile, name, prio, ...(hours ? { hours: Number(hours) } : {}) }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  try { await post("/api/projects/prio", { profile, name, prio: "normal" }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   refreshProjects();
 }
 
@@ -394,15 +430,14 @@ function pKnowledge(pg) {
 
 // The inner tabs' own panes, each in its data-pin group, around the board's (Rows) and
 // Deliverables' elements, in the strip's order: `p-pane` holds Overview,
-// the Sprint tab, a product's departments and the Rows head, `p-pane2` Releases, Stage and Activity. One that needs the page
+// the Sprint tab, a product's departments (the Rows head is board.js's bHead), `p-pane2` Releases, Stage and Activity. One that needs the page
 // says it is reading or why it failed.
 function pPanes(c) {
   const got = pst.page[c.name], pg = got && got.data;
   // A failed read is the header's to say, once.
   const wait = got && got.err ? "" : `<div class="muted">Reading the page...</div>`;
   const pin = (id, html) => `<div data-pin="${id}"${pst.inner === id ? "" : " hidden"}>${html}</div>`;
-  return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)) +
-    pin("rows", secHead("p-rows", "Rows", c.progress.open)),
+  return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)),
   pin("releases", pg ? pReleases(pg) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
 }
 
@@ -555,19 +590,10 @@ function renderProjects() {
   if (spgShown()) spg.render();
 }
 
-$("projects").addEventListener("change", (e) => {
-  const w = e.target.dataset && e.target.dataset.pfpick;
-  if (w) pst.pfocus[w] = e.target.value;
-});
 $("projects").addEventListener("click", (e) => {
   if (e.target.id === "p-back") { e.preventDefault(); pGo(null); return; }
   if (e.target.dataset.pintake) { pIntakeSet(e.target.dataset.pintake, e.target.dataset.pto); return; }
-  if (e.target.dataset.pfclear) { pFocusSet(e.target.dataset.pfclear, "normal"); return; }
-  if (e.target.dataset.pfset != null) {
-    const box = e.target.closest(".pfocus");
-    pFocusSet(box.querySelector("[data-pfpick=key]").value, "focus", box.querySelector("[data-pfpick=hours]").value);
-    return;
-  }
+  if (e.target.dataset.pfclear) { pFocusClear(e.target.dataset.pfclear); return; }
   const tab = e.target.closest("[data-ptab]");
   if (tab) { pInner(tab.dataset.ptab); return; }
   const chip = e.target.closest("[data-pdept]");

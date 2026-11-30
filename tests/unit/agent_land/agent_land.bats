@@ -1329,10 +1329,10 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   assert_output 0
 }
 
-@test "shape: Split: and Dup: lines naming open rows that name what they list let it land" {
+@test "shape: Split: and Dup: lines naming open or started rows that name what they list let it land" {
   printf 'a.py:10 Gov.decide 247->269 [Split: hc-1204]\nb.sh:3 copy function run_it, also c.sh:9 [Dup: hc-1205]\n' >"$NOTES_FIXTURE/shape.out"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [ ] refactor(gov): split decide and handle #of/hc-1 <!-- id:hc-1204 filed:2026-11-18 -->\n- [ ] fold run_it into c.sh <!-- id:hc-1205 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf -- '- [/] refactor(gov): split decide and handle #of/hc-1 <!-- id:hc-1204 filed:2026-11-18 -->\n- [ ] fold run_it into c.sh <!-- id:hc-1205 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
   printf 'The change.\n\nSplit: hc-1204 decide handle\nDup: hc-1205 run_it\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
@@ -1347,11 +1347,11 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   printf 'The change.\n\nSplit: ar-1 decide\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'shape failed: Split: ar-1 is not an open row on any sheet under ~/.notes/lab'
+  assert_output --partial 'shape failed: Split: ar-1 is not an open or started row on any sheet under ~/.notes/lab'
   printf 'The change.\n\nDup: hc-7 decide\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-7 is not an open row'
+  assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
   printf 'The change.\n\nSplit: hc-8\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
@@ -1818,22 +1818,22 @@ notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba98765
 EOF2
 }
 
-@test "a phase that takes a row closes it with its own PR, not the plan's last phase; dry-run names it" {
+@test "an item's takes: closes with its own PR, not the plan's last phase; dry-run names them (ar-6921)" {
   printf '%s\n' '# plan' '' '## Phases' '' '- [ ] 1. first (independent), takes board row ucp-134' '- [ ] 2. last' >"$PLAN"
   jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. first" --dry-run
-  assert_line 'rows: close ucp-134 with pr:42, the rows the phase takes'
-  # NEGATIVE CONTROL: the phase that takes nothing closes nothing.
-  run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last" --dry-run
+  item one 'board:dotfiles:first' agent '' 'game:ucp-134'
+  run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first" --dry-run
+  assert_line 'rows: close ucp-134 with pr:42, the rows the item takes (takes:)'
+  # NEGATIVE CONTROL: an item with no takes: closes nothing, whatever its plan line says.
+  item two 'board:dotfiles:last' agent
+  run "$LAND" 42 --item two --plan "$PLAN" --phase "2. last" --dry-run
   refute_output --partial 'rows:'
-  item one 'board:dotfiles:first' agent
   run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first"
   assert_success
   assert_line 'rows: closed ucp-134 on game'
   run grep -E 'done ucp-134' "$LOG"
   assert_output 'notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654'
-  # A real landing of a phase with no marker still ticks it (phase_takes must not fail on no match).
-  item two 'board:dotfiles:last' agent
+  # A real landing of an item with no takes: still ticks its phase.
   run "$LAND" 43 --item two --plan "$PLAN" --phase "2. last"
   assert_success
   assert_line 'plan: ticked "2. last"'

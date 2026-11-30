@@ -33,7 +33,7 @@ const workRow = (r, today) => `<tr><td><span class="chip sm" style="--c:${WORK_C
 
 function workHead(t) {
   const d = t.data, errs = [t.err, ...d.errors.map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e, { card: true })).join("");
-  return secHead("", "Work", tblCount(d.table)) + errs;
+  return pageHead("work", "Work", tblCount(d.table)) + errs;
 }
 
 function workBody(d) {

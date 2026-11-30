@@ -21,7 +21,9 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/core.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/fleet-shepherd/lib/samples.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/agent-ask/lib/core.sh", ".local/src/agent-ask/lib/deliver.sh", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/view.sh"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/chain-plans.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/core.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/fleet-shepherd/lib/samples.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/agent-ask/lib/core.sh", ".local/src/agent-ask/lib/deliver.sh", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/view.sh"];
+// A split tool's entry is the file the link in .local/bin reads; its functions live in its lib/ folder.
+const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/agent/README.md`;
 
 const SITE =
@@ -50,7 +52,7 @@ const sh = (dir) =>
   readdirSync(new URL(dir, root))
     .filter((f) => f.endsWith(".sh"))
     .map((f) => dir + f);
-const files = () => [...sh(WAYBAR), ...sh(TMUX), ...sh(TMUX + "lib/"), ...BINS].map((f) => [f, readFileSync(new URL(f, root), "utf8")]);
+const files = () => [...sh(WAYBAR), ...sh(TMUX), ...sh(TMUX + "lib/"), ...BINS, ...LIBS.flatMap(sh)].map((f) => [f, readFileSync(new URL(f, root), "utf8")]);
 
 test("the scan sees each kind of count and skips comments and layout widths", () => {
   const src = [

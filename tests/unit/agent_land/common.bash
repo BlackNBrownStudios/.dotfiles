@@ -154,15 +154,18 @@ land_stub_tools() {
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-[ "$1" != -C ] || shift 2
+dir=''
+[ "$1" != -C ] || { dir=$2; shift 2; }
 case "$1" in
 rev-list)
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
+# toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
+# (so_pr_dir's project checkout), which is its own toplevel, as real git answers
 rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
-  cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere ;;
+  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
@@ -267,6 +270,7 @@ item() {
     printf 'queued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n'
     [ -z "${3:-}" ] || printf 'lane: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'profile: %s\n' "$4"
+    [ -z "${5:-}" ] || printf 'takes: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }

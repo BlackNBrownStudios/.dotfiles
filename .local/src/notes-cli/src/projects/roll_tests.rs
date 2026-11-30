@@ -441,3 +441,109 @@ fn the_browser_reaches_a_frozen_agent_note_two_levels_down() {
     assert!(labels.contains(&"agent/versions/v1.0.0"), "{labels:?}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_release_tag_parses_trimmed_and_refuses_renumber() {
+    assert_eq!(release_tag(None, true).unwrap(), None);
+    assert_eq!(
+        release_tag(Some(" v1.2.3 "), false).unwrap(),
+        Some((1, 2, 3))
+    );
+    // NEGATIVE CONTROL: a tag with --renumber, or one that is no version, is refused.
+    assert!(release_tag(Some("v1.2.3"), true).is_err());
+    assert!(release_tag(Some("1.2"), false).is_err());
+}
+
+#[test]
+fn a_tag_below_the_open_version_takes_nothing_that_rolls() {
+    assert!(refuse_unplanned_rolls((1, 1, 1), (1, 2, 0), false).is_ok());
+    // NEGATIVE CONTROL: a bump, --next or carry on a hotfix tag would be dropped, so it is refused.
+    let e = refuse_unplanned_rolls((1, 1, 1), (1, 2, 0), true).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("--tag v1.1.1 is below the open version v1.2.0"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_next_version_must_sit_above_the_tag_that_closes_the_open_one() {
+    assert!(check_next_above_tag(None, (1, 2, 0), (1, 2, 0)).is_ok());
+    assert!(check_next_above_tag(Some((1, 2, 1)), (1, 3, 0), (1, 2, 0)).is_ok());
+    // NEGATIVE CONTROL: a next at or below the tag would reopen what shipped.
+    let e = check_next_above_tag(Some((1, 3, 0)), (1, 3, 0), (1, 2, 0)).unwrap_err();
+    assert!(e.to_string().contains("not above the tag v1.3.0"), "{e}");
+}
+
+#[test]
+fn a_frozen_note_takes_the_tag_head_the_rolled_rows_and_prs_of_both_lanes() {
+    let body = "# demo\nVersion: v1.2.0\n\n## Tasks\n- [x] sheet row <!-- pr:11 -->\n- [ ] open row <!-- pr:99 -->\n";
+    let rolled = vec!["- [x] rolled row <!-- pr:12 -->".to_string()];
+    let agent = vec![
+        "- [x] agent row <!-- pr:11 -->".to_string(),
+        "- [x] agent other <!-- pr:13 -->".to_string(),
+    ];
+    let carried = vec![("- [ ] carried row".to_string(), 1)];
+    let parts = |shipped, rolled: &[String]| {
+        frozen_parts(
+            body.to_string(),
+            (shipped, (1, 2, 0), (1, 3, 0)),
+            rolled,
+            &agent,
+            &carried,
+        )
+    };
+
+    let (out, prs) = parts((1, 2, 1), &rolled);
+    // Open rows name no shipped PR; a PR named on both lanes is listed once.
+    assert_eq!(prs, "\n## PRs\n- pr:11\n- pr:12\n- pr:13\n");
+    assert!(
+        out.starts_with("# demo\nVersion: v1.2.1\nPlanned as: v1.2.0\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("<!-- pr:99 -->\n- [x] rolled row <!-- pr:12 -->\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n\nCarried to v1.3.0:\n"), "{out}");
+
+    // NEGATIVE CONTROL: a note named for its own version and with nothing rolled keeps its head.
+    let (out, prs) = parts((1, 2, 0), &[]);
+    assert_eq!(prs, "\n## PRs\n- pr:11\n- pr:13\n");
+    assert!(
+        out.starts_with("# demo\nVersion: v1.2.0\n\n## Tasks\n"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("rolled row") && !out.contains(PLANNED_AS),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_next_version_is_the_bump_or_the_checked_next() {
+    let ix = crate::epics::Index::default();
+    let cur = (1, 2, 0);
+    // With no level and no closed feature, the derived bump is a patch and names nothing.
+    assert_eq!(
+        next_version_of(cur, &ix, None, None, false).unwrap(),
+        ((1, 2, 1), None)
+    );
+    assert_eq!(
+        next_version_of(cur, &ix, Some(Bump::Major), None, false).unwrap(),
+        ((2, 0, 0), None)
+    );
+    assert_eq!(
+        next_version_of(cur, &ix, Some(Bump::Patch), Some(" v1.4.0 "), false).unwrap(),
+        ((1, 4, 0), None)
+    );
+    assert_eq!(
+        next_version_of(cur, &ix, None, Some("v1.1.0"), true).unwrap(),
+        ((1, 1, 0), None)
+    );
+    // NEGATIVE CONTROL: --renumber without --next, a bad --next, and a --next below the open
+    // version without --renumber are refused.
+    assert!(next_version_of(cur, &ix, None, None, true).is_err());
+    assert!(next_version_of(cur, &ix, None, Some("1.4"), false).is_err());
+    assert!(next_version_of(cur, &ix, None, Some("v1.1.0"), false).is_err());
+}

@@ -4,7 +4,7 @@
 
 # cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>]: agent-land's hand-off of a
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
-# validate-<slug>-<head:0:8>, a second agent's review of that head, whose session posts its verdict as
+# validate_item_slug's name (pr-slug.sh), a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item, live with that open PR, so its worktree is cut from the PR's head (stack_base). From
 # auto:validate, so admission never holds it. One already filed for the head is left as it is.
@@ -24,7 +24,7 @@ cmd_validate() {
   [[ "$ref" =~ ^[^/]+/[^/#]+#[0-9]+$ && "$head" =~ ^[0-9a-f]{8,40}$ ]] && [ -n "$why" ] ||
     { say "validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "validate: no queue item $slug"; return 1; }
-  vslug="validate-$slug-${head:0:8}"
+  vslug=$(validate_item_slug "$slug" "$head")
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
   out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
@@ -141,8 +141,8 @@ fix_human_escalated() {
 # the weekly pace, load, the run gate); while the agent-queue cap holds adds it waits in
 # review/. DISPATCH_FIX_TRIES tries of each, then one agent row tagged
 # #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, and fleet-bench triage asks the human once if that does not
-# hold), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
+# human-sheet row and no page since ar-4765, and fleet-triage triage queues one final item if that does not
+# hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that row (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held

@@ -1,4 +1,4 @@
-# The fleet tools function by function: tool, function, the lib file it moves to in the split (epic ar-6688). Measured at 24381e1e9; the concern map is docs/architecture.md "Fleet code".
+# The fleet tools function by function: tool, function, the lib file it moves to in the split (epic ar-6688). Measured at 24381e1e9; each lib's header line says what it holds, and the concern map with its counts is plan ar-6688, "Concern map at 24381e1e9".
 agent-queue	die	.local/src/agent-queue/lib/core.sh
 agent-queue	own_session	.local/src/agent-queue/lib/core.sh
 agent-queue	claude_sid	.local/src/agent-queue/lib/core.sh
@@ -630,6 +630,7 @@ fleet-dispatch	cmd_item_tier	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	rows	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_line	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	harness_launcher	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	harness_profiled	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	harness_source	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	headless	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	resumes	.local/src/fleet-dispatch/lib/core.sh
@@ -894,8 +895,10 @@ fleet-dispatch	panel_lists	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	claude_rows	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	past_reap_grace	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	claude_gone	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	codex_gone	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	codex_run_live	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	run_liveness	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	run_label	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	process_gone	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	process_run_live	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_confirm	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_seen	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_stuck	.local/src/fleet-dispatch/lib/settle.sh
@@ -1066,6 +1069,7 @@ fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	headroom_last	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_stats	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	ready_probe_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	harness_ready_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_harness_ready	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_kit	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1244,7 +1248,6 @@ fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_stats	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_stuck	.local/src/fleet-shepherd/lib/pass.sh
-fleet-bench	say	.local/src/fleet-bench/lib/core.sh
 fleet-bench	proof_lib	.local/src/fleet-bench/lib/core.sh
 fleet-bench	report_outcome	.local/src/fleet-bench/lib/core.sh
 fleet-bench	now	.local/src/fleet-bench/lib/core.sh
@@ -1368,7 +1371,6 @@ fleet-bench	rules_summary	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_scenarios	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_changed	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_gates	.local/src/fleet-bench/lib/ledger.sh
-fleet-bench	rules_new	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	cmd_rules	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	wants_stats	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	lead_time_json	.local/src/fleet-bench/lib/chain.sh
@@ -1457,7 +1459,6 @@ fleet-bench	watch_paused	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	watch_tripped_since	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	failed_units	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	unit_reset_why	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	triage_alerts	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_alert_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_lines	.local/src/fleet-bench/lib/reds.sh
@@ -1563,13 +1564,13 @@ fleet-bench	upsert_lock_take	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_lock_drop	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_closed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_report	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	watch_system_ids	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	alert_system_ids	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	system_note	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	watch_system_ids	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	alert_system_ids	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	system_note	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_reset_gone	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	log_recent	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_shape	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_route	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	triage_shape	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	triage_route	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_queues	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_filed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_open	.local/src/fleet-triage/lib/triage.sh
@@ -1588,8 +1589,8 @@ fleet-bench	triage_spent_ask	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_ask_held	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_spent_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_held_write	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_coverage	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_owned_closed	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	triage_coverage	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	triage_owned_closed	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_hold_rows	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	alerts_readable	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_in_hand	.local/src/fleet-triage/lib/triage.sh
@@ -1604,7 +1605,6 @@ fleet-bench	canary_title	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_known_load	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_known	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_lane_queue	.local/src/fleet-triage/lib/canary-queue.sh
-fleet-bench	canary_retire	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_top_up	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-sessions	repo_slug	.local/src/fleet-sessions/lib/core.sh
 fleet-sessions	unreadable	.local/src/fleet-sessions/lib/core.sh

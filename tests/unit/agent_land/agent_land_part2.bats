@@ -1538,12 +1538,12 @@ printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 echo "TRIP: spend still over limit"
 exit 1
 EOF
-  cat >"$SANDBOX/bin/fleet-bench" <<'EOF'
+  cat >"$SANDBOX/bin/fleet-triage" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2" = "triage --route" ] || exit 2
 printf '%s\towned:ar-1\t-\t\n' "$3"
 EOF
-  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-bench"
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
 
   cat >"$AGENT_QUEUE_DIR/running/20261103-100000-red-spend.md" <<'EOF'
 slug: red-spend
@@ -1954,6 +1954,27 @@ EOF
   assert_equal "$(grep -c 'gh api repos/o/r/statuses/0123456789abcdef -X POST -f state=success -f context=review -f description=validate-crit-01234567: read the diff, tests green' "$LOG")" 1
   run agent-queue show validate-crit-01234567 --json
   assert_equal "$(jq -r .note <<<"$output")" 'read the diff, tests green'
+}
+
+@test "validate: a long item's validate item is filed under the name its validate: records, and that session's pass lands it (ar-6952)" {
+  local long=red-arc-org-light-no-data-the-home-healt v=validate-red-arc-org-lig-fd5f28-01234567
+  item "$long"
+  fm "$long" 'sessions: s-author'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item "$long"
+  assert_failure 5
+  assert_output --partial "queued $v"
+  run agent-queue show "$long" --json
+  assert_equal "$(jq -r .validate <<<"$output")" "$v"
+  run agent-queue show "$v" --json
+  assert_success
+  assert_equal "$(jq -r .after <<<"$output")" "$long"
+  fm "$v" 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=$v run "$LAND" 42 --item "$long" --verdict pass --note 'read the diff'
+  assert_success
+  assert_line "validate: posted review pass on 01234567 for $v"
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
 }
 
 @test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {

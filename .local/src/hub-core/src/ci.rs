@@ -96,10 +96,13 @@ pub struct Slot {
 pub struct Fit {
     /// The machine, or for an ephemeral pool its name (`arc-org-light`).
     pub host: String,
-    /// `idle` or `busy` (`now_of`), or `pool`: an ephemeral pool
+    /// `idle` or `busy` (`now_of`), or `POOL_FIT`: an ephemeral pool
     /// that starts a pod for it.
     pub state: String,
 }
+
+/// A `Fit`'s state for an ephemeral pool: its host is the pool's name, which is no machine.
+pub const POOL_FIT: &str = "pool";
 
 /// One group of waiting jobs: the same workflow of a repo and kind, over every run waiting on it
 /// (135 shards of one workflow are one row, hc-1018's ask: the queue reads by workflow, not by
@@ -1109,11 +1112,13 @@ pub fn running_by_host(infra: &Infra) -> BTreeMap<String, Vec<String>> {
 
 /// The oldest waiting job each machine can take: the queue (oldest first) joined to the hosts
 /// its labels fit (`Queued::can`, `fits`), the same subset rule GitHub uses to hand a job to a
-/// runner. A job no runner can take (`stuck`) fits nowhere and is on no machine's row.
+/// runner. A job no runner can take (`stuck`) fits nowhere and is on no machine's row, and a
+/// pool fit (`POOL_FIT`) is none either: keyed by the pool's name it made a machine with no
+/// reading, a Health `no data` row (ar-6935, `arc-org-light`).
 pub fn next_by_host(infra: &Infra) -> BTreeMap<String, Next> {
     let mut by: BTreeMap<String, Next> = BTreeMap::new();
     for q in &infra.ci.queue {
-        for f in &q.can {
+        for f in q.can.iter().filter(|f| f.state != POOL_FIT) {
             by.entry(f.host.clone()).or_insert_with(|| Next {
                 job: q.job.clone(),
                 repo: q.repo.clone(),

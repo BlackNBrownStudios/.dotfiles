@@ -314,18 +314,16 @@ mod tests {
         assert_eq!(all["table"]["total"], 4);
         assert!(
             all["tiers"].is_null(),
-            "no totals, no tiers line, never a 0"
+            "no tiers from notes, no line, never a 0"
         );
         let tiered = Feed {
-            totals: Some(hub_core::tasks::Totals {
-                agent: 3,
-                ..Default::default()
-            }),
+            tiers: Some("Today 3 | Release epics 0 | Epic backlog 0".into()),
             ..f.clone()
         };
         assert_eq!(
             shown(&tiered, &every)["tiers"],
-            "Today 3 | Epics 0 | Epic backlog 0"
+            "Today 3 | Release epics 0 | Epic backlog 0",
+            "the CLI's words, as the feed carries them"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
 

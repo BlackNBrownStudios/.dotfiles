@@ -7,7 +7,7 @@
 const $ = (id) => document.getElementById(id);
 // The renderers every kblab site shares are web-kit's (kb-ui.js, loaded before this file): the
 // escaper, section head, fold, error block, clamped cells and record list.
-const { esc, secHead, fold, errPanel, clamp2, clamp1, rec2, tblRec } = kbUi;
+const { esc, secHead, pageHead, fold, errPanel, clamp2, clamp1, rec2, tblRec, dialogButton, dialogMount, dialogOpen, dialogClose, dialogSay } = kbUi;
 // The empty-state words, hub_core::reading's NOT_READ and NO_DATA; its guard test keeps them equal.
 const NOT_READ = "not read", NO_DATA = "no data";
 // A display::Shown's uncut words; an absent one is empty. Every tab draws a Shown through this one.

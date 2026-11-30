@@ -9,6 +9,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
+#   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
 #   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
@@ -214,6 +215,9 @@ apply_merge_drivers() {
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
+  # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
+  # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
   # The notes store's board files merge=board and `.ids` merge=ids (ar-6829): two hosts each took ar-6819
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
@@ -251,6 +255,8 @@ apply_merge_drivers() {
     { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.ask.driver)" = "$me merge-ask %O %A %B %P" ] ||
     { g config merge.ask.driver "$me merge-ask %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+  [ "$(g config --get merge.overrides.driver)" = "$me merge-overrides %O %A %B %P" ] ||
+    { g config merge.overrides.driver "$me merge-overrides %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   if [ "$STORE_NAME" = notes ]; then
     [ "$(g config --get merge.board.driver)" = "$me --store notes merge-board %O %A %B %P" ] ||
       { g config merge.board.driver "$me --store notes merge-board %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
@@ -405,6 +411,38 @@ cmd_merge_derived() {
   local rc=$?
   rm -rf "$tmp"
   return "$rc"
+}
+
+# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, lib/settings.sh)
+# merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
+# key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
+# is (the other side ended it); a row both sides hold differently is the side that changed it from the
+# base, else the newer start, else this side's. A line that is no row is kept as it is unless one side
+# removed it (settings end drops a malformed row). Sorted by key, then start, so two hosts' merges match.
+# Why: two hosts each setting a key between syncs added one line each at the end, a text conflict.
+# The row test is settings_row_ok's shape (lib/settings.sh), less the type, which needs the registry.
+cmd_merge_overrides() {
+  [ $# -eq 4 ] || die "merge-overrides needs <base> <ours> <theirs> <path>"
+  local out
+  out=$(awk -F'|' 'function id() { return $4 == "" ? $1 "|" : $1 "|" $3 }
+    { row = NF == 5 && $1 ~ /^[a-z][a-z0-9_-]*\.[A-Za-z0-9_.-]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]*$/ }
+    !NF { next }
+    !row { raw[f, $0] = 1; if (f > 1 && !(($0) in rawseen)) { rawseen[$0]; rawl[++nr] = $0 }; next }
+    f == 1 { b[id()] = $0; next }
+    f == 2 { o[id()] = $0; ids[id()]; next }
+    { t[id()] = $0; ids[id()] }
+    END {
+      for (k in ids) {
+        if (!(k in t)) { if ((k in b) && b[k] == o[k]) continue; print o[k] }
+        else if (!(k in o)) { if ((k in b) && b[k] == t[k]) continue; print t[k] }
+        else if (o[k] == t[k] || ((k in b) && b[k] == t[k])) print o[k]
+        else if ((k in b) && b[k] == o[k]) print t[k]
+        else { split(o[k], x, "|"); split(t[k], y, "|"); print (y[3] + 0 > x[3] + 0 ? t[k] : o[k]) }
+      }
+      for (i = 1; i <= nr; i++)
+        if (((2, rawl[i]) in raw && (3, rawl[i]) in raw) || !((1, rawl[i]) in raw)) print rawl[i]
+    }' f=1 "$1" f=2 "$2" f=3 "$3") || return 1
+  printf '%s\n' "$out" | LC_ALL=C sort -t'|' -k1,1 -k3,3n | awk NF > "$2"
 }
 
 # cmd_merge_note <base> <ours> <theirs> <path>: the driver for a day's wind-down note, leaving the
@@ -984,7 +1022,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending)
+# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh).
+LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
+  'settings/overrides.*')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
@@ -1006,6 +1046,18 @@ wake_on_pull() {
   [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done 2>/dev/null)" ] || return 0
   fleet-lease held >/dev/null 2>&1 || return 0
   dispatch_wake "store-sync pulled a change in queue/"
+}
+
+# reload_on_pull -- a sync that pulled a change to settings/overrides re-arms the timers: a runner switched
+# by an override (settings set runner.<name>.ENABLED, from any machine) gets its timer armed or removed
+# here, and the unit's own start check already honours the override before it. SYNC_BASE as in
+# wake_on_pull. `agentctl reload --if-stale` is silent unless a timer lags; a reload that fails is said,
+# not fatal.
+reload_on_pull() {
+  [ "$STORE_NAME" = agent ] && [ -n "${SYNC_BASE:-}" ] || return 0
+  g diff --quiet "$SYNC_BASE" HEAD -- settings/overrides 2>/dev/null && return 0
+  command -v agentctl >/dev/null 2>&1 || return 0
+  agentctl reload --if-stale >/dev/null 2>&1 || log "WARN: settings/overrides changed and agentctl reload --if-stale failed; run it by hand"
 }
 
 # sync_one <remote>: fetch it, merge it into HEAD, push HEAD to it.
@@ -1178,7 +1230,7 @@ cmd_sync() {
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  trap 'wake_on_pull; follow_merges' EXIT
+  trap 'wake_on_pull; follow_merges; reload_on_pull' EXIT
 
   local round=0 again r rc rs=() conflict=""
   declare -A down=() why=()
@@ -1280,6 +1332,7 @@ case "${1:-}" in
   merge-note) shift; cmd_merge_note "$@" ;;
   merge-lesson) shift; cmd_merge_lesson "$@" ;;
   merge-ask) shift; cmd_merge_ask "$@" ;;
+  merge-overrides) shift; cmd_merge_overrides "$@" ;;
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;

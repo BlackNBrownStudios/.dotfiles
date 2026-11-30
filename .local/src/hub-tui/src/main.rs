@@ -35,6 +35,7 @@ mod queuetab;
 mod releases;
 mod reportstab;
 mod schedules;
+mod settingstab;
 mod stacktab;
 mod tabreq;
 mod tasktab;
@@ -594,16 +595,31 @@ fn cards(args: Vec<String>) -> i32 {
     }
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(Tab::Home, tx);
-    a.proposals = Some(hub_core::proposals::read(
-        &hub_core::session_actions::System,
-    ));
-    a.pipeline = Some(hub_core::pipeline::read());
-    a.boards = Some(app::Boards::read(&a.files, None));
-    a.queue = Some(hub_core::queue::Queue::read(
-        &hub_core::session_actions::System,
-    ));
-    a.infra = Some(hub_core::infra::gather());
-    a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
+    let sys = &hub_core::session_actions::System;
+    // Side by side, as `read_home_cards_now` reads the rest: in turn they were 11s at load 17.
+    std::thread::scope(|s| {
+        let files = &a.files;
+        let proposals = s.spawn(|| hub_core::proposals::read(sys));
+        let pipeline = s.spawn(hub_core::pipeline::read);
+        let boards = s.spawn(|| app::Boards::read(files, None));
+        let queue = s.spawn(|| hub_core::queue::Queue::read(sys));
+        let infra = s.spawn(hub_core::infra::gather);
+        let tasks = s.spawn(|| hub_core::tasks::feed(sys));
+        // A read that panicked fails the run, as it did when they ran in turn.
+        fn got<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> Option<T> {
+            Some(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+        }
+        let (proposals, pipeline, boards, queue, infra, tasks) = (
+            got(proposals),
+            got(pipeline),
+            got(boards),
+            got(queue),
+            got(infra),
+            got(tasks),
+        );
+        (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
+        (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
+    });
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
@@ -777,6 +793,27 @@ fn parse_since(s: &str) -> Option<i64> {
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(2)
+}
+
+/// `--once --tab stack [inner tab or query]`: the strip, then the inner tab the request names;
+/// the exit code is the read's.
+fn print_stack(a: &mut App, section: Option<String>, w: usize, out: &mut impl Write) -> i32 {
+    let s = hub_core::stack::read(
+        &hub_core::stack::Paths::from_env(),
+        &hub_core::session_actions::System,
+        hub_core::jobs::now(),
+    );
+    // `--tab 'stack hooks'` prints that inner tab.
+    a.tab = Tab::Stack;
+    a.open_query(section);
+    let mut lines = vec![a.stv.strip(Some(&s), a.p, w)];
+    let (status, table) = a.stv.page(&s, a.p, w);
+    lines.extend(status);
+    lines.extend(table);
+    for l in &lines {
+        let _ = writeln!(out, "{}", plain(l));
+    }
+    i32::from(!s.errors.is_empty())
 }
 
 /// `--once --tab releases [inner tab or query]`: the strip with its counts, then the inner tab
@@ -1025,22 +1062,10 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
         return print_releases(&mut a, section, w, &mut out);
     }
     if tab == Some(Tab::Stack) {
-        let s = hub_core::stack::read(
-            &hub_core::stack::Paths::from_env(),
-            &hub_core::session_actions::System,
-            hub_core::jobs::now(),
-        );
-        // `--tab 'stack hooks'` prints that inner tab.
-        a.tab = Tab::Stack;
-        a.open_query(section);
-        let mut lines = vec![a.stv.strip(Some(&s), a.p, w)];
-        let (status, table) = a.stv.page(&s, a.p, w);
-        lines.extend(status);
-        lines.extend(table);
-        for l in &lines {
-            let _ = writeln!(out, "{}", plain(l));
-        }
-        return i32::from(!s.errors.is_empty());
+        return print_stack(&mut a, section, w, &mut out);
+    }
+    if tab == Some(Tab::Settings) {
+        return settingstab::print(a.p, w, &mut out);
     }
     if tab == Some(Tab::Schedules) {
         let paths = hub_core::fleet::Paths::from_env();
@@ -1235,9 +1260,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     if app.tab == Tab::Schedules {
         app.read_schedules();
     }
-    if app.tab == Tab::Stack {
-        app.read_stack();
-    }
+    app.read_polled(app.tab, false);
     if app.tab == Tab::Releases {
         app.read_releases();
     }

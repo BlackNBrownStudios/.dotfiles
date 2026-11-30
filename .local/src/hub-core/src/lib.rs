@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod alertmanager;
 pub mod alerts;
+pub mod app_flags;
 pub mod app_status;
 pub mod areas;
 pub mod artifact_store;
@@ -56,7 +57,6 @@ pub mod money;
 pub mod outbound;
 pub mod outbox;
 pub mod outcomes;
-pub mod pace_conf;
 pub mod page;
 pub mod pager;
 pub mod phone;
@@ -85,6 +85,8 @@ pub mod sections;
 pub mod session_actions;
 pub mod session_page;
 pub mod session_table;
+pub mod settings;
+pub mod settings_page;
 pub mod sheet_view;
 pub mod shepherd;
 pub mod signals;
@@ -105,3 +107,60 @@ pub mod vocab;
 pub mod widget_doc;
 pub mod workload;
 pub mod worklog;
+
+#[cfg(test)]
+mod readme {
+    use std::collections::BTreeSet;
+
+    /// The `pub mod` names in a lib.rs source.
+    fn modules(lib: &str) -> BTreeSet<String> {
+        lib.lines()
+            .filter_map(|l| l.strip_prefix("pub mod ")?.strip_suffix(';'))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The backticked names in the Modules column of the README's `## Module map` table.
+    fn mapped(readme: &str) -> BTreeSet<String> {
+        let map = readme.split_once("## Module map").map_or("", |(_, t)| t);
+        map.lines()
+            .filter(|l| l.starts_with("| ") && !l.starts_with("| Part "))
+            .filter_map(|l| l.split('|').nth(2))
+            .flat_map(|c| c.split('`').skip(1).step_by(2))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// (in lib.rs and not the map, in the map and not lib.rs)
+    fn gaps(lib: &str, readme: &str) -> (Vec<String>, Vec<String>) {
+        let (m, r) = (modules(lib), mapped(readme));
+        (
+            m.difference(&r).cloned().collect(),
+            r.difference(&m).cloned().collect(),
+        )
+    }
+
+    #[test]
+    fn readme_names_every_module() {
+        let (missing, extra) = gaps(include_str!("lib.rs"), include_str!("../README.md"));
+        assert!(
+            missing.is_empty(),
+            "modules with no README.md Module map cell: {missing:?}"
+        );
+        assert!(
+            extra.is_empty(),
+            "README.md Module map names no module: {extra:?}"
+        );
+    }
+
+    #[test]
+    fn readme_gaps_report_a_new_module_and_a_stale_name() {
+        let lib = "pub mod queue;\npub mod fresh;\n";
+        let readme =
+            "# x\n\n## Module map\n\n| Part | Modules |\n|---|---|\n| Queue | `queue`, `gone` |\n";
+        assert_eq!(
+            gaps(lib, readme),
+            (vec!["fresh".to_string()], vec!["gone".to_string()])
+        );
+    }
+}

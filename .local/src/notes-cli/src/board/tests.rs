@@ -103,7 +103,7 @@ fn each_board_reads_its_own_sheet() {
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
     // The agent board lists its board rows under the tiers line.
     assert!(
-        agent.contains("## demo · v0.3.0 — Today 1 | Epics 0 | Epic backlog 0\n"),
+        agent.contains("## demo · v0.3.0 — Today 1 | Release epics 0 | Epic backlog 0\n"),
         "{agent}"
     );
     assert!(agent.contains("- [ ] agent subtask"), "{agent}");
@@ -237,12 +237,12 @@ fn only_a_focus_project_shows_sprints() {
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
     let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
-    assert!(proj.tiers().starts_with("Sprint "), "{}", proj.tiers());
+    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `sheet <name>` -> a temp project dir holding that README body.
-fn sheet(name: &str, body: &str) -> std::path::PathBuf {
+pub(super) fn sheet(name: &str, body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "notes-board-{name}-{}-{:?}",
         std::process::id(),
@@ -429,7 +429,7 @@ fn a_version_feed_project_has_its_rows_and_window_days_and_none_with_no_row() {
 }
 
 /// Give a fixture project the agents' half, at the one path `Lane::Agent` resolves.
-fn write_agent_sheet(dir: &std::path::Path, body: &str) {
+pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
     let agent = dir.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
     std::fs::write(agent.join("README.md"), body).unwrap();
@@ -531,8 +531,8 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
-        "Today 2 | Epics 2 | Epic backlog 1",
-        "the agent lane reads its feed entry, not the rows passed in"
+        "Today 1 | Release epics 2 | Epic backlog 1",
+        "the agent lane reads its feed entry, not the rows passed in; the agent epic is no row on it"
     );
     // Negative control: no human sheet, no epics.
     let bare = sheet("feed-epics-bare", "");
@@ -1163,7 +1163,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     // and the same project on the agent board shows what it left in flight
     let a = project_rollup_line("folded", &dir, Lane::Agent).unwrap();
     assert!(
-        a.contains("v0.0.1 - Today 1 | Epics 0 | Epic backlog 0"),
+        a.contains("v0.0.1 - Today 1 | Release epics 0 | Epic backlog 0"),
         "{a}"
     );
     assert!(

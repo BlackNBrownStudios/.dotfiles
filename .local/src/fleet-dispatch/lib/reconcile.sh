@@ -86,7 +86,8 @@ unstart_orphans() {
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
     | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$landed")
   mkdir -p "$DIR"
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))"' <<<"$items")
+  linked=$(jq -r 'select(.state != "done") | (if (.row // "") != "" then "\(.lane // "agent")\t\(.row | sub(":"; "\t"))" else empty end),
+    ((.takes // "") | split(" ")[] | select(. != "") | ("agent", "human") + "\t" + sub(":"; "\t"))' <<<"$items")
   now=$(date +%s)
   # \x1f, not a tab: tab is IFS whitespace, so an empty marker would take the brief's place.
   while IFS=$'\x1f' read -r prof lane name key marker brief; do
@@ -397,20 +398,14 @@ repose_ask() {
 
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose today p d
-  local -A capped=()
+  local orphans c plan project out rc board rows open loose
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  today=$(date +%F)
-  if [ -s "$PLANS_CAPPED" ]; then
-    while IFS=$'\t' read -r p d; do [ "$d" != "$today" ] || capped[$p]=1; done <"$PLANS_CAPPED"
-  fi
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    [ -z "${capped[$project]-}" ] || continue
     loose=$(jq -c '.loose[]?' <<<"$c")
     if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
@@ -428,8 +423,6 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-    elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-      plan_cap_mark "$project" "$today" "$plan" "$out"
     elif plan_fix_row "$plan" "$project" "$out"; then
       mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     else
@@ -456,24 +449,9 @@ plan_file_loose() {
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
     mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
-  elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-    plan_cap_mark "$project" "$(date +%F)" "$plan" "$out"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
   fi
-}
-
-# plan_cap_mark <project> <day> <plan> <add output> -- the board's daily cap refused <plan>'s phases (a plan meets
-# no intake gate, so its exit 6 is the cap), so no plan of <project> is tried again before <day> ends: the cap
-# counts the local day and never frees inside it, and a retry each pass was one refused add a plan every 12
-# minutes (ar-4900). PLANS_CAPPED keeps only <day>'s lines. It sets the caller's `local -A capped` (reconcile_plans,
-# the only caller of it and of plan_file_loose), so a later plan of <project> in the same pass is skipped too.
-plan_cap_mark() {
-  capped[$1]=1
-  mkdir -p "$DIR"
-  { [ ! -s "$PLANS_CAPPED" ] || awk -F'\t' -v d="$2" '$2 == d' "$PLANS_CAPPED"; printf '%s\t%s\n' "$1" "$2"; } >"$PLANS_CAPPED.tmp" &&
-    mv "$PLANS_CAPPED.tmp" "$PLANS_CAPPED"
-  logline "left $(basename "$3") and $1's other plans for tomorrow: its board's daily cap is spent (${4##*$'\n'})"
 }
 
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases
@@ -492,9 +470,11 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item (reconcile_epics):
-# what the epic promised, proof of it seen live, and the epic closed on that proof. item_brief gives
-# a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# epic_verify_task <profile> <project> <epic id> <title> [project dir] -> the task of a verify item
+# (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
+# item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# A game with a playtest.md in its dir puts a look only the human can judge on that sheet, never an
+# ask: the human, 2026-11-30, "remove the playtest!! ... from human needs" (zAXQz5, Shape City).
 epic_verify_task() {
   local pf=''
   [ -z "$1" ] || pf=" --profile $1"
@@ -502,5 +482,9 @@ epic_verify_task() {
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file), leave the epic open, and close this item with those gaps named as its proof: the rows triage files, once they land, queue the epic's next verify."
-  echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
+  if [ -n "${5:-}" ] && [ -f "$5/playtest.md" ]; then
+    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge), never ask: add one playtest row naming what to play and what counts as yes (notes$pf ptask $2 --playtest add --game \"<game>\" \"<what to play>: <what counts as yes>\"), and close the epic on the artifact evidence with --proof \"<evidence>; playtest: <that row>\". A no at the playtest comes back as feedback on that sheet."
+  else
+    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
+  fi
 }

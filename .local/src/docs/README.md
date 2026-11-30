@@ -2,7 +2,7 @@
 
 This directory, deployed as `~/.local/src/docs/`, holds the rules that span more than one repo, one doc per subject. A repo's own doc keeps only its specifics (where its picker lives, its runners, its store accounts) and links to the doc here for the rest, never restating a rule. The knowledge base (`~/.notes/knowledge/`) holds hubs that link to these docs plus what we learned that they do not say.
 
-The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: the map of every plane, flow and instrument. Start there for a question about the fleet. Start here for a rule a change must meet.
+The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: the map of every plane, flow and instrument, whose Layers section places each piece on the four layers of an agentic system ([agent-layers.svg](agent-layers.svg) is its picture). Start there for a question about the fleet. Start here for a rule a change must meet.
 
 | Doc | Its one job |
 | --- | --- |
@@ -14,15 +14,14 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [dashboards.md](dashboards.md) | What a dashboard shows and how to add or change a tab, section or tile (hub, agent-web, waybar, Grafana) |
 | [fleet-dispatch contract](../fleet-dispatch/docs/contract.md) | What `fleet-dispatch` does with the queue: run, start, session record, urgent preemption, fill, reap, fleet workers |
 | [fleet-states.md](fleet-states.md) | The fleet state document and its words: buckets, activity, the close verdict ([fleet-close-flow.svg](fleet-close-flow.svg) is its picture) |
-| [hub-section-order.md](hub-section-order.md) | Proposed section order for the hub's Infra, Log and Costs tabs, as ASCII mockups awaiting approval |
 | [judges.md](judges.md) | How a judge or scored runner is graded against each lane's ground truth |
 | [layout.md](layout.md) | Where code, tooling, config, tests and docs go in a repo; `repo-layout-check` checks it |
 | [lifecycle.md](lifecycle.md) | Which step a piece of work is at, from idea to verified, and each step's template and check |
 | [machine-mode.md](machine-mode.md) | How much of the workstation background work may use, in four modes |
-| [pace-conf.md](pace-conf.md) | The pace numbers' defaults in pace.conf, and the overrides and windows `pace-conf` lays over them without a PR |
 | [planning.md](planning.md) | What every plan answers, per project type; `plan-standard.sh` checks only its Epic, Phases, Chain and Owners rules |
 | [priority.md](priority.md) | The four priority words, every scale that keeps its own field, and what is critical per system |
 | [release.md](release.md) | What every release is held to across repos: gates, tags and versions, proof of live, rollback, who takes each public step, per store |
+| [settings.md](settings.md) | The settings registry, the overrides and windows `settings` lays over each default without a PR, and where the hub shows them |
 | [skills.md](skills.md) | What every skill, command and agent file holds to; `skill-drift` checks it |
 | [stages.md](stages.md) | How mature a project is, what each stage must have, and the check that proves it |
 | [standards.md](standards.md) | The agent runtime's rules, each invariant or provisional, with the test that fails when it breaks |

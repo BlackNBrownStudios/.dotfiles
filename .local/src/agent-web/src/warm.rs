@@ -50,6 +50,7 @@ pub(crate) async fn rest(s: Shared) {
         epics::chains(),
         outcomes::kept(),
         s.stack.read(),
+        settings::read(),
         built,
         tests,
     );

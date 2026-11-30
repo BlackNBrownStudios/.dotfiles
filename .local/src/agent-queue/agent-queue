@@ -3,7 +3,7 @@
 #
 #   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
 #       [--weight heavy|light] [--after slug|row-id[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
-#       [--row <code>-<N>] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--checked <id>[,...]] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
+#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--checked <id>[,...]] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
 #       A --running add (or a session's own claim) from a worktree session on a machine that is not the fleet lease holder records `host:` too, so the holder's reap checks that worker's tmux (hand_host).
@@ -28,6 +28,8 @@
 #       a cause: tag, plan= and phases= the same way, and never a pr= (agent-land records the PR it merged). A `validate` item reviews its author's PR and owns none.
 #       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
+#       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
+#       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this item works on: see link_row. With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
@@ -267,7 +269,7 @@ AQ_TWIN_SIG=USR1
 # or, from a board row, the newest done item under any slug on that row (row_last_done) closed ok. A
 # second item would do landed work again. A failed or cancelled one is a retry and passes, on the slug or
 # the row: an older ok item under a newer returned one is not the row's state (ar-6005 looped 15 times on
-# one). A row reopened after that ok item finished (row_reopened: fleet-bench triage reopens a red
+# one). A row reopened after that ok item finished (row_reopened: fleet-triage triage reopens a red
 # that came back) is new work and passes; a log that cannot be read refuses, as before. A recurring
 # item (a nightly pass, a shared red that came back) is new work and says so with --repeat. A slug cut
 # from the task's words (pass the task) is refused only when the words are that item's too: two tasks
@@ -302,8 +304,8 @@ AQ_EX_HELD=5
 # item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
 AQ_EX_SIMILAR=7
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
-# meets only the cap, so reconcile_plans reads this as "the board is full today" (ar-4900). It shares 6 with
-# move's AQ_EX_WATCH_OPEN: each is read only from its own verb.
+# meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
+# is read only from its own verb.
 AQ_EX_GATED=6
 AQ_CAP="${AGENT_QUEUE_CAP:-30}"
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
@@ -325,7 +327,7 @@ AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 # plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
 # phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
 # which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. The cap passes a --plan's phases, so it passes this pull too: held, a phase on the
+# pulls that row. The cap never holds a --plan's phases, nor this pull: held, a phase on the
 # backlog tier (retired, ar-4626) was never pulled again, since a pass skipped that tier and a pass's fill stops at the cap
 # (2026-11-18: six plan phases sat behind closed rows, chain-after-stuck). add_plan writes the path
 # through realpath, so it is absolute; the test files its brief through add_plan itself.
@@ -548,7 +550,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'

@@ -130,6 +130,7 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
@@ -556,7 +557,7 @@ approved_plan() {
 }
 
 # codex_run <slug>... -- each a live `agent-codex run` process with AGENT_QUEUE_ITEM=<slug>, as pgrep and
-# /proc show it to codex_run_live.
+# /proc show it to process_run_live.
 codex_run() {
   local slug pid=4000 pids=''
   export DISPATCH_PROC="$SANDBOX/proc"
