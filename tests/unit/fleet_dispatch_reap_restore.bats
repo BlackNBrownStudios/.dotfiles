@@ -616,6 +616,23 @@ LOG
   ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
 }
 
+@test "reap: an orphan parent whose item closed ok over open children is un-started past the reap grace, with no failed verdict (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-5 '- [/] fix parent <!-- id:gm-5 run:1130 -->'
+  agent-queue add --project game --from board:game:gm-5 --slug gm-5 "fix parent" >/dev/null
+  echo 'error: gm-5 has 1 open child row(s) (gm-6); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/ptask.done.fail"
+  agent-queue move gm-5 done --status ok >/dev/null 2>&1
+  # as a move before this fix left it, or one on a worker whose notes did not sync
+  printf 'gm-5\t- [/] fix parent <!-- id:gm-5 run:1130 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/log.jsonl"   # read, no reopen
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-5 1
+  run cmd_reap
+  assert_success
+  assert_output --partial 'un-started game: gm-5 (its item closed ok, a parent waiting on its children)'
+  grep -qF -- '- [ ] fix parent' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started"
+  ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
+}
+
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
