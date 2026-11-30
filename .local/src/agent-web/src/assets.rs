@@ -630,7 +630,9 @@ mod tests {
         // table's prefix, so the web router and the hub's `--tab` read one contract.
         for (old, new) in hub_core::layout::ALIASES {
             let key = old.trim_start_matches('#').to_ascii_lowercase();
-            let (path, query) = new.split_once('?').map_or((*new, None), |(p, q)| (p, Some(q)));
+            let (path, query) = new
+                .split_once('?')
+                .map_or((*new, None), |(p, q)| (p, Some(q)));
             let (tab, sec) = path.trim_start_matches('#').split_once('/').unwrap();
             let want = match query {
                 Some(q) => format!(r#""{key}": ["{tab}", "{sec}", "{q}"]"#),

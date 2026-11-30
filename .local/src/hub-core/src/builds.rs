@@ -444,7 +444,10 @@ impl Builds {
         }
         let c = self.counts_in(Scope::Release);
         crate::count_line::CountLine::new(
-            format!("Release runs: {} in {KEEP_DAYS}d, {} failed", c.total, c.red),
+            format!(
+                "Release runs: {} in {KEEP_DAYS}d, {} failed",
+                c.total, c.red
+            ),
             c.total,
             c.level(),
             link,
@@ -1676,7 +1679,10 @@ mod tests {
         let line = b.release_line();
         assert_eq!(
             line.says,
-            format!("Release runs: {} in {KEEP_DAYS}d, {red} failed", listed.len())
+            format!(
+                "Release runs: {} in {KEEP_DAYS}d, {red} failed",
+                listed.len()
+            )
         );
         assert_eq!(listed.len(), 2);
         assert_eq!(line.n, Some(listed.len()));

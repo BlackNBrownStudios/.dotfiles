@@ -143,7 +143,9 @@ impl<'a> Board<'a> {
                 format!("  failed 24h {n} (Runs, red)"),
                 self.p.bad(),
             ));
-        } else if failed.is_some() && ci.glance.busy + ci.glance.queued == 0 && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
+        } else if failed.is_some()
+            && ci.glance.busy + ci.glance.queued == 0
+            && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
         {
             head.push(Span::styled(
                 "  green: nothing waiting or failed in 24h",
@@ -245,10 +247,9 @@ fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
             ),
         )
     });
-    let to = line
-        .link
-        .tab_args()
-        .map_or(String::new(), |(t, a)| format!("  (hub --tab {t} --q '{a}')"));
+    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
     vec![Line::from(vec![
         Span::styled(line.says, p.hue(line.level)),
         Span::styled(to, p.dim()),
@@ -641,7 +642,10 @@ pub(crate) mod tests {
             "Local Unity: 0 failed in 24h",
             0,
             hub_core::vocab::Level::Ok,
-            hub_core::links::Link::to(hub_core::links::Kind::JobsView, hub_core::jobs::UNITY_FAILED),
+            hub_core::links::Link::to(
+                hub_core::links::Kind::JobsView,
+                hub_core::jobs::UNITY_FAILED,
+            ),
         )
     }
 
@@ -1004,11 +1008,11 @@ pub(crate) mod tests {
         let mut i = fixture();
         i.ci.local = Some(no_local_failures());
         let out = tab(&i, "local", 160);
+        assert!(out.starts_with("Local Unity: 0 failed in 24h"), "{out}");
         assert!(
-            out.starts_with("Local Unity: 0 failed in 24h"),
+            out.contains("hub --tab infra --q 'jobs source:unity result:fail'"),
             "{out}"
         );
-        assert!(out.contains("hub --tab infra --q 'jobs source:unity result:fail'"), "{out}");
         assert_eq!(out.lines().count(), 1, "{out}");
         let unread = tab(&fixture(), "local", 160);
         assert!(unread.starts_with("Local Unity: not read"), "{unread}");

@@ -522,10 +522,26 @@ mod tests {
     /// old failure outside the window.
     fn unity_ledger(now: i64) -> String {
         [
-            format!("{}\t{}\tfail\tEditMode\twt1\tfeat/a\tgame", now - 60, now - 120),
-            format!("{}\t{}\tpass\tEditMode\twt1\tfeat/a\tgame", now - 30, now - 90),
-            format!("{}\t{}\ttimeout\tPlayMode\twt2\tfeat/b\tgame", now - 20, now - 80),
-            format!("{}\t{}\tfail\tEditMode\twt3\tfeat/c\tgame", now - 90_000, now - 90_100),
+            format!(
+                "{}\t{}\tfail\tEditMode\twt1\tfeat/a\tgame",
+                now - 60,
+                now - 120
+            ),
+            format!(
+                "{}\t{}\tpass\tEditMode\twt1\tfeat/a\tgame",
+                now - 30,
+                now - 90
+            ),
+            format!(
+                "{}\t{}\ttimeout\tPlayMode\twt2\tfeat/b\tgame",
+                now - 20,
+                now - 80
+            ),
+            format!(
+                "{}\t{}\tfail\tEditMode\twt3\tfeat/c\tgame",
+                now - 90_000,
+                now - 90_100
+            ),
         ]
         .join("\n")
     }
@@ -543,15 +559,17 @@ mod tests {
         let line = unity_failed_line(&paths, now);
         // The Jobs tab's own read and query: what the line links to lists as many rows.
         let (jobs, _) = local::unity(&paths, now - DEFAULT_WINDOW_SECS);
-        let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "").apply(&jobs).len();
+        let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "")
+            .apply(&jobs)
+            .len();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(listed, 1, "the pass, the timeout and the old failure are not listed");
+        assert_eq!(
+            listed, 1,
+            "the pass, the timeout and the old failure are not listed"
+        );
         assert_eq!(line.n, Some(listed));
         assert_eq!(line.says, "Local Unity: 1 failed in 24h");
-        assert_eq!(
-            line.href,
-            "#infra/jobs?q=source%3Aunity%20result%3Afail"
-        );
+        assert_eq!(line.href, "#infra/jobs?q=source%3Aunity%20result%3Afail");
         assert_eq!(line.level, crate::vocab::Level::Bad);
     }
 

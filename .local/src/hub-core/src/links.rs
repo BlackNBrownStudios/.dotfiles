@@ -456,7 +456,10 @@ mod tests {
         );
         assert_eq!(
             both(Kind::ProjectQueue, "dotfiles"),
-            ("#queue?q=project:dotfiles".into(), a("queue", "project:dotfiles"))
+            (
+                "#queue?q=project:dotfiles".into(),
+                a("queue", "project:dotfiles")
+            )
         );
         assert_eq!(
             Link::to(Kind::Schedule, "yard / Tests (all)").href(),

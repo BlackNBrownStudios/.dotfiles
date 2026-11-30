@@ -420,9 +420,7 @@ not json at all
 
     #[test]
     fn journal_records_fold_by_invocation() {
-        let units: HashSet<String> = ["git-sync-notes.service".to_string()]
-            .into_iter()
-            .collect();
+        let units: HashSet<String> = ["git-sync-notes.service".to_string()].into_iter().collect();
         let rec = |mid: &str, inv: &str, t: i64, extra: &str| {
             format!(
                 r#"{{"MESSAGE_ID":"{mid}","USER_UNIT":"git-sync-notes.service","USER_INVOCATION_ID":"{inv}","__REALTIME_TIMESTAMP":"{}"{extra}}}"#,

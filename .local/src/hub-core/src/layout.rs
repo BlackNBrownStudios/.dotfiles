@@ -1116,7 +1116,9 @@ mod tests {
         for (old, new) in ALIASES {
             let (tab, sec) = old.trim_start_matches('#').split_once('/').unwrap();
             let (to, section) = moved(tab, sec).unwrap_or_else(|| panic!("{old} is no alias"));
-            let (path, query) = new.split_once('?').map_or((*new, None), |(p, q)| (p, Some(q)));
+            let (path, query) = new
+                .split_once('?')
+                .map_or((*new, None), |(p, q)| (p, Some(q)));
             assert_eq!(path, format!("#{}/{section}", to.id), "{old}");
             assert_eq!(
                 query.map(|q| q.split_once('=').unwrap().1),
@@ -1545,13 +1547,20 @@ mod tests {
         let at = |w: Option<&str>| inner_tab(rel, w).map(|i| i.id);
         assert_eq!(at(None), Some("apps"));
         assert_eq!(at(Some("detail")), Some("apps"));
-        assert_eq!(at(Some("runs")), Some("apps"), "no Release runs tab: falls to the first");
+        assert_eq!(
+            at(Some("runs")),
+            Some("apps"),
+            "no Release runs tab: falls to the first"
+        );
         assert_eq!(at(Some("swimlanes")), Some("flow"));
         assert_eq!(at(Some("project:binks")), Some("apps"));
         let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
         assert_eq!(titles, ["Apps", "Flow"]);
         // Costs' Sections is on Spend, beside the spend it cuts, and Home has no spend or health.
-        assert_eq!(inner_tab(costs, Some("sections")).map(|i| i.id), Some("spend"));
+        assert_eq!(
+            inner_tab(costs, Some("sections")).map(|i| i.id),
+            Some("spend")
+        );
         let home = resolve("home").unwrap();
         for gone in ["spend", "health"] {
             assert!(!home.sections.contains(&gone), "{gone}");

@@ -1020,7 +1020,11 @@ mod tests {
     fn a_star_value_is_any_value_in_the_column_and_its_negation_is_none() {
         assert_eq!(names(&q("n:*")), ["nightly fix", "queue table", "ci cost"]);
         assert_eq!(names(&q("-n:*")), ["hub sort"], "the row with no n");
-        assert_eq!(names(&q("project:play")), ["nightly fix"], "a prefix still narrows");
+        assert_eq!(
+            names(&q("project:play")),
+            ["nightly fix"],
+            "a prefix still narrows"
+        );
     }
 
     #[test]

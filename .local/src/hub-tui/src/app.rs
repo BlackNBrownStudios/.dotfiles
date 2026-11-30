@@ -4401,10 +4401,7 @@ impl App {
         if self.ci.table.key::<hub_core::builds::Run>(k.code) != Took::No {
             return true;
         }
-        let rows = self
-            .builds
-            .as_ref()
-            .map_or(0, |b| self.ci.shown(b).len());
+        let rows = self.builds.as_ref().map_or(0, |b| self.ci.shown(b).len());
         let n = self.page.max(1);
         let bv = &mut self.ci;
         match k.code {
@@ -8164,13 +8161,19 @@ mod tests {
             ..Default::default()
         };
         a.handle(Msg::BuildDetail(gen + 9, Box::new(Ok(opened("#9 stale")))));
-        a.handle(Msg::BuildDetail(gen, Box::new(Ok(opened("#3 Tests  red  2m  $0.20")))));
+        a.handle(Msg::BuildDetail(
+            gen,
+            Box::new(Ok(opened("#3 Tests  red  2m  $0.20"))),
+        ));
         let s = screen(&mut a, 80, 40);
         assert!(
             s.contains("#3 Tests  red  2m  $0.20") && !s.contains("#9 stale"),
             "{s}"
         );
-        assert!(s.contains("step 3 failed"), "the log stays under the detail: {s}");
+        assert!(
+            s.contains("step 3 failed"),
+            "the log stays under the detail: {s}"
+        );
     }
 
     #[test]

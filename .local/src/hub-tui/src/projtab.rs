@@ -874,11 +874,16 @@ fn overview(
     out.push(sec_head("IN FLIGHT", &projects::counts(c), "", p, w));
     // The Running table is the Queue tab's, filtered to the project: the page links to it.
     let flight = projects::flight_line(c);
-    let to = flight
-        .link
-        .tab_args()
-        .map_or(String::new(), |(t, a)| format!("  (hub --tab {t} --q '{a}')"));
-    out.extend(wrapped("  ", &format!("{}{to}", flight.says), p.dim(), p, w));
+    let to = flight.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
+    out.extend(wrapped(
+        "  ",
+        &format!("{}{to}", flight.says),
+        p.dim(),
+        p,
+        w,
+    ));
     out.push(Line::raw(""));
     out.push(sec_head(
         "SYSTEMS",

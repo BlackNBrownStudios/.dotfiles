@@ -176,10 +176,9 @@ pub fn footer(b: Option<&Builds>, p: Palette) -> Line<'static> {
         },
         Builds::release_line,
     );
-    let to = line
-        .link
-        .tab_args()
-        .map_or(String::new(), |(t, a)| format!("  (hub --tab {t} --q '{a}')"));
+    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
     Line::from(vec![
         Span::styled(line.says, level(line.level, p)),
         Span::styled(to, p.dim()),
