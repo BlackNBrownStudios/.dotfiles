@@ -6126,7 +6126,7 @@ What $6 found: $7" \
       --options "do=you take the $5 step $6 names, then the red's next fix item checks it|mute=leave it red, no ask and no fix item, until the red clears or 7 days pass|drop=close the red's agent row: it is not worth fixing" \
       --recommend do --why "$6 found the cause, and only you can take its step ($5)" \
       "Reds of \"${fam:0:50}\" need a step only you can take ($5): do it, mute or drop?" 2>"$err" </dev/null | tail -n 1)
-    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(grep -oE 'hold human-[A-Za-z0-9]+' "$err" | head -n 1 | sed 's/^hold human-//')
+    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/hold human-[A-Za-z0-9]+/{s/.*hold human-([A-Za-z0-9]+).*/\1/p;q;}' "$err")
     rm -f "$err"
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
   fi
