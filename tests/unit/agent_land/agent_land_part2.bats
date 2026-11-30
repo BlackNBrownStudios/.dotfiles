@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of agent_land.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in agent_land/common.bash.
+# The setup and fixtures both use are in common.bash beside it.
 # shard-seconds: 155 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'agent_land/common'
+load 'common'
 
 @test "AGENT_QUEUE_ITEM is the default item; a board item closes its own row with lane and profile" {
   item fix-crash 'board:game:fix crash: on load' human bnb
