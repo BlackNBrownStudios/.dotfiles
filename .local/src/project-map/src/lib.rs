@@ -48,6 +48,9 @@ const RECHECK_EVERY: Duration = Duration::from_secs(1);
 /// The artifacts a repo's test results are in when its tracker names no `testArtifacts`.
 pub const DEFAULT_TEST_ARTIFACTS: &str = "junit-*";
 
+/// Where a repo's flake cause table is in its checkout when its tracker names no `flakeCauses`.
+pub const DEFAULT_FLAKE_CAUSES: &str = "scripts/test/flake-causes.json";
+
 /// The registry at `map_path()`, read again when the file's mtime changes (checked at most once
 /// per `RECHECK_EVERY`), so a long-running server follows an edit without a restart. None when
 /// there is no registry.
@@ -421,6 +424,24 @@ impl Registry {
         }
     }
 
+    /// The flake cause table of the repo whose `github` slug is `slug`: `flakeCauses` on its
+    /// tracker (a path inside the repo), else `DEFAULT_FLAKE_CAUSES`, under the repo's checkout
+    /// here. None when the registry does not know the repo or it is not cloned on this machine;
+    /// whether the file is there is the reader's to say.
+    pub fn flake_causes_file(&self, slug: &str) -> Option<PathBuf> {
+        let (key, t) = self.trackers().find(|(_, t)| {
+            t.get("github")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty() && s.eq_ignore_ascii_case(slug))
+        })?;
+        let rel = t
+            .get("flakeCauses")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .unwrap_or(DEFAULT_FLAKE_CAUSES);
+        Some(self.checkout(key)?.join(rel))
+    }
+
     /// The workflow files whose runs build something a person or a deploy then takes: `buildWorkflows`
     /// on the tracker whose `github` slug is `slug`. A run page of one lists the run's artifacts.
     pub fn build_workflows(&self, slug: &str) -> Vec<String> {
@@ -763,6 +784,30 @@ mod tests {
         // negative control: a repo the registry knows that declares none, and one it does not know.
         assert!(r.test_workflows("Studio/platform").is_empty());
         assert!(r.test_workflows("Org/nobody").is_empty());
+    }
+
+    #[test]
+    fn a_repo_names_its_flake_cause_table_else_the_default_in_its_checkout() {
+        let here = std::env::temp_dir();
+        let reg = |extra: &str| {
+            Registry::parse(&format!(
+                r#"{{"paths": {{"{}": "ucp"}}, "trackers": {{"ucp": {{"github": "Org/Unity"{extra}}},
+                    "bats": {{"github": "Org/bats"}}}}}}"#,
+                here.display()
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            reg("").flake_causes_file("org/unity"),
+            Some(here.join(DEFAULT_FLAKE_CAUSES))
+        );
+        assert_eq!(
+            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes_file("Org/Unity"),
+            Some(here.join("ci/causes.json"))
+        );
+        // negative control: a repo with no checkout here, and one the registry does not know.
+        assert_eq!(reg("").flake_causes_file("Org/bats"), None);
+        assert_eq!(reg("").flake_causes_file("Org/nobody"), None);
     }
 
     #[test]

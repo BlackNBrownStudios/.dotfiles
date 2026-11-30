@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # tests/gated.sh: whether a push to main may skip the shell-test suite. It says skip=true only
-# when main moved by one squash commit whose tree is the up-to-date head of a PR with a green
-# pull_request run, and main holds every cache named; anything else, a gh error included, is a
-# full run. The gh here answers from JSON files, one per API path.
+# when main moved by one squash commit of a PR head with a green pull_request run, the head either
+# up to date with main's tree or behind it by files that can affect no test its run picked (the real
+# tests/pick.sh), and main holds every cache named; anything else, a gh error included, is a full
+# run. The gh here answers from JSON files, one per API path.
 
 bats_require_minimum_version 1.5.0
 
@@ -83,7 +84,53 @@ gated() { run --separate-stderr "$SUBJECT" "$R" "$WF" "$SHA" "$BEFORE" "$@"; }
   fix "repos/$R/compare/$BEFORE...$HEAD" '{"behind_by":2,"ahead_by":1}'
   gated
   assert_output 'skip=false'
-  [[ $stderr == *"2 commits behind"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"names no merge base"* ]] || fail "stderr: $stderr"
+}
+
+# behind <moved file> <own file>: the head is 2 commits behind main, which changed <moved> since the
+# merge base while the head changed <own>; main's tree is the squash, not the head's.
+OWN=".local/bin/$(printf 'zz%s' -untested-tool)"
+behind() {
+  fix "repos/$R/commits/$HEAD" "{\"commit\":{\"tree\":{\"sha\":\"$(printf 'e%.0s' {1..40})\"}}}"
+  fix "repos/$R/compare/$BEFORE...$HEAD" "{\"behind_by\":2,\"merge_base_commit\":{\"sha\":\"$TREE\"},\"files\":[{\"filename\":\"$2\"}]}"
+  fix "repos/$R/compare/$HEAD...$BEFORE" "{\"files\":[{\"filename\":\"$1\"}]}"
+  fix "repos/$R/compare/$BEFORE...$SHA" "{\"files\":[{\"filename\":\"$2\"}]}"
+}
+
+@test "a head behind main lands a squash gated skips when main's new files can affect no test the head's run picked" {
+  # The real picker, over this checkout: no bats file names either path, this one included, which
+  # is why each is built here and never written whole.
+  behind "docs/$(printf 'zz%s' -untested-note.md)" "$OWN"
+  gated "$KEY"
+  assert_success
+  assert_output 'skip=true'
+  [[ $stderr == *"PR #7 head $HEAD plus 2 commits of main since $TREE"* && $stderr == *"run 55"* ]] || fail "stderr: $stderr"
+}
+
+@test "a head behind main runs in full when main's new files reach a test the head's run picked, or the gate's own files" {
+  behind .local/bin/agent-land .local/bin/agent-land
+  gated "$KEY"
+  assert_output 'skip=false'
+  [[ $stderr == *"can affect a test its run picked"* ]] || fail "stderr: $stderr"
+  setup
+  behind .github/workflows/tests.yml "$OWN"
+  gated "$KEY"
+  assert_output 'skip=false'
+  [[ $stderr == *"can affect a test its run picked"* ]] || fail "stderr: $stderr"
+  # A squash that changes a file the head did not is a tree no run saw.
+  setup
+  behind docs/x.md "$OWN"
+  fix "repos/$R/compare/$BEFORE...$SHA" '{"files":[{"filename":"docs/y.md"}]}'
+  gated "$KEY"
+  assert_output 'skip=false'
+  [[ $stderr == *"does not (docs/y.md)"* ]] || fail "stderr: $stderr"
+  # A compare at the API's 300-file cap may be cut short.
+  setup
+  behind docs/x.md "$OWN"
+  fix "repos/$R/compare/$HEAD...$BEFORE" "{\"files\":[$(for i in $(seq 300); do printf '{"filename":"d/%s"},' "$i"; done | sed 's/,$//')]}"
+  gated "$KEY"
+  assert_output 'skip=false'
+  [[ $stderr == *"300 files or more"* ]] || fail "stderr: $stderr"
 }
 
 @test "a head with no green pull_request run, or main missing a cache, runs in full" {
