@@ -228,6 +228,33 @@ load 'fleet_dispatch/run'
   [ -z "$(grep -l 'crash on load' "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "the game floor promoted an app row"
 }
 
+@test "run: a project floor that promotes nothing says, with counts, why its project's open rows could not fill it" {
+  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  project game beta "$SANDBOX/repos/game"
+  row game human 'big a' "- [ ] feat(game): big a #high #size/l $T"
+  row game human 'big b' "- [ ] feat(game): big b #high #size/l $T"
+  verdict game human 'big a' dispatch L 1 maps
+  verdict game human 'big b' dispatch L 1 crash
+  class_floors 0 0 2
+  "$REPO_ROOT/.local/bin/fleet-dispatch" suggest --write
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows \(last pass\): .*2 size/l'
+  grep -Eq 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows .*2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "an L row was promoted"
+}
+
+@test "run: a project floor its rows fill says nothing about a shortfall" {
+  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  project game beta "$SANDBOX/repos/game"
+  row game human 'new map' "- [ ] feat(game): a new map #high $T"
+  verdict game human 'new map' dispatch S 1 maps
+  class_floors 0 0 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'under its min_live, this fill promoted'
+}
+
 @test "share_let_go: a project floor counts as gated, so the share cap lets go only for a requested or cleanup floor" {
   run -1 share_let_go "project:game gated" 0
   run share_let_go "project:game gated" 1

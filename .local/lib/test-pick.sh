@@ -120,6 +120,18 @@ _test_pick_unstub() {
   }'
 }
 
+# _test_pick_hop_readable <path>: whether the one-level script hop may read <path> through
+# uncomment, whose awk runs per character. Only a small text file: session_send.bats names the
+# git-ignored 28 MB .local/src/agent-panel/target/debug/agent-panel, and pick.sh ui spun on it for
+# hours (ar-6686). A script is far under the cap; a binary has a NUL in its first block. LC_ALL=C
+# makes grep -I mean NUL only, not invalid UTF-8 (a script with a stray Latin-1 byte stays read).
+_TEST_PICK_HOP_MAX=${_TEST_PICK_HOP_MAX:-1048576}
+_test_pick_hop_readable() {
+  [ -f "$1" ] || return 1
+  [ "$(wc -c <"$1")" -le "$_TEST_PICK_HOP_MAX" ] || return 1
+  LC_ALL=C grep -qI . "$1"
+}
+
 # _test_pick_otherdir: stdin to stdout without each changed word that ends a path in another
 # directory: `<dir>/<word>` where <dir> is a literal name (not a variable, `.` or `..`) other than
 # the one its changed file sits in. `mkdir -p "$HOME/.config/fleet-bench"` names a config
@@ -255,7 +267,7 @@ test_picked() {
   if [ -n "$_TEST_PICK_HOP" ]; then
     while read -r ref; do
       case $ref in tests/* | '') continue ;; esac
-      [ -f "$_TEST_PICK_REPO/$ref" ] || continue
+      _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
       # Not a pipe: grep -q stops at the first match, and under the callers' pipefail sed's SIGPIPE
       # on a large script would turn that match into a failure.
       grep -qE "$_TEST_PICK_HOP" <(uncomment <"$_TEST_PICK_REPO/$ref") && return 0
