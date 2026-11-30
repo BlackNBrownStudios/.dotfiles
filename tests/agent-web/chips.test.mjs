@@ -52,7 +52,7 @@ const sh = (dir) =>
   readdirSync(new URL(dir, root))
     .filter((f) => f.endsWith(".sh"))
     .map((f) => dir + f);
-const files = () => [...sh(WAYBAR), ...sh(TMUX), ...BINS, ...LIBS.flatMap(sh)].map((f) => [f, readFileSync(new URL(f, root), "utf8")]);
+const files = () => [...sh(WAYBAR), ...sh(TMUX), ...sh(TMUX + "lib/"), ...BINS, ...LIBS.flatMap(sh)].map((f) => [f, readFileSync(new URL(f, root), "utf8")]);
 
 test("the scan sees each kind of count and skips comments and layout widths", () => {
   const src = [
