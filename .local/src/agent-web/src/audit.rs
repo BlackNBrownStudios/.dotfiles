@@ -413,7 +413,8 @@ async fn record(e: Entry) {
 mod tests {
     use super::*;
 
-    /// `(method, path)` for each mutating method a `.route("<path>", ...)` line in `src` names.
+    /// `(method, path)` for each mutating method a `.route("<path>", ...)` line in `src` names, with or
+    /// without an `axum::routing::` prefix.
     fn mutating_routes(src: &str) -> Vec<(String, String)> {
         let mut out = vec![];
         for chunk in src.split(".route(").skip(1) {
@@ -424,6 +425,7 @@ mod tests {
                 continue;
             };
             let handlers = handlers.split("))").next().unwrap_or("");
+            let handlers = handlers.replace("routing::", "");
             for m in ["post", "put", "patch", "delete"] {
                 let at_start = handlers
                     .trim_start_matches([',', ' ', '\n'])
@@ -438,7 +440,11 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        let found = mutating_routes(include_str!("main.rs"));
+        // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
+        let found = mutating_routes(concat!(
+            include_str!("main.rs"),
+            include_str!("settings.rs")
+        ));
         for (method, path) in &found {
             assert!(
                 ROUTES.iter().any(|r| r.method == method && r.path == path),
