@@ -134,6 +134,12 @@ setup() {
     run test_picked .local/bin/fleet-dispatch tests/x.bats <<<"$t"
     assert_success
   done
+  # A .local/bin link counts as its entry point: tmx runs servers.sh, which sources tmux-pane.sh. A
+  # test that only asserts a call its recording tmx stub logged does not run it.
+  run test_picked .local/lib/tmux-pane.sh tests/x.bats <<<'  run tmx goto lab x'
+  assert_success
+  run test_picked .local/lib/tmux-pane.sh tests/x.bats <<<'  assert_called "tmx goto lab x"'
+  assert_failure
   # A changed file with no extension and no bin/ directory is data: read by name, never text.
   run test_picked .config/claude-acct/accounts tests/x.bats <<<'  run cat accounts'
   assert_success
