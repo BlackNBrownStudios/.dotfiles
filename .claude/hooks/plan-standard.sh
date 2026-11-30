@@ -147,7 +147,7 @@ epic_new_gaps() {
     echo "epic: new names epic($sys), no system of $board: one of $(paste -sd, <<<"$ids")$([ -n "$target" ] || echo "; $board is this session's board, so a plan for another project names only that project's rows on Overlap:")"
   fi
   if ! sim=$(notes ptask "$board" similar --epic --json -- "$t" 2>/dev/null) || [ -z "$sim" ] ||
-    ! short=$(jq -r 'if type == "array" then .[].id | select(. != "") else error("no list") end' <<<"$sim" 2>/dev/null); then
+    ! short=$(jq -r 'if type == "array" then .[].id | select(type == "string" and . != "") else error("no list") end' <<<"$sim" 2>/dev/null); then
     echo "epic: new: notes ptask $board similar --epic --json printed no shortlist, so Overlap: cannot be checked against it"; return
   fi
   missing=$(comm -23 <(sort -u <<<"$short" | awk 'NF') <(plan_overlap_ids <<<"$plan"))
@@ -155,9 +155,9 @@ epic_new_gaps() {
   # Each missing row inline, its first hit in the CLI's order, so writing Overlap: needs no lookup.
   rows=$(jq -r --arg m "$missing" '($m | split("\n")) as $want | [.[] | select(.id as $i | $want | any(. == $i))]
     | reduce .[] as $h ([]; if any(.[]; .id == $h.id) then . else . + [$h] end)
-    | map("\(.id) (\(.lane // .kind), \(.percent)%)" + ((.text // "") | gsub("\\s+"; " ")
+    | map("\(.id) (\(.lane // .kind), \(.percent)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | gsub("^ | $"; "")
       | if . == "" then "" elif length > 100 then ": " + .[:100] + "..." else ": " + . end))
-    | join("; ")' <<<"$sim")
+    | join("; ")' <<<"$sim" 2>/dev/null) || rows=$(paste -sd' ' <<<"$missing")
   echo "epic: new: Overlap: under ## Reviewed does not name these rows most like it on $board; give each its id there with why it is other work, or put the one that is this work on the epic: line: $rows"
 }
 
