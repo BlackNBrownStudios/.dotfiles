@@ -453,7 +453,8 @@ pick_fixture() {
 #!/usr/bin/env bash
 d=$(dirname "$0")
 [ ! -f "$d/pick.fail" ] || exit 1
-if [ -n "${PICK_CHANGED+x}" ]; then
+# The base's side is the call whose PICK_CHANGED is the base's files (base.files, else diff.status).
+if [ -n "${PICK_CHANGED+x}" ] && [ "$PICK_CHANGED" = "$(cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null)" ]; then
   [ ! -f "$d/theirs.full" ] || echo "$1: all 9 files (full: the change touches the test harness)" >&2
   cat "$d/theirs.$1" 2>/dev/null
 else cat "$d/mine.$1" 2>/dev/null; fi
@@ -499,7 +500,8 @@ EOS
   pick_fixture
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
   printf '%s\n' docs/x.md >"$NOTES_FIXTURE/base.files"
-  printf '%s\n' docs/x.md >"$NOTES_FIXTURE/head.files"
+  # A second file, so the head's list is not the base's, which is how the stub picker tells the sides.
+  printf '%s\n' docs/x.md docs/y.md >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item ship
   assert_line 'fetch: origin/main moved on by 1 and none of it can affect a test the head'"'"'s own run picked, but it changes files the head changes (docs/x.md); merging it up and re-checking'
   refute_output --partial 'landing that green head behind it'
