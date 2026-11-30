@@ -305,10 +305,9 @@ gateway_launch() {
   local harness="$1" model="$2" it="$3" brief="$4" drc="${5:-}" slug id left file src repo dir thread salvage effort cdir pwhy proj sbx run cfg jail srtc tail prep runenv argv viewer
   [ -r "$HARNESSES" ] || { say "start: no harness map at $HARNESSES"; return 2; }
   jq -e --arg h "$harness" '.harnesses | has($h)' "$HARNESSES" >/dev/null || { say "start: unknown harness: $harness"; return 2; }
-  set_ready "$harness" ''   # a headless run takes its brief as an argument (ready none); claude-lazer's mode text is set below
   [ -n "$model" ] || { say "start: harness $harness needs --model, or a model: on the item"; return 2; }
   id=$(jq -r --arg h "$harness" --arg m "$model" '.harnesses[$h].models[$m] // empty' "$HARNESSES")
-  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }
+  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }; set_ready "$harness" ''   # claude-lazer's mode sets it again below
   # The backstop to route(): a hand --harness start reaches here without it.
   proj=$(jq -r '.project // ""' <<<"$it")
   pwhy=$(harness_project_why "$HARNESSES" "$harness" "$proj") ||
