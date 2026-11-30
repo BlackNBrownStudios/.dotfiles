@@ -288,8 +288,8 @@ cmd_adopt_prs() {
     # so it would never own the PR and the next probe would adopt it again. An add that takes the last
     # place between this read and adopt's own add still can; agent-queue has no add that holds without a row.
     [ "$(queue_headroom)" -gt 0 ] || { logline "adopt-prs: the queue is at its cap, so $ref and the PRs after it wait for the next probe"; break; }
-    head=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] ||
-      { logline "adopt-prs: PR $ref is stranded, but its forge did not give its head; the next probe tries again"; continue; }
+    head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
+      { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?

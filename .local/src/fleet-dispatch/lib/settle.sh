@@ -699,8 +699,8 @@ branch_pr() {
   [[ "$br" == ?*@?* ]] || return 1
   dir=$(repo_dir "$project")
   [ -n "$dir" ] || return 1
-  so_branch_prs "$dir" "${br%@*}" |
-    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) | "\(.repo)#\(.number)"' 2>/dev/null
+  so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
+    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
 # item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item. An item with

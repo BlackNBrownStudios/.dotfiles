@@ -615,20 +615,28 @@ so_pr_view() {
   fi
 }
 
-# so_branch_prs <checkout> <branch> -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
-# state, newest last by number) whose head branch is <branch>, read as so_pr_view reads: a Forgejo-canonical
-# checkout from its forge's API (the newest SO_FORGEJO_PAGE PRs, which holds a run's own just-opened one;
-# gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as a
-# recorded pr: names it. Fails when the forge cannot be read. fleet-dispatch branch_pr reads its
-# item's PR through it, so a settled branch finds its PR on either forge.
+# so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
+# state, oldest first) whose head is <branch>, read as so_pr_view reads: a Forgejo-canonical checkout from its
+# forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
+# a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
+# pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
+# PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
+# fleet-dispatch branch_pr reads its item's PR through it.
+SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
-  local repo prs
+  local repo prs page=1 got all=''
   if forge_canonical "$1"; then
     repo=$(so_forgejo_repo "$1") && so_forgejo_auth "$repo" || return 1
-    prs=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE" 2>/dev/null) || return 1
-    jq -ce --arg b "$2" '[.[] | select(.head.ref == $b)
+    while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
+      got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
+      all+="$got"$'\n'
+      [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || break
+      page=$((page + 1))
+    done
+    jq -cse --arg b "$2" --arg sha "${3:-}" 'add // [] | [.[]
+      | select(.head.ref == $b or ($sha != "" and (.head.ref | startswith("refs/pull/")) and .head.sha == $sha))
       | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
-         headRefOid: .head.sha, repo: .base.repo.full_name}] | sort_by(.number)' <<<"$prs"
+         headRefOid: .head.sha, repo: .base.repo.full_name}] | sort_by(.number)' <<<"$all"
   else
     prs=$(cd "$1" && gh pr list --head "$2" --state all --json number,url,state,headRefOid 2>/dev/null) || return 1
     jq -ce '[.[] | {number, state, headRefOid, repo: (.url | capture("github.com/(?<r>[^/]+/[^/]+)/pull/").r)}] | sort_by(.number)' <<<"$prs"
