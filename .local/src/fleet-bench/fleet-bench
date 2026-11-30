@@ -250,6 +250,8 @@ set -uo pipefail
 BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/end-reasons.sh
 . "$BENCH_BIN/../lib/end-reasons.sh"
+# shellcheck source=../lib/run-types.sh
+. "$BENCH_BIN/../lib/run-types.sh"   # run_type_by_judge, run_type_outside_end: the ends a canary scores not run
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
 
 # Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
@@ -513,7 +515,7 @@ def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "";
 def canary_control($t): canary_base and .model == "opus" and $t.pts == 1 and ($t.merge // null) == null;
 # An end that says nothing about the model (UNRATED_ENDS, lib/end-reasons.sh) is no evidence for or against it.
 def unrated: (.end_reason // "") | IN('"$(unrated_json)"'[]);
-# A canary score whose session ended outside the model (canary_score, OUTSIDE_ENDS) has pass null: not run, in no pass rate.
+# A canary score whose session ended outside the model (canary_score, the canary profile outside_ends) has pass null: not run, in no pass rate.
 def canary_ran: .pass != null;
 # canary_batch: the ISO week a score ran in, as its run slug names it (canary_slug), else as its epoch falls.
 def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w) // (.epoch // 0 | strflocaltime("%Gw%V"));
@@ -1247,10 +1249,8 @@ CANARY_RELEASE_CANCEL="canary: back to its lane"
 # shellcheck source=../src/fleet-bench/canary-lanes.sh
 . "$BENCH_BIN/../src/fleet-bench/canary-lanes.sh"   # canary_source_why, canary_retire, canary_release
 
-# OUTSIDE_ENDS (lib/end-reasons.sh): a session end that leaves a canary run not run (pass null), out of every pass rate:
-# UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the
-# lane's minutes already show a slow model. 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19
-# were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
+# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate: UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the lane's minutes already show a slow model.
+# 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19 were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
 
 # canary matrix [--harness h] [--days N] [--json]: the task matrix for one harness (default codex),
 # from BENCH_MATRIX. A kind-by-stack cell counts that harness's canary scores on tasks of the kind and

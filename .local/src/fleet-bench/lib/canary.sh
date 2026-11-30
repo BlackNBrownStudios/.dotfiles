@@ -161,7 +161,7 @@ canary_keep() {
 # the first was not run (pass null): that run is queued again (fleet-dispatch canary-close), and its next run scores.
 # Why the session ended is the item's end_reason, which fleet-dispatch's canary tail writes from the harness's
 # record once the run is over (record-end); none is unknown, and the oracle alone scores it. The row keeps it
-# as end_reason, and an end in OUTSIDE_ENDS scores pass null, not run, whatever the oracle said. A
+# as end_reason, and an end in the canary profile's outside_ends scores pass null, not run, whatever the oracle said. A
 # positive control run (canary_control) is marked control, and when it fails it says that its whole week now
 # reads instrument (canary_graded).
 canary_score() {
@@ -202,7 +202,7 @@ canary_score() {
     say "canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it"
   pass=false verdict=fail
   [ "$rc" != 0 ] || { pass=true verdict=pass; }
-  ! outside_end "$end" || { pass=null verdict="not run (the session ended: $end)"; }
+  run_type_outside_end "$(run_type_by_judge fleet-bench)" "$end" && { pass=null verdict="not run (the session ended: $end)"; }; [ $? -lt 2 ] || return 1
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
     --argjson pass "$pass" --arg end "$end" --argjson control "$control" \
