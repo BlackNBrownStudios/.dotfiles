@@ -592,7 +592,7 @@ function pSys(id) {
 function pOpenAt(o) {
   const epic = o.dataset.epic;
   if (pst.open && epic) {
-    setQuery(tblSet(st.views.projects, { q: "tag:=of/" + epic }));
+    setQuery(tblSet(st.views.projects, { q: "tag:=of/" + epic, s: "all" }));
     pInner("rows");
     refreshBoard();
     return;

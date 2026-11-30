@@ -423,13 +423,19 @@ impl ProjView {
             self.set_top(tv, id);
             return;
         }
-        // `all <search>` (links::Link::tab_args for a row): Board searched to it, as the web's
-        // `#projects/all?q=<search>`.
+        // `all <search>` (links::Link::tab_args for a row or an epic's rows): Board searched to it,
+        // as the web's `#projects/all?q=<search>`.
         if let Some((first, q)) = name.split_once(char::is_whitespace) {
             if crate::innertabs::named(projects_tab(), first) == Some(ALL) {
                 self.set_top(tv, ALL);
-                // The default chip, which lists the row an `id:=` term names (hub-core `Row::PIN`).
-                tv.table.view.state.clear();
+                // A row's link opens on the default chip, which lists the row an `id:=` term names
+                // (hub-core `Row::PIN`); any other search spans every lane, as `Kind::Children`'s
+                // `&s=all` does on the web.
+                tv.table.view.state = if q.contains("id:=") {
+                    String::new()
+                } else {
+                    "all".into()
+                };
                 tv.table.view.q = q.trim().to_string();
                 return;
             }
