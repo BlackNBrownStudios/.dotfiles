@@ -642,14 +642,20 @@ so_repo_here() {
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
 # an <owner>/<repo>#<N> ref names, through the project map (one project spans repos: agent-runtime
 # lands in .dotfiles, .dotfiles-private and home-config), else, for a bare number, the project's own.
-# A mapped checkout none of whose remotes is the ref's repo prints nothing, so the ref is read with
-# gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a same-numbered
-# PR from that checkout's forge (ar-6805). Needs project-name.sh, which each caller sources.
+# A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
+# with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
+# same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
+# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
-  local dir
+  local dir repo r
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
+  repo=${BASH_REMATCH[1],,}
   dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
-  ! so_repo_here "$dir" "${1%#*}" || printf '%s\n' "$dir"
+  [ -n "$dir" ] || return 0
+  for r in $(git -C "$dir" remote 2>/dev/null); do
+    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
+    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
+  done
 }
 
 # so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:
