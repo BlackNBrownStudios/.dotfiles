@@ -4111,20 +4111,21 @@ cmd_trainee_reject() {
   say "trainee-reject: $slug is back in the queue, on claude: $why"
 }
 
-# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text>: agent-land's hand-off of a
+# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>]: agent-land's hand-off of a
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
 # validate-<slug>-<head:0:8>, a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item, live with that open PR, so its worktree is cut from the PR's head (stack_base). From
 # auto:validate, so admission never holds it. One already filed for the head is left as it is.
 cmd_validate() {
-  local slug="${1:?validate: needs a slug}" ref='' head='' why='' vslug it out rc=0
+  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' vslug it out rc=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --pr) ref=${2:-} ;;
       --head) head=${2:-} ;;
       --why) why=${2:-} ;;
+      --forgejo) fj=${2:-} ;;
       *) say "validate: unknown argument: $1"; return 2 ;;
     esac
     shift 2 || { say "validate: $1 needs a value"; return 2; }
@@ -4135,7 +4136,7 @@ cmd_validate() {
   vslug="validate-$slug-${head:0:8}"
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
@@ -4162,8 +4163,22 @@ validate_self_why() {
   fi
 }
 
-# validate_task <validate slug> <author slug> <owner/repo#N> <head> <why>: a validate item's whole brief
-# (item_brief passes it as it stands).
+# validate_read <author slug> <owner/repo#N> <head> [<forgejo host/owner/repo>] -> steps 1 and 2 of a validate
+# brief: how to reach the PR's head and read it. A Forgejo PR is read with git and its API, since gh reads the
+# GitHub mirror, whose same number is another PR (validate-ar-6542-8475223e failed .dotfiles-private#5 so).
+validate_read() {
+  local n=${2##*#} repo=${2%#*} h=${4%%/*}
+  if [ -z "${4:-}" ]; then
+    printf '%s\n' "1. Work at the PR's head $3. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`gh pr checkout $n -R $repo --detach\`." \
+      "2. Read what it was asked to do (\`agent-queue show $1\`) and the change (\`gh pr view $n -R $repo\`, \`gh pr diff $n -R $repo\`). Run /code-review high on it, and the tests that cover what it changed."
+    return
+  fi
+  printf '%s\n' "1. This PR is on Forgejo ($4), not GitHub: gh reads the GitHub mirror, whose #$n is another PR, so use no gh here. Work at the PR's head $3. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`git fetch <remote> pull/$n/head && git checkout --detach FETCH_HEAD\`, where <remote> is this checkout's remote on $h (\`git remote -v\`)." \
+    "2. Read what it was asked to do (\`agent-queue show $1\`), its title and body (\`curl -s -H \"Authorization: token \$(forgejo-token)\" https://$h/api/v1/repos/${4#*/}/pulls/$n\`) and the change (\`git diff <remote>/<base>...$3\`). Run /code-review high on it, and the tests that cover what it changed."
+}
+
+# validate_task <validate slug> <author slug> <owner/repo#N> <head> <why> [<forgejo host/owner/repo>]: a validate
+# item's whole brief (item_brief passes it as it stands).
 validate_task() {
   local n=${3##*#} repo=${3%#*} a plan ph name land='' sq="'" q="'\\''"
   # An author holding one open phase of a plan: the pass lands that phase, so agent-land ticks its box.
@@ -4176,8 +4191,7 @@ validate_task() {
   cat <<EOF
 This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. It needs one ($5), so agent-land merges it only on your pass, posted as the \`review\` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
 
-1. Work at the PR's head $4. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`gh pr checkout $n -R $repo --detach\`.
-2. Read what it was asked to do (\`agent-queue show $2\`) and the change (\`gh pr view $n -R $repo\`, \`gh pr diff $n -R $repo\`). Run /code-review high on it, and the tests that cover what it changed.
+$(validate_read "$2" "$3" "$4" "${6:-}")
 3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.
 4. From this worktree, run \`agent-land $n --repo $repo --item $2$land --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
 5. Run \`agent-queue move $1 done --status ok\`, then wind down.
