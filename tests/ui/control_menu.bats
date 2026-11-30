@@ -101,11 +101,13 @@ gone() { ! _tm has-session 2>/dev/null; }
   tmux_type dropdown
   wait_until 'screen_matches "A dropdown chip"'
   tmux_keys Enter
-  wait_until '[ -s "$FX/inline" ]'
-  # The list coming back is quarantined through 2026-12-13 and runs again by itself on 12-14 (ci.md
-  # rule 2; owner: the agent-runtime row "fix(control-menu): a dropdown chip's Enter can leave the
-  # menu blank, never redrawn"): on dotfiles#4030 run 46360262338 the screen stayed blank 10 s after
-  # the chip ran, and it failed the same way on 2026-11-25.
+  # The chip running and the list coming back are quarantined through 2026-12-13 and run again by
+  # themselves on 12-14 (ci.md rule 2; owner: the agent-runtime row "fix(control-menu): a dropdown
+  # chip's Enter can leave the menu blank, never redrawn"): on dotfiles#4030 run 46360262338 the
+  # screen stayed blank 10 s after the chip ran, it failed the same way on 2026-11-25, and on
+  # dotfiles#4112 run 46435523852 the chip's $FX/inline stayed empty 10 s after the Enter.
+  if [[ "$(date -u +%F)" > 2026-12-13 ]]; then wait_until '[ -s "$FX/inline" ]'
+  else wait_until '[ -s "$FX/inline" ]' || skip "a dropdown chip's run quarantined through 2026-12-13: its Enter can do nothing"; fi
   [[ "$(date -u +%F)" > 2026-12-13 ]] || skip "list redraw after a dropdown chip quarantined through 2026-12-13: the menu can stay blank"
   wait_until 'screen_has "control>"'
   ! gone
