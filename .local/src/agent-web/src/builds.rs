@@ -44,6 +44,9 @@ struct Shown<'a> {
     /// The scope's counts, whatever the view: Runners' `failed 24h` is `recent_red`.
     counts: &'a builds::Counts,
     errors: &'a [String],
+    /// What each class of run cost over 24 hours and the window; none for the release scope, whose
+    /// runs are a slice of them.
+    class_totals: &'a [builds::ClassTotal],
     /// `Builds::needs_look`: the count on the inner tab the runs are on.
     look: bool,
     table: Summary,
@@ -62,6 +65,11 @@ fn render(b: &Builds, q: &Query) -> String {
         rows: rows.into_iter().copied().collect(),
         counts: s.counts,
         errors: s.errors,
+        class_totals: if scope == Scope::All {
+            &b.class_totals
+        } else {
+            &[]
+        },
         look: b.needs_look(scope),
         table,
     };
@@ -186,6 +194,27 @@ mod tests {
         assert_eq!(v["stale_after"], STALE_SECS);
         assert_eq!(v["counts"]["red"], 1, "the counts ride whatever the view");
         assert!(v.get("times").is_none(), "the Run times fold is retired");
+    }
+
+    #[test]
+    fn the_class_totals_ride_the_plain_scope_and_the_release_scope_sends_none() {
+        let mut b = sample();
+        b.class_totals = vec![builds::ClassTotal {
+            class: "gate".into(),
+            ..Default::default()
+        }];
+        b.rows[2].release = Some(hub_core::release_graph::RunRelease {
+            project: "app".into(),
+            tag: "v1.0.0".into(),
+        });
+        let get =
+            |q: &Query| -> serde_json::Value { serde_json::from_str(&render(&b, q)).unwrap() };
+        assert_eq!(get(&Query::default())["class_totals"][0]["class"], "gate");
+        let release = Query {
+            scope: "release".into(),
+            ..Default::default()
+        };
+        assert_eq!(get(&release)["class_totals"].as_array().unwrap().len(), 0);
     }
 
     #[test]

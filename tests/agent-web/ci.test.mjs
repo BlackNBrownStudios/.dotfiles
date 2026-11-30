@@ -133,13 +133,13 @@ test("opening a run reads its log then, and only then; clicking again closes it"
   assert.match(b, /<b>Run<\/b> github.com binks #77 attempt 2/);
   assert.match(b, /<b>PRs<\/b> #12/);
   assert.match(b, /<b>Release<\/b> <a href="#releases\/apps\/binks%2Fv1.2.0">binks v1.2.0<\/a>/);
-  assert.match(b, /<td colspan="10">/, "the detail spans every column, release included");
+  assert.match(b, /<td colspan="11">/, "the detail spans every column, class and release included");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   assert.doesNotMatch(runs.innerHTML, /joblog/);
 });
 
 const job = (i, o = {}) => ({
-  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", runner: "aws-burst-1-pool-2",
+  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", cost_text: "33m no rate", runner: "aws-burst-1-pool-2",
   steps_text: "checkout 2s, PlayMode 32m40", ...o,
 });
 const rdetail = (o = {}) => ({
@@ -158,7 +158,7 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   assert.match(b, /<b>#77 Tests red 46m<\/b>/);
   assert.match(b, /end to end 46m \| before first job 2m/);
   assert.equal((b.match(/<td data-label="job"/g) || []).length, 130, "every job, none capped");
-  assert.doesNotMatch(b, /data-label="\$"|no rate/, "no run carries money");
+  assert.match(b, /<td data-label="cost" class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
   assert.match(b, /<b>Steps<\/b>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">partial<\/span>/);
   assert.match(b, /<b>Attempts<\/b> 1, 2/);
@@ -285,6 +285,20 @@ test("the runs carry no Run times fold, and their counts are Runners' failed 24h
   assert.equal(run("failed24h()"), '<div class="cline warn"><a href="#infra/runs?bs=red" title="the red runs, newest first">3 failed in 24h</a></div>');
   Object.assign(run("bld").data, { counts: { total: 2, running: 0, queued: 0, red: 0, recent_red: 0 } });
   assert.equal(run("failed24h()"), "", "none failed draws nothing");
+});
+
+test("the runs total each class over 24 hours and the window, worded by the server", () => {
+  const w = (says) => ({ runs: 2, says: sh(says) });
+  showBuilds(bdata({ class_totals: [
+    { class: "gate", day: w("1 run, 0.5h, $0.24"), month: w("2 runs, 2.0h, $0.96") },
+    { class: "release", day: w("0 runs, 0.0h, -"), month: w("2 runs, 2.0h, 45m no rate (1 not fetched)") },
+  ] }));
+  const h = runs.innerHTML;
+  assert.match(h, /<b>Cost by class<\/b>/);
+  assert.match(h, /<td>gate<\/td><td class="n">1 run, 0.5h, \$0.24<\/td><td class="n">2 runs, 2.0h, \$0.96<\/td>/);
+  assert.match(h, /<td>release<\/td><td class="n">0 runs, 0.0h, -<\/td><td class="n">2 runs, 2.0h, 45m no rate \(1 not fetched\)<\/td>/);
+  showBuilds();
+  assert.doesNotMatch(runs.innerHTML, /Cost by class/, "no totals, no fold");
 });
 
 test("the runs carry no Quarantine fold: the quarantine is Tests' table", () => {
