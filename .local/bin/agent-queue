@@ -5358,7 +5358,8 @@ cmd_stats() {
 # count, and they must add more than 20 characters: a line already on the row (its words, a `was:` or
 # `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's body,
 # which copies the row (ar-5817), and is never written to it again. An open item with no row
-# (canary and trainee items excepted: their config is their brief) gets a story row and its brief. A
+# (canary, trainee, auto: and ask: items excepted: their config, epic or ask is their brief, and an
+# auto:epics verify item is admitted with no row by design) gets a story row and its brief. A
 # row with `brief: ` lines (keep_brief's format, retired by #2406) gets them back without the prefix.
 # Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
 # since the read is not written. --dry-run lists each row and its source; --check prints one doctor
@@ -5388,7 +5389,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
       | {kind: "prefix", key: (.project + ":" + .id), prof: .profile, proj: .project, text: .raw,
          brief: (.details | map(if startswith("brief: ") then .[7:] else . end) | join("\n"))}),
     ($items[] | select(.state != "done" and (.row | not)
-        and ((.from // "") | startswith("board:") or IN("canary", "trainee") | not)
+        and ((.from // "") | startswith("board:") or startswith("auto:") or startswith("ask:") or IN("canary", "trainee") | not)
         and ((.tags // "") | test("(^| )canary( |$)") | not))
       | {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority})
   | out'
