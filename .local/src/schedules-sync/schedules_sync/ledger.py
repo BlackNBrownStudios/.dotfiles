@@ -39,6 +39,13 @@ def job_key(r):
     return (r["forge"], r["repo"].lower(), r["run_id"], r["attempt"])  # GitHub names are case-blind
 
 
+def repo_run_costs(classes, last, rows, forge, repo, jlast):
+    """-> the run rows of one repo to write, each with its cost from the job records as they stand now:
+    this pass's `rows` over the ledger's `last`, so an older run whose jobs just landed is priced too."""
+    mine = [r for r in {**last, **{run_key(r): r for r in rows}}.values() if (r["forge"], r["repo"]) == (forge, repo)]
+    return classes.price_runs(mine, jlast, job_key)
+
+
 def read_ledger(repo=None, path=None, key=run_key, stale=None):
     """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
     <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest.

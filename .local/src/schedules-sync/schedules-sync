@@ -369,9 +369,7 @@ def main(argv):
                     and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
-        # Cost from the job records as they stand now: this pass's rows, and an older run of the repo whose jobs just landed.
-        mine = {k: r for k, r in {**last, **{run_key(r): r for r in rows}}.items() if (r["forge"], r["repo"]) == (forge, repo)}
-        n, torn = write_ledger(last, n, torn, classes.price_runs(mine.values(), jlast, job_key), t, rewrite=redo), False
+        n, torn = write_ledger(last, n, torn, repo_run_costs(classes, last, rows, forge, repo, jlast), t, rewrite=redo), False
         redo = False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
