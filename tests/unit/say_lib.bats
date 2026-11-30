@@ -91,11 +91,11 @@ sayrun() { run --separate-stderr env -u SAY_PREFIX -u SAY_COLOR -u SAY_QUIET bas
 }
 
 @test "each converted script sets the prefix its old copy printed" {
-  local f
-  for f in fleet-dispatch judge-eval; do
-    run grep -cE "^SAY_PREFIX='$f'(;|$)" "$ROOT/.local/bin/$f"
-    assert_output 1
-  done
+  # fleet-dispatch sets it in lib/core.sh, the first lib its entry sources.
+  run grep -cE "^SAY_PREFIX='fleet-dispatch'(;|$)" "$ROOT/.local/src/fleet-dispatch/lib/core.sh"
+  assert_output 1
+  run grep -cE "^SAY_PREFIX='judge-eval'(;|$)" "$ROOT/.local/bin/judge-eval"
+  assert_output 1
   run grep -cx 'SAY_COLOR=1' "$ROOT/.local/bin/notes-phone-setup"
   assert_output 1
 }

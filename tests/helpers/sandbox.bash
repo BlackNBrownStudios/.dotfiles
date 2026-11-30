@@ -111,8 +111,10 @@ sandbox_tool_files() {
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
   cp "$TESTS_DIR/fixtures/fleet-dispatch.conf" "$DISPATCH_CONF"
-  # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: read the repo's.
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json"
+  # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
+  # tier3 section alone, so the idle_pool knob stays off unless a test turns it on.
+  export DISPATCH_CLASSES="$SANDBOX/classes.json"
+  jq '{tier3}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"

@@ -72,9 +72,12 @@ srcs() {
 }
 
 setup() {
-  load '../../vendor/bats-support/load'
-  load '../../vendor/bats-assert/load'
-  load '../../helpers/sandbox'
+  # By this file's own path: a test one level up (queue_job_item.bats) loads it too.
+  local tests_dir
+  tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  load "$tests_dir/vendor/bats-support/load"
+  load "$tests_dir/vendor/bats-assert/load"
+  load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
