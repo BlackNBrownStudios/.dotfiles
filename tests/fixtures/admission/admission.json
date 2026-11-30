@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Every intake exemption, one row each. Code reads a row by id (admission_exempt in .local/lib/admission-table.sh, admission::exempt in notes-cli); a row that is absent or active:false is no exemption. Rules: tests/unit/agent_queue/admission_table.bats.",
+  "note": "Every intake exemption, one row each. Code reads a row by id (admission_exempt in .local/src/agent-queue/lib/admission-table.sh, admission::exempt in notes-cli); a row that is absent or active:false is no exemption. Rules: tests/unit/agent_queue/admission_table.bats.",
   "exemptions": [
     {
       "id": "aq-cap-running",

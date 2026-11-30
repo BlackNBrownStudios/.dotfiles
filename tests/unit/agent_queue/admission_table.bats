@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # admission.json (ar-6692, plan fleet-code P3): the one table of every intake exemption. agent-queue reads it
-# through .local/lib/admission-table.sh and notes-cli through src/admission.rs; both ask by row id and treat a
+# through .local/src/agent-queue/lib/admission-table.sh and notes-cli through src/admission.rs; both ask by row id and treat a
 # row that is absent or inactive as no exemption. This file pins the table against the code that reads it:
 #   (a) every row has the fields a reader of the table needs, and an id once;
 #   (b) every id the code names is a row, and every row is named by the code: no dead row, no silent skip;
@@ -17,7 +17,7 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/admission/admission.json"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   REAL="$PRIVATE/.config/agentctl/admission.json"
-  TABLE_LIB="$REPO_ROOT/.local/lib/admission-table.sh"
+  TABLE_LIB="$REPO_ROOT/.local/src/agent-queue/lib/admission-table.sh"
 }
 
 # check_schema <file> -> each problem, one a line; none when the table is well formed

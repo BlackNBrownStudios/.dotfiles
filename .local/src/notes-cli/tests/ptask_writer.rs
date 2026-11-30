@@ -15,7 +15,7 @@ mod gate;
 mod hand;
 #[path = "ptask_writer/judged.rs"]
 mod judged;
-use caller::{as_writer, fake_caller};
+use caller::{as_person, as_writer, fake_caller};
 
 struct Home(PathBuf);
 
@@ -133,13 +133,6 @@ impl Home {
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
             .env(
-                "AGENT_ADMISSION_FILE",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../tests/fixtures/admission/admission.json"
-                ),
-            )
-            .env(
                 "NOTES_PRIORITY_REASONS",
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -153,11 +146,8 @@ impl Home {
                     self.0.join("bin").display(),
                     std::env::var("PATH").unwrap_or_default()
                 ),
-            )
-            .env_remove("AGENT_QUEUE_ITEM")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENTCTL_NAME")
-            .env("AGENT_CALLER_FAKE", fake_caller(&[]));
+            );
+        as_person(&mut c);
         c
     }
 
