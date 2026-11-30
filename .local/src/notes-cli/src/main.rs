@@ -16,6 +16,7 @@ mod comms;
 mod config;
 mod daily;
 mod dispatch;
+mod dispatch_hold;
 mod doctor;
 mod epics;
 mod find;

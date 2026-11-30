@@ -588,6 +588,10 @@ struct FeedRow {
     /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
     /// Derived from the tag on each read, never written.
     held_until: Option<String>,
+    /// An open row dispatch will not take and nobody is working: its latest verdict is a held exit
+    /// ([`crate::dispatch_hold`]), or the human's `#hold/row-<id>` is on it. Never a started row.
+    /// Neither the AGENTS chip nor its count lists it, since it cannot move.
+    parked: bool,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -992,6 +996,10 @@ struct Origin<'a> {
     aim: Option<&'a crate::rank::Aim>,
 }
 
+/// The human's hold on one row (`agent-hold`'s `row-<id>`, which `agent-hold release` lifts):
+/// the row is parked while the tag is on it.
+const PARK_TAG: &str = "hold/row-";
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1018,6 +1026,9 @@ fn feed_row(
     let ask = all.iter().any(|t| t.starts_with("ask/"));
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
+    let parked = !md::is_checked(line)
+        && !line.trim_start().starts_with("- [/]")
+        && all.iter().any(|t| t.starts_with(PARK_TAG));
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -1057,6 +1068,7 @@ fn feed_row(
         go,
         ask,
         held_until: crate::at_gate::feed_label(line, today),
+        parked,
         id: md::row_id(line),
         r#type: ty,
         area,
@@ -1156,7 +1168,12 @@ fn feed_for_dir(
             aim: aim.as_ref(),
         };
         for r in w.rows {
-            let row = feed_row(&o, (r.line, &r.text), r.details, today);
+            let mut row = feed_row(&o, (r.line, &r.text), r.details, today);
+            row.parked |= name == "agent"
+                && row.state == "open"
+                && row.id.as_ref().is_some_and(|id| {
+                    crate::dispatch_hold::held().contains(&(project.to_string(), id.clone()))
+                });
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
                 continue;
