@@ -3,6 +3,24 @@ shape-grow (never indexed for copies) and fact-owners (test text, not code): `sr
 `src/foo/inbox_tests.rs`, `src/foo/tests/x.rs`. A crate's integration tests (`tests/x.rs`, no
 `src/` above it) stay code. It is what `significant` in shape-grow cuts off at `#[cfg(test)]`
 inside a file, so splitting that module out adds none."""
+import re
+
+_MOD = re.compile(r'(pub(\([^)]*\))? )?mod \w+')
+_CFG_TEST = '#[cfg(test)]'
+
+
+def heads_test_module(lines, i):
+    """Whether `lines[i]` is the `#[cfg(test)]` that heads a `mod` at the top level: the module a Rust
+    file ends in. A `#[cfg(test)]` on a fn, use or const (a test helper among the code) is not it: the
+    code below that helper is still the file's code."""
+    ln = lines[i]
+    if not ln.startswith(_CFG_TEST):
+        return False
+    rest = ln[len(_CFG_TEST):].strip()
+    for nxt in ([rest] if rest else []) + [x.strip() for x in lines[i + 1:]]:
+        if not nxt.startswith('#['):
+            return bool(_MOD.match(nxt))
+    return False
 
 
 def is_rust_test_file(path):
