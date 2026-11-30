@@ -739,6 +739,19 @@ fn unread_rows(infra: &Infra, g: &mut Glance) {
 }
 
 /// The glance, from the board `infra` has built (`Infra::derive`): its machines and pools.
+/// Jobs running by the machine rows, the local gates and GitHub's own runners (which no machine
+/// row holds): the head's count when a kind cannot read its own.
+fn machine_busy(infra: &Infra) -> u32 {
+    let gates = infra
+        .pools
+        .iter()
+        .find(|p| p.pool == crate::machines::LOCAL_POOL)
+        .and_then(|p| p.running)
+        .unwrap_or(0.0) as u32;
+    let hosted = hosted_running(infra).unwrap_or(0);
+    infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates + hosted
+}
+
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
     let mut g = Glance {
@@ -783,19 +796,7 @@ pub fn glance(infra: &Infra) -> Glance {
     // A kind that cannot read its jobs (pods running and no `job_kind` read) leaves the machine
     // rows' own count, beside the local gates, so the head never reads 0 over rows that show jobs.
     g.busy = if infra.pools.iter().any(|p| p.running.is_none()) {
-        let gates = infra
-            .pools
-            .iter()
-            .find(|p| p.pool == crate::machines::LOCAL_POOL)
-            .and_then(|p| p.running)
-            .unwrap_or(0.0) as u32;
-        infra
-            .machines
-            .iter()
-            .map(|m| m.busy)
-            .chain(hosted_running(infra))
-            .sum::<u32>()
-            + gates
+        machine_busy(infra)
     } else {
         infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
     };
