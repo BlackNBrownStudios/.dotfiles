@@ -409,12 +409,12 @@ RECENT_DAYS=7
 
 # The name is percent-encoded, so two session names never share a file ("a/b" and "a_b" differ).
 _seen_file() {
-  local name="$2" out="" c i
+  local name="$2" enc="" c i
   for (( i = 0; i < ${#name}; i++ )); do
     c="${name:i:1}"
-    case "$c" in [A-Za-z0-9._-]) out+="$c" ;; *) out+="$(printf '%%%02X' "'$c")" ;; esac
+    case "$c" in [A-Za-z0-9._-]) enc+="$c" ;; *) enc+="$(printf '%%%02X' "'$c")" ;; esac
   done
-  printf '%s/%s__%s\n' "$SEEN_DIR" "$1" "$out"
+  printf '%s/%s__%s\n' "$SEEN_DIR" "$1" "$enc"
 }
 
 # _seen <server> <session> -- stamp now and the session's start directory. Its own temp name
