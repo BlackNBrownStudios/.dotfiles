@@ -349,7 +349,7 @@ claude_end_item() {
 
 @test "item_end: a harness only a profile names is classified by its profile's end_classifier, and one no profile names says nothing" {
   claude_end_item qk-1 '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
-  jq '.run_types.quokka = {kind: "harness", harnesses: ["quokka-h"], default: false, item_match: "", liveness: "none", judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}' \
+  jq '.run_types.quokka = {kind: "harness", harnesses: ["quokka-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}' \
     "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
   export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
   agent-queue set cl agent=quokka-h >/dev/null
