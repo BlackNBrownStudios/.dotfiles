@@ -1073,6 +1073,27 @@ wrap_notes() {
   refute_output --partial 'epic opened'
 }
 
+@test "file: a reworded row dropped before its Check cell changed still holds its gap, by its was: line" {
+  write_systems_doc
+  epics '[{"id":"sh-5","system":"docs","title":"docs for shooter"}]'
+  local row='- [x] chore(docs): write the design notes #of/sh-5 #size/s <!-- id:sh-2 dropped: not this year -->'
+  local fr='  from project-stage-check shooter --file, systems.md docs, check: `[ -f ARCHITECTURE.md ]`'
+  board "$(printf -- '%s\n%s\n  was: chore(docs): An architecture doc #size/s' "$row" "$fr")"
+  parses "$row" 'write the design notes' docs
+  parses '- [ ] chore(docs): An architecture doc #size/s' 'An architecture doc' docs
+  run "$CHECK" shooter --systems --file
+  assert_success
+  assert_line --regexp '^closed +docs +An architecture doc$'
+  assert_line 'file: shooter systems: 1 failing, 0 filed, 0 already open, 1 closed or dropped, 0 met and closed'
+  assert_not_called 'ptask'
+  # NEGATIVE CONTROL: with no was: line, neither its title nor its from line (an old Check cell)
+  # names the gap, so it is filed.
+  board "$(printf -- '%s\n%s' "$row" "$fr")"
+  run "$CHECK" shooter --systems --file
+  assert_success
+  assert_line --regexp '^filed +docs +An architecture doc$'
+}
+
 @test "file: a repo with no sheet files its systems rows on its board, each naming the repo, and one with no board exits 2" {
   write_systems_doc
   mkdir -p "$HOME/tool"
