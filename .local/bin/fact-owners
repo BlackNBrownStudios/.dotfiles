@@ -485,7 +485,7 @@ def raw_hits(rule, files):
             continue
         for i in at[0]:
             if all(any(abs(i - j) <= win for j in a) for a in at[1:]):
-                out.append((rule["row"], f, f"{f}:{i + 1}: reads {' and '.join(rule['fields'])} together"))
+                out.append((rule["row"], f, f"{f}:{i + 1}: reads {' and '.join(x.split('(?=')[0] for x in rule['fields'])} together"))
                 break
     return out
 
