@@ -293,6 +293,35 @@ json_upstream() {
   assert_output ''
 }
 
+@test "a file in the way whose bytes already equal the upstream's is restored, and the merge goes through (ar-4528)" {
+  merge pub v2
+  printf 'v2\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: f already matched upstream, restored from HEAD \(copy in .*/dotfiles-autopull/restored/[0-9-]+\)$'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(head_of "$PUB")" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)"
+  assert_equal "$(cat "$PUB/f")" 'v2'
+  assert_equal "$(git -C "$PUB" status --porcelain)" ''
+}
+
+@test "negative control: a file equal to the upstream's beside one that is not reverts neither" {
+  printf 'g1\n' >"$SANDBOX/pub-up/g"
+  git -C "$SANDBOX/pub-up" add g && git -C "$SANDBOX/pub-up" commit -qm g && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+  git -C "$PUB" pull -q
+  printf 'v2\n' >"$SANDBOX/pub-up/f"
+  printf 'g2\n' >"$SANDBOX/pub-up/g"
+  git -C "$SANDBOX/pub-up" commit -qam two && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+  printf 'v2\n' >"$PUB/f"
+  printf 'local edit\n' >"$PUB/g"
+  run "$PULL" --now "$PUB"
+  assert_output --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f g$'
+  assert_equal "$(cat "$PUB/f")" 'v2'
+  assert_equal "$(cat "$PUB/g")" 'local edit'
+  run find "$XDG_CACHE_HOME/dotfiles-autopull" -path '*/restored/*'
+  assert_output ''
+}
+
 @test "a dirty file the merge does not touch does not block it, and keeps its edit" {
   printf 'g1\n' >"$SANDBOX/pub-up/g"
   git -C "$SANDBOX/pub-up" add g && git -C "$SANDBOX/pub-up" commit -qm g && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
