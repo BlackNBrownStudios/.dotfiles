@@ -6,7 +6,8 @@
 #   event-catalogue check <p>     exit 0 when the product has a catalogue with an event in it
 #
 # The sources are the `analytics` file rows of departments.tsv (~/.config/agentctl/), each
-# `<repo-key>:<path>`; a `.ts` file is read as the AnalyticsEvents const, a `.md` file as its
+# `<repo-key>:<path>`, read as merged on that repo's default branch, never from its checkout's
+# working tree; a `.ts` file is read as the AnalyticsEvents const, a `.md` file as its
 # `## Usage events` table. A source that cannot be read gives no file and an error line, never an
 # empty catalogue. Readers, output and troubleshooting: docs/operations/event-catalogue.md.
 set -uo pipefail
@@ -17,21 +18,24 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 . "$PROJECT_NAME_LIB"
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
 OUT_DIR="${EVENT_CATALOGUE_DIR:-$HOME/.agent/event-catalogue}"
+FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # seconds per repo fetch; a hung remote is no reason to skip the build
 
 die() { echo "event-catalogue: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2; }
 usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
 need_jq() { command -v jq >/dev/null 2>&1 || die "jq is not installed"; }
 
-# parse_ts <file> <project>: events as JSON lines {name, group, props}. A `// ` comment is a
+# parse_ts <project> < file: events as JSON lines {name, group, props}. A `// ` comment is a
 # group heading only when a blank line or the const opening precedes it; any other comment is a
 # note and changes nothing. A group named "<Product> specific events" is kept only when <Product>,
 # squashed to lowercase letters and digits, is the squashed project name.
 parse_ts() {
-  awk -v proj="$(squash "$2")" '
+  awk -v proj="$(squash "$1")" '
     function squash(s) { s = tolower(s); gsub(/[^a-z0-9]/, "", s); return s }
     /export const AnalyticsEvents[ ]*=/ { on = 1; blank = 1; next }
     on && /^[ ]*}[ ]*as const/ { on = 0 }
@@ -55,18 +59,18 @@ parse_ts() {
       if (scope != "" && scope != proj) next
       v = $0; sub(/^[^'\'']*'\''/, "", v); sub(/'\''.*$/, "", v)
       printf "%s\t%s\t%s\n", v, group, props
-    }' "$1" \
+    }' \
     | jq -Rc 'split("\t") | {name: .[0], group: .[1], props: (.[2] // "" | split(",") | map(select(. != "")))}'
 }
 
-# parse_md <file>: the `## Usage events` table as JSON lines {name, group, props, when}. A Kind
+# parse_md < file: the `## Usage events` table as JSON lines {name, group, props, when}. A Kind
 # cell may list several backticked names, each its own event. The Props cell is read up to its
 # first colon, so "`reason`: `unreachable`, `port`" has the one property reason.
 parse_md() {
   awk '
     /^## Usage events[ ]*$/ { on = 1; next }
     on && /^## / { on = 0 }
-    on && /^\|/ { print }' "$1" | jq -Rc '
+    on && /^\|/ { print }' | jq -Rc '
     split("|") | map(gsub("^ +| +$"; "")) | select(length >= 4)
     | {kind: .[1], when: .[2], props: .[3]}
     | select(.kind | test("`"))
@@ -84,26 +88,49 @@ analytics_rows() {
 
 squash() { tr '[:upper:]' '[:lower:]' <<<"$1" | tr -cd 'a-z0-9'; }
 
-# resolve <source>: the file a `<repo-key>:<path>` row names; empty when the repo is not cloned.
-resolve() {
-  local key="${1%%:*}" path="${1#*:}" dir
-  [ "$key" != "$1" ] || return 0
-  dir="$(project_repo_path "$key")"
-  [ -n "$dir" ] && [ -f "$dir/$path" ] && printf '%s\n' "$dir/$path"
-  return 0
+# source_ref <repo-key>: "<checkout>\t<remote>/<branch>", the repo's default branch (merge_proof_ref).
+# MERGE_PROOF_REMOTE and _BRANCH are cleared: another tool sets them for one repo, and this reads several.
+source_ref() {
+  local dir ref
+  dir="$(project_repo_path "$1")"
+  [ -n "$dir" ] || { echo "event-catalogue: $1: no checkout in the project map" >&2; return 1; }
+  ref="$(MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' merge_proof_ref "$dir")" \
+    || { echo "event-catalogue: $1: no default branch ref in $dir" >&2; return 1; }
+  printf '%s\t%s\n' "$dir" "$ref"
+}
+
+# fetch_sources <repo-key>...: bring each repo's default branch up to its remote once per build, so a
+# source merged since the last fetch is read. A failed fetch (offline) is said, and the read takes
+# the branch as last fetched.
+fetch_sources() {
+  local key dir ref
+  for key in "$@"; do
+    IFS=$'\t' read -r dir ref < <(source_ref "$key" 2>/dev/null) || continue
+    timeout "$FETCH_TIMEOUT" git -C "$dir" fetch -q "${ref%%/*}" "+refs/heads/${ref#*/}:refs/remotes/$ref" </dev/null >/dev/null 2>&1 \
+      || echo "event-catalogue: $key: fetch of $ref failed; reading it as last fetched" >&2
+  done
+}
+
+# catalogue_source <source>: the file a `<repo-key>:<path>` row names, as merged on the repo's default
+# branch, never the working tree: a checkout can sit on any branch or an old commit (ar-2940).
+# Fails, saying why, when the repo has no checkout or default branch, or the branch has no such file.
+catalogue_source() {
+  local key="${1%%:*}" path="${1#*:}" dir ref
+  [ "$key" != "$1" ] || { echo "event-catalogue: $1 is not <repo-key>:<path>" >&2; return 1; }
+  IFS=$'\t' read -r dir ref < <(source_ref "$key") && [ -n "$ref" ] || return 1
+  git -C "$dir" cat-file blob "$ref:$path" 2>/dev/null || { echo "event-catalogue: $key: $path is not on $ref" >&2; return 1; }
 }
 
 # build_one <project> <source>...: write the product's file from its sources, in row order;
 # returns 1 and writes nothing when any source gave no events.
 build_one() {
-  local proj="$1" src file lines="" got bad=0 srcs=()
+  local proj="$1" src text lines="" got bad=0 srcs=()
   shift
   for src in "$@"; do
-    file="$(resolve "$src")"
-    [ -n "$file" ] || { echo "event-catalogue: $proj: cannot read $src" >&2; bad=1; continue; }
-    case "$file" in
-      *.ts) got="$(parse_ts "$file" "$proj")" ;;
-      *.md) got="$(parse_md "$file")" ;;
+    text="$(catalogue_source "$src")" || { echo "event-catalogue: $proj: cannot read $src" >&2; bad=1; continue; }
+    case "$src" in
+      *.ts) got="$(parse_ts "$proj" <<<"$text")" ;;
+      *.md) got="$(parse_md <<<"$text")" ;;
       *) echo "event-catalogue: $proj: no reader for $src" >&2; bad=1; continue ;;
     esac
     [ -n "$got" ] || { echo "event-catalogue: $proj: no events in $src" >&2; bad=1; continue; }
@@ -122,8 +149,10 @@ build_one() {
 }
 
 build() {
-  local rows proj fail= n=0
+  local rows proj fail= n=0 keys=()
   rows="$(analytics_rows)" || exit 2
+  mapfile -t keys < <(cut -f2 <<<"$rows" | awk -F: 'NF > 1 { print $1 }' | sort -u)
+  fetch_sources "${keys[@]}"
   while IFS= read -r proj; do
     [ -n "$proj" ] || continue
     mapfile -t srcs < <(awk -F'\t' -v p="$proj" '$1 == p { print $2 }' <<<"$rows")

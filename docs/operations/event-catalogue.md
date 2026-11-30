@@ -1,6 +1,6 @@
 # event-catalogue
 
-The Analytics tab of a product page (plan `can-we-add-aspsecae-hashed-cloud`, P5) shows which events the product sends. `event-catalogue` builds that list: one JSON file per product at `~/.agent/event-catalogue/<project>.json`, written by the runner `event-catalogue` once a day and by hand with `event-catalogue build`. It reads source files, so it needs no credentials and no network.
+The Analytics tab of a product page (plan `can-we-add-aspsecae-hashed-cloud`, P5) shows which events the product sends. `event-catalogue` builds that list: one JSON file per product at `~/.agent/event-catalogue/<project>.json`, written by the runner `event-catalogue` once a day and by hand with `event-catalogue build`. It reads source files from git, fetching each source repo's default branch first with the checkout's own remote access, and needs no other credentials.
 
 ```json
 {"project": "beta", "generated_epoch": 1794766592,
@@ -12,7 +12,7 @@ The Analytics tab of a product page (plan `can-we-add-aspsecae-hashed-cloud`, P5
 
 ## Sources
 
-A source is an `analytics` row of kind `file` in `departments.tsv` (the department catalog in `~/.config/agentctl/`), written `<repo-key>:<path>`. A product with several rows gets one file with all their events. The file name picks the reader.
+A source is an `analytics` row of kind `file` in `departments.tsv` (the department catalog in `~/.config/agentctl/`), written `<repo-key>:<path>`. The file is read as merged on that repo's default branch (`merge_proof_ref` in `.local/lib/agent-merge-proof.sh`, fetched once per build), never from the checkout's working tree, which can sit on any branch or an old commit (ar-2940: the platform checkout sat 83 commits behind develop, so a source merged since read as missing). A product with several rows gets one file with all their events. The file name picks the reader.
 
 | Source | Reader | Events | Props |
 |---|---|---|---|
@@ -29,7 +29,7 @@ To add a product: add its `analytics` file row to `departments.tsv`. To add a re
 
 | Symptom | Cause and fix |
 |---|---|
-| `cannot read <source>` | The repo is not cloned here, or the path moved. Check the `paths` entry in `project-map.json` and the row in `departments.tsv` |
+| `cannot read <source>` | The repo is not cloned here, the path is not on its default branch (the build fetches it first; a `fetch of <ref> failed` line above means it read the last fetch), or the path moved. The line before it names which. Check the `paths` entry in `project-map.json` and the row in `departments.tsv` |
 | `no events in <source>` | The const or the `## Usage events` heading was renamed. The reader looks for `export const AnalyticsEvents =` and the exact heading |
 | `no reader for <source>` | The row names a file that is neither `.ts` nor `.md`; point it at the doc that lists the events |
 | The files are missing or a day old | The runner `event-catalogue` (private overlay, `.config/agentctl/agents/event-catalogue.conf`) is not armed: `agentctl reload`. A hand run is `event-catalogue build` |
