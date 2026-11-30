@@ -15,8 +15,9 @@
 
 use std::collections::HashSet;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::NaiveDate;
 
+use crate::at_gate;
 use crate::config::SheetShape;
 use crate::epics;
 use crate::md;
@@ -54,20 +55,6 @@ pub(crate) struct Ctx {
 /// onto a board (the human, 2026-11-23). Every agent-board sweep strips it ([`sections`]).
 pub(crate) const BACKLOG: &str = "tier:backlog";
 
-/// Is `line` in the Backlog tier.
-pub(crate) fn in_backlog(line: &str) -> bool {
-    md::marker_of(line).is_some_and(|m| m.split_whitespace().any(|t| t == BACKLOG))
-}
-
-/// `line` with its [`BACKLOG`] token on or off, its bytes kept when it already says so.
-pub(crate) fn with_backlog(line: &str, on: bool) -> String {
-    match (in_backlog(line), on) {
-        (false, true) => md::add_marker(line, BACKLOG),
-        (true, false) => md::remove_marker_token(line, BACKLOG),
-        _ => line.to_string(),
-    }
-}
-
 /// Is the row a plan-chain phase whose gate is open: it carries a `#after/<id>` (read before its
 /// marker comment) and no such `<id>` is in `waiting`, this sheet's open rows not yet started.
 /// A phase behind an unstarted one cannot run today, so it takes a slot like any row; starting
@@ -88,42 +75,10 @@ fn gate_open(line: &str, waiting: &HashSet<String>) -> bool {
 fn at_soon(line: &str, today: NaiveDate) -> bool {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     !head.contains("#after/")
-        && at_gates(head).any(|at| match at.split_once('/') {
-            None => hhmm(at).is_some(),
-            Some((day, time)) => {
-                hhmm(time).is_some()
-                    && NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                        .is_ok_and(|d| (d - today).num_days() <= rank::DUE_SOON_DAYS)
-            }
+        && at_gate::tags(head).any(|at| {
+            at_gate::opens(at, today)
+                .is_some_and(|t| (t.date() - today).num_days() <= rank::DUE_SOON_DAYS)
         })
-}
-
-/// `HHMM` as a clock time, `None` unless it is four digits, hours under 24 and minutes under 60.
-fn hhmm(t: &str) -> Option<NaiveTime> {
-    if t.len() != 4 || !t.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    NaiveTime::from_hms_opt(t[..2].parse().ok()?, t[2..].parse().ok()?, 0)
-}
-
-/// The `#at/` gates in a row's text before its `<!--` marker, each as written.
-fn at_gates(line: &str) -> impl Iterator<Item = &str> {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    head.split_whitespace()
-        .filter_map(|w| w.strip_prefix("#at/"))
-}
-
-/// The dated gate of a row, `#at/<YYYY-MM-DD>/<HHMM>`: when dispatch starts it. A plain
-/// `#at/<HHMM>` has no date and is `None`.
-pub(crate) fn at_dated(line: &str) -> Option<NaiveDateTime> {
-    at_gates(line).find_map(|at| {
-        let (day, time) = at.split_once('/')?;
-        Some(
-            NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .ok()?
-                .and_time(hhmm(time)?),
-        )
-    })
 }
 
 /// A row the agent board never leaves to its backlog and a release window always commits:
@@ -432,7 +387,7 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     // The retired Backlog tier: an agent-board row carries no token.
     if ctx.tiered {
         for b in open.iter_mut().chain(done.iter_mut()) {
-            b[0] = with_backlog(&b[0], false);
+            b[0] = md::remove_marker_token(&b[0], BACKLOG);
         }
     }
     // Rows aimed past the open version sort last whatever their rank.
@@ -1078,7 +1033,7 @@ mod at_tests {
 
     #[test]
     fn a_dated_gate_is_the_moment_and_a_plain_one_has_none() {
-        let moment = |l: &str| at_dated(l).map(|t| t.to_string());
+        let moment = |l: &str| at_gate::dated(l).map(|t| t.to_string());
         assert_eq!(
             moment("- [ ] cut #urgent #at/2026-11-19/1400 <!-- id:x-1 -->").as_deref(),
             Some("2026-11-19 14:00:00")

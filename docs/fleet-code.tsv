@@ -600,6 +600,7 @@ fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	load_kinds	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	load_tier3_policy	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind_set	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	workers	.local/src/fleet-dispatch/lib/core.sh
@@ -756,6 +757,7 @@ fleet-dispatch	start_record	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	cmd_start	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	ask_decisions	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	cause_line	.local/src/fleet-dispatch/lib/start.sh
+fleet-dispatch	measure_item	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	item_brief	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	plan_stage	.local/src/fleet-dispatch/lib/start.sh
 fleet-dispatch	handoff_line	.local/src/fleet-dispatch/lib/start.sh

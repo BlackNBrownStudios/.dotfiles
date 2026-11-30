@@ -1048,13 +1048,13 @@ J
   assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
 }
 
-@test "stats: Board is the agent board and its backlog from notes board totals; an unreadable or older board leaves them out, never 0" {
+@test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
   run cmd_stats
   assert_success
-  assert_equal "$(jq -c '{board_agent, board_backlog}' <<<"$output")" '{"board_agent":2,"board_backlog":3}'
+  assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
   # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
   assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
   notes() { echo '{"rows":[{"lane":"agent","state":"open"}]}'; }
@@ -1071,10 +1071,9 @@ J
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() {
-    echo '{"today":"2026-11-30","totals":{"open":6,"agent":4,"backlog":1},
+    echo '{"today":"2026-11-30","totals":{"open":5,"agent":4},
       "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
               {"lane":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
-              {"lane":"agent","project":"ops","state":"open","backlog":true,"filed":"2026-11-30"},
               {"lane":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
               {"lane":"agent","project":null,"state":"open"},
               {"lane":"human","project":"ops","state":"open","filed":"2026-11-30"}],
@@ -1088,12 +1087,12 @@ J
   assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
   assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
   # No row shipped in the window: days_left is null, the counts stay.
-  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
+  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
   run cmd_stats
   assert_success
   assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
   # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
-  notes() { echo '{"totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
+  notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
   run cmd_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
@@ -1103,7 +1102,7 @@ J
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() {
-    echo '{"today":"2026-11-27","totals":{"open":4,"agent":2,"backlog":3},"sprints":[
+    echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
       {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
       {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
       {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
@@ -1112,12 +1111,12 @@ J
   assert_success
   assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
   # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
-  notes() { echo '{"totals":{"open":4,"agent":2,"backlog":3},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
+  notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
   run cmd_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, .sprints[0].size, .sprints[0].days_left]' <<<"$output")" '[2,5,null]'
   # A board without sprints, or one that fails, leaves the key out: a reader shows -, never 0.
-  notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2,"backlog":3}}'; }
+  notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2}}'; }
   run cmd_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("sprints")]' <<<"$output")" '[true,false]'
@@ -1485,6 +1484,33 @@ J
   out=$(harness_needs_why codex "$it" 1 0) || rc=$?
   assert_equal "$rc" 2
   assert_equal "$out" "the stack list $MATRIX is unreadable, so what arena needs is unknown"
+}
+
+@test "fill-codex: a codex trial pick runs on codex:sol while Claude has room or none, and falls to claude only when the Codex source is full" {
+  route_ready
+  HARNESSES=$DISPATCH_HARNESSES
+  local it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' v ACCT_RC=0 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
+  v='{"lane":"sonnet","by":"llm","trial":"codex:sol","candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"claude","model":"sonnet","fit":1}]}'
+  # Codex behind its week's pace (model-lane's fill target made it the trial pick) and a Claude account with room: codex still takes it.
+  ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
+  route "$it" "$v" || fail "the codex trial pick was refused with Claude open ($ROUTE_WHY)"
+  assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
+  # Every Claude account full: the same.
+  ACCT_RC=1
+  route "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
+  assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
+  # Negative control: the Codex source out of room (its reserve, max_live or pace) sends the item to claude, never past the source's own cap.
+  ACCT_RC=0
+  ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":false,"reasons":["reserve"],"why":"inside its reserve"}}]}'
+  route "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
+  assert_equal "$ROUTE_HARNESS" claude
+}
+
+@test "fill-codex: the dispatch codex source keeps at most 20 percent of its week back, so a week can end at 80 percent used" {
+  run grep -E '^codex +codex ' "$REPO_ROOT/.config/claude-acct/sources"
+  assert_success
+  [[ $output =~ (^| )reserve=([0-9]+) ]] || fail "the codex row names no reserve: $output"
+  [ "${BASH_REMATCH[2]}" -le 20 ] || fail "the codex dispatch reserve is ${BASH_REMATCH[2]} percent: dispatch stops at $((100 - BASH_REMATCH[2])) percent used, short of the 80 percent a filled week reaches"
 }
 
 @test "a metered harness is overflow: only a promoted class or its trial pick, only with no account room, only tier 1" {

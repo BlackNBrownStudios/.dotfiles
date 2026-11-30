@@ -1,0 +1,144 @@
+# shellcheck shell=bash
+# run-types.sh - the run-type profiles: one entry per kind of run, as data in DISPATCH_RUN_TYPES
+# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch (whose `profiles` verb is cmd_profiles),
+# fleet-bench and agentctl-session-outcomes source it, so no second parser exists. Schema and the inventory of branches the
+# profiles replace: .local/src/fleet-dispatch/docs/run-type-inventory.md.
+# Every function fails loudly: a missing file, an unknown run type, a key outside the schema, or a value
+# outside its enum is a message on stderr and rc 1, never an empty answer. The default file is the one beside
+# this library's checkout (stow links this file into $HOME/.local/lib, the profile file into ~/.config).
+: "${DISPATCH_RUN_TYPES:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/fleet-dispatch/run-types.json}"
+
+# run_types_check -> rc 0 when the file is valid JSON, every profile has exactly the schema's fields,
+# each enum field holds a value the schema lists, every item_match parses as a jq filter, no harness is
+# claimed by two profiles, and exactly one profile is the default. Else one line a problem, rc 1.
+run_types_check() {
+  local out
+  [ -r "$DISPATCH_RUN_TYPES" ] || { echo "run-types: no profile file at $DISPATCH_RUN_TYPES" >&2; return 1; }
+  out=$(jq -r '
+    (.schema.fields // []) as $f | (.schema // {}) as $s | (.run_types // {}) as $t
+    | (if ($f | length) == 0 then "schema.fields is empty" else empty end),
+      ($t | to_entries[] | .key as $k | .value as $p
+        | (if ($p | type) != "object" then "\($k): not an object"
+           else
+             (($f - ($p | keys)) | map("\($k): missing field \(.)")[]),
+             ((($p | keys) - $f) | map("\($k): field \(.) is not in the schema")[]),
+             (["kind", "liveness", "judged_by", "end_classifier"][] as $e
+              | select(($p[$e] // null) != null and (($s[$e] // []) | index($p[$e])) == null)
+              | "\($k): \($e) \($p[$e] | tojson) is not one of \($s[$e] | join("|"))"),
+             (if ($p.harnesses // null | type) != "array" then "\($k): harnesses is not a list" else empty end),
+             (if ($p.outside_ends // null | type) != "array" or ($p.outside_ends | map(type != "string") | any) then "\($k): outside_ends is not a list of end reasons" else empty end),
+             (if ($p.default | type) != "boolean" then "\($k): default is not true or false" else empty end),
+             (if ($p.item_match // null | type) != "string" then "\($k): item_match is not a string" else empty end),
+             (if $p.kind == "harness" and (($p.harnesses | type) == "array") and ($p.harnesses | length) == 0 then "\($k): a harness type names no harness" else empty end),
+             (if $p.kind == "harness" and ($p.item_match // "") != "" then "\($k): a harness type has no item_match" else empty end),
+             (if $p.kind == "mode" and (($p.harnesses | type) == "array") and ($p.harnesses | length) > 0 then "\($k): a mode names no harness" else empty end),
+             (if $p.kind == "mode" and ($p.item_match // "") == "" then "\($k): a mode needs an item_match" else empty end),
+             (if $p.kind == "agent-run" and (($p.item_match // "") != "" or (($p.harnesses | type) == "array" and ($p.harnesses | length) > 0)) then "\($k): an agent-run type has no harnesses or item_match" else empty end),
+             (if $p.default == true and $p.kind != "harness" then "\($k): the default profile must be a harness type" else empty end)
+           end)),
+      ([$t[] | select(type == "object" and (.harnesses | type) == "array") | .harnesses[]] | group_by(.) | map(select(length > 1) | "harness \(.[0]) is in two profiles")[]),
+      (([$t[] | select(type == "object" and .default == true)] | length) as $n | if $n != 1 then "\($n) default profiles, want 1" else empty end)
+  ' "$DISPATCH_RUN_TYPES" 2>&1) || { echo "run-types: $DISPATCH_RUN_TYPES is not valid JSON" >&2; return 1; }
+  # A filter that does not compile is a profile that matches nothing, so it is checked here, not at use.
+  # The text is compiled in the position a reader will give it, inside parentheses.
+  local k m
+  for k in $(jq -r '.run_types | keys[]' "$DISPATCH_RUN_TYPES" 2>/dev/null); do
+    m=$(jq -r --arg k "$k" '.run_types[$k].item_match // "" | strings' "$DISPATCH_RUN_TYPES" 2>/dev/null)
+    [ -n "$m" ] || continue
+    jq -n "($m) as \$x | 0" >/dev/null 2>&1 || out+=${out:+$'\n'}"$k: item_match is not a jq filter: $m"
+  done
+  [ -z "$out" ] || { printf '%s\n' "$out" | sed 's/^/run-types: /' >&2; return 1; }
+}
+
+# run_types_ok -> rc 0 when the file passed run_types_check in this process and has not changed since. A reader
+# called inside $(...) validates in its own subshell, so a loop calls run_types_ok once first: the subshells inherit it.
+run_types_ok() {
+  local sig
+  sig="$DISPATCH_RUN_TYPES $(stat -c '%y %s' "$DISPATCH_RUN_TYPES" 2>/dev/null)"
+  [ "${_RUN_TYPES_OK:-}" = "$sig" ] && return 0
+  run_types_check || return 1
+  _RUN_TYPES_OK=$sig
+}
+
+# run_type_names -> each run type, one a line, in the file's order.
+run_type_names() { run_types_ok && jq -r '.run_types | keys_unsorted[]' "$DISPATCH_RUN_TYPES"; }
+
+# run_type_get <run type> [field] -> the profile as one JSON line, or its field (a list as JSON, text bare).
+run_type_get() {
+  local t="${1:?run_type_get: no run type}" f="${2:-}"
+  run_types_ok || return 1
+  jq -e --arg t "$t" '.run_types | has($t)' "$DISPATCH_RUN_TYPES" >/dev/null ||
+    { echo "run-types: unknown run type '$t' (have: $(jq -r '.run_types | keys_unsorted | join(" ")' "$DISPATCH_RUN_TYPES"))" >&2; return 1; }
+  if [ -z "$f" ]; then jq -c --arg t "$t" '.run_types[$t]' "$DISPATCH_RUN_TYPES"; return; fi
+  jq -e --arg t "$t" --arg f "$f" '.schema.fields | index($f)' "$DISPATCH_RUN_TYPES" >/dev/null ||
+    { echo "run-types: '$f' is not a profile field (have: $(jq -r '.schema.fields | join(" ")' "$DISPATCH_RUN_TYPES"))" >&2; return 1; }
+  jq -r --arg t "$t" --arg f "$f" '.run_types[$t][$f] | if type == "array" then tojson else tostring end' "$DISPATCH_RUN_TYPES"
+}
+
+# run_type_of_harness <harness> -> the run type of the harness a queue item's .agent names (the default
+# profile for an empty name; the default's own `claude` is listed in its harnesses though the map has no entry
+# for it). Unknown harness: rc 1 with a message.
+run_type_of_harness() {
+  local h="${1:-}"
+  run_types_ok || return 1
+  jq -er --arg h "$h" '[.run_types | to_entries[] | select(.value.kind == "harness") | select(if $h == "" then .value.default else (.value.harnesses | index($h)) != null end) | .key] | first // empty' \
+    "$DISPATCH_RUN_TYPES" || { echo "run-types: no run type takes harness '$h'" >&2; return 1; }
+}
+
+# run_type_item_mode <item json> -> the mode run type (kind mode) whose item_match the item satisfies, first in file
+# order, or nothing for an item that is no mode's. A harness is no mode: the item's harness is run_type_of_harness's.
+run_type_item_mode() {
+  local k m
+  run_types_ok || return 1
+  while IFS=$'\t' read -r k m; do
+    # The filter runs in parentheses, the position run_types_check compiled it in.
+    if jq -e "($m)" <<<"$1" >/dev/null 2>&1; then echo "$k"; return 0; fi
+  done < <(jq -r '.run_types | to_entries[] | select(.value.kind == "mode") | [.key, .value.item_match] | @tsv' "$DISPATCH_RUN_TYPES")
+  return 0
+}
+
+# run_type_by_judge <judged_by> -> the first run type that value names, for a reader that knows who judges, not
+# which type that is (fleet-bench scores the type it judges). None: rc 1 with a message.
+run_type_by_judge() {
+  run_types_ok || return 1
+  jq -er --arg j "$1" '[.run_types | to_entries[] | select(.value.judged_by == $j) | .key] | first // empty' "$DISPATCH_RUN_TYPES" ||
+    { echo "run-types: no run type is judged by '$1'" >&2; return 1; }
+}
+
+# run_type_bench_scored <run type> -> rc 0 when fleet-bench judges that type's runs, so a backfill of end_reason leaves
+# them to its scorer (the item's end_reason is written when it is scored).
+run_type_bench_scored() { run_types_ok && [ "$(run_type_get "$1" judged_by)" = fleet-bench ]; }
+
+# run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
+# unscored: the end says nothing about the model for that type (its `outside_ends`).
+# rc 1: it does not. rc 2: it cannot tell (a bad profile file or an unknown run type), never read as "not outside".
+run_type_outside_end() {
+  run_types_ok || return 2
+  jq -e --arg t "$1" '.run_types | has($t)' "$DISPATCH_RUN_TYPES" >/dev/null || { echo "run-types: unknown run type '$1'" >&2; return 2; }
+  jq -e --arg t "$1" --arg e "${2:-none}" '.run_types[$t].outside_ends | index($e) != null' "$DISPATCH_RUN_TYPES" >/dev/null
+}
+
+# run_type_item_outside_end <item json> <end reason> -> rc 0 when the item is a mode's and its type lists that end
+# as outside the model. An item that is no mode's has no such end: rc 1.
+run_type_item_outside_end() {
+  local t
+  t=$(run_type_item_mode "$1") || return 2
+  [ -n "$t" ] || return 1
+  run_type_outside_end "$t" "$2"
+}
+
+# run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness the
+# harness map has no entry for (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
+run_type_end_classifier() {
+  local t
+  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
+  run_type_get "$t" end_classifier
+}
+
+# cmd_profiles [--json] -- one line per run type: its name, kind and fields; --json is the file's run_types.
+cmd_profiles() {
+  run_types_check || return 1
+  if [ "${1:-}" = --json ]; then jq -c '.run_types' "$DISPATCH_RUN_TYPES"; return; fi
+  jq -r '.run_types | to_entries[] | .value as $p
+    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
+}

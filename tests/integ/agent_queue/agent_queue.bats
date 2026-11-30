@@ -467,6 +467,20 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = d-red-low ]
 }
 
+@test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {
+  "$AQ" add --project game --slug a-high --priority high "a"
+  "$AQ" add --project game --slug b-req-low --priority low --tags "requested" "b"
+  "$AQ" add --project game --slug c-urgent --priority urgent "c"
+  "$AQ" add --project game --slug d-req-normal --priority normal --tags "#requested" "d"
+  "$AQ" add --project game --slug e-agent-req --priority high --tags "requested" "e"
+  sed -i '/^priority:/a asker: agent' "$(item queued e-agent-req)"
+  run bash -c "'$AQ' list --json | jq -r 'select(.state == \"queued\") | .slug'"
+  # urgent first; then the two asks, normal before low as the tier orders them inside the asks; the agent's own #requested follow-up is no ask and
+  # ranks as the high it is, behind a-high by queued time.
+  assert_output $'c-urgent\nd-req-normal\nb-req-low\na-high\ne-agent-req'
+  [ "$("$AQ" next --json | jq -r .slug)" = c-urgent ]
+}
+
 @test "list orders by priority, then queued time, and next is the head" {
   "$AQ" add --project game --slug b-bare "b"
   "$AQ" add --project game --slug c-low --priority low "c"
@@ -800,13 +814,13 @@ load 'common'
   "$AQ" add --project app --slug d-app-high --priority high "d"
   "$AQ" add --project app --slug e-app-req --tags requested "e"
   "$AQ" add --project game --slug f-game-low --priority low "f"
-  # With no focus, the low game item goes last.
+  # With no focus, the low game item goes last; the app's ask goes ahead of its unasked highs (ar-6809).
   run bash -c "'$AQ' list --json | jq -r .slug"
-  assert_output $'b-app-red\nc-app-urgent\na-app\nd-app-high\ne-app-req\nf-game-low'
+  assert_output $'b-app-red\nc-app-urgent\ne-app-req\na-app\nd-app-high\nf-game-low'
   printf 'game\tfocus\n' > "$NOTES_FIXTURE/prios"
   run bash -c "'$AQ' list --json | jq -r '\"\\(.slug) \\(.hold // \"-\")\"'"
   # On focus, it still goes last: focus turns sprints on and ranks nothing.
-  assert_output $'b-app-red -\nc-app-urgent -\na-app -\nd-app-high -\ne-app-req -\nf-game-low -'
+  assert_output $'b-app-red -\nc-app-urgent -\ne-app-req -\na-app -\nd-app-high -\nf-game-low -'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
 }
@@ -1307,6 +1321,19 @@ load 'common'
   run "$AQ" gate rbw/infra/x at/1100 size/s
   assert_success
   assert_line "clear    rbw/infra/x"
+}
+
+# The board's "held until" label (notes-cli at_gate::held_until) reads the same fixture, so a row
+# the board shows held is one this gate holds, and the label clears when the gate does.
+@test "gate holds each #at/ row of the shared fixture exactly while the board would label it held" {
+  local tag now want state n=0
+  while IFS=$'\t' read -r tag now want; do
+    [[ -z "$tag" || "$tag" == \#* ]] && continue
+    state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
+    [ "$state" = "$([ "$want" = - ] && echo clear || echo pending)" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
+    n=$((n + 1))
+  done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
+  [ "$n" -ge 6 ]
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {

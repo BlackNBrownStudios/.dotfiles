@@ -24,6 +24,41 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
 }
 
 #[test]
+fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
+    use crate::table::{Row as _, View};
+    let held = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        held_until: Some("2026-12-01T02:00".into()),
+        ..Row::default()
+    };
+    let open = Row {
+        lane: "agent".into(),
+        state: "open".into(),
+        ..Row::default()
+    };
+    assert!(held.held() && !open.held());
+    assert!(
+        !held.actions().contains(&"start"),
+        "dispatch holds it, so no start"
+    );
+    assert!(open.actions().contains(&"start"), "negative control");
+    assert_eq!(held.held_words().as_deref(), Some("held to 12-01 02:00"));
+    assert!(held.when().starts_with("held to 12-01 02:00"));
+    assert_eq!(held.val("state"), crate::table::Val::Text("held".into()));
+    let rows = vec![held.clone(), open];
+    let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
+    assert_eq!(shown(""), 1, "the default chip lists work that can start");
+    assert_eq!(shown("held"), 1);
+    // A started or closed row is not held, whatever its tag says.
+    let doing = Row {
+        state: "doing".into(),
+        ..held
+    };
+    assert!(!doing.held() && doing.held_words().is_none());
+}
+
+#[test]
 fn the_inbox_count_is_the_scope_s_or_every_projects() {
     let p = |project: &str, inbox| Project {
         profile: "bnb".into(),
@@ -239,7 +274,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
     assert_eq!(f.open_rows(Some(("bnb", "garden"))).len(), 1);
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
-    // On the agent board a backlog-tier row is in Backlog, after Board, whatever its rank.
+    // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
         let r = f.rows.iter_mut().find(|r| r.text == text).unwrap();
         r.section = Some(section.into());
@@ -258,7 +293,6 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         agent: 3,
         epic_open: 4,
         epic_backlog: 6,
-        backlog: 1,
         sprint: Sprint {
             open: 2,
             committed: 5,
@@ -269,18 +303,17 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         profile: "bnb".into(),
         project: "demo".into(),
         agent_open: 2,
-        agent_backlog: 1,
         epic_open: 1,
         epic_backlog: 2,
         ..Default::default()
     }];
     assert_eq!(
         f.agent_tiers(None).as_deref(),
-        Some("Sprint 2/5 | Today 3 | Backlog 1 | Epics 4 | Epic backlog 6")
+        Some("Sprint 2/5 | Today 3 | Epics 4 | Epic backlog 6")
     );
     assert_eq!(
         f.agent_tiers(Some(("bnb", "demo"))).as_deref(),
-        Some("Today 2 | Backlog 1 | Epics 1 | Epic backlog 2"),
+        Some("Today 2 | Epics 1 | Epic backlog 2"),
         "a project with no window has no Sprint"
     );
     assert_eq!(f.agent_tiers(Some(("bnb", "garden"))), None);

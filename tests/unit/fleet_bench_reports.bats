@@ -3,6 +3,7 @@
 # the scorecard, requests and the canary. The second half of fleet_bench.bats, split so CI shards
 # can spread them: one 390-test file of 345 s was a shard by itself (ar-3036). The setup and
 # fixtures both use are in fleet_bench/common.bash.
+# shard-seconds: 220 (estimated from its 253 tests of the 390-test 345 s file it was split from; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_bench/common'
 bats_require_minimum_version 1.5.0
@@ -292,11 +293,11 @@ lead_fixture() {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
-  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off, work-profile and backlog-token rows are not the board's
+  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off and work-profile rows are not the board's
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
-  # room counts the same rows with g-2 in them, and g-5 beside them on the backlog tier
+  # room counts the same rows with g-2 in them
   run "$SUBJECT" room
-  assert_output --partial 'board_open 3 (backlog 1)'
+  assert_output --partial 'board_open 3'
   # NEGATIVE CONTROL: with no profile the backlog cannot be counted, so it reads null, never every profile
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
@@ -1075,19 +1076,18 @@ check_fixture() {
 @test "room: board_days past board_days_max says full, and the upsert still files every row" {
   kpi_setup
   agent_feed open doing open
-  # a human-lane row, one in a project with automation off, one in another profile and two the sweep put
-  # on the backlog tier are not the agent board's; the backlog ones count beside it. Their weight
-  # stays off board_days, and so do closes with no PR, in another profile or with automation off.
-  jq -c '.rows += [{profile: "personal", project: "game", lane: "agent", state: "open", backlog: true, weight: 50}, {profile: "personal", project: "game", lane: "agent", state: "doing", backlog: true, weight: 50}, {profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
+  # a human-lane row, one in a project with automation off and one in another profile are not the agent
+  # board's. Their weight stays off board_days, and so do closes with no PR, in another profile or with automation off.
+  jq -c '.rows += [{profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
     | .done += [{profile: "personal", project: "game", lane: "agent", prs: [], weight: 70}, {profile: "work", project: "other", lane: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", lane: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", lane: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_failure
-  assert_output 'full: board_days 3 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 3 past board_days_max 2, board_open 3'
   # days reads weight, not rows: rows of weight 1, 8 and 1 against 1 shipped a day read 10
   jq -c '.rows[1].weight = 8' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
-  assert_output 'full: board_days 10 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT" "$rows" 2>&1; }
@@ -1101,18 +1101,18 @@ check_fixture() {
   echo board_days_max=10 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_success
-  assert_output 'room: board_days 3 of board_days_max 10, board_open 3 (backlog 2)'
+  assert_output 'room: board_days 3 of board_days_max 10, board_open 3'
   # nothing shipped with a PR in the window floors the rate at 1 a day, so a stuck board trips, never a quiet ?
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   jq -c '.done = [.done[] | select(.prs | length == 0)]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
   assert_failure
-  assert_output 'full: board_days 3 past board_days_max 2, board_open 3 (backlog 2)'
+  assert_output 'full: board_days 3 past board_days_max 2, board_open 3'
   # an empty board that shipped nothing reads 0 days
   jq -c '.rows = []' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" room
   assert_success
-  assert_output 'room: board_days 0 of board_days_max 2, board_open 0 (backlog 0)'
+  assert_output 'room: board_days 0 of board_days_max 2, board_open 0'
   # and a feed that cannot be read says so, never full
   BENCH_BOARD_CMD=false run "$SUBJECT" room
   assert_success
@@ -3674,12 +3674,12 @@ epics_fixture() {
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-# loose_fixture -- chain_fixture plus a ledger plan whose phases all landed, with epic ar-9, a board feed of two open rows
+# loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
 # (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
-  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' > "$SANDBOX/done.md"
+  printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n- [ ] P4 later\n' > "$SANDBOX/done.md"
   jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
@@ -3708,8 +3708,28 @@ loose_fixture() {
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
 }
 
-@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+@test "chain: plan_rows_loose counts no row of the epic of a plan whose phases all landed (ar-6541)" {
   loose_fixture
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  # NEGATIVE CONTROL above: the open phase makes ar-91 loose; ticked, the epic's row is its own work
+  sed -i 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+}
+
+# loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
+# is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
+loose_from_item_fixture() {
+  loose_fixture
+  sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+}
+
+@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+  loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   run "$SUBJECT" chain --json
@@ -3725,7 +3745,7 @@ loose_fixture() {
 }
 
 @test "chain: a ledger plan whose file is gone counts nothing and writes no error to the probe evidence (ar-6523)" {
-  loose_fixture
+  loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   jq -nc --arg p "$SANDBOX/gone.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"

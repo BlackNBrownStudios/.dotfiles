@@ -371,18 +371,6 @@ pub(crate) const CUT_FORMAT: &str = "%Y-%m-%dT%H:%M";
 /// The longest sprint `--hours` takes: a month. A longer window is a cut window, not a sprint.
 pub(crate) const MAX_SPRINT_MINUTES: u32 = 30 * 24 * 60;
 
-/// When a row's `#at/` gate opens: `#at/<YYYY-MM-DD>/<HHMM>`, or `#at/<HHMM>` on `today` (the
-/// forms agent-queue's gate reads). None for a token that is not a gate it can read.
-fn at_gate(tag: &str, today: NaiveDate) -> Option<chrono::NaiveDateTime> {
-    let at = tag.strip_prefix("#at/")?;
-    let (day, hhmm) = match at.split_once('/') {
-        Some((d, t)) => (NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?, t),
-        None => (today, at),
-    };
-    let time = chrono::NaiveTime::parse_from_str(hhmm, "%H%M").ok()?;
-    Some(day.and_time(time))
-}
-
 /// The end of day `d`: the first moment of the next.
 fn day_end(d: NaiveDate) -> chrono::NaiveDateTime {
     (d + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN)
@@ -420,7 +408,8 @@ fn waiting(
 ) -> bool {
     let head = line.split("<!--").next().unwrap_or(line);
     head.split_whitespace().any(|w| {
-        (w.starts_with("#at/") && at_gate(w, today).is_none_or(|at| at >= cut))
+        (w.strip_prefix("#at/")
+            .is_some_and(|at| crate::at_gate::opens(at, today).is_none_or(|at| at >= cut)))
             || w.strip_prefix("#after/")
                 .is_some_and(|id| open.contains(id) && !landed.contains(id))
     })
@@ -863,7 +852,7 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,
-/// [`Index::counts`], so not an epic, and not in the Backlog tier) that `tasks`, its window, does
+/// [`Index::counts`], so not an epic) that `tasks`, its window, does
 /// not hold: rows left out at the lock because they waited or did not
 /// fit, which dispatch ranks as the sprint's, after its committed rows. A row that unblocks
 /// mid-sprint moves at once, with no relock; the score never counts it.
@@ -872,7 +861,7 @@ fn uncommitted(tasks: &[Task], rows: &Rows) -> Vec<String> {
     let mut seen = HashSet::new();
     rows.open[rows.human..]
         .iter()
-        .filter(|l| !md::is_in_progress(l) && !project_sweep::in_backlog(l))
+        .filter(|l| !md::is_in_progress(l))
         .filter_map(|l| md::row_id(l))
         .filter(|id| !held.contains(id.as_str()) && seen.insert(id.clone()))
         .collect()

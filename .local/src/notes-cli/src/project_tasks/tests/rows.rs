@@ -18,12 +18,11 @@ fn an_exact_pick_hits_only_its_own_line_byte_for_byte() {
         !pick.hits("- [ ] Second task #high and more"),
         "a longer row"
     );
-    // The sweep moving a row in or out of the Backlog tier is not an edit.
-    assert!(pick.hits("- [ ] Second task #high <!-- tier:backlog -->"));
-    let tiered = Pick::new("- [ ] Second task #high <!-- id:x-1 tier:backlog -->", true).unwrap();
-    assert!(tiered.hits("- [ ] Second task #high <!-- id:x-1 -->"));
+    // A marker is part of the line: another row's marker is an edit.
+    let marked = Pick::new("- [ ] Second task #high <!-- id:x-1 -->", true).unwrap();
+    assert!(marked.hits("- [ ] Second task #high <!-- id:x-1 -->"));
     assert!(
-        !tiered.hits("- [ ] Second task #high <!-- id:x-2 -->"),
+        !marked.hits("- [ ] Second task #high <!-- id:x-2 -->"),
         "another marker"
     );
     // Words still match by contained, case-folded text.
