@@ -49,7 +49,12 @@ pub fn parse(s: &str) -> Option<Req> {
         .filter(|q| hub_core::layout::moved_chip(t, q).is_none())
         .and_then(|q| hub_core::layout::moved(t, q))
     {
-        return Some((Tab::parse(to.title)?, Some(sec.to_string())));
+        // A moved name that opens a search (`releases runs`) asks for the table searched.
+        let asked = match hub_core::layout::moved_query(t, q.as_deref().unwrap_or("")) {
+            Some(search) => format!("{sec} {search}"),
+            None => sec.to_string(),
+        };
+        return Some((Tab::parse(to.title)?, Some(asked)));
     }
     // Any other word on a retired tab that held pages (`fleet inbox-triage`) is that record's
     // page where it lives now, as `#fleet/<runner>` is on the web: `fleet shepherd` is the
@@ -162,6 +167,18 @@ mod tests {
         assert_eq!(parse("jobs"), Some((Tab::Infra, Some("jobs".into()))));
         assert_eq!(parse("infra"), Some((Tab::Infra, None)));
         assert_eq!(parse("infra ci"), Some((Tab::Infra, Some("ci".into()))));
+    }
+
+    #[test]
+    fn release_runs_asks_for_infras_runs_under_the_release_search() {
+        assert_eq!(
+            parse("releases runs"),
+            Some((Tab::Infra, Some("runs release:*".into())))
+        );
+        assert_eq!(
+            parse("releases builds"),
+            Some((Tab::Infra, Some("runs".into())))
+        );
     }
 
     #[test]

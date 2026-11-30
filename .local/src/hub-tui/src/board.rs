@@ -142,7 +142,9 @@ impl<'a> Board<'a> {
                 format!("  failed 24h {n} (Runs, red)"),
                 self.p.bad(),
             ));
-        } else if failed.is_some() && ci.glance.busy + ci.glance.queued == 0 && ci.local.is_empty()
+        } else if failed.is_some()
+            && ci.glance.busy + ci.glance.queued == 0
+            && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
         {
             head.push(Span::styled(
                 "  green: nothing waiting or failed in 24h",
@@ -224,12 +226,33 @@ pub fn infra(
         ("pools", table("pools")),
         ("ci", ci),
         ("waiting", table("queued")),
-        ("local", table("local")),
+        ("local", local_line(infra, p)),
     ];
     sections
         .into_iter()
         .map(|(n, ls)| (n, ls.into_iter().map(|l| clip_line(l, w)).collect()))
         .collect()
+}
+
+/// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
+/// table is Jobs' `hub_core::jobs::UNITY_FAILED` view (`hub --tab infra --q 'jobs <that>'`). A read that has not landed says so, never zero.
+fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
+    let line = infra.ci.local.clone().unwrap_or_else(|| {
+        hub_core::count_line::CountLine::unread(
+            "Local Unity",
+            hub_core::links::Link::to(
+                hub_core::links::Kind::JobsView,
+                hub_core::jobs::UNITY_FAILED,
+            ),
+        )
+    });
+    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
+    vec![Line::from(vec![
+        Span::styled(line.says().to_string(), p.hue(line.level)),
+        Span::styled(to, p.dim()),
+    ])]
 }
 
 /// A header and its rows of cells as text lines, each column as wide as its widest cell: the
@@ -483,16 +506,6 @@ pub(crate) mod tests {
             json!({"pool": "other", "repo": "platform", "branch": "develop", "stuck": "true"}),
             "3949200",
         ));
-        // Two hours of one branch's failed Android gates fold into one row; main's is older.
-        let local = |branch: &str, platform: &str, hour: &str, n: &'static str| {
-            let l = json!({"repo": "unity-core-playground", "branch": branch, "platform": platform, "result": "failure", "hour": hour});
-            (l, n)
-        };
-        let local_failed = vec![
-            local("feat/yard", "android", "1762900000", "2"),
-            local("feat/yard", "android", "1762903600", "1"),
-            local("main", "windows", "1762896400", "1"),
-        ];
         let mut i = Infra {
             ok: true,
             ..Default::default()
@@ -501,7 +514,6 @@ pub(crate) mod tests {
         i.instant.insert("runners", series(runners));
         kind_each(&mut i);
         i.instant.insert("waiting", series(waiting));
-        i.instant.insert("local_failed", series(local_failed));
         i.instant.insert("api", series(vec![(json!({}), "1")]));
         i.instant
             .insert("exporter_up", series(vec![(json!({}), "1")]));
@@ -621,6 +633,19 @@ pub(crate) mod tests {
     }
     fn assert_line(out: &str, want: &str) {
         assert!(has_line(out, want), "no line {want:?} in:\n{out}");
+    }
+
+    /// The Local Unity count of a ledger read with no failed gate in it.
+    fn no_local_failures() -> hub_core::count_line::CountLine {
+        hub_core::count_line::CountLine::new(
+            "Local Unity: 0 failed in 24h",
+            0,
+            hub_core::vocab::Level::Ok,
+            hub_core::links::Link::to(
+                hub_core::links::Kind::JobsView,
+                hub_core::jobs::UNITY_FAILED,
+            ),
+        )
     }
 
     /// The whole Infra page's styled lines at 160 columns.
@@ -763,15 +788,16 @@ pub(crate) mod tests {
             "{ci}"
         );
         assert!(has(&ci, "failed 24h 2"), "{ci}");
-        // The queue and the local failures are their own sections, after the slots.
+        // The queue is its own section after the slots; Local Unity is a count line, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING  all "));
-        assert!(tab(&i, "local", 160).starts_with("LOCAL UNITY  all "));
+        assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
     }
 
     #[test]
     fn a_quiet_ci_is_one_green_line_and_no_empty_tables() {
         let mut i = fixture();
-        for q in ["runners", "gates", "waiting", "local_failed"] {
+        i.ci.local = Some(no_local_failures());
+        for q in ["runners", "gates", "waiting"] {
             i.instant.insert(q, vec![]);
         }
         i.instant
@@ -806,10 +832,6 @@ pub(crate) mod tests {
         // An empty table is its title and why, on one line, with no header or chips.
         assert_line(&ci, "RUNNERS no runner is running a job");
         assert_line(&section(Some(0), "waiting"), "WAITING nothing waiting");
-        assert_line(
-            &section(Some(0), "local"),
-            "LOCAL UNITY no local Unity gate failed in 24h",
-        );
         assert!(!ci.contains("HOST") && !ci.contains("all 0"), "{ci}");
     }
 
@@ -984,23 +1006,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn local_unity_folds_a_branchs_failed_hours_newest_first() {
-        let out = tab(&fixture(), "local", 160);
-        assert!(out.starts_with("LOCAL UNITY  all 2"), "{out}");
-        let rows: Vec<&str> = out
-            .lines()
-            .skip_while(|l| !l.starts_with("LAST "))
-            .skip(1)
-            .collect();
-        assert_eq!(rows.len(), 2, "{out}");
+    fn local_unity_is_one_count_line_linking_to_the_jobs_view_never_a_table() {
+        let mut i = fixture();
+        i.ci.local = Some(no_local_failures());
+        let out = tab(&i, "local", 160);
+        assert!(out.starts_with("Local Unity: 0 failed in 24h"), "{out}");
         assert!(
-            has(rows[0], "unity-core-playground feat/yard android failure 3"),
-            "the newest first, its two hours one row: {out}"
-        );
-        assert!(
-            has(rows[1], "unity-core-playground main windows failure 1"),
+            out.contains(
+                "hub --tab infra --q 'jobs source:unity result:fail result:timeout result:error'"
+            ),
             "{out}"
         );
+        assert_eq!(out.lines().count(), 1, "{out}");
+        let unread = tab(&fixture(), "local", 160);
+        assert!(unread.starts_with("Local Unity: not read"), "{unread}");
     }
 
     #[test]

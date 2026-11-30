@@ -32,7 +32,7 @@ const LONG_RUN_SECS: i64 = 3600;
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
 /// The pool the exporter files a job GitHub runs on its own runners under.
-const HOSTED: &str = "github-hosted";
+pub const HOSTED: &str = "github-hosted";
 
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
@@ -158,8 +158,9 @@ pub struct Ci {
     pub oldest: i64,
     pub rows: Vec<Slot>,
     pub queue: Vec<Queued>,
-    /// The last day's local Unity gate failures, one row per branch and platform, newest first.
-    pub local: Vec<LocalFail>,
+    /// The last day's local Unity gate failures as a linked count: the jobs ledger holds them
+    /// (`jobs::unity_failed_line`), so `infra::gather` sets it and `build` leaves it None.
+    pub local: Option<crate::count_line::CountLine>,
     /// One red line per kind of job no online runner can take (`Queued::problem`), oldest first,
     /// with the count of waiting jobs when more than one. Both surfaces draw these as they are.
     pub red: Vec<String>,
@@ -912,6 +913,14 @@ pub fn forgejo_running(infra: &Infra) -> Option<u32> {
     (!rows.is_empty()).then(|| rows.iter().filter_map(|s| s.value).sum::<f64>() as u32)
 }
 
+/// The jobs GitHub's own runners run now, every repo's (`hosted`): the github-hosted row's count,
+/// which no pod or runner row of ours says. None while Prometheus or that query is unread: the
+/// query keeps only repos above 0, so an empty answer is 0 only once it was read.
+pub fn hosted_running(infra: &Infra) -> Option<u32> {
+    (infra.ok && !infra.unread.iter().any(|(q, _)| *q == "hosted"))
+        .then(|| hosted(infra).iter().map(|h| h.n).sum())
+}
+
 /// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
 /// None while either is unread, so a pod is never called idle on a guess.
 fn idle(infra: &Infra) -> Option<u32> {
@@ -1485,7 +1494,6 @@ pub fn build(infra: &Infra) -> Ci {
     ci.queued = ci.queue.iter().map(|q| q.n).sum();
     ci.oldest = ci.queue.iter().map(|q| q.wait).max().unwrap_or(0);
     ci.red = ci.red_lines();
-    ci.local = local(infra);
     ci.day = day(infra, crate::text::local_day_start(infra.at as i64));
     ci
 }
@@ -1764,44 +1772,6 @@ pub fn pool_match_rows(infra: &Infra, min_wait: i64) -> String {
         .collect()
 }
 
-/// A local Unity gate's failures (`fleet_local_gate_failed`) over the ledger's last day: GitHub's
-/// runs are the Runs tab's, but a gate run on a workstation never reaches GitHub, so this is the
-/// one place a red one shows.
-#[derive(Serialize, Default, Clone, Debug, PartialEq)]
-pub struct LocalFail {
-    pub repo: String,
-    pub branch: String,
-    pub platform: String,
-    pub result: String,
-    pub n: u32,
-    /// The start (unix seconds) of the last hour one failed in.
-    pub last: i64,
-}
-
-/// The ledger counts per hour, so a day folds one branch's runs into one row: the newest first,
-/// then the most.
-fn local(infra: &Infra) -> Vec<LocalFail> {
-    let mut by: BTreeMap<[String; 4], LocalFail> = BTreeMap::new();
-    for s in infra.get("local_failed") {
-        let key = ["repo", "branch", "platform", "result"].map(|k| s.label(k).to_string());
-        let f = by.entry(key.clone()).or_insert_with(|| {
-            let [repo, branch, platform, result] = key;
-            LocalFail {
-                repo,
-                branch,
-                platform,
-                result,
-                ..Default::default()
-            }
-        });
-        f.n += s.value.unwrap_or(0.0).round().max(0.0) as u32;
-        f.last = f.last.max(s.label("hour").parse().unwrap_or(0));
-    }
-    let mut out: Vec<LocalFail> = by.into_values().filter(|f| f.n > 0).collect();
-    out.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| b.n.cmp(&a.n)));
-    out
-}
-
 fn opt(v: Option<i64>) -> Val {
     v.map_or(Val::None, |n| Val::Num(n as f64))
 }
@@ -1935,31 +1905,6 @@ impl Row for Queued {
             "pool" if !self.pool.is_empty() => Some(Link::to(Kind::Pool, &self.pool)),
             _ => None,
         }
-    }
-}
-
-/// The local Unity failures on both surfaces, under Runners.
-impl Row for LocalFail {
-    const COLUMNS: &'static [&'static str] =
-        &["last", "repo", "branch", "platform", "result", "failed"];
-    const STATES: &'static [&'static str] = &["all"];
-    const FACETS: &'static [&'static str] = &["repo", "platform", "result"];
-    const LEAD: &'static str = "branch";
-    const GLANCE: &'static [&'static str] = &["last", "failed"];
-
-    fn val(&self, col: &str) -> Val {
-        match col {
-            "last" => Val::Num(self.last as f64),
-            "repo" => Val::Text(self.repo.clone()),
-            "branch" => Val::Text(self.branch.clone()),
-            "platform" => Val::Text(self.platform.clone()),
-            "result" => Val::Text(self.result.clone()),
-            "failed" => Val::Num(self.n as f64),
-            _ => Val::None,
-        }
-    }
-    fn in_state(&self, _: &str) -> bool {
-        false
     }
 }
 
@@ -2425,35 +2370,6 @@ mod tests {
         assert!(ci.rows.iter().any(|r| r.host == "workstation"));
         assert!(!ci.rows.iter().any(|r| r.host == "cachyos-x8664-main"));
         assert_eq!(ci.hosts, 4);
-    }
-
-    #[test]
-    fn local_failures_fold_by_branch_and_platform_newest_first() {
-        let mut i = board();
-        let fail = |branch: &str, platform: &str, hour: &str, v: &'static str| {
-            (
-                json!({"repo": "game", "branch": branch, "platform": platform,
-                    "result": "fail", "hour": hour}),
-                v,
-            )
-        };
-        i.instant.insert(
-            "local_failed",
-            series(vec![
-                fail("feat/a", "linux", "7200", "2"),
-                fail("feat/a", "linux", "3600", "1"),
-                fail("feat/b", "android", "3600", "4"),
-                fail("feat/c", "linux", "10800", "-1"),
-            ]),
-        );
-        let ci = build(&i);
-        let got: Vec<(&str, u32, i64)> = ci
-            .local
-            .iter()
-            .map(|f| (f.branch.as_str(), f.n, f.last))
-            .collect();
-        // feat/c counted nothing, so it is no row.
-        assert_eq!(got, [("feat/a", 3, 7200), ("feat/b", 4, 3600)]);
     }
 
     #[test]
@@ -3165,6 +3081,55 @@ mod tests {
                 n,
             )]),
         );
+    }
+
+    /// The github-hosted row runs what GitHub says its own runners run, every repo summed, and the
+    /// head counts it: no pod or runner row of ours carries those jobs.
+    #[test]
+    fn the_github_hosted_row_runs_the_hosted_jobs() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.insert(
+            "hosted",
+            series(vec![
+                (json!({"repo": ".dotfiles"}), "39"),
+                (json!({"repo": "platform"}), "1"),
+            ]),
+        );
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(running_of(g, HOSTED), 40, "{:?}", g.kinds);
+        let sum: u32 = g
+            .kinds
+            .iter()
+            .map(|k| k.running.unwrap_or(0.0) as u32)
+            .sum();
+        assert_eq!(g.busy, sum);
+    }
+
+    /// An unread `hosted` query leaves the github-hosted row's running unread, never a guessed 0.
+    #[test]
+    fn an_unread_hosted_query_leaves_the_github_hosted_row_unread() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.get_mut("cc").unwrap().extend(series(vec![(
+            json!({"__name__": "cc:pool_waiting", "pool": HOSTED}),
+            "5",
+        )]));
+        i.unread.push(("hosted", "timeout".into()));
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, None);
+        i.unread.clear();
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, Some(0.0));
     }
 
     fn running_of(g: &Glance, kind: &str) -> u32 {

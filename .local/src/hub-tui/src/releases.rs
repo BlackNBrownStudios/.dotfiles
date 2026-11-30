@@ -5,7 +5,7 @@
 //! runs, `hub_core::layout`), switched with Left/Right.
 
 use hub_core::app_status::AppStatus;
-use hub_core::builds::{Builds, Scope};
+use hub_core::builds::Builds;
 use hub_core::display::fmt::{age, counted, dur_secs};
 use hub_core::lanes::Flow;
 use hub_core::layout;
@@ -101,6 +101,7 @@ impl<T> PaneRead<T> {
     }
 }
 
+#[derive(Default)]
 pub struct ReleasesView {
     /// The query, state chip and sort, applied by `hub_core::table::View` as agent-web does.
     pub table: DataTable,
@@ -119,8 +120,6 @@ pub struct ReleasesView {
     /// drawn atop the pane of any app the project owns: `project` is the `<project>/<version>` a
     /// link named, empty for none.
     pub ver: PaneRead<hub_core::version_page::Page>,
-    /// The Release runs inner tab's table and pane: the builds read in `Scope::Release`.
-    pub runs: crate::builds::BuildsView,
     /// The inner tab picked (a `layout::Inner` id of Releases); empty until one is.
     pub inner: &'static str,
     /// The app a page link named (`releases apps/<name>`), selected once the snapshot is read.
@@ -132,43 +131,35 @@ pub struct ReleasesView {
     pub flow_down: usize,
 }
 
-impl Default for ReleasesView {
-    fn default() -> Self {
-        ReleasesView {
-            table: DataTable::default(),
-            open: false,
-            down: 0,
-            others: false,
-            cl: PaneRead::default(),
-            st: PaneRead::default(),
-            rel: PaneRead::default(),
-            ver: PaneRead::default(),
-            runs: crate::builds::BuildsView::of(Scope::Release),
-            inner: "",
-            want: None,
-            flow_project: String::new(),
-            flow_window: String::new(),
-            flow_down: 0,
-        }
-    }
-}
-
 /// Releases' layout entry: its inner tabs.
 pub fn tab() -> &'static layout::Tab {
     layout::resolve("releases").expect("releases is a tab")
 }
 
-/// The Releases sections that need a look, for the counts on their inner tabs: a bad app and a
-/// red release run of the last day (`b` is the builds read, cut here to `Scope::Release`).
-pub fn flagged(s: &Releases, b: Option<&Builds>) -> Vec<&'static str> {
+/// The Releases sections that need a look, for the counts on their inner tabs: a bad app.
+pub fn flagged(s: &Releases) -> Vec<&'static str> {
     let mut out = vec![];
     if s.needs_look() {
         out.push("table");
     }
-    if b.is_some_and(|b| b.needs_look(Scope::Release)) {
-        out.push("runs");
-    }
     out
+}
+
+/// The Apps page's last line: Release runs as a linked count to Infra's Runs under `release:*`
+/// (`hub_core::builds::Builds::release_line`). Before the first ledger read lands it says it is
+/// reading; a read that failed is the line's own `not read`, never zero.
+pub fn footer(b: Option<&Builds>, p: Palette) -> Line<'static> {
+    let Some(b) = b else {
+        return Line::styled("Release runs: reading...", p.dim());
+    };
+    let line = b.release_line();
+    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
+        format!("  (hub --tab {t} --q '{a}')")
+    });
+    Line::from(vec![
+        Span::styled(line.says().to_string(), level(line.level, p)),
+        Span::styled(to, p.dim()),
+    ])
 }
 
 /// The row a selection stands for, so a new snapshot keeps the same app selected.
@@ -860,7 +851,7 @@ fn flow_mark(key: &str, p: Palette) -> (char, Style) {
 /// The lane labels' width: a third of the line, at least 16 and at most 40 columns.
 const FLOW_LABEL: (usize, usize) = (16, 40);
 
-/// The key hint of Release runs (`runs`) or Flow (`flow`); `tabs` the digits.
+/// The key hint of Flow (`flow`) or the Apps page; `tabs` the digits.
 pub fn hint(on: &str, tabs: &str) -> String {
     match on {
         "flow" => format!(
