@@ -301,14 +301,14 @@
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
         "tooltip": true
     },
-    // Projects: how many have work in flight and the running sprint (`S:v0.5.4 10/15`, +N past one); the hover leads with
+    // Projects: how many have work in flight, B: the agent board's open rows, then each pinned project's rows (the `<project>=<label>` args), and the running sprint (`S:v0.5.4 10/15`, +N past one); the hover leads with
     // the running sprints, then each project in flight with its running work by epic system (projects.sh, from `hub projects --json`). Click opens the hub
     // board on Projects.
     "custom/projects": {
         "format": "{}",
         "return-type": "json",
         "interval": 60,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/projects $HOME/.config/waybar/projects.sh",
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/projects $HOME/.config/waybar/projects.sh agent-runtime=ar",
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",

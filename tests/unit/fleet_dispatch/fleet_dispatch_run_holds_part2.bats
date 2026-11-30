@@ -588,7 +588,7 @@ load 'fleet_dispatch_run_holds'
 @test "project share: the canary top-up names the full projects, so a Claude lane skips those alone" {
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_CANARY_KEEP=2
-  stub fleet-bench "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued'"
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued'"
   # A Claude canary the cap holds keeps no lane busy, so it is not counted.
   agent-queue add --project game --slug ca-held --from canary --tags canary "a claude canary" >/dev/null
   share_history 1 0

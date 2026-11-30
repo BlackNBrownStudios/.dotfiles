@@ -2255,7 +2255,7 @@ second line of the brief
 }
 
 @test "an over-cap board pull (promote's --from board:) files no second row: the five check rows triage re-added each pass" {
-  # ar-6187 and ar-6102, 2026-11-25: fleet-bench triage promoted each open check row at the cap; the held add filed an
+  # ar-6187 and ar-6102, 2026-11-25: fleet-triage triage promoted each open check row at the cap; the held add filed an
   # overflow twin with the cut title on every pass, which inbox-triage then dropped as a dup of the open row.
   story_notes
   export AGENT_QUEUE_CAP=1 AGENT_QUEUE_PULL=dispatch
@@ -3432,13 +3432,13 @@ rc=$(cat "$NOTES_FIXTURE/watch.rc" 2>/dev/null || echo 0)
 case "$rc" in 0) ;; 2) echo "no watch named $2" ;; 75) echo "lock busy" ;; *) echo "TRIP: board-chain 12 KPIs over" ;; esac
 exit "$rc"
 EOS
-  # fleet-bench triage --route answers the route in NOTES_FIXTURE/route (an agent route, -, by default)
-  cat > "$SANDBOX/bin/fleet-bench" <<'EOS'
+  # fleet-triage triage --route answers the route in NOTES_FIXTURE/route (an agent route, -, by default)
+  cat > "$SANDBOX/bin/fleet-triage" <<'EOS'
 #!/usr/bin/env bash
 [ "$1 $2" = "triage --route" ] || exit 2
 printf '%s\t%s\t-\t\n' "$3" "$(cat "$NOTES_FIXTURE/route" 2>/dev/null || echo -)"
 EOS
-  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-bench"
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
 }
 
 @test "move done ok refuses a red check(watch) item while its watch trips, outside the lock; it closes once the watch reads OK (ar-5414)" {
@@ -3509,9 +3509,9 @@ EOS
   assert_success
   assert_output --partial 'routes to alert'
   [ ! -s "$NOTES_FIXTURE/watch.log" ]
-  # A route fleet-bench cannot read (the routes file gone, exit 2) leaves the close to the probe.
+  # A route fleet-triage cannot read (the routes file gone, exit 2) leaves the close to the probe.
   watch_fixture red-unrouted 'red watch' 'check(watch): board-chain tripped'
-  printf '#!/usr/bin/env bash\nexit 2\n' > "$SANDBOX/bin/fleet-bench"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$SANDBOX/bin/fleet-triage"
   run "$AQ" move red-unrouted done --status ok
   assert_failure 6
   assert_equal "$(cat "$NOTES_FIXTURE/watch.log")" 'watch-companion-loop recheck board-chain lock=free'

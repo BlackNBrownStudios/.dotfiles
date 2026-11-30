@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by fleet-bench: the ask a spent red gets (ar-6929) and the files that keep it. Uses its say, now,
+# Sourced by fleet-triage: the ask a spent red gets (ar-6929) and the files that keep it. Uses its say, now,
 # key_watch, TRIAGE_ASK_CMD, TRIAGE_SPENT_FILE, TRIAGE_HELD_FILE, TRIAGE_FIX_DAYS,
 # TRIAGE_ESCALATE_MODEL, KPI_BOARD and triage_ask_held.
 

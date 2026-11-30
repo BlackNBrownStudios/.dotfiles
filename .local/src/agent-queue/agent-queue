@@ -267,7 +267,7 @@ AQ_TWIN_SIG=USR1
 # or, from a board row, the newest done item under any slug on that row (row_last_done) closed ok. A
 # second item would do landed work again. A failed or cancelled one is a retry and passes, on the slug or
 # the row: an older ok item under a newer returned one is not the row's state (ar-6005 looped 15 times on
-# one). A row reopened after that ok item finished (row_reopened: fleet-bench triage reopens a red
+# one). A row reopened after that ok item finished (row_reopened: fleet-triage triage reopens a red
 # that came back) is new work and passes; a log that cannot be read refuses, as before. A recurring
 # item (a nightly pass, a shared red that came back) is new work and says so with --repeat. A slug cut
 # from the task's words (pass the task) is refused only when the words are that item's too: two tasks
