@@ -21,6 +21,8 @@
 # it with no bound, or FM_LOCK_WAIT seconds when set: two unlocked rewrites lose whichever finished first. A caller that
 # already holds the lock for its own writes (agent-queue's queue lock, an ask's per-project lock) sets
 # FM_LOCKED=1: flock on a second descriptor of a file the caller holds would wait on the caller itself.
+# Such a caller may also set FM_GUARD to a function that fm_set runs with the file before the rewrite, and
+# whose nonzero status writes nothing: agent-queue's checks that this process holds its queue lock.
 
 fm_get() { # file key
   awk -v k="$2" '$0 == "---" { exit }
@@ -70,7 +72,11 @@ fm_set() { # file key value [key value]...
     case "${!i}" in '' | *[[:space:]:]*) _fm_refuse "not a header key: ${!i}"; return ;; esac
     case "${@:i+1:1}" in *$'\n'*) _fm_refuse "a value cannot span lines: ${!i}"; return ;; esac
   done
-  [ -z "${FM_LOCKED-}" ] || { _fm_write "$@"; return; }
+  if [ -n "${FM_LOCKED-}" ]; then
+    [ -z "${FM_GUARD-}" ] || "$FM_GUARD" "$f" || return
+    _fm_write "$@"
+    return
+  fi
   [ -z "${FM_LOCK_WAIT-}" ] || lw=(-w "$FM_LOCK_WAIT")
   (
     command -v flock >/dev/null 2>&1 && { flock "${lw[@]}" 9 || { _fm_fail "$f is locked by another writer"; exit 1; }; }
