@@ -84,17 +84,17 @@
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "rank",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "entry",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     },
     {
       "conf": ".config/fleet-dispatch/kinds.json",
       "key": "exit",
-      "reader": ".local/bin/fleet-dispatch:load_kinds"
+      "reader": ".local/src/fleet-dispatch/lib/core.sh:load_kinds"
     }
   ],
   "schema_docs": [
