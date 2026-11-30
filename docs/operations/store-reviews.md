@@ -81,7 +81,7 @@ A product with an unread slug writes no count, and a slug that is `listed: false
 | An app says `review answer could not be counted` | The store answered 200, but a review lacks the date the window needs. Look at the raw answer with `store-reviews` |
 | Play `HTTP 403` | The service account in `release_state_play` lacks app-information access for the package. Check Play Console, Users and permissions |
 | App Store `HTTP 403` | The `release_state_asc` key's role cannot read customer reviews |
-| `kb_project_source_up{source="store-reviews"}` 0 | The last run is over a day old (runner not armed: `agentctl reload`; `agentctl status product-metrics` names the step that failed), or a store did not read |
+| `kb_project_source_up{source="store-reviews"}`, `{source="sentry-issues"}` or `{source="store-sales"}` 0 | The source's last run is over a day old (runner not armed: `agentctl reload`; `agentctl status product-metrics` names the step that failed), or a read failed: store-reviews turns it when one store did not read, sentry-issues when one slug did not. store-sales differs, a single failed store leaves it at 1: its own rule is in [store-sales.md](store-sales.md#troubleshooting) |
 | `playtest-feedback` says `notes projects --stats --json failed` | The notes CLI failed; `playtest_feedback_up` is 0 until it reads. Run `notes doctor` |
 | A tester's feedback is not counted | The row was not filed by `feedback-to-ptask`, or its ending was edited. Re-file it with the script |
 | `sentry-issues` says `no rbw entry sentry_read_only` | The token is not in the vault. Mint a Sentry token with `project:read` and `event:read` only and save it as `sentry_read_only` |
@@ -90,4 +90,3 @@ A product with an unread slug writes no count, and a slug that is `listed: false
 | `sentry-issues` says `every project answered 404` | `sentry_org` in the project-map is wrong, or the token belongs to another org. Fix the org or re-mint the token |
 | A product reads "off" though it has Sentry | Its slug in `trackers.<p>.sentry` is not the project's slug in the org (the 404 is `listed: false`). Copy the slug from the project's Sentry URL |
 | A game reads 0 issues for good | The project's `first_event` is false: the build has no DSN, so nothing is sent. See crash-reports.md |
-| `kb_project_source_up{source="sentry-issues"}` 0 | The last run is over a day old (runner not armed: `agentctl reload`; `agentctl status product-metrics` names the step that failed), or a slug did not read |
