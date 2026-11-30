@@ -131,7 +131,8 @@ case " $* " in
   exit "$rc" ;;
 *' start '*) [ ! -e "$NOTES_FIXTURE/closed.${@: -1}" ] && [ ! -e "$NOTES_FIXTURE/closed.$4.${@: -1}" ] ||
   { echo "no open task matches" >&2; exit 1; } ;;
-*' done '*) [ ! -e "$NOTES_FIXTURE/done.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
+*' done '*) [ ! -e "$NOTES_FIXTURE/done.rc" ] || { echo "no open task matches" >&2; exit 1; }
+  [ ! -e "$NOTES_FIXTURE/done.out" ] || { cat "$NOTES_FIXTURE/done.out" >&2; exit 1; } ;;
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;

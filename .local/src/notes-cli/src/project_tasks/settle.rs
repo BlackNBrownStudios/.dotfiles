@@ -153,7 +153,8 @@ pub(super) fn settle_children(
     }
     match how {
         None => {
-            // One line: agent-land reports only a failure's last line.
+            // One line: agent-land reports only a failure's last line. agent-queue
+            // row_parent_unstart (src/agent-queue/lib/row-parent.sh) matches " open child row(s) (".
             bail!(
                 "{id} has {} open child row(s) ({}); pass --children drop to close them with it, \
                  or --children <id> to move them under another row",
