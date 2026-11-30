@@ -350,7 +350,9 @@ fn check_main(args: &[String]) -> ExitCode {
     let mut problems = flake_watch::stale_problems(&reading, hub_core::jobs::now());
     if which == "false-red" {
         problems = match (&reading.error, &reading.file) {
-            (Some(_), _) | (None, None) => problems,
+            // an unreadable file trips both watches; a missing one is the stale watch's alone
+            (Some(_), _) => problems,
+            (None, None) => vec![],
             (None, Some(f)) => flake_watch::false_red_problems(f),
         };
     }
@@ -375,8 +377,9 @@ fn board(registry: &project_map::Registry, repo: &str) -> Option<String> {
     )
 }
 
-/// `notes ptask <board> --agent add` for one filing. Exit 0 wrote it and 3 found an open twin,
-/// either of which is filed; anything else (the daily cap, a missing board) is a refusal.
+/// `notes ptask <board> --agent add` for one filing. Exit 0 wrote it, 3 found an open twin and 4
+/// sent it to the outbox, all of which are filed; anything else (the daily cap, the intake gate, a
+/// shortlist, a broken install) stops the pass, since `notes` would answer the next row the same.
 fn file_row(board: &str, f: &Filing) -> Filed {
     let mut cmd = std::process::Command::new("notes");
     cmd.args(["ptask", board, "--agent", "add", "--origin", "hub-cases"]);
@@ -386,13 +389,13 @@ fn file_row(board: &str, f: &Filing) -> Filed {
     }
     cmd.arg(f.title());
     match cmd.output() {
-        Ok(o) if matches!(o.status.code(), Some(0) | Some(3)) => Filed::Done,
-        Ok(o) => Filed::Refused(format!(
+        Ok(o) if matches!(o.status.code(), Some(0 | 3 | 4)) => Filed::Done,
+        Ok(o) => Filed::Stop(format!(
             "notes ptask {board} add: exit {}: {}",
             o.status.code().map_or("?".into(), |c| c.to_string()),
             String::from_utf8_lossy(&o.stderr).trim()
         )),
-        Err(e) => Filed::Refused(format!("notes: {e}")),
+        Err(e) => Filed::Stop(format!("notes: {e}")),
     }
 }
 
@@ -429,7 +432,7 @@ fn flips_main(args: &[String]) -> ExitCode {
     let registry = project_map::Registry::load();
     let mut file_one = |f: &Filing| match registry.as_ref().and_then(|r| board(r, &f.repo)) {
         Some(b) => file_row(&b, f),
-        None => Filed::Refused(format!("{}: no project tracker names this repo", f.repo)),
+        None => Filed::Skip(format!("{}: no project tracker names this repo", f.repo)),
     };
     match flake_watch::run(
         &file,
@@ -440,7 +443,7 @@ fn flips_main(args: &[String]) -> ExitCode {
     ) {
         Ok(pass) => {
             eprintln!("hub-cases: {}", pass.says());
-            ExitCode::from(pass.refused.is_some() as u8)
+            ExitCode::from(pass.failed() as u8)
         }
         Err(e) => {
             eprintln!("hub-cases: flips: {e}");

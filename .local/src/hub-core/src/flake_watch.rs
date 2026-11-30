@@ -8,10 +8,11 @@
 //! - `flips` (`hub-cases flips`, after each score): one fix row per case that flipped on a commit
 //!   the filer has not seen, unless the repo's quarantine holds the case. The commits seen are kept
 //!   in `flake-flips.json` beside `flake.json` (`$HUB_FLAKE_FLIPS` moves it), so a flip files once
-//!   whatever the later scores say. With no such file the first pass only records every flip there
-//!   is and files none, so the 1 000 flips already in the ledger are not 1 000 rows. A flip whose
-//!   failing run is older than `FRESH_SECS` is recorded and not filed: a back-fill reads old runs,
-//!   and they are not new.
+//!   whatever the later scores say. A repo the record has not seen yet only has its flips recorded,
+//!   none filed, so the 1 000 flips already in the ledger are not 1 000 rows. A flip whose failing
+//!   run is older than `FRESH_SECS` is recorded and not filed: a back-fill reads old runs, and they
+//!   are not new. A score from before flips were kept (no false-red window) is not read at all, or
+//!   the record would start empty and the next score would file them all.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ use crate::quarantine::Lane;
 /// A flip is new when its failing run started this recently. Provisional: the ingest reads the last
 /// 3 days of runs, so 7 leaves a weekend of misses; revisit when a fresh flip goes unfiled.
 pub const FRESH_SECS: i64 = 7 * 86_400;
-/// The most rows one pass files; the rest stay unseen and the next pass files them.
+/// The most rows one pass files; the rest stay unseen, are counted as held, and the next pass files them.
 pub const MAX_ROWS: usize = 5;
 /// The cases a false-red problem names: the ones that flipped most.
 pub const TOP_FLIPPERS: usize = 5;
@@ -74,11 +75,13 @@ pub fn stale_problems(r: &Reading, now: i64) -> Vec<String> {
     }
 }
 
-/// The commits whose flips were filed or passed over, as `repo<TAB>case<TAB>sha`.
+/// The commits whose flips were filed or passed over, as `repo<TAB>case<TAB>sha`, and the repos
+/// whose scores the filer has read.
 #[derive(Serialize, Deserialize, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Seen {
     pub flips: BTreeSet<String>,
+    pub repos: BTreeSet<String>,
 }
 
 fn key(repo: &str, case: &str, sha: &str) -> String {
@@ -86,13 +89,11 @@ fn key(repo: &str, case: &str, sha: &str) -> String {
 }
 
 impl Seen {
-    /// The record at `path`, and whether there was none (the first pass).
-    pub fn load(path: &Path) -> Result<(Seen, bool), String> {
+    /// The record at `path`; none is an empty one, so every repo is new to it.
+    pub fn load(path: &Path) -> Result<Seen, String> {
         match std::fs::read_to_string(path) {
-            Ok(t) => serde_json::from_str(&t)
-                .map(|s| (s, false))
-                .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Seen::default(), true)),
+            Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
@@ -166,12 +167,14 @@ pub fn held<'a>(lanes: &'a [Lane], repo: &str) -> HashSet<&'a str> {
         .collect()
 }
 
-/// The rows to file for the flips `seen` lacks. `first` is the pass with no record: it only
-/// records. A filing's `keys` are recorded once its row is filed (or found to exist), so a row the
-/// board refuses is tried again by the next pass.
-pub fn plan(f: &File, lanes: &[Lane], seen: &Seen, first: bool, now: i64) -> Plan {
+/// The rows to file for the flips `seen` lacks. A repo `seen` has not read yet only records. A
+/// filing's `keys` are recorded once its row is filed (or found to exist), so a row the board
+/// refuses is tried again by the next pass. Every row is planned: `run` stops at `MAX_ROWS` filed,
+/// so a repo that cannot be filed to does not use up the pass.
+pub fn plan(f: &File, lanes: &[Lane], seen: &Seen, now: i64) -> Plan {
     let mut out = Plan::default();
     for (repo, r) in &f.repos {
+        let first = !seen.repos.contains(repo);
         let held = held(lanes, repo);
         for c in &r.cases {
             let fresh: Vec<&Flip> = c
@@ -191,7 +194,7 @@ pub fn plan(f: &File, lanes: &[Lane], seen: &Seen, first: bool, now: i64) -> Pla
             let files = !first && !new.is_empty() && !held.contains(c.case.as_str());
             if !files {
                 out.record.extend(keys);
-            } else if out.file.len() < MAX_ROWS {
+            } else {
                 out.file.push(Filing {
                     repo: repo.clone(),
                     case: c.case.clone(),
@@ -210,10 +213,14 @@ pub fn plan(f: &File, lanes: &[Lane], seen: &Seen, first: bool, now: i64) -> Pla
 /// What the board said to a row.
 #[derive(Debug, PartialEq)]
 pub enum Filed {
-    /// Written, or an open row already says it (`notes ptask add` exit 3).
+    /// Written, sent to the outbox, or an open row already says it.
     Done,
-    /// Refused or failed: not recorded, so the next pass tries again.
-    Refused(String),
+    /// This row cannot be filed (no board for its repo): not recorded, so the next pass tries
+    /// again, and the rows of other repos go on.
+    Skip(String),
+    /// `notes` refused or failed (the daily cap, a broken install): it would refuse the rest too,
+    /// so the pass ends. Not recorded.
+    Stop(String),
 }
 
 /// What one pass did.
@@ -221,8 +228,10 @@ pub enum Filed {
 pub struct Pass {
     pub filed: usize,
     pub recorded: usize,
+    /// Rows left for the next pass: past `MAX_ROWS`, or after a stop.
     pub held_back: usize,
-    pub refused: Option<String>,
+    pub skipped: Vec<String>,
+    pub stopped: Option<String>,
 }
 
 impl Pass {
@@ -234,15 +243,23 @@ impl Pass {
         if self.held_back > 0 {
             s += &format!(", {} more held for the next pass", self.held_back);
         }
-        if let Some(r) = &self.refused {
+        for why in &self.skipped {
+            s += &format!("; skipped: {why}");
+        }
+        if let Some(r) = &self.stopped {
             s += &format!("; stopped: {r}");
         }
         s
     }
+
+    /// A stop or a skip is a failure of the pass: the unit's journal shows it and the exit is 1.
+    pub fn failed(&self) -> bool {
+        self.stopped.is_some() || !self.skipped.is_empty()
+    }
 }
 
-/// One pass: plan from `f`, record, file each row through `file`, save the record. A refusal
-/// stops the pass, since the daily cap or a broken `notes` would refuse the rest too.
+/// One pass: plan from `f`, record, file each row through `file` until `MAX_ROWS` are filed, save
+/// the record. A score from before flips were kept is refused, not recorded as empty.
 pub fn run(
     f: &File,
     lanes: &[Lane],
@@ -250,22 +267,33 @@ pub fn run(
     now: i64,
     file: &mut dyn FnMut(&Filing) -> Filed,
 ) -> Result<Pass, String> {
-    let (mut seen, first) = Seen::load(seen_file)?;
-    let p = plan(f, lanes, &seen, first, now);
+    if f.repos.values().any(|r| r.window.is_none()) {
+        return Err(
+            "flake.json was scored before flips were kept; waiting for the next score".into(),
+        );
+    }
+    let mut seen = Seen::load(seen_file)?;
+    let p = plan(f, lanes, &seen, now);
     let mut pass = Pass {
         recorded: p.record.len(),
         ..Pass::default()
     };
     seen.flips.extend(p.record);
+    seen.repos.extend(f.repos.keys().cloned());
     let total = p.file.len();
     for (i, filing) in p.file.iter().enumerate() {
+        if pass.filed == MAX_ROWS {
+            pass.held_back = total - i;
+            break;
+        }
         match file(filing) {
             Filed::Done => {
                 seen.flips.extend(filing.keys.iter().cloned());
                 pass.filed += 1;
             }
-            Filed::Refused(why) => {
-                pass.refused = Some(why);
+            Filed::Skip(why) => pass.skipped.push(why),
+            Filed::Stop(why) => {
+                pass.stopped = Some(why);
                 pass.held_back = total - i;
                 break;
             }
@@ -281,6 +309,9 @@ mod tests {
     use crate::flake_read::{parse, tests::fixture};
 
     const NOW: i64 = 1_796_000_000;
+    const WINDOW: &str = r#"{"days":7,"from":1,"budget":0.005,"budget_from":"policy","runs":1015,"false_red":22,"rate":0.0217,"over":true}"#;
+    /// A record that has read the fixture's repo, so its flips are new ones.
+    const KNOWN: &str = r#"{"flips":[],"repos":["Org/yard"]}"#;
 
     fn lanes(held: &[&str]) -> Vec<Lane> {
         let tests: Vec<String> = held
@@ -386,7 +417,7 @@ mod tests {
         let f = parse(&fixture(NOW)).unwrap();
         let d = dir("held");
         let seen = d.join("flake-flips.json");
-        std::fs::write(&seen, r#"{"flips":[]}"#).unwrap();
+        std::fs::write(&seen, KNOWN).unwrap();
         let (p, t) = pass(&f, &["Yard.Gate.Opens"], &seen, NOW);
         assert_eq!((p.filed, p.recorded, t.len()), (0, 1, 0));
         // the quarantine ending later does not file the flip it already passed over
@@ -400,16 +431,17 @@ mod tests {
         let f = parse(&fixture(NOW)).unwrap();
         let d = dir("old");
         let seen = d.join("flake-flips.json");
-        std::fs::write(&seen, r#"{"flips":[]}"#).unwrap();
+        std::fs::write(&seen, KNOWN).unwrap();
         let (p, t) = pass(&f, &[], &seen, NOW + FRESH_SECS + 1);
         assert_eq!((p.filed, p.recorded, t.len()), (0, 1, 0));
-        std::fs::write(&seen, r#"{"flips":[]}"#).unwrap();
+        std::fs::write(&seen, KNOWN).unwrap();
         let refuse = run(&f, &lanes(&[]), &seen, NOW, &mut |_| {
-            Filed::Refused("daily cap".into())
+            Filed::Stop("daily cap".into())
         })
         .unwrap();
         assert_eq!((refuse.filed, refuse.held_back), (0, 1));
         assert!(refuse.says().contains("stopped: daily cap"));
+        assert!(refuse.failed());
         // the refused row's flip is not recorded: the next pass files it
         let (p, t) = pass(&f, &[], &seen, NOW);
         assert_eq!((p.filed, t.len()), (1, 1));
@@ -426,17 +458,89 @@ mod tests {
             );
         }
         let text = format!(
-            r#"{{"generated_at":{NOW},"repos":{{"Org/yard":{{"cases":{{{}}}}}}}}}"#,
+            r#"{{"generated_at":{NOW},"repos":{{"Org/yard":{{"false_red_window":{WINDOW},"cases":{{{}}}}}}}}}"#,
             cases.trim_end_matches(',')
         );
         let f = parse(&text).unwrap();
         let d = dir("cap");
         let seen = d.join("flake-flips.json");
-        std::fs::write(&seen, r#"{"flips":[]}"#).unwrap();
+        std::fs::write(&seen, KNOWN).unwrap();
         let (p, _) = pass(&f, &[], &seen, NOW);
-        assert_eq!(p.filed, MAX_ROWS);
+        assert_eq!((p.filed, p.held_back), (MAX_ROWS, 8 - MAX_ROWS));
+        assert!(
+            p.says().contains("3 more held for the next pass"),
+            "{}",
+            p.says()
+        );
         let (p, _) = pass(&f, &[], &seen, NOW);
-        assert_eq!(p.filed, 8 - MAX_ROWS);
+        assert_eq!((p.filed, p.held_back), (8 - MAX_ROWS, 0));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Two repos: `Aaa/none` sorts first and its rows are never filed (no board), `Org/yard` is
+    /// the fixture's.
+    fn two_repos() -> File {
+        let mut f = parse(&fixture(NOW)).unwrap();
+        let mut other = f.repos["Org/yard"].clone();
+        other
+            .cases
+            .iter_mut()
+            .for_each(|c| c.case = format!("Other.{}", c.case));
+        f.repos.insert("Aaa/none".into(), other);
+        f
+    }
+
+    #[test]
+    fn a_repo_that_cannot_be_filed_to_does_not_stop_the_others() {
+        let f = two_repos();
+        let d = dir("skip");
+        let seen = d.join("flake-flips.json");
+        std::fs::write(&seen, r#"{"flips":[],"repos":["Aaa/none","Org/yard"]}"#).unwrap();
+        let mut titles = vec![];
+        let p = run(&f, &lanes(&[]), &seen, NOW, &mut |r| {
+            if r.repo == "Aaa/none" {
+                return Filed::Skip(format!("{}: no project tracker names this repo", r.repo));
+            }
+            titles.push(r.title());
+            Filed::Done
+        })
+        .unwrap();
+        assert_eq!(
+            (p.filed, p.skipped.len(), titles.len()),
+            (1, 1, 1),
+            "{}",
+            p.says()
+        );
+        assert!(p.failed() && p.says().contains("skipped: Aaa/none"));
+        // the skipped repo's flip stays unrecorded: the next pass tries it again
+        let p = run(&f, &lanes(&[]), &seen, NOW, &mut |_| {
+            Filed::Skip("again".into())
+        })
+        .unwrap();
+        assert_eq!(p.skipped.len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_repo_the_record_has_not_read_only_records_and_a_score_without_flips_is_not_read() {
+        let f = two_repos();
+        let d = dir("newrepo");
+        let seen = d.join("flake-flips.json");
+        // Org/yard is known, Aaa/none appears for the first time: its flips are recorded, not filed
+        std::fs::write(&seen, r#"{"flips":[],"repos":["Org/yard"]}"#).unwrap();
+        let mut titles = vec![];
+        let p = run(&f, &lanes(&[]), &seen, NOW, &mut |r| {
+            titles.push(r.repo.clone());
+            Filed::Done
+        })
+        .unwrap();
+        assert_eq!((p.filed, p.recorded), (1, 1));
+        assert_eq!(titles, ["Org/yard"]);
+        // a score from before the window (and flips) was kept leaves no record behind
+        let old = parse(&fixture(NOW).replace("false_red_window", "unscored")).unwrap();
+        let none = d.join("none.json");
+        assert!(run(&old, &lanes(&[]), &none, NOW, &mut |_| Filed::Done).is_err());
+        assert!(!none.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
