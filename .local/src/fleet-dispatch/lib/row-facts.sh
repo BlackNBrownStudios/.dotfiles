@@ -182,6 +182,10 @@ row_sigs_load() {
 # that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
 # in it: picks re-reads workers.json and the tier ceiling on every pass.
 policy_sig() { cat "$DISPATCH_POLICY" 2>/dev/null | sig; }
+# skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
+# (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
+# holds until its row, the policy or a failure changes.
+skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 )); }
 
 # policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
@@ -502,8 +506,8 @@ row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
 # A malformed line is skipped, never the end of the read.
 judged_keys() {
   [ -f "$VERDICTS" ] || return 0
-  jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" "$ROW_JQ$IN_FORCE_JQ"'
-    [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries)[]
+  jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
+    [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries; $cut)[]
     | if .verdict == "failed" then [.project, .lane, .key, "*", "*"]
     elif .verdict == "error" then empty
     elif .policy == $sig or usable($rules) then [.project, .lane, .key, (.line // ""), (.dsig // "*")]
