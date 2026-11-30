@@ -327,7 +327,9 @@ lock() {
   take_lock
   AQ_HELD=excl
 }
-# Reads share the lock, so a list never sees an item a writer is moving between states.
+# Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
+# the lock is let go (items_json): an item reopened in that gap is in neither list, and its `after:` dependents
+# read its older done status; dispatch re-checks a start under the exclusive lock.
 lock_read() {
   [ -d "$AQ_DIR" ] || return 0
   take_lock -s
@@ -356,7 +358,8 @@ item_write_ok() {
 # overlapping lists (agent-web, hub, panel, dispatch, about 16 at once under load) held .lock
 # shared without a gap and every write timed out (2026-11-12). As with any writer-first lock, a
 # holder must not wait on a child that takes the lock again. A reader holds .lock only while it lists
-# and reads the files (snap_json), since a writer's wait is the sum of the reads already in.
+# and reads the active files (snap_json), never done/'s 10k, since a writer's wait is the longest read
+# already in.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
 LOCK_BUSY=75
@@ -1513,19 +1516,29 @@ queue_index() {
 }
 
 # index_load -> fills the caller's index (items_json declares it) from queue_index: QI_LIVE, the
-# slugs with a live item; QI_ST and QI_FIN, each slug's latest done status and finish, the item
-# latest_done picks (finished, then mtime, then path); and by file QI_AFTER, QI_TAGS and, for an
-# item with no weight line, QI_WMETA (project, mode and phases). done/ holds most of the queue, so
-# a listing of active items reads there only the files of the slugs its items wait on.
+# slugs with a live item, and by file QI_AFTER, QI_TAGS and, for an item with no weight line, QI_WMETA
+# (project, mode and phases). It reads the active states only, so it runs under the shared lock. What
+# of done/ the listing needs it records, for index_load_done to read once the lock is let go: QI_DONE_ALL
+# when a done item is listed, else QI_DONE_WANT, the slugs the listed items wait on. done/ holds most of
+# the queue (10k files, a bash loop over every header), so reading it under the lock held every writer
+# off for seconds while hub, agent-web and dispatch listed it (ar-5532).
 index_load() { # <listed file>...
   local f s
   local -A want=()
   index_rows "$(queue_index active)"
   for f in "$@"; do
-    case "$f" in "$AQ_DIR"/done/*) index_rows "$(queue_index done)"; return ;; esac
+    case "$f" in "$AQ_DIR"/done/*) QI_DONE_ALL=1; return ;; esac
     for s in ${QI_AFTER[$f]-}; do want[$s]=1; done
   done
-  [ ${#want[@]} -eq 0 ] || index_rows "$(queue_index done "${!want[@]}")"
+  QI_DONE_WANT=("${!want[@]}")
+}
+# index_load_done -> QI_ST and QI_FIN, each slug's latest done status and finish, the item latest_done
+# picks (finished, then mtime, then path), for what index_load recorded. A done file that moves on
+# meanwhile (reopen) is read as an older one or as none, as a listing's own read of it is.
+index_load_done() {
+  if [ -n "$QI_DONE_ALL" ]; then index_rows "$(queue_index done)"
+  elif [ ${#QI_DONE_WANT[@]} -gt 0 ]; then index_rows "$(queue_index done "${QI_DONE_WANT[@]}")"
+  fi
 }
 index_rows() { # <queue_index output>
   local f m slug fin st after tags project mode phases w key
@@ -1657,8 +1670,9 @@ item_side() {
 # items_json [--rows] <jq filter> <file>... -> these items as one JSON array (ITEM_JQ) through the filter.
 # --rows derives no hold or weight (no index_load, no item_side), so its ready is not a wait: an item
 # carries its header keys, state, file and task alone, for a writer that reads only those (collect_rows).
-# A listing reads every header in the queue once (index_load) and the listed files once
-# (item_recs), and asks each hold once (memo), never a fork per file or per `after:` slug.
+# A listing reads every active header once (index_load) and the listed files once (item_recs), and asks each
+# hold once (memo), never a fork per file or per `after:` slug. The shared lock covers the active states
+# alone: the done index and the listed done files are read after it is let go (ar-5532).
 items_json() {
   local rows="" filter f a w p mo ph s afin
   [ "$1" != --rows ] || { rows=1; shift; }
@@ -1666,10 +1680,16 @@ items_json() {
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
   local -A LIST_MEMO=() QI_LIVE=() QI_ST=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=()
-  local LIST_MEMO_ON=1 recs
+  local LIST_MEMO_ON=1 recs="" QI_DONE_ALL="" act=() old=()
+  local -a QI_DONE_WANT=()
+  for f in "$@"; do
+    case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
+  done
   [ -n "$rows" ] || index_load "$@"
-  recs="$(item_recs "$@")"
+  [ ${#act[@]} -eq 0 ] || recs="$(item_recs "${act[@]}")"
   unlock_read
+  [ -n "$rows" ] || index_load_done
+  [ ${#old[@]} -eq 0 ] || recs+="$(item_recs "${old[@]}")"
   {
     [ -n "$rows" ] || for f in "$@"; do
       a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
