@@ -37,6 +37,15 @@ const HOSTED: &str = "github-hosted";
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
 
+/// Waiting runs the glance lists, oldest first; the rest are a count (`Glance::waiting_more`).
+const WAIT_RUNS: usize = 8;
+
+/// A window an hour long, in seconds: `done_1h` is jobs per this.
+const HOUR_SECS: f64 = 3600.0;
+
+/// The prefix of the Unity scale sets (`arc-unity-test`); the rest of the name is its group.
+const UNITY_SETS: &str = "arc-unity-";
+
 /// One row of the runners table: a job running on a runner, or a local gate.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Slot {
@@ -61,6 +70,9 @@ pub struct Slot {
     /// Its runner is a CI job pod (an ARC runner), which `jobpods` counts on its node.
     #[serde(skip)]
     pub pod: bool,
+    /// The scale set or ScaledJob that ran it (`jobpods::kind_of`): its pod's, else the scale set
+    /// its runner's name says (`arc_set`), else empty (a fixed slot, a local gate).
+    pub set: String,
 }
 
 /// A host that can take a job, and whether a slot is free there now.
@@ -253,8 +265,8 @@ pub struct Host {
     pub booked: Option<Booked>,
     /// Its CPU busy share (`Machine::cpu`).
     pub cpu: Option<f64>,
-    /// Each job running there by kind and repo (`Machine::running`).
-    pub running: Vec<String>,
+    /// What runs there, one line per run (`work_by_host`).
+    pub work: Vec<Work>,
     /// The oldest waiting job that fits it (`Machine::next`).
     pub next: Option<Next>,
     /// 1-minute load per core (`Machine::load` over `cores`); the chip paints the row red past
@@ -301,6 +313,199 @@ pub struct Long {
     pub ran: i64,
 }
 
+/// Jobs of one run on one machine: the same scale set, repo, PR or branch and job, a matrix's
+/// shards folded (`fast tier (unit 11/24)` is `fast tier`, unit, of 24).
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct Work {
+    /// `Slot::set`, else the kind of job (`Slot::pool`: `unity-build`, `gates`).
+    pub set: String,
+    pub repo: String,
+    pub pr: String,
+    pub branch: String,
+    pub job: String,
+    /// The matrix word (`unit`, `integ`) and its shard count, when the job name carries `i/N`.
+    pub unit: String,
+    pub of: Option<u32>,
+    /// Jobs running, the longest one's seconds, and the workflow's usual (`Slot::usual`).
+    pub n: u32,
+    pub ran: Option<i64>,
+    pub usual: Option<i64>,
+}
+
+/// `fast tier (unit 11/24)` -> (`fast tier`, `unit`, 24); `Tests shard 2/3` -> (`Tests shard`,
+/// ``, 3); a name with no `i/N` is itself.
+fn matrix(job: &str) -> (String, String, Option<u32>) {
+    let inner = job.strip_suffix(')').unwrap_or(job);
+    let Some((head, last)) = inner.rsplit_once(' ') else {
+        return (job.into(), String::new(), None);
+    };
+    let of = last
+        .split_once('/')
+        .filter(|(i, _)| i.parse::<u32>().is_ok())
+        .and_then(|(_, n)| n.parse::<u32>().ok());
+    let Some(of) = of else {
+        return (job.into(), String::new(), None);
+    };
+    match head.rsplit_once(" (").filter(|_| inner.len() < job.len()) {
+        Some((base, word)) => (base.trim().into(), word.trim().into(), Some(of)),
+        None => (head.trim().into(), String::new(), Some(of)),
+    }
+}
+
+/// What runs on each machine, one `Work` per scale set, repo, ref and job, the most jobs first.
+pub fn work_by_host<'a>(rows: impl IntoIterator<Item = &'a Slot>) -> BTreeMap<String, Vec<Work>> {
+    let mut by: BTreeMap<String, Vec<Work>> = BTreeMap::new();
+    for r in rows.into_iter().filter(|r| r.state == "busy") {
+        // `job_name`'s "-" is a runner that names no job: no word, never a job called "-".
+        let (job, unit, of) = matrix(if r.job == "-" { "" } else { &r.job });
+        let set = if r.set.is_empty() { &r.pool } else { &r.set };
+        let list = by.entry(r.host.clone()).or_default();
+        let same = |w: &&mut Work| {
+            (&w.set, &w.repo, &w.pr, &w.branch, &w.job, &w.unit, w.of)
+                == (set, &r.repo, &r.pr, &r.branch, &job, &unit, of)
+        };
+        match list.iter_mut().find(same) {
+            Some(w) => {
+                w.n += 1;
+                w.ran = w.ran.max(r.ran);
+                w.usual = w.usual.or(r.usual);
+            }
+            None => list.push(Work {
+                set: set.clone(),
+                repo: r.repo.clone(),
+                pr: r.pr.clone(),
+                branch: r.branch.clone(),
+                job,
+                unit,
+                of,
+                n: 1,
+                ran: r.ran,
+                usual: r.usual,
+            }),
+        }
+    }
+    for list in by.values_mut() {
+        list.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.repo.cmp(&b.repo)));
+    }
+    by
+}
+
+/// The names of the runners that report a job running (a busy runner, or one with a job kind): a
+/// pod of that name has a job.
+pub fn busy_runners(infra: &Infra) -> HashSet<&str> {
+    let busy = infra
+        .get("runners")
+        .iter()
+        .filter(|s| s.label("state") == "running")
+        .map(|s| s.label("name"));
+    let kinded = infra.get("job_kind").iter().map(|s| s.label("runner"));
+    busy.chain(kinded).collect()
+}
+
+/// A job pod placed and running whose runner reports no job yet, as a `starting` row on its node,
+/// so a machine's work names what books it before the job does (`jobpods::running_by_node`'s
+/// `[starting]`). A Forgejo pod is none: it polls for a job and registers no runner, so it is
+/// starting never, and `Glance::idle` counts it.
+fn starting(infra: &Infra) -> Vec<Slot> {
+    let busy = busy_runners(infra);
+    infra
+        .pods
+        .iter()
+        .filter(|p| p.running && !p.reserved && !p.node.is_empty())
+        .filter(|p| p.kind != crate::jobpods::FORGEJO_POD)
+        .filter(|p| !busy.contains(p.name.as_str()))
+        .map(|p| Slot {
+            host: p.node.clone(),
+            set: p.kind.clone(),
+            state: "busy".into(),
+            job: "starting".into(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// The Unity pool now: each Unity scale set's jobs running of its maxRunners (`ci_runner_pool`'s
+/// value), the fixed build slots (`*-unity-pool-*`, until hc-1009 retires them) in `build`.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct Unity {
+    pub running: u32,
+    pub max: u32,
+    pub sets: Vec<UnitySet>,
+}
+
+/// One Unity group: `test`, `build` (its scale set and the fixed slots), `wide`.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct UnitySet {
+    pub name: String,
+    pub running: u32,
+    pub max: u32,
+}
+
+/// The Unity pool now (`Unity`), None with no Unity scale set and no fixed build slot.
+fn unity(infra: &Infra) -> Option<Unity> {
+    let mut sets: Vec<UnitySet> = infra
+        .get("pools")
+        .iter()
+        .filter_map(|s| {
+            let name = s.label("name");
+            let group = name.strip_prefix(UNITY_SETS)?;
+            Some(UnitySet {
+                name: group.into(),
+                running: infra.ci.rows.iter().filter(|r| r.set == name).count() as u32,
+                max: s.value.unwrap_or(0.0).max(0.0) as u32,
+            })
+        })
+        .collect();
+    let fixed: Vec<&'static str> = runners(infra)
+        .iter()
+        .filter(|r| infra.pod(r.s.label("name")).is_none())
+        .filter(|r| r.labels.iter().any(|l| l == "unity-build"))
+        .map(now_of)
+        .filter(|st| matches!(*st, "busy" | "idle"))
+        .collect();
+    if !fixed.is_empty() {
+        if !sets.iter().any(|s| s.name == "build") {
+            sets.push(UnitySet {
+                name: "build".into(),
+                ..Default::default()
+            });
+        }
+        let build = sets.iter_mut().find(|s| s.name == "build").unwrap();
+        build.max += fixed.len() as u32;
+        build.running += fixed.iter().filter(|st| **st == "busy").count() as u32;
+    }
+    if sets.is_empty() {
+        return None;
+    }
+    sets.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(Unity {
+        running: sets.iter().map(|s| s.running).sum(),
+        max: sets.iter().map(|s| s.max).sum(),
+        sets,
+    })
+}
+
+/// GitHub's own runners running jobs of one repo.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct Hosted {
+    pub repo: String,
+    pub n: u32,
+}
+
+/// GitHub's own runners running jobs now, by repo, the most first.
+fn hosted(infra: &Infra) -> Vec<Hosted> {
+    let mut out: Vec<Hosted> = infra
+        .get("hosted")
+        .iter()
+        .map(|s| Hosted {
+            repo: s.label("repo").into(),
+            n: s.value.unwrap_or(0.0).max(0.0).round() as u32,
+        })
+        .collect();
+    out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.repo.cmp(&b.repo)));
+    out
+}
+
 /// A part of the ci domain's status (`cc:component_status{domain="ci"}`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Part {
@@ -328,7 +533,7 @@ pub struct Glance {
     pub parts: Vec<Part>,
     /// `Infra::feed`: why runner rows may be missing.
     pub feed: Option<String>,
-    /// Jobs running now: the machine rows' `busy` summed.
+    /// Jobs running now: the Job kinds rows' `running` summed, so the head and the table agree.
     pub busy: u32,
     /// The first waiting groups (`Ci::queue`, oldest first), with where and about when each
     /// starts: the hover's NEXT.
@@ -342,6 +547,10 @@ pub struct Glance {
     /// window; None until one does, so a head never prints a 0 for a window nobody measured.
     pub done_1h: Option<u32>,
     pub done_5h: Option<u32>,
+    /// Passed of passed and failed in the last hour and five hours, each kind's
+    /// (`Pool::pass_1h`) weighed by its count in the window, as `pass` is over the day.
+    pub pass_1h: Option<f64>,
+    pub pass_5h: Option<f64>,
     pub pass: Option<f64>,
     pub kinds: Vec<JobKind>,
     /// Every CI node, and any other machine running a job, the most booked first.
@@ -353,6 +562,21 @@ pub struct Glance {
     pub units: Option<Units>,
     /// Job pods no node has room for, by kind and size (`jobpods::pending`).
     pub pending: Vec<Pending>,
+    /// Workflow runs running and waiting on GitHub (`runs`); None until the exporter reports them.
+    pub runs: Option<Runs>,
+    /// When the queue drains at the last hour's pace (`drain`); None with nothing waiting.
+    pub drain: Option<Drain>,
+    /// Cores the CI nodes use of the cores they have: the real CPU beside `units`' booked.
+    pub cpu: Option<Cpu>,
+    /// Forgejo pods polling for a job (`idle`): booked, running no job, and no `starting` pod.
+    pub idle: Option<u32>,
+    /// The runs waiting, oldest first (`waiting_runs`), and how many more there are than listed.
+    pub waiting: Vec<WaitRun>,
+    pub waiting_more: u32,
+    /// The Unity pool's jobs running of its most (`unity`).
+    pub unity: Option<Unity>,
+    /// GitHub's own runners' jobs running now, by repo (`hosted`).
+    pub hosted: Vec<Hosted>,
     /// The head line and the waiting-for-room line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: String,
@@ -380,17 +604,38 @@ impl Glance {
     /// 759 done 24h, 91% passed`: jobs running and waiting, the pool's units taken (`Units`),
     /// then runner liveness.
     pub fn head(&self, dur: impl Fn(i64) -> String) -> String {
-        let mut s = format!("{} running, {} queued", self.busy, self.queued);
+        let mut s = match self.runs {
+            Some(r) => format!(
+                "{} jobs running in {} runs, {} runs ({} jobs) waiting",
+                self.busy, r.running, r.waiting, self.queued
+            ),
+            None => format!("{} running, {} queued", self.busy, self.queued),
+        };
         if let Some(o) = self.oldest.filter(|_| self.queued > 0) {
             s += &format!(" (oldest {})", dur(o as i64));
+        }
+        if let Some(d) = &self.drain {
+            s += &match (d.secs, &d.why) {
+                (Some(t), _) => format!(", drains in ~{} at {} jobs/h", dur(t), d.per_hour),
+                (None, why) => format!(", drain - ({})", why.as_deref().unwrap_or("no pace")),
+            };
+        }
+        if let Some(c) = &self.cpu {
+            s += &format!(", CPU used {}", c.line());
         }
         if let Some(u) = &self.units {
             s += &format!(", {}", u.brief);
         }
         s += &format!(", {} runners up", self.up_line());
-        for (n, w) in [(self.done_1h, "1h"), (self.done_5h, "5h")] {
+        for (n, p, w) in [
+            (self.done_1h, self.pass_1h, "1h"),
+            (self.done_5h, self.pass_5h, "5h"),
+        ] {
             if let Some(n) = n {
                 s += &format!(", {n} done {w}");
+                if let Some(p) = p {
+                    s += &format!(" ({:.0}% passed)", p * 100.0);
+                }
             }
         }
         if self.done > 0 {
@@ -401,6 +646,59 @@ impl Glance {
         }
         s
     }
+}
+
+/// Workflow runs on GitHub, the exporter's own count over every repo (`github_actions_runs`), so
+/// it holds past the job lists' reach.
+#[derive(Serialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Runs {
+    pub running: u32,
+    pub waiting: u32,
+}
+
+/// When the queue drains: each pool's jobs waiting over the jobs it finished in the last hour, the
+/// longest of them. `secs` is None when a pool with a queue finished nothing in the hour, and `why` says so,
+/// never a guess.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct Drain {
+    pub secs: Option<i64>,
+    /// Jobs per hour the pool that drains last finished in the last hour (all queued pools when none has a pace).
+    pub per_hour: u32,
+    pub why: Option<String>,
+}
+
+/// CPU the CI nodes use of the cores they have, from the node readings (`Machine::cpu`, `cores`).
+#[derive(Serialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Cpu {
+    pub used: f64,
+    pub cores: f64,
+}
+
+impl Cpu {
+    /// `91/144 cores (63%)`.
+    pub fn line(&self) -> String {
+        format!(
+            "{:.0}/{:.0} cores ({:.0}%)",
+            self.used,
+            self.cores,
+            self.used / self.cores * 100.0
+        )
+    }
+}
+
+/// One run with jobs waiting, as the waiting series name it: its PR or branch, its title, the jobs
+/// of it waiting and running now, and how long its oldest job has waited.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct WaitRun {
+    pub repo: String,
+    pub pr: String,
+    pub branch: String,
+    pub title: crate::display::Shown,
+    /// Jobs of the run waiting for a runner.
+    pub jobs: u32,
+    /// Jobs of the same PR running now.
+    pub running: u32,
+    pub wait: i64,
 }
 
 /// With the CI job pods unread (`Infra::pods_unread`), an ARC runner keeps the exporter's host
@@ -423,10 +721,10 @@ fn unread_rows(infra: &Infra, g: &mut Glance) {
             return true;
         }
         cluster.busy += h.busy;
-        cluster.running.append(&mut h.running);
+        cluster.work.append(&mut h.work);
         false
     });
-    if cluster.busy > 0 || !cluster.running.is_empty() {
+    if cluster.busy > 0 || !cluster.work.is_empty() {
         g.machines.push(cluster);
     }
 }
@@ -448,7 +746,6 @@ pub fn glance(infra: &Infra) -> Glance {
         }
     }
     g.parts.sort_by(|a, b| a.name.cmp(&b.name));
-    let (mut passed, mut ran) = (0.0, 0.0);
     for p in &infra.pools {
         g.queued += p.waiting.unwrap_or(0.0) as u32;
         if let Some(o) = p.oldest.filter(|_| p.waiting.unwrap_or(0.0) > 0.0) {
@@ -456,10 +753,6 @@ pub fn glance(infra: &Infra) -> Glance {
         }
         let done = p.done.unwrap_or(0.0);
         g.done += done as u32;
-        if let Some(r) = p.pass {
-            passed += r * done;
-            ran += done;
-        }
         g.kinds.push(JobKind {
             kind: p.pool.clone(),
             running: p.running,
@@ -472,25 +765,51 @@ pub fn glance(infra: &Infra) -> Glance {
             pass: p.pass,
         });
     }
-    g.pass = (ran > 0.0).then(|| passed / ran);
     let window = |f: fn(&crate::machines::Pool) -> Option<f64>| {
         let n: Vec<f64> = infra.pools.iter().filter_map(f).collect();
         (!n.is_empty()).then(|| n.iter().sum::<f64>() as u32)
     };
     (g.done_1h, g.done_5h) = (window(|p| p.done_1h), window(|p| p.done_5h));
+    // One running count: the kinds' own, so the head can never differ from the table under it.
+    // A kind that cannot read its jobs (pods running and no `job_kind` read) leaves the machine
+    // rows' own count, beside the local gates, so the head never reads 0 over rows that show jobs.
+    g.busy = if infra.pools.iter().any(|p| p.running.is_none()) {
+        let gates = infra
+            .pools
+            .iter()
+            .find(|p| p.pool == crate::machines::LOCAL_POOL)
+            .and_then(|p| p.running)
+            .unwrap_or(0.0) as u32;
+        infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates
+    } else {
+        infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
+    };
+    type Read = fn(&crate::machines::Pool) -> Option<f64>;
+    let pass_in = |done: Read, pass: Read| {
+        let (mut passed, mut ran) = (0.0, 0.0);
+        for (d, r) in infra.pools.iter().filter_map(|p| done(p).zip(pass(p))) {
+            passed += r * d;
+            ran += d;
+        }
+        (ran > 0.0).then(|| passed / ran)
+    };
+    g.pass = pass_in(|p| p.done, |p| p.pass);
+    g.pass_1h = pass_in(|p| p.done_1h, |p| p.pass_1h);
+    g.pass_5h = pass_in(|p| p.done_5h, |p| p.pass_5h);
     g.pending = crate::jobpods::pending(&infra.pods);
     let alias = infra.aliases();
+    let mut work = work_by_host(infra.ci.rows.iter().chain(&starting(infra)));
     let mut ci_nodes: BTreeMap<String, Booked> = BTreeMap::new();
-    // Busy cores over the CI nodes; None once one has no reading.
-    let mut real = Some(0.0);
+    // Busy cores and cores over the CI nodes; None once one has no reading.
+    let (mut real, mut cores) = (Some(0.0), Some(0.0));
     for m in &infra.machines {
         if m.booked.is_none() && m.busy + m.slots == 0 && m.running.is_empty() {
             continue;
         }
-        g.busy += m.busy;
         if let Some(b) = m.booked.filter(Booked::on_ci) {
             ci_nodes.insert(m.host.clone(), b);
             real = real.zip(m.cpu.zip(m.cores)).map(|(r, (c, n))| r + c * n);
+            cores = cores.zip(m.cores).map(|(t, n)| t + n);
         }
         g.machines.push(Host {
             host: m.host.clone(),
@@ -498,7 +817,7 @@ pub fn glance(infra: &Infra) -> Glance {
             busy: m.busy,
             booked: m.booked,
             cpu: m.cpu,
-            running: m.running.clone(),
+            work: work.remove(&m.host).unwrap_or_default(),
             next: m.next.clone(),
             load: m
                 .load
@@ -515,7 +834,18 @@ pub fn glance(infra: &Infra) -> Glance {
             .then_with(|| a.host.cmp(&b.host))
     });
     g.units = crate::jobpods::units(&ci_nodes, &infra.pods, real);
+    g.cpu = real
+        .zip(cores)
+        .filter(|(_, n)| !ci_nodes.is_empty() && *n > 0.0)
+        .map(|(used, cores)| Cpu { used, cores });
     unread_rows(infra, &mut g);
+    if g.units.is_none() {
+        g.cpu = None;
+    }
+    g.runs = runs(infra);
+    g.drain = drain(infra);
+    g.idle = idle(infra);
+    (g.waiting, g.waiting_more) = waiting_runs(infra, &infra.ci.rows);
     g.next = infra.ci.queue.iter().take(NEXT).cloned().collect();
     let mut down: BTreeMap<(String, String), u32> = BTreeMap::new();
     for s in &infra.down {
@@ -539,6 +869,16 @@ pub fn glance(infra: &Infra) -> Glance {
     } else {
         Level::Ok
     };
+    g.long = long_runs(infra);
+    g.unity = unity(infra);
+    g.hosted = hosted(infra);
+    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
+    g.pending_line = g.pending_line();
+    g
+}
+
+/// The busy runs past `LONG_RUN_SECS`, the longest first.
+fn long_runs(infra: &Infra) -> Vec<Long> {
     let mut long: Vec<Long> = infra
         .ci
         .rows
@@ -556,10 +896,146 @@ pub fn glance(infra: &Infra) -> Glance {
         })
         .collect();
     long.sort_by_key(|a| std::cmp::Reverse(a.ran));
-    g.long = long;
-    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
-    g.pending_line = g.pending_line();
-    g
+    long
+}
+
+/// The pool the exporter files Forgejo jobs under.
+pub const FORGEJO_POOL: &str = "forgejo";
+
+/// The Forgejo pool's jobs running now (`github_pool_jobs_running`), None until it reports.
+pub fn forgejo_running(infra: &Infra) -> Option<u32> {
+    let rows: Vec<&Series> = infra
+        .get("pool_running")
+        .iter()
+        .filter(|s| s.label("pool") == FORGEJO_POOL)
+        .collect();
+    (!rows.is_empty()).then(|| rows.iter().filter_map(|s| s.value).sum::<f64>() as u32)
+}
+
+/// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
+/// None while either is unread, so a pod is never called idle on a guess.
+fn idle(infra: &Infra) -> Option<u32> {
+    let busy = forgejo_running(infra)?;
+    let pods = infra
+        .pods
+        .iter()
+        .filter(|p| p.running && !p.reserved && p.kind == crate::jobpods::FORGEJO_POD)
+        .count() as u32;
+    Some(pods.saturating_sub(busy))
+}
+
+/// GitHub's runs running and waiting, summed over repos (`github_actions_runs`).
+fn runs(infra: &Infra) -> Option<Runs> {
+    let rows = infra.get("runs");
+    if rows.is_empty() {
+        return None;
+    }
+    let of = |status: &str| {
+        rows.iter()
+            .filter(|s| s.label("status") == status)
+            .filter_map(|s| s.value)
+            .sum::<f64>() as u32
+    };
+    Some(Runs {
+        running: of("in_progress"),
+        waiting: of("queued"),
+    })
+}
+
+/// When the queue drains: each kind's waiting jobs over what it finished in the last hour, the
+/// longest of them, since the kinds drain side by side. A kind with a queue and no job finished
+/// in the hour has no pace, so the whole answer says so rather than leave it out.
+fn drain(infra: &Infra) -> Option<Drain> {
+    let queued: Vec<&crate::machines::Pool> = infra
+        .pools
+        .iter()
+        .filter(|p| p.waiting.is_some_and(|w| w > 0.0))
+        .collect();
+    if queued.is_empty() {
+        return None;
+    }
+    let per_hour = queued.iter().filter_map(|p| p.done_1h).sum::<f64>() as u32;
+    let named = |pace: fn(Option<f64>) -> bool| -> Vec<&str> {
+        queued
+            .iter()
+            .filter(|p| pace(p.done_1h))
+            .map(|p| p.pool.as_str())
+            .collect()
+    };
+    let (unread, none) = (
+        named(|d| d.is_none()),
+        named(|d| d.is_some_and(|d| d <= 0.0)),
+    );
+    if !unread.is_empty() || !none.is_empty() {
+        let mut why = vec![];
+        if !unread.is_empty() {
+            why.push(format!("1h rate unread for {}", unread.join(", ")));
+        }
+        if !none.is_empty() {
+            why.push(format!("no {} job done in 1h", none.join(", ")));
+        }
+        return Some(Drain {
+            secs: None,
+            per_hour,
+            why: Some(why.join("; ")),
+        });
+    }
+    // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
+    let (secs, per_hour) = queued
+        .iter()
+        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?)))
+        .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+    Some(Drain {
+        secs: Some(secs as i64),
+        per_hour: per_hour as u32,
+        why: None,
+    })
+}
+
+/// The runs with jobs waiting, oldest first, each with its jobs waiting and the jobs of its PR
+/// running, the first `WAIT_RUNS` and the count of the rest. A stuck run is RED NOW's, as in
+/// `queue`.
+fn waiting_runs(infra: &Infra, running: &[Slot]) -> (Vec<WaitRun>, u32) {
+    let mut by: BTreeMap<String, WaitRun> = BTreeMap::new();
+    for s in infra
+        .get("waiting")
+        .iter()
+        .filter(|s| s.label("stuck") != "true")
+    {
+        let wait = s.value.map_or(0, |v| v as i64);
+        let r = by.entry(run_of(s)).or_insert_with(|| WaitRun {
+            repo: s.label("repo").into(),
+            pr: s.label("pr").into(),
+            branch: s.label("branch").into(),
+            title: Shown::title(s.label("title")),
+            ..Default::default()
+        });
+        r.jobs += 1;
+        r.wait = r.wait.max(wait);
+    }
+    let mut out: Vec<WaitRun> = by.into_values().collect();
+    for r in &mut out {
+        r.running = running
+            .iter()
+            .filter(|j| {
+                j.repo == r.repo
+                    && if r.pr.is_empty() {
+                        j.pr.is_empty() && !r.branch.is_empty() && j.branch == r.branch
+                    } else {
+                        j.pr == r.pr
+                    }
+            })
+            .count() as u32;
+    }
+    out.sort_by(|a, b| {
+        b.wait
+            .cmp(&a.wait)
+            .then_with(|| a.repo.cmp(&b.repo))
+            .then_with(|| a.pr.cmp(&b.pr))
+    });
+    let more = out.len().saturating_sub(WAIT_RUNS) as u32;
+    out.truncate(WAIT_RUNS);
+    (out, more)
 }
 
 /// Each machine's busy and slots, each physical slot once: a running runner, or an idle one. A
@@ -653,6 +1129,13 @@ impl Ci {
         p.sort_by_key(|q| std::cmp::Reverse(q.wait));
         p
     }
+}
+
+/// The scale set an ARC runner's name says, `<scale set>-runner-<id>` split as `jobpods::kind_of`
+/// splits its pod's owner, when that is a scale set the exporter reports. None for a fixed slot.
+fn arc_set(pools: &[Pool], runner: &str) -> Option<String> {
+    let set = crate::jobpods::kind_of("EphemeralRunner", runner, runner);
+    pools.iter().any(|p| p.name == set).then_some(set)
 }
 
 /// An ephemeral pool's runner GitHub still lists after its job pod is gone (finished, deleted):
@@ -903,6 +1386,7 @@ fn job_name(s: &Series) -> String {
 
 pub fn build(infra: &Infra) -> Ci {
     let all = runners(infra);
+    let sets = pools(infra);
     let usual = usual(infra);
     let alias = infra.aliases();
     let mut ci = Ci::default();
@@ -919,6 +1403,7 @@ pub fn build(infra: &Infra) -> Ci {
         let ran = s.value.map(|v| v as i64).filter(|v| *v > 0);
         let u = usual_of(&usual, r);
         let title = s.label("title");
+        let pod = infra.pod(s.label("name"));
         rows.push(Slot {
             host,
             slot: slot_of(s.label("name"), s.label("host")),
@@ -936,7 +1421,11 @@ pub fn build(infra: &Infra) -> Ci {
             usual: u.map(|u| u.0),
             late: ran
                 .is_some_and(|t| t > LONG_RUN_SECS || u.and_then(|u| u.1).is_some_and(|p| t > p)),
-            pod: infra.pod(s.label("name")).is_some(),
+            pod: pod.is_some(),
+            set: pod
+                .map(|p| p.kind.clone())
+                .or_else(|| arc_set(&sets, s.label("name")))
+                .unwrap_or_default(),
         });
     }
     // A machine that is not a runner runs its gates locally: one busy row each, no slot number.
@@ -2097,6 +2586,15 @@ mod tests {
     /// The fleet plus the cluster (`jobpods::tests::cluster`): two light pods running and a
     /// forgejo job starting on ms-a2, tuf-b550 an idle CI node, one light pod with no room, and the exporter's row for
     /// one of the ms-a2 pods under its scale set's owner, `arc-org`.
+    /// A machine's work as `set job xN`, one per line joined by `, `.
+    fn works(h: &Host) -> String {
+        h.work
+            .iter()
+            .map(|w| format!("{} {} x{}", w.set, w.job, w.n))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn clustered() -> Infra {
         let mut i = crate::machines::tests::fleet();
         for (k, s) in crate::jobpods::tests::cluster() {
@@ -2137,23 +2635,29 @@ mod tests {
             .iter()
             .map(|h| {
                 let b = h.booked.map_or("-".into(), |b| b.cell());
-                (h.host.as_str(), h.busy, b, h.running.join(", "))
+                (h.host.as_str(), h.busy, b, works(h))
             })
             .collect();
         assert_eq!(
             rows,
             [
-                // The forgejo pod is placed and books its share, but starts: no job yet.
-                ("ms-a2", 2, "4.4/32 2.5G/92G".into(), "[starting] x2".into()),
+                // z5wfp's runner runs lint; q8zhv's pod runs with no job reported yet, and the
+                // forgejo pod is placed and books its share but runs nothing.
+                (
+                    "ms-a2",
+                    1,
+                    "4.4/32 2.5G/92G".into(),
+                    "arc-org-light starting x1, arc-org-light lint x1".into()
+                ),
                 ("tuf-b550", 0, "0.0/32 0B/63G".into(), String::new()),
-                ("workstation", 1, "-".into(), "[unity]".into()),
+                ("workstation", 1, "-".into(), "unity  x1".into()),
                 ("mac-mini", 0, "-".into(), String::new()),
             ]
         );
         assert!(i.machines.iter().all(|m| m.host != "arc-org"));
         let arc = i.ci.rows.iter().find(|r| r.job == "lint").unwrap();
         assert_eq!((arc.host.as_str(), arc.pod), ("ms-a2", true));
-        assert_eq!(g.busy, 3);
+        assert_eq!(g.busy, 2);
         let u = g.units.as_ref().unwrap();
         assert_eq!((format!("{:.2}", u.taken), u.total), ("4.38".into(), 64.0));
         // Real use sums each CI node's busy cores beside what its pods take.
@@ -2167,7 +2671,7 @@ mod tests {
         );
         assert_eq!(
             g.head(|s| format!("{}m", s / 60)),
-            "3 running, 2 queued (oldest 15m), taken 4.4/64 units (7%), 4/4 runners up, 4 done 24h, 50% passed"
+            "2 running, 2 queued (oldest 15m), drain - (1h rate unread for unity), CPU used 10/64 cores (15%), taken 4.4/64 units (7%), 4/4 runners up, 4 done 24h, 50% passed"
         );
     }
 
@@ -2191,14 +2695,20 @@ mod tests {
         let g = &i.ci.glance;
         let row = |h: &str| g.machines.iter().find(|m| m.host == h).unwrap();
         let (ms, tuf) = (row("ms-a2"), row("tuf-b550"));
-        assert_eq!(ms.running, ["[starting] x2"]);
-        assert_eq!(ms.busy, 2);
+        assert_eq!(
+            works(ms),
+            "arc-org-light starting x1, arc-org-light lint x1"
+        );
+        assert_eq!(ms.busy, 1, "a starting pod is booked, no job running");
         assert_eq!(ms.booked.unwrap().cell(), "11.7/32 23G/92G");
-        assert_eq!((tuf.busy, tuf.running.len()), (0, 0));
+        assert_eq!((tuf.busy, tuf.work.len()), (0, 0));
         assert_eq!(tuf.booked.unwrap().cell(), "7.4/32 21G/63G");
         assert_eq!(tuf.state, "NotReady, cordoned");
         assert!(!ms.state.contains("NotReady"), "{}", ms.state);
-        assert_eq!(g.busy, 3, "the reservations are no running job");
+        assert_eq!(
+            g.busy, 2,
+            "the reservations and the starting pod are no running job"
+        );
         assert!(
             g.head(|s| format!("{}m", s / 60))
                 .contains("taken 19.1/64 units (30%)"),
@@ -2301,7 +2811,7 @@ mod tests {
         assert_eq!((g.done_1h, g.done_5h, g.done), (Some(2), Some(10), 24));
         assert_eq!(
             g.head(dur),
-            "1 running, 2 queued (oldest 15m), 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), drains in ~60m at 2 jobs/h, 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
         );
         let unity = g.kinds.iter().find(|k| k.kind == "unity").unwrap();
         assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
@@ -2336,18 +2846,18 @@ mod tests {
         // No CI node read: nothing booked, and the head says nothing of it.
         assert_eq!(
             g.head(|s| format!("{}m", s / 60)),
-            "1 running, 2 queued (oldest 15m), 3/3 runners up, 4 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), drain - (1h rate unread for unity), 3/3 runners up, 4 done 24h, 50% passed"
         );
         assert!(g.units.is_none() && g.machines.iter().all(|h| h.booked.is_none()));
         let hosts: Vec<(&str, String)> = g
             .machines
             .iter()
-            .map(|h| (h.host.as_str(), h.running.join(", ")))
+            .map(|h| (h.host.as_str(), works(h)))
             .collect();
         assert_eq!(
             hosts,
             [
-                ("workstation", "[unity]".to_string()),
+                ("workstation", "unity  x1".to_string()),
                 ("mac-mini", String::new())
             ]
         );
@@ -2364,13 +2874,17 @@ mod tests {
             [
                 "alert",
                 "busy",
+                "cpu",
                 "done",
                 "done_1h",
                 "done_5h",
                 "down",
+                "drain",
                 "expected",
                 "feed",
                 "head",
+                "hosted",
+                "idle",
                 "kinds",
                 "level",
                 "long",
@@ -2379,11 +2893,17 @@ mod tests {
                 "oldest",
                 "parts",
                 "pass",
+                "pass_1h",
+                "pass_5h",
                 "pending",
                 "pending_line",
                 "queued",
+                "runs",
                 "units",
-                "up"
+                "unity",
+                "up",
+                "waiting",
+                "waiting_more"
             ]
         );
         assert_eq!(
@@ -2395,7 +2915,7 @@ mod tests {
         );
         assert_eq!(
             keys(&v["machines"][0]),
-            ["booked", "busy", "cpu", "host", "load", "next", "running", "state"]
+            ["booked", "busy", "cpu", "host", "load", "next", "state", "work"]
         );
         // No status series: the lowercase word the chip maps to "no data".
         assert_eq!(v["level"], "nodata");
@@ -2602,5 +3122,479 @@ mod tests {
             .rows
             .iter()
             .all(|r| r.job != "lint" || r.host == "ms-a2"));
+    }
+    fn pool(name: &str, labels: &str, max: &'static str) -> (Value, &'static str) {
+        (
+            json!({"name": name, "forge": "github", "scope": "org", "labels": labels}),
+            max,
+        )
+    }
+
+    /// Forgejo `one-job --wait` pods running on ms-a2, `n` of them, added to the fleet.
+    fn forgejo_pods(i: &mut Infra, n: usize) {
+        let (mut pods, mut req) = (vec![], vec![]);
+        for k in 0..n {
+            let name = format!("forgejo-runner-aaaaa-{k}");
+            let (p, r) = crate::jobpods::tests::pod(
+                &name,
+                "Job",
+                "forgejo-runner-aaaaa",
+                "ms-a2",
+                "Running",
+                "1",
+                "100000000",
+            );
+            pods.push(p);
+            req.extend(r);
+        }
+        i.instant.insert("job_pods", pods);
+        i.instant.insert("job_requests", req);
+        i.instant.insert(
+            "ci_alloc",
+            crate::jobpods::tests::alloc("ms-a2", "32", "98768805888")
+                .into_iter()
+                .collect(),
+        );
+    }
+
+    fn forgejo_busy(i: &mut Infra, n: &'static str) {
+        i.instant.insert(
+            "pool_running",
+            series(vec![(
+                json!({"__name__": "github_pool_jobs_running", "pool": "forgejo"}),
+                n,
+            )]),
+        );
+    }
+
+    fn running_of(g: &Glance, kind: &str) -> u32 {
+        g.kinds
+            .iter()
+            .find(|k| k.kind == kind)
+            .map_or(0, |k| k.running.unwrap_or(0.0) as u32)
+    }
+
+    /// The head's running count is the KIND table's running summed, with the jobs no kind names on
+    /// an `other` row, and a Forgejo pod with no job is idle, never starting.
+    #[test]
+    fn the_head_running_is_the_kind_tables_sum_and_an_idle_forgejo_pod_is_no_start() {
+        let mut i = crate::machines::tests::fleet();
+        forgejo_pods(&mut i, 5);
+        forgejo_busy(&mut i, "2");
+        // A busy runner whose job kind the exporter has not named.
+        i.instant.get_mut("runners").unwrap().extend(series(vec![(
+            json!({"__name__": "github_runner_state", "host": "mac-mini", "name": "mini-2",
+                "state": "running", "site": "home"}),
+            "1",
+        )]));
+        i.derive();
+        let g = &i.ci.glance;
+        let sum: u32 = g
+            .kinds
+            .iter()
+            .map(|k| k.running.unwrap_or(0.0) as u32)
+            .sum();
+        assert_eq!(g.busy, sum, "{:?}", g.kinds);
+        assert_eq!(running_of(g, "unity"), 1);
+        assert_eq!(running_of(g, "forgejo"), 2);
+        assert_eq!(running_of(g, "other"), 1);
+        assert_eq!(g.busy, 4);
+        // 5 pods, 2 jobs: three idle, and none of them starting.
+        assert_eq!(g.idle, Some(3));
+        assert!(starting(&i).is_empty(), "{:?}", starting(&i));
+        // Negative control: with Forgejo's busy series unread no pod is called idle, and no kind
+        // row claims jobs it was not told of.
+        i.instant.remove("pool_running");
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(g.idle, None);
+        assert_eq!(running_of(g, "forgejo"), 0);
+        assert_eq!(g.busy, running_of(g, "unity") + running_of(g, "other"));
+        assert_eq!(g.busy, 2);
+    }
+
+    /// The drain ETA is the queue over the last hour's finished jobs, `-` with the reason when
+    /// the pace is unread or zero.
+    #[test]
+    fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
+        let cc = |n: &str, v: &'static str| (json!({"__name__": n, "pool": "unity"}), v);
+        let mut i = crate::machines::tests::fleet();
+        i.instant
+            .get_mut("cc")
+            .unwrap()
+            .extend(series(vec![cc("cc:pool_done_1h", "4")]));
+        i.derive();
+        let d = i.ci.glance.drain.clone().unwrap();
+        // 2 waiting at 4 an hour: half an hour.
+        assert_eq!((d.secs, d.per_hour, d.why), (Some(1800), 4, None));
+        assert!(
+            i.ci.glance.head.contains("drains in ~30m at 4 jobs/h"),
+            "{}",
+            i.ci.glance.head
+        );
+        // Negative controls: a zero hour, and an unread one, are no ETA.
+        let mut z = crate::machines::tests::fleet();
+        z.instant
+            .get_mut("cc")
+            .unwrap()
+            .extend(series(vec![cc("cc:pool_done_1h", "0")]));
+        z.derive();
+        let d = z.ci.glance.drain.clone().unwrap();
+        assert_eq!(d.secs, None);
+        assert_eq!(d.why.as_deref(), Some("no unity job done in 1h"));
+        let mut u = crate::machines::tests::fleet();
+        u.derive();
+        let d = u.ci.glance.drain.clone().unwrap();
+        assert_eq!(d.why.as_deref(), Some("1h rate unread for unity"));
+        // Nothing waiting: nothing to drain.
+        let mut n = crate::machines::tests::fleet();
+        n.instant
+            .get_mut("cc")
+            .unwrap()
+            .retain(|s| !(s.label("__name__") == "cc:pool_waiting" && s.label("pool") == "unity"));
+        n.derive();
+        assert_eq!(n.ci.glance.drain, None);
+    }
+
+    /// With pods running and no job kind read the pools count nothing, so the head takes the
+    /// machine rows' count rather than read 0 over rows that show jobs.
+    #[test]
+    fn the_head_never_reads_zero_over_machine_rows_that_show_jobs() {
+        let mut i = crate::machines::tests::fleet();
+        forgejo_pods(&mut i, 2);
+        i.instant.remove("job_kind");
+        i.derive();
+        let g = &i.ci.glance;
+        let rows: u32 = g.machines.iter().map(|h| h.busy).sum();
+        assert_eq!((g.busy, rows), (1, 1));
+        // Negative control: with the kinds read the pools' own count is the head.
+        let mut k = crate::machines::tests::fleet();
+        forgejo_pods(&mut k, 2);
+        k.derive();
+        assert_eq!(k.ci.glance.busy, 1);
+        assert!(k.ci.glance.kinds.iter().any(|p| p.running.is_some()));
+    }
+
+    /// The pool that drains last sets the ETA and its own pace is the rate beside it.
+    #[test]
+    fn the_drain_rate_is_the_pace_of_the_pool_that_sets_the_eta() {
+        let cc = |n: &str, p: &str, v: &'static str| (json!({"__name__": n, "pool": p}), v);
+        let mut i = crate::machines::tests::fleet();
+        i.instant.get_mut("cc").unwrap().extend(series(vec![
+            cc("cc:pool_done_1h", "unity", "1"),
+            cc("cc:pool_waiting", "macos", "10"),
+            cc("cc:pool_done_1h", "macos", "100"),
+        ]));
+        i.derive();
+        let d = i.ci.glance.drain.clone().unwrap();
+        // unity: 2 waiting at 1 an hour is 2h; macos: 10 at 100 an hour is 6m.
+        assert_eq!((d.secs, d.per_hour), (Some(7200), 1));
+    }
+
+    /// Runs come from the exporter's own count over every repo, and the head words runs and jobs.
+    #[test]
+    fn the_head_counts_runs_and_jobs_from_the_exporters_run_totals() {
+        let runs = |status: &str, v: &'static str| {
+            (
+                json!({"__name__": "github_actions_runs", "repo": "dotfiles", "status": status}),
+                v,
+            )
+        };
+        let mut i = crate::machines::tests::fleet();
+        i.instant.insert(
+            "runs",
+            series(vec![runs("queued", "32"), runs("in_progress", "9")]),
+        );
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(
+            g.runs,
+            Some(Runs {
+                running: 9,
+                waiting: 32
+            })
+        );
+        assert!(
+            g.head
+                .starts_with("1 jobs running in 9 runs, 32 runs (2 jobs) waiting"),
+            "{}",
+            g.head
+        );
+        // Negative control: no run totals, the old wording and no invented runs.
+        let mut o = crate::machines::tests::fleet();
+        o.derive();
+        assert_eq!(o.ci.glance.runs, None);
+        assert!(o.ci.glance.head.starts_with("1 running, 2 queued"));
+    }
+
+    /// Each waiting run is one row with its jobs waiting and how long its oldest has waited,
+    /// oldest first, past `WAIT_RUNS` only a count.
+    #[test]
+    fn each_waiting_run_is_one_row_oldest_first_and_the_rest_a_count() {
+        let job = |pr: &str, n: usize, v: String| {
+            (
+                json!({"__name__": "github_actions_job_waiting", "pool": "unity", "repo": "dotfiles",
+                    "workflow": "ci", "job_name": format!("j{n}"), "branch": "b", "pr": pr,
+                    "title": format!("title {pr}"), "stuck": "false",
+                    "url": format!("https://github.com/o/r/actions/runs/{pr}/job/{n}"),
+                    "labels": "self-hosted,linux,unity-full"}),
+                v,
+            )
+        };
+        let mut rows = vec![];
+        for r in 0..(WAIT_RUNS + 3) {
+            for n in 0..2 {
+                // Run r has waited 100 + r seconds, so the highest r is the oldest.
+                rows.push(job(&format!("{}", 1000 + r), n, format!("{}", 100 + r)));
+            }
+        }
+        let mut i = crate::machines::tests::fleet();
+        i.instant.insert(
+            "waiting",
+            series(
+                rows.into_iter()
+                    .map(|(m, v)| (m, Box::leak(v.into_boxed_str()) as &str))
+                    .collect(),
+            ),
+        );
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(g.waiting.len(), WAIT_RUNS);
+        assert_eq!(g.waiting_more, 3);
+        assert_eq!(g.waiting[0].pr, format!("{}", 1000 + WAIT_RUNS + 2));
+        assert_eq!(
+            (g.waiting[0].jobs, g.waiting[0].wait),
+            (2, (100 + WAIT_RUNS + 2) as i64)
+        );
+        assert!(g.waiting.windows(2).all(|w| w[0].wait >= w[1].wait));
+        // Negative control: with no waiting series there is no row and no more.
+        let mut o = crate::machines::tests::fleet();
+        o.derive();
+        assert!(o.ci.glance.waiting.is_empty());
+        assert_eq!(o.ci.glance.waiting_more, 0);
+    }
+
+    #[test]
+    fn an_arc_runner_is_a_reported_scale_set_and_runner_and_an_id() {
+        let pool = |name| Pool {
+            name,
+            forge: "",
+            scope: "",
+            labels: vec![],
+        };
+        let ps = vec![
+            pool("arc-repo-dotfiles"),
+            pool("arc-repo-dotfiles-pods"),
+            pool("forgejo-runner"),
+        ];
+        let set = |r| arc_set(&ps, r);
+        assert_eq!(
+            set("arc-repo-dotfiles-runner-t8459").as_deref(),
+            Some("arc-repo-dotfiles")
+        );
+        assert_eq!(
+            set("arc-repo-dotfiles-pods-runner-x").as_deref(),
+            Some("arc-repo-dotfiles-pods")
+        );
+        assert_eq!(
+            set("forgejo-runner-7f2kq"),
+            None,
+            "a forgejo runner is no ARC runner"
+        );
+        assert_eq!(set("ms-a2-unity-pool-1"), None);
+        assert_eq!(
+            set("arc-gone-runner-x"),
+            None,
+            "a set the exporter does not report"
+        );
+    }
+
+    #[test]
+    fn a_matrix_job_folds_to_its_base_its_word_and_its_shard_count() {
+        assert_eq!(
+            matrix("fast tier (unit 11/24)"),
+            ("fast tier".into(), "unit".into(), Some(24))
+        );
+        assert_eq!(
+            matrix("Tests shard 2/3"),
+            ("Tests shard".into(), String::new(), Some(3))
+        );
+        assert_eq!(
+            matrix("PlayMode 1"),
+            ("PlayMode 1".into(), String::new(), None)
+        );
+        assert_eq!(
+            matrix("Build (game) 1/x"),
+            ("Build (game) 1/x".into(), String::new(), None)
+        );
+    }
+
+    /// ar-6081: a machine's work is one line per scale set, repo, ref and job, the shards of a
+    /// matrix counted with their total, the longest one's time and the usual.
+    #[test]
+    fn work_folds_a_runs_shards_on_one_machine_the_most_first() {
+        let row = |host: &str, set: &str, job: &str, ran: i64| Slot {
+            host: host.into(),
+            set: set.into(),
+            pool: "repo".into(),
+            state: "busy".into(),
+            job: job.into(),
+            repo: ".dotfiles".into(),
+            pr: "3592".into(),
+            ran: Some(ran),
+            usual: Some(360),
+            ..Default::default()
+        };
+        let rows = vec![
+            row("ms-a2", "arc-repo-dotfiles", "fast tier (unit 1/24)", 300),
+            row("ms-a2", "arc-repo-dotfiles", "fast tier (unit 2/24)", 400),
+            row("ms-a2", "arc-repo-dotfiles", "fast tier (integ 1/6)", 100),
+            row("ms-a2", "arc-repo-dotfiles", "fast tier (unit 3/24)", 200),
+            row("tuf-b550", "arc-repo-dotfiles", "fast tier (unit 4/24)", 50),
+            Slot {
+                pool: "unity-build".into(),
+                ..row("ms-a2", "", "Build", 10)
+            },
+            Slot {
+                repo: "(not watched)".into(),
+                ..row("ms-a2", "arc-repo-dotfiles", "-", 5)
+            },
+        ];
+        let by = work_by_host(&rows);
+        let ms: Vec<String> = by["ms-a2"]
+            .iter()
+            .map(|w| {
+                format!(
+                    "{} {} {} {:?} x{} {:?}",
+                    w.set, w.job, w.unit, w.of, w.n, w.ran
+                )
+            })
+            .collect();
+        assert_eq!(
+            ms,
+            [
+                "arc-repo-dotfiles fast tier unit Some(24) x3 Some(400)",
+                "arc-repo-dotfiles   None x1 Some(5)",
+                "arc-repo-dotfiles fast tier integ Some(6) x1 Some(100)",
+                "unity-build Build  None x1 Some(10)",
+            ]
+        );
+        assert_eq!(by["tuf-b550"][0].n, 1);
+    }
+
+    /// ar-6081: the Unity line is each Unity scale set's jobs of its maxRunners, the fixed build
+    /// slots added to build, busy or idle; an offline slot is no capacity.
+    #[test]
+    fn the_unity_pool_is_its_scale_sets_running_of_max_plus_the_fixed_build_slots() {
+        let mut i = Infra {
+            ok: true,
+            ..Default::default()
+        };
+        let build = "self-hosted,linux,unity-build,unity-full";
+        i.instant.insert(
+            "pools",
+            series(vec![
+                pool("arc-unity-test", "unity,arc-unity-test", "11"),
+                pool("arc-unity-build", "arc-unity-build", "5"),
+                pool("arc-org-light", "light", "23"),
+            ]),
+        );
+        let job = |j: &str| json!({"repo": "game", "job_name": j});
+        i.instant.insert(
+            "runners",
+            series(vec![
+                runner(
+                    "arc",
+                    "arc-unity-test-runner-a1",
+                    "running",
+                    "600",
+                    "",
+                    job("PlayMode 1"),
+                ),
+                runner(
+                    "arc",
+                    "arc-unity-test-runner-a2",
+                    "running",
+                    "600",
+                    "",
+                    job("PlayMode 2"),
+                ),
+                runner(
+                    "ms-a2",
+                    "ms-a2-unity-pool-1",
+                    "running",
+                    "60",
+                    build,
+                    job("Build"),
+                ),
+                runner(
+                    "tuf-b550",
+                    "tuf-b550-unity-pool-1",
+                    "idle",
+                    "0",
+                    build,
+                    json!({}),
+                ),
+                runner(
+                    "deskslim-1",
+                    "deskslim-1-unity-pool-1",
+                    "offline",
+                    "0",
+                    build,
+                    json!({}),
+                ),
+            ]),
+        );
+        i.derive();
+        let u = i.ci.glance.unity.clone().unwrap();
+        let sets: Vec<(&str, u32, u32)> = u
+            .sets
+            .iter()
+            .map(|s| (s.name.as_str(), s.running, s.max))
+            .collect();
+        assert_eq!(sets, [("build", 1, 7), ("test", 2, 11)]);
+        assert_eq!((u.running, u.max), (3, 18));
+        assert!(Infra::default().ci.glance.unity.is_none());
+    }
+
+    #[test]
+    fn github_hosted_jobs_running_are_by_repo_the_most_first() {
+        let mut i = Infra {
+            ok: true,
+            ..Default::default()
+        };
+        i.instant.insert(
+            "hosted",
+            series(vec![
+                (json!({"repo": "platform"}), "1"),
+                (json!({"repo": "web"}), "3"),
+            ]),
+        );
+        let h: Vec<(String, u32)> = hosted(&i).into_iter().map(|h| (h.repo, h.n)).collect();
+        assert_eq!(h, [("web".into(), 3), ("platform".into(), 1)]);
+    }
+
+    /// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
+    /// the day's is, and the head prints each beside its count; a window no kind reports a pass
+    /// for prints its count alone.
+    #[test]
+    fn the_1h_and_5h_pass_rates_are_weighed_by_each_kinds_count() {
+        let mut i = crate::machines::tests::fleet();
+        let cc = |n: &str, pool: &str, v: &'static str| (json!({"__name__": n, "pool": pool}), v);
+        i.instant.get_mut("cc").unwrap().extend(series(vec![
+            cc("cc:pool_done_1h", "unity", "3"),
+            cc("cc:pool_pass_ratio_1h", "unity", "1"),
+            cc("cc:pool_done_1h", "macos", "1"),
+            cc("cc:pool_pass_ratio_1h", "macos", "0"),
+            cc("cc:pool_done_5h", "unity", "10"),
+        ]));
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!((g.pass_1h, g.pass_5h), (Some(0.75), None));
+        let head = g.head(|s| format!("{}m", s / 60));
+        assert!(
+            head.contains(", 4 done 1h (75% passed), 10 done 5h, "),
+            "{head}"
+        );
     }
 }

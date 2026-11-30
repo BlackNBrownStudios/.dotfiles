@@ -23,6 +23,8 @@ printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 case "$1 $2" in
 'pr view')
   case "$*" in
+  # labelled: whether the PR carries the gate-change label (false when absent)
+  *'"gate-change"'*) cat "$NOTES_FIXTURE/labelled" 2>/dev/null || echo false ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)
@@ -105,6 +107,9 @@ case "$1 $2" in
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
+  # checks.held: gate_label_ask's read of the checks other than gate guard still red or pending, a JSON
+  # list ([] when absent); it exits 1 as gh does while a check (gate guard) fails
+  *'gate guard'*) cat "$NOTES_FIXTURE/checks.held" 2>/dev/null || echo '[]'; exit 1 ;;
   # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
   *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
   # checks.cancelled: the checks as JSON after a green watch (agent-land picks the cancelled ones), one
@@ -180,7 +185,15 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
 # head.files: the head's own changes (diff <mb> HEAD; nothing when absent)
-diff) case "${*: -1}" in
+# hunks.base, hunks.head: the `@@` lines of diff -U0 <mb> <base|HEAD> -- <file>, for every file; with
+# hunks.<base|head>.<file's basename> beside them, that file's own (nothing when absent: no readable
+# hunk, which counts as near). The call must carry the merge base, or the diff fails.
+diff) case "$*" in *' -U0 '*)
+  case "$*" in *' 5eedbase5eedbase '*) ;; *) exit 1 ;; esac
+  k=base; case "$*" in *' HEAD -- '*) k=head ;; esac
+  for f in "$NOTES_FIXTURE/hunks.$k.$(basename "${*: -1}")" "$NOTES_FIXTURE/hunks.$k"; do [ ! -f "$f" ] || { cat "$f"; break; }; done
+  exit 0 ;; esac
+  case "${*: -1}" in
   HEAD...*) cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
   *) cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
