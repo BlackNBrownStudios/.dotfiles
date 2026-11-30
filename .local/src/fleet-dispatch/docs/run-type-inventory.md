@@ -123,7 +123,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/bin/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/bin/fleet-bench` | `canary_*` | owner | the canary run type: its tasks, queue, lanes, scoring, matrix and retirement, all for replays of a merged PR | item_match | open |
-| `.local/bin/fleet-bench` | `chain_links` | branch | a failed run with no end counts unless it is a canary (`run_mode`) | item_match | done |
+| `.local/bin/fleet-bench` | `chain_links` | branch | a failed run with no end counts unless it is a canary (`run_mode_is`) | item_match | done |
 | `.local/bin/fleet-bench` | `cmd_canary` | owner | the canary verbs: start, score, verdict, queue and the lanes | judged_by | keep |
 | `.local/bin/fleet-bench` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/bin/fleet-bench` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
@@ -133,7 +133,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/fleet-bench` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | open |
 | `.local/bin/fleet-bench` | `ledger_points` | branch | points count the claude sources only | default | open |
 | `.local/bin/fleet-bench` | `main` | name | the canary verb | judged_by | keep |
-| `.local/bin/fleet-bench` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode` | harnesses | done |
+| `.local/bin/fleet-bench` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode_is` | harnesses | done |
 | `.local/bin/fleet-bench` | `models_section` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
 | `.local/bin/fleet-bench` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
 | `.local/bin/fleet-bench` | `parity_kpi` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
