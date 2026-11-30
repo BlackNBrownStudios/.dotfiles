@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # TRIAGE, PROJ and SHEET are read by the suites that load this file
 # agentctl-inbox-triage: outbox and inbox lines become typed rows, through `notes outbox move`
 # and `notes ptask file` only.
 #

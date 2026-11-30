@@ -426,7 +426,7 @@ make_unfillable_submodule() {
 @test "a recycle fills an empty submodule over the host's own credentials, scoped to the update" {
   # ar-3218: on razer-laptop the clone of External/unity-core went to ssh with no GitHub key, and
   # of External/asset-library to Forgejo with no credential in the store. Stubs stand in for
-  # github_over_https and so_forgejo_git_env (their own tests: origin_repo.bats, session_outcomes.bats),
+  # github_over_https and so_forgejo_git_env (their own tests: origin_repo.bats, session_outcomes/*.bats),
   # so a URL only the GitHub stub can rewrite proves the update ran under both, and nothing else did.
   make_empty_submodule
   git -C "$MAIN" config submodule.sub.url gh.invalid:o/sub.git

@@ -636,7 +636,7 @@ jobs:
         with:
           pattern: junit-*
           path: junit
-      # bats names a suite by its file's basename, and seven basenames exist in two tiers
+      # bats names a suite by its file's basename, and a basename can exist in two tiers
       # (unit/dotfiles_drift.bats, integ/dotfiles_drift.bats). The artifact name carries the tier.
       - name: Name each suite by tier
         id: tiers
