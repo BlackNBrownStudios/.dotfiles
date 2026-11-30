@@ -2871,6 +2871,10 @@ the_ask() { find "$HOME/.agent/asks/${1:-demo}" -name '*.md'; }
   run cat "$(the_ask)"
   assert_line 'status: pending'
   rm -rf "$HOME/.agent/asks/demo"
+  # a prose mention of capability: before the key line does not hide the key
+  run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  rm -rf "$HOME/.agent/asks/demo"
   # negative control: another type needs no key
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
   run "$AGENT_ASK" post --project demo 're-run forgejo run 65?'

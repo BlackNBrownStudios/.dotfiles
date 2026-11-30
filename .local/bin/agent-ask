@@ -3166,11 +3166,12 @@ post_settle() {
 
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
-# for every other post) for a credential we hold or a physical action, 1 when the ask is not routed. <extra> is non-empty for
+# for every other post) for a credential we hold, an action ask that names no human-only capability
+# key, or a physical action, 1 when the ask is not routed. <extra> is non-empty for
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
 route_knowledge() {
-  local f="$1" held type
+  local f="$1" held type keys
   [ "$2" = question ] && [ -z "$3" ] || return 1
   type="$(field "$f" judge_type)"
   case "$type" in
@@ -3185,9 +3186,10 @@ route_knowledge() {
   esac
   case "$type" in
     credential_or_account | human_physical_action)
-      if held="$(capability_unkeyed "$f")" &&
+      keys="$(human_only_keys)"
+      if held="$(capability_unkeyed "$f" "$keys")" &&
           close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
-        echo "agent-ask post: no ask filed: $held. Any action outside the human-only table of $AGENT_ASK_CAPABILITIES_DOC is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: $(human_only_keys | paste -sd' ')." >&2
+        echo "agent-ask post: no ask filed: $held. Any action outside the human-only table of $AGENT_ASK_CAPABILITIES_DOC is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: $(paste -sd' ' <<<"$keys")." >&2
         return 2
       fi ;;
   esac
@@ -3202,23 +3204,26 @@ human_only_keys() {
     on && $2 ~ /^ *`[a-z0-9-]+` *$/ { k = $2; gsub(/[ `]/, "", k); print k }' "$AGENT_ASK_CAPABILITIES_DOC" 2>/dev/null
 }
 
-# capability_unkeyed <file>: when the ask's context names no key of the human-only table on a
-# `capability: <key>` line, print why and succeed. An unreadable doc, or one with no keys, is no
-# refusal, said on stderr, so a moved doc cannot keep a human-only ask from the human.
+# capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only
+# keys, one per line) as `capability: <key>`, print why and succeed. Any such token that is a key
+# passes, so prose that says "capability:" before the key line cannot hide it. No keys (the doc
+# unreadable or moved) is no refusal, said on stderr, so a moved doc cannot keep a human-only ask
+# from the human.
 capability_unkeyed() {
-  local key
-  if [ -z "$(human_only_keys)" ]; then
+  local named key
+  if [ -z "$2" ]; then
     echo "agent-ask post: no human-only keys read from $AGENT_ASK_CAPABILITIES_DOC; no action ask is checked" >&2
     return 1
   fi
-  key="$(field "$1" context | grep -oE 'capability: *[A-Za-z0-9-]+' | head -n1 | sed 's/^capability: *//')"
-  if [ -z "$key" ]; then
+  named="$(field "$1" context | grep -oE '(^|[^A-Za-z0-9_-])capability: *[A-Za-z0-9-]+' | sed 's/^.*capability: *//')"
+  if [ -z "$named" ]; then
     echo 'an action ask with no capability: line'
-  elif ! human_only_keys | grep -qxF -- "$key"; then
-    printf 'capability %s is no key of the human-only table\n' "$key"
-  else
-    return 1
+    return 0
   fi
+  while IFS= read -r key; do
+    grep -qxF -- "$key" <<<"$2" && return 1
+  done <<<"$named"
+  printf 'capability %s is no key of the human-only table\n' "$(head -n1 <<<"$named")"
 }
 
 # route_physical <file>: a physical action is no decision, so the pending ask becomes a row on the
