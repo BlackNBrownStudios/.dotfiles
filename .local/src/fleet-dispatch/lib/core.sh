@@ -480,7 +480,7 @@ main() {
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;;
-    stats) shift; cmd_stats "$@" ;;
+    stats) shift; dispatch_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;

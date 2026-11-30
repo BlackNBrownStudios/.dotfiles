@@ -251,7 +251,7 @@ cmd_human_work() {
   return 0
 }
 
-queue_stats() {
+cmd_stats() {
   local json="" flow=false since flows=null
   since="$(since_day 7)"
   while [ $# -gt 0 ]; do

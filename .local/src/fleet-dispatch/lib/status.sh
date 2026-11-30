@@ -541,7 +541,7 @@ kick_lag() {
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
 # the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
-cmd_stats() {
+dispatch_stats() {
   local now q aq flow since started pass=null hr=null board held_since
   case "${1:-}" in
     "") ;;
