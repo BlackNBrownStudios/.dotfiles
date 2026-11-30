@@ -127,7 +127,7 @@ sandbox_tool_files() {
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
   # hub-figure (a repo bin on PATH) keeps its cache in XDG_RUNTIME_DIR (the sandbox's by now:
   # sandbox_detach_env ran first) and asks the host's `hub` when it is stale: a test with no hub-figure stub read the workstation's
-  # live figure (agent_ask.bats count --all printed 31, not ?). Point both inside the sandbox;
+  # live figure (agent_ask_judge.bats count --all printed 31, not ?). Point both inside the sandbox;
   # hub-figure test sets its own after sandbox_init, and a `hub` stub in $SANDBOX/bin is the one it asks.
   export HUB_FIGURE_CACHE="$SANDBOX/tmp/hub-figure.json" HUB_FIGURE_HUB="$SANDBOX/bin/hub"
 }
@@ -237,7 +237,7 @@ sandbox_detach_env() {
 
   # agent-queue's order ages a queued item from its ready time to the wall clock (AGENT_QUEUE_AGE_STEP),
   # and fixtures carry fixed past dates, so the date a suite runs would decide their order. Off for
-  # every test; agent_queue.bats "ranks one tier higher" sets a step and a whole AGENT_QUEUE_NOW.
+  # every test; agent_queue_order.bats "ranks one tier higher" sets a step and a whole AGENT_QUEUE_NOW.
   export AGENT_QUEUE_AGE_STEP=0
 
   # A runner shell that exports NO_COLOR or PANEL_NO_COLOR would blank every palette the
@@ -251,7 +251,7 @@ sandbox_detach_env() {
   export AGENT_ASK_NO_RESUME=1
 
   # `agent-ask post` starts the answer judge, a real model call through agentctl-run. Off for
-  # every test; agent_ask.bats turns it on with a fake judge command.
+  # every test; agent_ask/common.bash turns it on with a fake judge command.
   export AGENT_ASK_NO_JUDGE=1
 
   # Detach from every real notification channel. agent-notify is stubbed below, but a few
