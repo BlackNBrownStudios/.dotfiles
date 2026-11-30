@@ -417,7 +417,8 @@ cmd_due() {
   # hold is a hold decision; both are the shepherd's step 1. So is a parked session on a CLEAR
   # machine with no hold: nothing else ever resumes it. A park that has an owner (its ledger
   # why) is left out: a budget park (why=budget) paged the human, who decides when it resumes, and
-  # fleet-dispatch resumes its preempts (why=preempt) once their run units free.
+  # fleet-dispatch resumes its preempts (why=preempt) once their run units free and its PR waits
+  # (why=pr) on the PR's merge, close or red head (unpark_pr_waits).
   # Only load holds count: a resource hold (bad RAM until a memtest) or a desktop claim is not
   # about load, so a CLEAR machine is no reason to lift it (ar-2605).
   local verdict holds parked owned
@@ -1298,9 +1299,9 @@ cmd_say() {
   [ -n "$server" ] && [[ "$pane" == %* ]] || die "say: $target has no tmux pane to type into"
   [ "$host" = - ] || pane_lib || die "say: cannot load the fleet hosts library"
   mkdir -p "$LEDGER" || die "cannot create $LEDGER"
-  # One say at a time, and the ledger (not the state document, a minute old) read under that lock, so
-  # a retry or a second call before the document refreshes types nothing twice.
-  ( flock 9; say_send "$sid" "$target" "$pane" "$host" "$server" "$fact" "$text" ) 9>"$LEDGER/say.lock"
+  # One say at a time, and the ledger (not the state document, a minute old) read under that lock, so a retry or a second call before the document refreshes types nothing twice.
+  # The nudge starts with its typed-prefixes.conf line, or it reads as the human: agent-ask settle-session took one for the human's answer and dropped the session from its ask (ar-6756).
+  ( flock 9; say_send "$sid" "$target" "$pane" "$host" "$server" "$fact" "Shepherd nudge: $text" ) 9>"$LEDGER/say.lock"
 }
 
 # say_send <sid> <target> <pane> <host|-> <server> <fact> <text>: cmd_say's send and mark, under its lock.

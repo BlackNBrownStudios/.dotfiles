@@ -102,6 +102,25 @@ prs_stub() {
   assert_equal "$(agent-queue show pr-p-game-9 --json | jq -r .pr)" 'p/game#9'
 }
 
+@test "adopt-prs: two PRs of a repo whose slug passes agent-queue's 40-character cut get two items" {
+  project a-long-game-repository beta "$SANDBOX/repos/long"
+  : > "$SANDBOX/prs.jsonl"
+  stranded someorganization/a-long-game-repository#3501 SUCCESS MERGEABLE
+  stranded someorganization/a-long-game-repository#3502 FAILURE MERGEABLE
+  prs_stub
+  run cmd_adopt_prs
+  assert_success
+  refute_output --partial 'could not queue'
+  local s1 s2
+  s1=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3501") | .slug')
+  s2=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3502") | .slug')
+  [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ] || fail "one item each was not filed: '$s1' '$s2'"
+  [ "${#s1}" -le 40 ] && [[ $s1 == *-3501 ]] || fail "slug $s1 does not fit 40 or lost its PR number"
+  # A second probe finds both by slug and adopts neither again.
+  run cmd_adopt_prs
+  refute_output --partial adopted
+}
+
 @test "adopt-prs: an argument it does not know is refused before anything is read or written" {
   : > "$SANDBOX/prs.jsonl"; prs_stub
   run cmd_adopt_prs --dry

@@ -569,7 +569,18 @@ so_forgejo_pr() {
 # PR #1521 (head 1fbd16c8) run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green
 # at 13:14:08, and agent-land refused a head whose newer run was green (2026-11-25, ar-5884). A failed
 # page fails the read, which callers retry as a lost one. After so_forgejo_auth.
+# Each entry keeps its context too, so pr-ci.sh's CI_JQ drops agent-land's REVIEW_CONTEXT verdict here
+# as it does on GitHub.
 so_forgejo_checks() {
+  local all
+  all=$(so_forgejo_statuses "$1" "$2") || return 1
+  jq -c 'map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
+    | group_by([.context, ._run]) | map(max_by(.id))
+    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, context, detailsUrl: .target_url})' <<<"$all"
+}
+# so_forgejo_statuses <repo> <sha> -> every commit status on <sha> as one JSON array, all pages; a failed
+# page fails the read. After so_forgejo_auth.
+so_forgejo_statuses() {
   local page=1 got all=''
   while :; do
     got="$(so_forgejo_get "$1" "commits/$2/statuses?limit=$SO_FORGEJO_PAGE&page=$page")" || return 1
@@ -577,9 +588,7 @@ so_forgejo_checks() {
     [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
   done
-  jq -cs 'add // [] | map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
-    | group_by([.context, ._run]) | map(max_by(.id))
-    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, detailsUrl: .target_url})' <<<"$all"
+  jq -cs 'add // []' <<<"$all"
 }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
