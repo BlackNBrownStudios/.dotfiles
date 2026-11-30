@@ -971,6 +971,39 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
 }
 
 #[test]
+fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
+    let sheet_ids = |q: &Queue| -> Vec<String> {
+        build_all(Some(&state()), Some(q), Some(&board()), None, NOW)
+            .needs
+            .iter()
+            .filter(|n| n.kind == Kind::Sheet && n.id != "tr-51") // tr-51 is the ask test's
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    // Running with no session, so it is no need itself, and its row was never started: its `row:`
+    // and `takes:` still name open human rows.
+    let mut running = item("works", State::Running, None);
+    running.row = Some("trader:tr-117".into());
+    running.takes = Some("trader:tr-50".into());
+    let mut q = Queue {
+        items: vec![running],
+        ..Default::default()
+    };
+    assert!(sheet_ids(&q).is_empty());
+    // Negative control: with `takes` and `row` gone, every open row is listed again.
+    q.items[0].takes = None;
+    q.items[0].row = None;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+    // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
+    // nothing.
+    q.items[0].takes = Some("trader:tr-50".into());
+    q.items[0].state = State::Queued;
+    assert_eq!(sheet_ids(&q), ["tr-117"]);
+    q.items[0].state = State::Done;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+}
+
+#[test]
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
     mail.project = Some("agent-runtime".into());

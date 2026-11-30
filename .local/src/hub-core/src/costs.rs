@@ -248,8 +248,8 @@ pub struct Costs {
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
-    /// The Allowance and Pace config sections: the `pace.*` settings, the burn allowance in force
-    /// and its schedule (`settings`).
+    /// The Allowance section: the burn allowance in force (`settings`); the numbers themselves are
+    /// the Settings tab's.
     pub pace: crate::settings::View,
     /// The Consumers section's inputs: the gateway snapshot and the runners' confs.
     pub consumers: crate::gateway::Read,

@@ -4,7 +4,7 @@ The one home for CI doctrine across every repo the fleet works in. Each rule is 
 
 ## Tiers
 
-- The PR gate runs what the change can affect plus a small broad set. Why: a run-everything gate held playground PRs 3 to 15 hours (playground `docs/operations/ci.md` rule 1, #993, #1553); the platform scopes by the turbo graph (`PIPELINES.md` "CI cost policy").
+- The PR gate runs what the change can affect plus a small broad set. Why: a run-everything gate held playground PRs 3 to 15 hours (playground `docs/operations/ci.md` rule 1, #993, #1553); the platform scopes by the turbo graph (platform `.github/actions/affected`).
 - The picker fails open: a lookup failure, a root config change or a harness change runs everything, and the job summary says which. Why: a picker that fails closed reports green on work it never ran (platform `.github/actions/affected`).
 - A picker that misses a dependency is taught that dependency, with a test and a replay of past picks; the gate is never widened. Why: each widening grows the gate back to the full suite (playground rule 1).
 - Every push to main, or a nightly on main, runs the full suite. Why: branch protection does not require up-to-date branches, so the run after the merge is the only test of the merged tree (platform `PIPELINES.md`).
