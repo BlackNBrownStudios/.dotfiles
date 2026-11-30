@@ -54,20 +54,6 @@ pub(crate) struct Ctx {
 /// onto a board (the human, 2026-11-23). Every agent-board sweep strips it ([`sections`]).
 pub(crate) const BACKLOG: &str = "tier:backlog";
 
-/// Is `line` in the Backlog tier.
-pub(crate) fn in_backlog(line: &str) -> bool {
-    md::marker_of(line).is_some_and(|m| m.split_whitespace().any(|t| t == BACKLOG))
-}
-
-/// `line` with its [`BACKLOG`] token on or off, its bytes kept when it already says so.
-pub(crate) fn with_backlog(line: &str, on: bool) -> String {
-    match (in_backlog(line), on) {
-        (false, true) => md::add_marker(line, BACKLOG),
-        (true, false) => md::remove_marker_token(line, BACKLOG),
-        _ => line.to_string(),
-    }
-}
-
 /// Is the row a plan-chain phase whose gate is open: it carries a `#after/<id>` (read before its
 /// marker comment) and no such `<id>` is in `waiting`, this sheet's open rows not yet started.
 /// A phase behind an unstarted one cannot run today, so it takes a slot like any row; starting
@@ -432,7 +418,7 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     // The retired Backlog tier: an agent-board row carries no token.
     if ctx.tiered {
         for b in open.iter_mut().chain(done.iter_mut()) {
-            b[0] = with_backlog(&b[0], false);
+            b[0] = md::remove_marker_token(&b[0], BACKLOG);
         }
     }
     // Rows aimed past the open version sort last whatever their rank.

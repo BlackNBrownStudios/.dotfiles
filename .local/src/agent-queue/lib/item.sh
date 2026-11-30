@@ -407,8 +407,8 @@ order_filter() {
   [[ " $* " != *" queued "* ]] || mix="$(mix_json)"
   rows="$(row_prios "$@")"
   [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
-  printf '%s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
-    "$CHAIN_JQ" "$CLASS_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
+  printf '%s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
+    "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
 }
 
 # list_files <states...> [--date D] [--since D] -> appends the caller's FILES with the item files in

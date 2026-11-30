@@ -155,6 +155,8 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # shellcheck source=../lib/launch-ready.sh
 . "$SHEPHERD_BIN/../lib/launch-ready.sh"   # launch_ready: what the pass pane shows once bypass is on
+# shellcheck source=../lib/board-keys.sh
+. "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
 # agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
 # budget.sh checks the conf's day and hour caps over those lines before a pass starts.
 AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
