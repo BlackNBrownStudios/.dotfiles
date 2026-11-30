@@ -150,7 +150,9 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+# The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
+# made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
 # can assert the whole command line.
 mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }
