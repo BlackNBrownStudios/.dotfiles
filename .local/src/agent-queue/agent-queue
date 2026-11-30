@@ -301,6 +301,10 @@ AQ_EX_HELD=5
 # An add whose own story row notes refused for similar open rows (its exit 5, a hand session's check): no
 # item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
 AQ_EX_SIMILAR=7
+# An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
+# meets only the cap, so reconcile_plans reads this as "the board is full today" (ar-4900). It shares 6 with
+# move's AQ_EX_WATCH_OPEN: each is read only from its own verb.
+AQ_EX_GATED=6
 AQ_CAP="${AGENT_QUEUE_CAP:-30}"
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
