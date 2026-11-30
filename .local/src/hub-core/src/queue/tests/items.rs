@@ -312,7 +312,8 @@ fn an_item_hands_on_every_key_agent_queue_printed() {
     let items = parse(LIST);
     let back = serde_json::to_value(&items[0]).unwrap();
     let mut orig: Value = serde_json::from_str(LIST.lines().next().unwrap()).unwrap();
-    orig["title"] = "Pick a side".into();
+    orig["title"] = serde_json::to_value(&items[0].title).unwrap();
+    assert_eq!(items[0].title.full(), "Pick a side");
     assert_eq!(
         back, orig,
         "agent and file ride in extra; parse adds the title"

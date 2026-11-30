@@ -138,7 +138,7 @@ mod tests {
     }
 
     const WORST: &str = concat!(
-        r#"{"session_id":"6f296b73-b7a5-4f30-8046-5d583d1f7c61","project":"dotfiles","title":"fix the gate","friction":11,"why":"2 x 1 closed unmerged + 9 nudges","cost_usd":41.2,"duration_s":22200,"prs_merged":24,"prs_open":0,"prs_closed_unmerged":1,"activity":{"tool_calls":3}}"#,
+        r#"{"session_id":"6f296b73-b7a5-4f30-8046-5d583d1f7c61","project":"dotfiles","title":"fix the gate\nthe pasted log under it","friction":11,"why":"2 x 1 closed unmerged + 9 nudges","cost_usd":41.2,"duration_s":22200,"prs_merged":24,"prs_open":0,"prs_closed_unmerged":1,"activity":{"tool_calls":3}}"#,
         "\n",
         "not json\n",
         r#"{"session_id":"aa","friction":1}"#,

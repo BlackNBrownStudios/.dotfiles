@@ -674,7 +674,7 @@ fn parses_ask_rows() {
     assert_eq!(asks[0].created, None);
     let q = format!("{}fix? More after it.", "which ".repeat(30));
     let a = &parse_asks(&format!("L1\tbnb\t\tpending\tquestion\t{q}\ta|b\n"))[0];
-    assert_eq!((a.title.text(), a.body.as_str()), (q.as_str(), ""));
+    assert_eq!((a.title.full(), a.body.as_str()), (q.as_str(), ""));
     // option_notes, context and recommend_why trail the row (agent-ask list appends only).
     let noted = "N1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\t\t\tdo a|do b\tthe background\tit is cheaper\n";
     let a = &parse_asks(noted)[0];
