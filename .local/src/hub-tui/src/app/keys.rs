@@ -97,6 +97,22 @@ impl App {
                 }
                 return true;
             }
+            if k.code == KeyCode::Char('I')
+                && self.pv.table.typing.is_none()
+                && !self.pv.sfocus
+                && !self.pv.dfocus
+                && !self.pv.cfocus
+                && !self.pv.lfocus
+            {
+                if let Some(c) = self.pv.selected(&cards) {
+                    self.intake_act(
+                        c.profile.clone(),
+                        c.name.clone(),
+                        hub_core::projects::next_intake(&c.intake),
+                    );
+                }
+                return true;
+            }
             // The Ladder before its read says it is reading; Esc goes back.
             if self.pv.lfocus {
                 if let Some(l) = &self.ladder {

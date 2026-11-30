@@ -707,6 +707,14 @@ fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
             },
             if c.prio == "focus" { p.head() } else { p.dim() },
         ),
+        Span::styled(
+            if c.intake == "paused" {
+                ", intake paused"
+            } else {
+                ""
+            },
+            p.dim(),
+        ),
     ];
     clip_line(Line::from(spans), w)
 }

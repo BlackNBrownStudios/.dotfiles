@@ -16,6 +16,8 @@
 //! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
+//! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
+//! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
 //! Only the person's own words (`--want`, a person at a terminal) pass it (the human, 2026-11-29:
 //! "remove the exempts causing it to go in, we need intake done now"); every other writer is held.
 
@@ -210,6 +212,14 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     })
 }
 
+/// Why a paused board (`#intake/paused`, `notes projects --intake`) takes no new agent row: the cap
+/// at 0 for this one board, with the way back named.
+fn paused_why(project: &str) -> String {
+    format!(
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
+}
+
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
 /// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
@@ -227,7 +237,11 @@ pub(crate) fn cap_refusal(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
     let taken = admitted(&events, project) + pending;
-    let why = cap_why(project, taken, cap);
+    let why = if crate::projects::intake_paused(p, project) {
+        Some(paused_why(project))
+    } else {
+        cap_why(project, taken, cap)
+    };
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
