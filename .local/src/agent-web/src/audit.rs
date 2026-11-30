@@ -154,6 +154,13 @@ pub const ROUTES: &[Route] = &[
         &["name"],
         &["profile", "prio", "hours"],
     ),
+    route(
+        "POST",
+        "/api/projects/intake",
+        |_| "project.intake-set".into(),
+        &["name"],
+        &["profile", "intake"],
+    ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",

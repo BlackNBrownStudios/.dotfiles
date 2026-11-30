@@ -314,6 +314,50 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
+@test "a board whose daily cap refused a plan takes none of that project's plans before the next local day (ar-4900)" {
+  plan_reconcile_fixture
+  approved_plan second gone-too
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: queued 0 of 2 items from x.md; the board'"'"'s daily cap refused x-p2" >&2; exit 6 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  # the first refusal ends the project's day: the second plan is not tried, nothing is said or marked filed
+  assert_equal "$(adds)" 1
+  refute_output --partial 'could not file the phases of'
+  grep -q "left orphan.md and game's other plans for tomorrow: its board's daily cap is spent (agent-queue: queued 0 of 2" "$FLEET_DISPATCH_DIR/log.md"
+  grep -qxF "game"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-capped"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a capped plan is marked filed"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  # a mark from an earlier day holds nothing: the plan is tried again, and the file keeps only today's line
+  printf 'game\t2026-01-01\n' > "$FLEET_DISPATCH_DIR/plans-capped"
+  run reconcile_plans
+  assert_equal "$(adds)" 2
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-capped")" "game"$'\t'"$(date +%F)"
+}
+
+@test "a loose row's phase the daily cap refused stays written, and its project is left for the day (ar-4900)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$HOME/.claude/plans/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: queued 0 of 1 items from x.md; the board'"'"'s daily cap refused x-p2" >&2; exit 6 ;;
+esac; exit 0'
+  loose_row ar-90 '' 'feat(x): the row the item works'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this #size/s"}' > "$NOTES_FIXTURE/log.jsonl"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
+  grep -qxF "game"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-capped"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a capped loose phase is marked filed"
+  refute_output --partial 'filing them left for next pass'
+  # the same day: no add, and the written phase is not appended twice
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
+}
+
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
   stub agent-ask 'echo other-session'
   stub agent-queue 'true'
@@ -1794,6 +1838,22 @@ esac'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
 }
 
 @test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {

@@ -45,10 +45,10 @@ pub fn load(runner: &dyn Runner) -> Loaded {
 }
 
 /// The list's columns, `Card`'s `Row::COLUMNS` in order, so the sort's mark lands on its header.
-const HEADER: [&str; 22] = [
-    "PROJECT", "STATE", "PROFILE", "STAGE", "VERSION", "PRIO", "OPEN", "NET7D", "DOING", "HOT",
-    "DONE", "7D", "PTS", "PTS7D", "WINDOW", "DUE", "PACE/WK", "RUN", "WAIT", "QUEUED", "SHIPPED",
-    "OLDEST",
+const HEADER: [&str; 23] = [
+    "PROJECT", "STATE", "PROFILE", "STAGE", "VERSION", "PRIO", "INTAKE", "OPEN", "NET7D", "DOING",
+    "HOT", "DONE", "7D", "PTS", "PTS7D", "WINDOW", "DUE", "PACE/WK", "RUN", "WAIT", "QUEUED",
+    "SHIPPED", "OLDEST",
 ];
 
 #[derive(Debug)]
@@ -713,6 +713,14 @@ fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
             },
             if c.prio == "focus" { p.head() } else { p.dim() },
         ),
+        Span::styled(
+            if c.intake == "paused" {
+                ", intake paused"
+            } else {
+                ""
+            },
+            p.dim(),
+        ),
     ];
     clip_line(Line::from(spans), w)
 }
@@ -1027,6 +1035,14 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
             dash(&c.prio),
             if c.prio == "focus" { p.head() } else { p.dim() },
         ),
+        cell(
+            dash(if c.intake == "paused" { "paused" } else { "" }),
+            if c.intake == "paused" {
+                p.warn()
+            } else {
+                p.dim()
+            },
+        ),
         c.progress.open.to_string().into(),
         cell(projects::net_cell(c), warn_if(c.growing(), p)),
         c.doing.to_string().into(),
@@ -1248,9 +1264,9 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
             header: HEADER.to_vec(),
             rows: shown.iter().map(|c| row(c, p)).collect(),
             keep: vec![
-                0, 1, 14, 17, 18, 19, 9, 21, 6, 7, 3, 16, 20, 8, 10, 12, 13, 11, 15, 4, 5, 2,
+                0, 1, 15, 18, 19, 20, 10, 22, 7, 8, 3, 17, 21, 9, 11, 13, 14, 12, 16, 4, 5, 2, 6,
             ],
-            right: (6..HEADER.len()).collect(),
+            right: (7..HEADER.len()).collect(),
             mark: pv.table.mark::<Card>(),
             ..Default::default()
         }

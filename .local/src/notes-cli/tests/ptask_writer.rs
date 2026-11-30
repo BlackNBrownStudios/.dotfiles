@@ -5,10 +5,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
 #[path = "ptask_writer/epics.rs"]
 mod epics;
-
+#[path = "ptask_writer/judged.rs"]
+mod judged;
 struct Home(PathBuf);
 
 #[test]
