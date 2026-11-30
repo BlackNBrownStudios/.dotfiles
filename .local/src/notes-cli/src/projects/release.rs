@@ -246,6 +246,69 @@ pub(super) fn sort_agent_board(
     md::write_atomic(&board, &s.content)
 }
 
+/// The closed rows already in the open version's agent note `path`, both lanes' sections, sorted
+/// for the tag closing it as the board's are: a row closes into the note as it lands, before any
+/// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
+/// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
+/// written first: a failure leaves a row in both, and a re-run writes a row with an id once
+/// (`archive_blocks`). Why: v0.5.7 of the playground froze 66 rows merged after its tag (ar-5591).
+pub(super) fn sort_agent_note(
+    dir: &Path,
+    name: &str,
+    path: &Path,
+    (tag, next): (V, V),
+    family: &crate::shipped::Family,
+) -> Result<()> {
+    use crate::shipped::Place;
+    let Ok(note) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let lines: Vec<&str> = note.lines().collect();
+    let versions = dir.join("versions");
+    let has_note = |v: V| versions.join(format!("{}.md", fmt_version(v))).exists();
+    let mut cut: Vec<std::ops::Range<usize>> = Vec::new();
+    for lane in [
+        crate::agent_sheet::Lane::Agent,
+        crate::agent_sheet::Lane::Human,
+    ] {
+        let section = project_tasks::archive_section(lane);
+        let Some(span) = md::section_span(&lines, section) else {
+            continue;
+        };
+        let mut earlier: std::collections::BTreeMap<V, Vec<Vec<String>>> = Default::default();
+        let mut waiting: Vec<Vec<String>> = Vec::new();
+        // A section's rows are read in the section alone, so no brief runs past its end.
+        let body = lines[span.clone()].join("\n");
+        for r in project_tasks::done_rows(&body)
+            .into_iter()
+            .map(|r| span.start + r.start..span.start + r.end)
+            .filter(|r| !md::is_dropped(lines[r.start]))
+        {
+            let block: Vec<String> = lines[r.clone()].iter().map(|l| l.to_string()).collect();
+            match crate::shipped::place(family.row(lines[r.start]), tag, has_note) {
+                Place::Earlier(v) => earlier.entry(v).or_default().push(block),
+                Place::Waits => waiting.push(block),
+                Place::Stays => continue,
+            }
+            cut.push(r);
+        }
+        ship_earlier(dir, name, &earlier, section)?;
+        if !waiting.is_empty() {
+            project_tasks::archive_blocks(dir, name, Some(next), section, &waiting)?;
+            println!(
+                "agent note: {} closed row(s) not in {}: moved to {}",
+                waiting.len(),
+                fmt_version(tag),
+                fmt_version(next)
+            );
+        }
+    }
+    if cut.is_empty() {
+        return Ok(());
+    }
+    md::write_atomic(path, &project_tasks::cut_rows(&note, &cut))
+}
+
 /// The sheet's side of [`sort_by_tag`]: `content` with the closed rows of `cur` the tag missed
 /// aimed at `next`, and the rows an earlier tag shipped, by version. No family changes nothing.
 pub(super) fn sort_sheet(
@@ -295,7 +358,7 @@ pub(super) fn sort_by_tag(
         rows,
         t,
         next,
-        |c, r| family.shipped(c, r),
+        |line| family.row(line),
         |v| versions.join(format!("{}.md", fmt_version(v))).exists(),
     );
     if s.waiting > 0 {
@@ -441,11 +504,11 @@ pub(super) fn carry_agent_board(dir: &Path, cur: V, next: V) -> Result<Vec<(Stri
     Ok(moved)
 }
 
-/// The agent board's half of a release, once the sheet's earlier tags shipped: the rows an earlier
-/// tag of the family shipped are sorted out, then on a carry the board's open rows tagged for this
-/// version go forward with the sheet's, so the frozen note lists them and the next window commits
-/// them. A retag moves no row between files, so it is written before the freeze: a failure after
-/// it leaves rows aimed where they go. Returns the rows it carried.
+/// The agent board's half of a release, once the sheet's earlier tags shipped: the board and the
+/// version's agent note are sorted by tag ([`sort_agent_board`], [`sort_agent_note`]), then on a
+/// carry the board's open rows tagged for this version go forward with the sheet's, so the frozen
+/// note lists them and the next window commits them. Both are written before the freeze: a
+/// failure after them leaves rows aimed where they go. Returns the rows it carried.
 pub(super) fn forward_agent_board(
     dir: &Path,
     name: &str,
@@ -455,6 +518,8 @@ pub(super) fn forward_agent_board(
 ) -> Result<Vec<(String, u32)>> {
     if let Some((f, t)) = family {
         sort_agent_board(dir, name, cur, (t, next), f)?;
+        let note = agent_note_path(dir, &fmt_version(cur));
+        sort_agent_note(dir, name, &note, (t, next), f)?;
     }
     if !carry {
         return Ok(Vec::new());

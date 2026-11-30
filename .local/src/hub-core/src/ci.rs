@@ -275,7 +275,7 @@ pub struct JobKind {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Host {
     pub host: String,
-    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `cordoned` for a node that takes no job.
+    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `off for CI`, `cordoned` for a node that takes no job.
     pub state: String,
     /// Jobs running there (`Machine::busy`).
     pub busy: u32,
@@ -956,12 +956,13 @@ fn runs(infra: &Infra) -> Option<Runs> {
 
 /// When the queue drains: each kind's waiting jobs over what it finished in the last hour, the
 /// longest of them, since the kinds drain side by side. A kind with a queue and no job finished
-/// in the hour has no pace, so the whole answer says so rather than leave it out.
+/// in the hour has no pace, so the whole answer says so rather than leave it out. A pool switched
+/// off (`Pool::off`) never drains, so it is left out.
 fn drain(infra: &Infra) -> Option<Drain> {
     let queued: Vec<&crate::machines::Pool> = infra
         .pools
         .iter()
-        .filter(|p| p.waiting.is_some_and(|w| w > 0.0))
+        .filter(|p| p.waiting.is_some_and(|w| w > 0.0) && !p.off())
         .collect();
     if queued.is_empty() {
         return None;

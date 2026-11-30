@@ -699,7 +699,7 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         }
         (_, _, _, Some(n), ..) => {
             let family = match (&a.checkout, &a.family) {
-                (Some(c), Some(f)) => Some(shipped::Family::load(c, f)?),
+                (Some(c), Some(f)) => Some(shipped::Family::load(c, f, a.merges.as_deref())?),
                 _ => None,
             };
             projects::release(
