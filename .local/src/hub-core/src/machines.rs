@@ -441,16 +441,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
                 c.sort_by(|a, b| a.0.cmp(&b.0));
                 mm.core_busy = c.into_iter().map(|(_, v)| v).collect();
             }
-            mm.state = match node_state.get(&h) {
-                Some(n) => n.clone(),
-                None if [mm.cpu, mm.load, mm.cores, mm.mem]
-                    .iter()
-                    .any(Option::is_some) =>
-                {
-                    "up".into()
-                }
-                None => NO_DATA.into(),
-            };
+            mm.state = state_of(&mm, node_state.get(&h));
             mm.level = mm.levels();
             mm
         })
@@ -463,6 +454,15 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             .then_with(|| a.host.cmp(&b.host))
     });
     (out, pools)
+}
+
+/// Its cluster node's state when it is one, else `up` with any reading and `NO_DATA` with none.
+fn state_of(m: &Machine, node: Option<&String>) -> String {
+    match node {
+        Some(n) => n.clone(),
+        None if [m.cpu, m.load, m.cores, m.mem].iter().any(Option::is_some) => "up".into(),
+        None => NO_DATA.into(),
+    }
 }
 
 /// GitHub's own runners as one machine, `ci::HOSTED`: its jobs by kind and repo
