@@ -265,6 +265,37 @@ EOF
   assert_output ''
 }
 
+@test "copy: a monolith split into a folder adds no copy of what it held, but a second copy of it does (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; echo 'helper() {'; echo '  echo one'; echo '}'; } >"$R/tool"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; echo 'helper() {'; echo '  echo one'; echo '}'; } >"$R/other"; a=$(commit)
+  rm "$R/tool"; ln -s src/tool/tool "$R/tool"; mkdir -p "$R/src/tool/lib"
+  { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; echo '. lib/helper.sh'; } >"$R/src/tool/tool"
+  { echo '#!/usr/bin/env bash'; echo 'helper() {'; echo '  echo one'; echo '}'; } >"$R/src/tool/lib/helper.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'helper() {'; echo '  echo one'; echo '}'; } >"$R/third.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'third.sh:2 copy function helper'
+}
+
+@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+  cnf 'block-lines 6'
+  : >"$R/README"; a=$(commit)
+  for t in one two; do
+    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+  done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  for t in three four; do printf '#!/usr/bin/env bash\nSPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")\n' >"$R/$t"; done; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'copy constant SPLIT_DIR'
+}
+
 @test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)

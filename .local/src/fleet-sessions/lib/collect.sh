@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 
-# collect_sources: read the queue, the panel and the pending asks into collect's locals (qall qjson qhand qheld qitems items panel off qblind restored PENDING_ASKS), by dynamic scope.
+# collect_sources: read the queue and the panel into collect's locals (qall qjson qhand qheld qitems items panel off qblind restored), by dynamic scope.
 collect_sources() {
   PROC_SNAP="$CACHE/procs"   # live_wait reads /proc into it on its first call
   off="$(off_default_checkouts)"
@@ -46,7 +46,6 @@ collect_sources() {
   if [ "$prc" -eq 3 ] && [ -n "$panel" ]; then echo + >> "$CACHE/blind"; else echo '*' >> "$CACHE/blind"; fi
   fi
   restored="$(restored_panes "$panel")"
-  PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
 }
 
 # collect_fields <line>: the panel row's own fields and its transcript time-use, read into the row locals.
@@ -369,8 +368,9 @@ collect() {
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
   heavy="$(heavy_panes)"; so_canon_init "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null || :
-  local panel items qjson qall qitems off qheld qhand qblind= PENDING_ASKS restored
+  local panel items qjson qall qitems off qheld qhand PENDING_ASKS restored qblind=
   collect_sources
+  PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; parked_lines "$panel"; remote_panel_lines; } | while IFS= read -r line; do
     [ -n "$line" ] || continue
     # close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).

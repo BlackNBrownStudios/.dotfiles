@@ -7,7 +7,7 @@ Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
 at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
-longer than at <base> (a new function counts from 0, one moved from another file from its old
+longer than at <base> (a new function counts from 0, one moved from another changed file, or from a monolith now a link into a tool folder, from its old
 length). The cap is LIMIT, unless the repo's SIZE_CONF at <base> gives the path one. That conf also
 caps whole files: a code file (those three languages, or TypeScript, JavaScript or C#) over its
 `files` cap at <head> and longer than at <base> prints `path file base->head lines, over N` (a new
@@ -20,7 +20,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a function or constant a changed file defined at <base> and defines no more at <head> was moved, and its new home adds no copy, as does the `# >>> fleet-split` block each split entry carries; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it puts in layers (a
@@ -115,6 +115,7 @@ CONST = {
     'sh': re.compile(r'^(?:readonly\s+|export\s+|declare\s+-[a-zA-Z]+\s+)?([A-Z][A-Z0-9_]{2,})=(.+)$'),
     'rs': re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+([A-Z][A-Z0-9_]{2,})\s*:[^=]+=\s*(.+?);?$'),
 }
+SPLIT_BLOCK = '# >>> fleet-split'
 TRIVIAL_VALUES = {'""', "''", 'true', 'false', 'True', 'False', 'None', '()', '[]', '{}'}
 
 # Lines a block copy does not count: comments, imports, and lines with no content of their own.
@@ -441,8 +442,13 @@ def consts(lang, text):
     content (empty, 0/1, true/false and the like are left out)."""
     out = {}
     pat = CONST[lang]
+    generated = False  # inside a block fleet-split writes, the same in every tool's entry by design
     for i, raw in enumerate(text.split('\n'), 1):
-        m = pat.match(raw)
+        if raw.startswith(SPLIT_BLOCK):
+            generated = True
+        elif raw.startswith('# <<< fleet-split'):
+            generated = False
+        m = None if generated else pat.match(raw)
         if not m:
             continue
         val = m.group(2).strip()
@@ -513,7 +519,23 @@ def cached(fn):
     return get
 
 
-def func_copies(files, tree, base, cwd, conf):
+def moved_defs(files, base, head, cwd):
+    """(function names, (NAME, value) constants) a changed file defined at <base> and defines no more
+    at <head>: a monolith split into a folder, or a function moved to a lib. Where they now stand is
+    no copy the change adds, only a place they were moved to."""
+    fns, cs = set(), set()
+    for was_path, _ in files:
+        was = blob(base, was_path, cwd)
+        lang = kind(was_path, was)
+        if not lang:
+            continue
+        now = blob(head, was_path, cwd)
+        fns |= set(top_defs(was_path, was)) - set(top_defs(was_path, now))
+        cs |= set(consts(lang, was)) - set(consts(lang, now))
+    return fns, cs
+
+
+def func_copies(files, tree, base, cwd, conf, moved=frozenset()):
     hits = []
     defs_of = cached(top_defs)
     for was_path, path in files:
@@ -522,7 +544,7 @@ def func_copies(files, tree, base, cwd, conf):
         lang, text = tree[path]
         old = set(top_defs(was_path, blob(base, was_path, cwd)))
         for name, line in sorted(top_defs(path, text).items(), key=lambda kv: kv[1]):
-            if name in old or ignored(name, conf):
+            if name in old or name in moved or ignored(name, conf):
                 continue
             other = next(((p, defs[name]) for p, (lg, t) in sorted(tree.items())
                           if p != path and lg == lang and name in t and name in (defs := defs_of(p, t))), None)
@@ -531,7 +553,7 @@ def func_copies(files, tree, base, cwd, conf):
     return hits
 
 
-def const_copies(files, tree, base, cwd, conf):
+def const_copies(files, tree, base, cwd, conf, moved=frozenset()):
     hits = []
     consts_of = cached(lambda p, lg, t: consts(lg, t))
     for was_path, path in files:
@@ -541,7 +563,7 @@ def const_copies(files, tree, base, cwd, conf):
         was = blob(base, was_path, cwd)
         old = set(consts(kind(was_path, was), was)) if kind(was_path, was) else set()
         for (name, val), line in sorted(consts(lang, text).items(), key=lambda kv: kv[1]):
-            if (name, val) in old or ignored(name, conf):
+            if (name, val) in old or (name, val) in moved or ignored(name, conf):
                 continue
             other = next(((p, c[(name, val)]) for p, (lg, t) in sorted(tree.items())
                           if p != path and name in t and (name, val) in (c := consts_of(p, lg, t))), None)
@@ -614,10 +636,11 @@ def copy_hits(files, base, head, cwd, conf_text=None):
         return []
     conf = parse_copy_conf(text)
     tree = code_tree(head, cwd, conf['skip'])
+    moved_f, moved_c = moved_defs(files, base, head, cwd)
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, base, cwd, conf) + const_copies(files, tree, base, cwd, conf)
+    return (func_copies(files, tree, base, cwd, conf, moved_f) + const_copies(files, tree, base, cwd, conf, moved_c)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
@@ -1200,7 +1223,7 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     base, head = argv
-    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMR', base, head], cwd)
+    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', base, head], cwd)
     if r.returncode != 0:
         print(f'shape-grow: git diff {base} {head}: {r.stderr.strip()}', file=sys.stderr)
         return 2
