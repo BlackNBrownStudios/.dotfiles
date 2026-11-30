@@ -176,7 +176,7 @@ function settingsHolds(h) {
       `${labelCell("since", esc(r.since), "n")}${labelCell("until", esc(r.until), "n")}${labelCell("why", esc(shownFull(r.reason)), `wrap ${r.level === "warn" ? "warn" : ""}`)}${labelCell("", act)}</tr>`;
   }).join("");
   const table = h.rows.length
-    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th data-role="glance">by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
+    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
   const form = h.dispatch_held
     ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
