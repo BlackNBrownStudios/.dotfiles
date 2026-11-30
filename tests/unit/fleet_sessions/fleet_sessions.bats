@@ -1296,6 +1296,7 @@ MD
 
 @test "queue_gate_of: the oldest gate's minutes, the repo it lands in and the PR agent-land names (ar-4303)" {
   # 2026-11-21 lab/dotfiles-agent-24 waited on a lander for unity-core-playground #2492 and its line read dotfiles #2492.
+  local qlive=""; local -a qline=() qvalid=(); local -A qidx=()  # collect declares the index q_index fills
   mkdir -p "$SANDBOX/wt"
   git -C "$SANDBOX/wt" init -q
   git -C "$SANDBOX/wt" remote add origin https://github.com/o/ucp.git
@@ -1327,7 +1328,6 @@ MD
   # flags before the number, and a number inside --phase text, are not the PR; the item's own pr: names the repo
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   printf '%s\n' '{"slug":"other","pr":"z/z#2492"}' '{"slug":"it","pr":"x/y#5 a/c#2492"}' > "$CACHE/qall"
-  local qlive; local -a qline qvalid; local -A qidx  # collect declares the index q_index fills
   q_index "$CACHE/qall"
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it 2492 --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
   gate=$!
