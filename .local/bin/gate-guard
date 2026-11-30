@@ -214,7 +214,7 @@ def passed_run(sha, pr):
     except (OSError, ValueError) as e:
         print("gate-guard: could not read the runs on %s (%s), so the label does not carry" % (sha[:9], e))
         return False
-    return any(r.get("head_sha") == sha and r.get("path") == CALLER and r.get("event") == "pull_request_target"
+    return any(r.get("head_sha") == sha and r.get("path") in CALLERS and r.get("event") == "pull_request_target"
                and r.get("conclusion") == "success" and pr in [p.get("number") for p in r.get("pull_requests") or []]
                for r in runs)
 
