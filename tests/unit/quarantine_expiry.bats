@@ -136,8 +136,9 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
 }
 
 @test "an owner dropped naming the rows its work moved to hands its entries to the first open one" {
-  # ucp-80 was dropped as moved to ucp-81 (closed) and ucp-82 (open); ucp-83 named ucp-84, which is
-  # closed and names nothing; ucp-85 names only ids no sheet has, so its sheet copy ucp-86 owns it
+  # ucp-80 was dropped as moved to ucp-81 (closed) and ucp-82 (open); ucp-83 moved to ucp-84, which
+  # is closed, and the open ucp-1 in its later ask: stamp is no target; ucp-85's reason only cites the
+  # open ucp-82 and is no move, so its sheet copy ucp-86 owns it
   jq '.rows += [
     {id:"ucp-80",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
      marker:"id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82",raw:"- [x] a <!-- id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82 -->"},
@@ -145,10 +146,10 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
     {id:"ucp-82",state:"open",lane:"agent",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): c <!-- id:ucp-82 -->"},
     {id:"ucp-83",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
-     marker:"id:ucp-83 dropped: moved: agent rows ucp-84",raw:"- [x] d <!-- id:ucp-83 dropped: moved: agent rows ucp-84 -->"},
+     marker:"id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1",raw:"- [x] d <!-- id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1 -->"},
     {id:"ucp-84",state:"done",dup:null,lane:"agent",details:[],marker:"id:ucp-84 done:2026-11-30",raw:"- [x] e <!-- id:ucp-84 done:2026-11-30 -->"},
     {id:"ucp-85",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],
-     marker:"id:ucp-85 dropped: utf-8 log, see ucp-999",raw:"- [x] f <!-- id:ucp-85 dropped: utf-8 log, see ucp-999 -->"},
+     marker:"id:ucp-85 dropped: stale, see ucp-82",raw:"- [x] f <!-- id:ucp-85 dropped: stale, see ucp-82 -->"},
     {id:"ucp-86",state:"open",lane:"human",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): f (agent row ucp-85) <!-- id:ucp-86 -->"}]' \
     "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
@@ -165,7 +166,7 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   # the named rows were looked up on the second hop, then the whole board once, for ucp-85's copy
   run cat "$SANDBOX/lookups.log"
   assert_line --index 0 'ucp-80 ucp-83 ucp-85'
-  assert_line --index 1 'ucp-81 ucp-82 ucp-84 ucp-999 utf-8'
+  assert_line --index 1 'ucp-81 ucp-82 ucp-84'
   run grep -c '' "$SANDBOX/lookups.log"
   assert_output 3
 }

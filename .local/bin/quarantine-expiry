@@ -7,11 +7,12 @@
 # detail line to the row that owns them, once per row and end date. The row is looked up through
 # the notes feed wherever it sits (`notes board --json --id`: any version, open or closed); a row
 # closed as a dup (`dup:<id>`) hands its entries to the row it was folded into, followed up to
-# DUP_HOPS deep. A row dropped with a reason that names rows (`dropped: moved: agent rows ucp-4061`)
-# hands them to the first open row it names (ar-4494). A row fleet-dispatch's skip_exits dropped to
+# DUP_HOPS deep. A row dropped as moved to named rows (`dropped: moved: agent rows ucp-4061`) hands
+# them to the first open row its `moved:` reason names (ar-4494). A row fleet-dispatch's skip_exits dropped to
 # the human sheet hands them to the open human row whose text says "(agent row <id>)", the link
 # follow_moved_gates follows (ar-5590). A closed or missing owner cannot take a note, so it is
-# listed: its entries have no open owner. It never touches the quarantine. The Sentinel `quarantine-expiry` watch runs it (ar-4025).
+# listed: its entries have no open owner. It never touches the quarantine. The Sentinel
+# `quarantine-expiry` watch runs it (ar-4025).
 #
 # Usage: quarantine-expiry [--dry-run]     --dry-run: print, note nothing
 # Prints one line per ending owner row, then the totals as the last line.
@@ -41,10 +42,13 @@ if [ -z "$soon" ] && [ "$rc" = 0 ]; then
   exit 0
 fi
 DUP_HOPS=5   # a dup chain longer than this is a sheet fault, read as the closed row it stops at
-# fwd: the row ids a closed row's drop reason names, in order, where its work went. A board review
-# drops a row it re-files as `dropped: moved: agent rows <id>, <id>`, and its quarantine entries
-# still name the old id (ucp-3431 -> ucp-4061, ucp-3432 -> ucp-4017, 2026-11-30, ar-4494).
-FWD='def fwd: . as $r | [($r.marker // "") | capture("dropped: (?<w>.*)")? | .w | scan("\\b[a-z][a-z0-9]*-[0-9]+\\b")] | map(select(. != $r.id));'
+# fwd: the row ids a closed row's `dropped: moved:` reason names, in order, up to the next stamp
+# (` pr:`, ` ask:`): where its work went. A board review drops a row it re-files as
+# `dropped: moved: agent rows <id>, <id>`, and its quarantine entries still name the old id
+# (ucp-3431 -> ucp-4061, ucp-3432 -> ucp-4017, 2026-11-30, ar-4494). Any other drop reason is a
+# close: an id it cites ("stale, see ucp-9") never took the work.
+FWD='def fwd: . as $r | [($r.marker // "") | capture("dropped: moved\\b:?(?<w>.*?)(?= [a-z_]+:|$)")? | .w
+  | scan("\\b[a-z][a-z0-9]*-[0-9]+\\b")] | map(select(. != $r.id));'
 
 # The feed rows of these ids, wherever each sits; fails with the reason on stdout.
 lookup() {
@@ -164,7 +168,7 @@ for i in "${!lines[@]}"; do
     if [ -n "$cut_at" ] && [ "$(jq '.via | length' <<<"$res")" -ge "$DUP_HOPS" ]; then
       echo "$what; closed into a dup chain over $DUP_HOPS deep ($via -> $oid -> $cut_at), so no open row owns them"
     elif [ -n "$cut_at" ]; then echo "$what; closed into a dup loop ($via -> $oid -> $cut_at), so no open row owns them"
-    elif [ -n "$via" ] && [ "$(jq '.named | length' <<<"$res")" != 0 ]; then
+    elif [ -n "$via" ] && [ "$(jq '.via[-1] as $l | .named | index([$l]) != null' <<<"$res")" = true ]; then
       echo "$what; moved on to $oid ($via -> $oid), which is closed too, so no open row owns them"
     elif [ -n "$via" ]; then echo "$what; closed as a dup of $oid, which is closed too, so no open row owns them"
     else echo "$what; the row is closed, so no open row owns them"; fi
