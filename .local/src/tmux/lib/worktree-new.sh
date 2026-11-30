@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # worktree lib: the new verb: ensure_session, cmd_new, the remote cut, hold, prepare, cmd_prepare.
-# Functions and constants only, sourced by .local/src/tmux/worktree.sh, which owns the globals they read (WT_*, SELF)
-# and the verb dispatch. No top-level side effect, so the sourcing order does not matter.
+# Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
+# and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # wt_ensure_session <name> <dir> -- panel_ensure_session, plus the one thing it cannot do.
 wt_ensure_session() {
