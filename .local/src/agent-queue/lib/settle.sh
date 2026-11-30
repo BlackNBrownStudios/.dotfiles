@@ -184,9 +184,10 @@ return_chain() {
   local AQ_KEEP_AFTER=""
   [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
   by="$(cancel_who)"
-  local -a rows=() profs=() lanes=()
+  local -a rows=() profs=() lanes=() taken=()
   for i in "${!chain[@]}"; do
     rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" lane)")
+    taken+=("$(item_takes "${files[i]}" | paste -sd' ')")
   done
   # An item with a board row goes back to it with its brief, so a plain return of it is not held. The
   # cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
@@ -217,6 +218,9 @@ return_chain() {
   local rc=0 did=un-started
   [ -z "$drop" ] || did=dropped
   for i in "${!chain[@]}"; do
+    # A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
+    # drop), unless another live item took it since (unstart_takes).
+    [ -z "${taken[i]}" ] || unstart_takes ${taken[i]} || { echo "agent-queue: ${chain[i]} is returned, but a row it took stayed started: ${taken[i]}" >&2; rc=1; }
     [ -n "${rows[i]}" ] || continue
     # The gates go on while the row is still started, so no pass can pick it open without them; a row
     # that did not take them stays started rather than open with nothing to wait on.

@@ -86,7 +86,8 @@ unstart_orphans() {
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
     | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$landed")
   mkdir -p "$DIR"
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))"' <<<"$items")
+  linked=$(jq -r 'select(.state != "done") | (if (.row // "") != "" then "\(.lane // "agent")\t\(.row | sub(":"; "\t"))" else empty end),
+    ((.takes // "") | split(" ")[] | select(. != "") | ("agent", "human") + "\t" + sub(":"; "\t"))' <<<"$items")
   now=$(date +%s)
   # \x1f, not a tab: tab is IFS whitespace, so an empty marker would take the brief's place.
   while IFS=$'\x1f' read -r prof lane name key marker brief; do
