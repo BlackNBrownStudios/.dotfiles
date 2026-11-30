@@ -123,7 +123,7 @@ No project ranks another's work. Three levers steer the fleet, each in one place
 The fleet-wide list is in `fleet-lead`; this is this role's own.
 
 - Set or clear a project's focus, or change `DISPATCH_PROJECT_SHARE`, without the human asking: they are the human's levers for where the fleet works.
-- Widen dispatch beyond the profiles in `DISPATCH_PROFILES`, shrink the human-merge list (`DISPATCH_T3_SKIP`), relax the policy, raise a worker's `max_tier`, add a worker, or put `#worker/*` on a row, without the human asking. An agent filing a row may add its own `#tier/N` reading; assignment is the human's.
+- Widen dispatch beyond the profiles in `DISPATCH_PROFILES`, shrink the human-merge list (`tier3.skip` in classes.json), relax the policy, raise a worker's `max_tier`, add a worker, or put `#worker/*` on a row, without the human asking. An agent filing a row may add its own `#tier/N` reading; assignment is the human's.
 
 ## Related
 

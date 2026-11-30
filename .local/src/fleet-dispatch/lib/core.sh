@@ -104,7 +104,7 @@ load_kinds() {
 load_tier3_policy() {
   local s o c
   if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ]; then
-    IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES" 2>/dev/null)
+    IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES")
     : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
   fi
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
