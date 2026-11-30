@@ -8,6 +8,7 @@
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
+#   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
@@ -200,6 +201,9 @@ apply_merge_drivers() {
   # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
   # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
+  # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
+  # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
     grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done
@@ -213,6 +217,8 @@ apply_merge_drivers() {
     { g config merge.note.driver "$me merge-note %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.lesson.driver)" = "$me merge-lesson %O %A %B %P" ] ||
     { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+  [ "$(g config --get merge.ask.driver)" = "$me merge-ask %O %A %B %P" ] ||
+    { g config merge.ask.driver "$me merge-ask %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.lease.driver)" = "$me merge-lease %O %A %B %P" ] ||
     { g config merge.lease.driver "$me merge-lease %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   want="$me merge-derived %O %A %B %P"
@@ -285,7 +291,29 @@ cmd_merge_item() {
   keep_ours "$3" "$4"
 }
 
-# keep_ours <theirs> <path>: the last resort of merge-item. The local copy stands whole and the remote
+# cmd_merge_ask <base> <ours> <theirs> <path>: the driver for an ask (`key: value` lines, no `---`),
+# leaving the result in <ours>. A clean text merge stands. Otherwise a side that settled the ask
+# (`status:` answered or cancelled, agent-ask's lifecycle) wins whole over a side still pending: what the
+# pending side wrote, a judge pass or a delivery try, was about a question already answered or
+# cancelled. Any other clash (two settles, two pending edits, a status it does not know) keeps this side and the other as a lost
+# file (keep_ours), which store-sync-age reads as red, so the store goes on syncing.
+cmd_merge_ask() {
+  [ $# -eq 4 ] || die "merge-ask needs <base> <ours> <theirs> <path>"
+  local tmp o t
+  tmp=$(mktemp) || return 1
+  if git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
+    cat "$tmp" > "$2"; rm -f "$tmp"; return 0
+  fi
+  rm -f "$tmp"
+  o=$(sed -n '/^status: /{s///p;q;}' "$2"); t=$(sed -n '/^status: /{s///p;q;}' "$3")
+  case "$o:$t" in
+    answered:pending|cancelled:pending) return 0 ;;
+    pending:answered|pending:cancelled) cat "$3" > "$2"; return 0 ;;
+  esac
+  keep_ours "$3" "$4"
+}
+
+# keep_ours <theirs> <path>: the last resort of merge-item and merge-ask. The local copy stands whole and the remote
 # one is kept as $SYNC_DIR/lost/<path, / as __>.lost-<its blob hash>, named by content, so a merge
 # retried, or the in-memory merge-tree run before the real merge, finds it and logs nothing more;
 # store-sync-age reads any file there as red until someone settles it
@@ -953,6 +981,7 @@ case "${1:-}" in
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
   merge-lesson) shift; cmd_merge_lesson "$@" ;;
+  merge-ask) shift; cmd_merge_ask "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
   -h | --help) usage ;;
   *) cmd_sync "$@" ;;
