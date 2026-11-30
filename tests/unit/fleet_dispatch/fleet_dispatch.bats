@@ -2688,6 +2688,7 @@ EOF
   pr_lane_ready
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
   row agent-runtime agent 'record the finding' '- [ ] docs(docs): record the drive-wear finding #tier/3'
+  # a ci type is tier 3 over its #tier/2 tag (row_tier_set), as nc-30 was
   row agent-runtime agent 'close the plan' '- [ ] chore(ci): finish the plan, 2 phases left #tier/2'
   row agent-runtime agent 'untagged row' '- [ ] docs(docs): note the untagged thing'
   verdict agent-runtime agent 'record the finding' dispatch S 1 docs
@@ -2699,4 +2700,8 @@ EOF
   refute_output --partial 'close the plan'
   run t3_ready "$(t3_rows '')"
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding'
+  # with no untagged worker on the lane, the untagged row is the gate's too (nobody_why: tier3 only)
+  echo '{"fleet": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
+  run t3_ready "$(t3_rows '')"
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding,untagged row'
 }

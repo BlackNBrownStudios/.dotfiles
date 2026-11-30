@@ -656,6 +656,8 @@ t3_rows() {
   fi
   [ -z "${GATES_FAILED:-}" ] || return 0
   load_kinds
+  # An untagged row on a lane no untagged worker reads is tier 3 by nobody_why_set's same test, so its row_tier says so.
+  local untier=''; untagged_reads "$(workers)" agent || untier=3
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] || continue
@@ -699,7 +701,7 @@ t3_rows() {
         row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
         row_size_set "$text"; rsize=$SIZE
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t$ROW_RS"
+        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_RS"
       done <<<"$board"
       [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
         --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \
@@ -722,7 +724,7 @@ t3_rows() {
 # t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that
 # area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks), unless the row's own tier
-# (`row_tier`: a #tier/3 tag or a ci/infra type) is 3: no day worker takes that row, and policy.md "Tier"
+# (`row_tier`: a #tier/3 tag, a ci/infra type, or untagged where no untagged worker reads the lane) is 3: no day worker takes that row, and policy.md "Tier"
 # sends a tier 3 row the judge dispatches to this gate (ar-6987: ar-4224, nc-30, ar-2869 sat 189-645h).
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
 t3_ready() {
