@@ -105,6 +105,15 @@ board() {
   assert_equal "$(wc -l < "$F/dispatched")" 1
 }
 
+@test "a board with no .windows (a notes binary older than it) fails the pass loudly and cuts nothing, even with the window under .sprints (ar-6978)" {
+  board 2026-11-20T21:59 g-1:done g-2:open
+  jq -c '{sprints: .windows}' "$F/board.json" > "$F/board.old" && mv "$F/board.old" "$F/board.json"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED notes board --json has no .windows'
+  assert [ ! -e "$F/dispatched" ]
+}
+
 @test "an open #urgent row holds no cut: past its time the window cuts and carries it" {
   board 2026-11-20T21:59 g-1:done g-2:open:urgent g-3:open
   RELEASE_CUT_NOW=2026-11-21T09:00 run "$BIN"

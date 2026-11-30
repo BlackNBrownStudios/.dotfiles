@@ -228,6 +228,14 @@ fn only_a_focus_project_shows_sprints() {
         "the open sprint, then the queued one"
     );
     assert!(committed > 0, "the Sprint total counts the focus window");
+    // A focus project's open window is in `.windows` too, the queued one is not.
+    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    let w = window_lines(std::slice::from_ref(&proj), (&rows, &[]), now);
+    assert_eq!(
+        w.iter().map(|s| s.version.as_str()).collect::<Vec<_>>(),
+        ["v0.2.0"],
+        "focus: the open window, as `.sprints` lists it first"
+    );
     // NEGATIVE CONTROL: the same windows, the project no longer focus.
     std::fs::write(dir.join("README.md"), focus.replace(" #prio/focus", "")).unwrap();
     assert_eq!(
