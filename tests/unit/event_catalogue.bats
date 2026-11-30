@@ -10,7 +10,7 @@ publish() {
   local d
   for d in "$@"; do
     git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -qm fixture --allow-empty \
-      && git -C "$d" push -q origin HEAD:main
+      && git -C "$d" push -q origin HEAD:main || return 1
   done
 }
 
@@ -58,7 +58,7 @@ TS
 MD
   local d
   for d in "$plat" "$play"; do
-    git init -q --bare "$d.git" && git init -q -b main "$d" && git -C "$d" remote add origin "$d.git"
+    git init -q --bare -b main "$d.git" && git init -q -b main "$d" && git -C "$d" remote add origin "$d.git"
   done
   publish "$plat" "$play"
   cat > "$PROJECT_MAP_FILE" <<EOF2
@@ -117,6 +117,26 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
   assert_equal "$(names alpha)" 'app_banner_shown,homecare_viewed,user_logged_in,user_signed_up'
 }
 
+@test "build fetches each source repo first, so a source merged upstream since the last fetch is read" {
+  local up="$SANDBOX/upstream"
+  git clone -q "$SANDBOX/platform.git" "$up"
+  mkdir -p "$up/docs" && cp "$SANDBOX/playground/docs/online.md" "$up/docs/usage.md"
+  publish "$up"
+  ! git -C "$SANDBOX/platform" cat-file -e origin/main:docs/usage.md
+  printf 'analytics\tfixture-platform:docs/usage.md\tfile\tgamma\tx\n' >> "$DEPARTMENTS_TSV"
+  run "$EC" build
+  assert_success
+  assert_equal "$(names gamma)" 'join_failed,session_end,session_start'
+}
+
+@test "a failed fetch is said, and the build reads the branch as last fetched" {
+  git -C "$SANDBOX/platform" remote set-url origin "$SANDBOX/no-such-remote.git"
+  run "$EC" build
+  assert_success
+  assert_output --partial 'fixture-platform: fetch of origin/main failed; reading it as last fetched'
+  assert_equal "$(names alpha)" 'app_banner_shown,homecare_viewed,user_logged_in,user_signed_up'
+}
+
 @test "check passes for a product with a catalogue and fails for one without" {
   "$EC" build
   run "$EC" check alpha
@@ -133,6 +153,8 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
   assert_failure
   assert_output --partial 'ghost: cannot read fixture-platform:analytics/gone.ts'
   assert_output --partial 'ghost2: cannot read uncloned-repo:a.ts'
+  assert_output --partial 'fixture-platform: analytics/gone.ts is not on origin/main'
+  assert_output --partial 'uncloned-repo: no checkout in the project map'
   [ ! -e "$EVENT_CATALOGUE_DIR/ghost.json" ]
   [ ! -e "$EVENT_CATALOGUE_DIR/ghost2.json" ]
   [ -f "$EVENT_CATALOGUE_DIR/alpha.json" ]

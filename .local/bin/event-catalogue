@@ -23,6 +23,7 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
 OUT_DIR="${EVENT_CATALOGUE_DIR:-$HOME/.agent/event-catalogue}"
+FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # seconds per repo fetch; a hung remote is no reason to skip the build
 
 die() { echo "event-catalogue: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2; }
 usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
@@ -87,16 +88,37 @@ analytics_rows() {
 
 squash() { tr '[:upper:]' '[:lower:]' <<<"$1" | tr -cd 'a-z0-9'; }
 
+# source_ref <repo-key>: "<checkout>\t<remote>/<branch>", the repo's default branch (merge_proof_ref).
+# MERGE_PROOF_REMOTE and _BRANCH are cleared: another tool sets them for one repo, and this reads several.
+source_ref() {
+  local dir ref
+  dir="$(project_repo_path "$1")"
+  [ -n "$dir" ] || { echo "event-catalogue: $1: no checkout in the project map" >&2; return 1; }
+  ref="$(MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' merge_proof_ref "$dir")" \
+    || { echo "event-catalogue: $1: no default branch ref in $dir" >&2; return 1; }
+  printf '%s\t%s\n' "$dir" "$ref"
+}
+
+# fetch_sources <repo-key>...: bring each repo's default branch up to its remote once per build, so a
+# source merged since the last fetch is read. A failed fetch (offline) is said, and the read takes
+# the branch as last fetched.
+fetch_sources() {
+  local key dir ref
+  for key in "$@"; do
+    IFS=$'\t' read -r dir ref < <(source_ref "$key" 2>/dev/null) || continue
+    timeout "$FETCH_TIMEOUT" git -C "$dir" fetch -q "${ref%%/*}" "+refs/heads/${ref#*/}:refs/remotes/$ref" </dev/null >/dev/null 2>&1 \
+      || echo "event-catalogue: $key: fetch of $ref failed; reading it as last fetched" >&2
+  done
+}
+
 # source_text <source>: the file a `<repo-key>:<path>` row names, as merged on the repo's default
-# branch (merge_proof_ref, as last fetched); fails when the repo is not cloned or the branch has no
-# such file. Never the working tree: a checkout can sit on any branch or an old commit (ar-2940).
+# branch, never the working tree: a checkout can sit on any branch or an old commit (ar-2940).
+# Fails, saying why, when the repo has no checkout or default branch, or the branch has no such file.
 source_text() {
   local key="${1%%:*}" path="${1#*:}" dir ref
-  [ "$key" != "$1" ] || return 1
-  dir="$(project_repo_path "$key")"
-  [ -n "$dir" ] || return 1
-  ref="$(merge_proof_ref "$dir" 2>/dev/null)" || return 1
-  git -C "$dir" cat-file blob "$ref:$path" 2>/dev/null
+  [ "$key" != "$1" ] || { echo "event-catalogue: $1 is not <repo-key>:<path>" >&2; return 1; }
+  IFS=$'\t' read -r dir ref < <(source_ref "$key") && [ -n "$ref" ] || return 1
+  git -C "$dir" cat-file blob "$ref:$path" 2>/dev/null || { echo "event-catalogue: $key: $path is not on $ref" >&2; return 1; }
 }
 
 # build_one <project> <source>...: write the product's file from its sources, in row order;
@@ -127,8 +149,10 @@ build_one() {
 }
 
 build() {
-  local rows proj fail= n=0
+  local rows proj fail= n=0 keys=()
   rows="$(analytics_rows)" || exit 2
+  mapfile -t keys < <(cut -f2 <<<"$rows" | awk -F: 'NF > 1 { print $1 }' | sort -u)
+  fetch_sources "${keys[@]}"
   while IFS= read -r proj; do
     [ -n "$proj" ] || continue
     mapfile -t srcs < <(awk -F'\t' -v p="$proj" '$1 == p { print $2 }' <<<"$rows")
