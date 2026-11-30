@@ -6,7 +6,7 @@ use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
     focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting,
-    migrate_rows, outbox, playtest, project_space, project_tasks, projects, propose, report,
+    migrate_rows, outbox, phone, playtest, project_space, project_tasks, projects, propose, report,
     shipped, show, standing, steps, tags, zettel,
 };
 use crate::{
@@ -36,10 +36,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Show { target, json } => show::run(prof, &target, json)?,
         Cmd::Put { target, base } => show::put(prof, log, &target, &base, &read_stdin()?)?,
         Cmd::Path { target } => cmd_path(prof, &target),
-        Cmd::LinkRefs => {
-            daily::link_refs(prof, log)?;
-            0
-        }
+        Cmd::LinkRefs => daily::link_refs(prof, log).map(|()| 0)?,
         Cmd::Report { sub } => report::run(prof, log, sub)?,
         Cmd::Summarize { date, force } => {
             summarize_nightly(prof, log, date.as_deref(), force)?;
@@ -102,6 +99,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             let filter = ingest::Filter::new(project, id, action, by, item);
             ingest::log(prof, day.as_deref(), days, &filter, json)?
         }
+        Cmd::Phone { sub } => phone::run(prof, log, sub)?,
         Cmd::Improve(a) => improve::run(prof, log, a)?,
         Cmd::Ingest { sub } => crate::ingest_sub(prof, log, sub)?,
         Cmd::Inbox { sub } => cmd_inbox(prof, log, sub)?,

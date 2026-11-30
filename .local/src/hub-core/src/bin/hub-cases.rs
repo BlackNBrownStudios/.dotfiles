@@ -8,6 +8,7 @@
 //! hub-cases score  [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY]
 //!                  [--json] [--out FILE]
 //! hub-cases causes [--repo NAME] [--since DAY] [--until DAY]
+//! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! ```
 //!
 //! `score` with no filter scores every repo in the ledger and writes `flake.json`
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use hub_core::builds;
 use hub_core::cases::{self, Opts};
+use hub_core::class_history;
 use hub_core::flake;
 use hub_core::junit;
 use hub_core::session_actions::System;
@@ -35,7 +37,7 @@ use hub_core::session_actions::System;
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -250,6 +252,81 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     ExitCode::from(failed as u8)
 }
 
+/// `hub-cases class-history`: each class's pass history over a lane's newest nights, from the
+/// results (`hub_core::class_history`), not the ledger. `--project` is `--repo`.
+fn class_history_main(args: &[String]) -> ExitCode {
+    let mut repo = None;
+    let mut nights = class_history::DEFAULT_NIGHTS;
+    let (mut all, mut json, mut class) = (false, false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("{a} needs {what}"));
+        let parsed = match a.as_str() {
+            "--repo" | "--project" => val("a repo").map(|v| repo = Some(v)),
+            "--nights" => val("a count").and_then(|v| {
+                v.parse()
+                    .map(|n| nights = n)
+                    .map_err(|e| format!("--nights: {e}"))
+            }),
+            "--class" => val("a class").map(|v| class = Some(v)),
+            "--all" => {
+                all = true;
+                Ok(())
+            }
+            "--json" => {
+                json = true;
+                Ok(())
+            }
+            _ => Err(format!("unknown argument {a}")),
+        };
+        if let Err(e) = parsed {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    if json && (all || class.is_some()) {
+        eprintln!(
+            "hub-cases: --json prints every class: --all and --class are for the table\n{USAGE}"
+        );
+        return ExitCode::from(2);
+    }
+    let Some(repo) = repo else {
+        eprintln!("hub-cases: class-history needs --repo\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let registry = project_map::Registry::load();
+    let ledger = builds::read(&builds::Paths::from_env(), None, hub_core::jobs::now());
+    let runs = junit::all_finished(&ledger, registry.as_ref());
+    let repo = match class_history::resolve_repo(&runs, registry.as_ref(), &repo) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("hub-cases: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let cache = hub_core::jobs::Paths::from_env().cache;
+    let report = class_history::read(&runs, &repo, nights, &mut |run| {
+        // the quarantine as it stands now, the same view of it the Tests tab has
+        junit::load(&cache, run, &System)
+            .map(|l| hub_core::run_page::applied(&ledger, &run.repo, &l))
+    });
+    if json {
+        match serde_json::to_string(&report) {
+            Ok(doc) => println!("{doc}"),
+            Err(e) => {
+                eprintln!("hub-cases: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        print!("{}", report.says(all, class.as_deref()));
+    }
+    for e in &report.errors {
+        eprintln!("hub-cases: could not read {e}");
+    }
+    ExitCode::from(!report.errors.is_empty() as u8)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -257,6 +334,7 @@ fn main() -> ExitCode {
         Some("ingest") => rest,
         Some("score") => return score_main(rest, false),
         Some("causes") => return score_main(rest, true),
+        Some("class-history") => return class_history_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
