@@ -998,8 +998,15 @@ cmd_liveness() {
     return "$rc"
 }
 
-# pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE.
+# pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE. A reason that starts
+# with "-" is refused and --help prints the usage, PAUSED left as it was: `agentctl pause --status` and
+# `--help` once wrote the flag as the reason over a standing pause's.
 cmd_pause() {
+    local usage='usage: agentctl pause [reason]  Stop every oneshot runner from starting, until: agentctl resume'
+    case "${1:-}" in
+        -h | --help) printf '%s\n' "$usage"; return 0 ;;
+        -*) printf 'agentctl pause: a reason cannot start with "-" (%s), so PAUSED is left as it was\n%s\n' "$1" "$usage" >&2; return 2 ;;
+    esac
     printf '%s%s\n' "$(date -Is)" "${1:+ $*}" > "$PAUSE_FILE"
     printf 'agentctl: paused - no oneshot runner starts until: agentctl resume\n'
     local n crit=()
