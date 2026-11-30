@@ -87,3 +87,20 @@ fn a_want_stamps_only_open_rows_on_the_agent_board() {
     assert_eq!(stamp_wants(block.clone(), false, Lane::Agent), block);
     assert_eq!(stamp_wants(block.clone(), true, Lane::Human), block);
 }
+
+#[test]
+fn a_row_spec_puts_the_filings_details_before_the_as_details() {
+    let how = How::Rows {
+        texts: vec!["fix(ci): x".into()],
+        to: Some("0.3".into()),
+        details: vec!["from --as".into()],
+    };
+    let spec = RowSpec::of(&how, &["was: x".to_string()], false).expect("a Rows filing");
+    assert_eq!(
+        spec.details,
+        vec!["was: x".to_string(), "from --as".to_string()]
+    );
+    assert_eq!(spec.to, Some("0.3"));
+    // NEGATIVE CONTROL: a dup writes no rows, so it has no spec.
+    assert!(RowSpec::of(&How::Dup("ar-1".into()), &[], false).is_none());
+}

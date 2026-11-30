@@ -717,30 +717,29 @@ pub(crate) fn file(
         pick,
         how,
         lane,
-        Pass::Fresh(crate::standing::SYSTEMS_BIN),
+        FilePass::Fresh(crate::standing::SYSTEMS_BIN),
     )
 }
 
 /// Which pass of [`file_via`] this is. The second, after [`link_standing`] wrote an epic, files
 /// the linked rows as they are and re-reads every sheet the epic may have changed.
-pub(super) enum Pass<'a> {
-    /// Link each leaf to its system's standing epic through this systems command (a test points
-    /// it at a stub).
+pub(super) enum FilePass<'a> {
+    /// Link each leaf to its system's standing epic through this systems command.
     Fresh(&'a str),
     /// File these rows, which a standing link already rewrote.
     Linked(Vec<String>),
 }
 
-impl Pass<'_> {
+impl FilePass<'_> {
     fn linked(&self) -> Option<&[String]> {
         match self {
-            Pass::Linked(rows) => Some(rows),
-            Pass::Fresh(_) => None,
+            FilePass::Linked(rows) => Some(rows),
+            FilePass::Fresh(_) => None,
         }
     }
 }
 
-/// [`file`] on the given [`Pass`]: take the line off the inbox, choose its board, then file it as
+/// [`file`] on the given [`FilePass`]: take the line off the inbox, choose its board, then file it as
 /// rows or join it to the row it duplicates.
 pub(super) fn file_via(
     p: &Profile,
@@ -749,7 +748,7 @@ pub(super) fn file_via(
     pick: &Pick,
     how: &Filing,
     lane: Lane,
-    pass: Pass,
+    pass: FilePass,
 ) -> Result<i32> {
     let Some((src, content)) = sheet_and_content(p, name, lane)? else {
         bail!("'{name}' has no task sheet, so no inbox");
@@ -766,18 +765,20 @@ pub(super) fn file_via(
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
     let linked = pass.linked().is_some();
     let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
-    let (new_dest, written) = match dup_id.as_deref() {
-        Some(id) => join_row(&dest.base, &dest.path, id, &details)?,
-        None => match build_rows(p, log, &dest, &line, how, details, &pass)? {
+    let spec = RowSpec::of(&how.how, &details, as_is);
+    let (new_dest, written) = match (dup_id.as_deref(), spec) {
+        (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
+        (None, Some(spec)) => match build_rows(p, log, &dest, &line, how, spec, &pass)? {
             Step::Ready { new_dest, written } => (new_dest, written),
             Step::Relink(rows) => {
-                return file_via(p, log, name, pick, how, lane, Pass::Linked(rows))
+                return file_via(p, log, name, pick, how, lane, FilePass::Linked(rows))
             }
             Step::Gated(why) => {
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
             }
         },
+        (None, None) => unreachable!("a dup names its row and a skip returned above"),
     };
     let filed = Filed {
         new_dest,
@@ -892,6 +893,35 @@ pub(super) fn dup_target(
     }
 }
 
+/// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
+/// (the filing's own, then `--as`'s), and whether the line is filed as written.
+pub(super) struct RowSpec<'a> {
+    pub texts: &'a [String],
+    pub to: Option<&'a str>,
+    pub details: Vec<String>,
+    pub as_is: bool,
+}
+
+impl<'a> RowSpec<'a> {
+    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup or a skip.
+    pub(super) fn of(how: &'a How, details: &[String], as_is: bool) -> Option<Self> {
+        let How::Rows {
+            texts,
+            to,
+            details: extra,
+        } = how
+        else {
+            return None;
+        };
+        Some(RowSpec {
+            texts,
+            to: to.as_deref(),
+            details: [details, extra.as_slice()].concat(),
+            as_is,
+        })
+    }
+}
+
 /// What [`build_rows`] decided.
 enum Step {
     /// The destination sheet with the rows in, and the rows as written.
@@ -913,27 +943,17 @@ fn build_rows(
     dest: &Dest,
     line: &sheet::InboxLine,
     how: &Filing,
-    mut details: Vec<String>,
-    pass: &Pass,
+    spec: RowSpec,
+    pass: &FilePass,
 ) -> Result<Step> {
-    let How::Rows {
-        texts,
-        to,
-        details: extra,
-    } = &how.how
-    else {
-        unreachable!("only a Rows filing with no row to join builds rows");
-    };
-    let as_is = files_as_written(&how.how);
-    let texts = filing_texts(pass.linked(), as_is, &line.text, texts)?;
-    let to = to.as_deref().map(parse_to).transpose()?;
+    let texts = filing_texts(pass.linked(), spec.as_is, &line.text, spec.texts)?;
+    let to = spec.to.map(parse_to).transpose()?;
     let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
-    details.extend(extra.iter().cloned());
-    let block = rows_block(dest, &texts, to, cur, &details, how.want.is_some())?;
-    if let Pass::Fresh(bin) = pass {
+    let block = rows_block(dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
         }
@@ -1047,6 +1067,8 @@ fn report_filing(
     filed: &Filed,
 ) {
     let dup_id = filed.dup_id.as_deref();
+    // A row joined without `--dup` was a model-written twin's.
+    let twin = dup_id.filter(|_| !matches!(how.how, How::Dup(_)));
     let mut ev = crate::ingest::Event::new(
         if dup_id.is_some() { "dup" } else { "filed" },
         name,
@@ -1059,10 +1081,9 @@ fn report_filing(
     record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);
-    // A row joined without `--dup` was a model-written twin's.
-    if dup_id.is_some() && !matches!(how.how, How::Dup(_)) {
+    if let Some(id) = twin {
         // The row the line joined, for a caller (the triager) whose later line repeats this one.
-        println!("  twin of open row {}", dup_id.unwrap_or_default());
+        println!("  twin of open row {id}");
     }
     for l in &filed.written {
         println!("  {l}");
