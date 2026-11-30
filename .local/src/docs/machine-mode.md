@@ -71,7 +71,7 @@ The system's clock hours live in one file, `.config/machine-mode/hours`: each ro
 - It moves no CI. Every CI job runs as an ARC scale-set pod or a KEDA Forgejo pod that kube-scheduler places, this workstation is in home-config's `no_ci_hosts`, and a local Unity run here takes a host-local lock (unity-core-playground `scripts/test/slots.sh`, one run at a time). The runner pin, the Unity slot count and the release lane went with the ci-runner-governor (hc-955).
 - Other builds agents start are not capped. They already run at a low priority.
 
-Timed values: `pace-conf set <KEY> <value> --until <time>` lays a window over a pace.conf key, and it ends by itself with no timer ([pace-conf.md](pace-conf.md)).
+Timed values: `settings set <KEY> <value> --until <time>` lays a window over a setting, and it ends by itself with no timer ([settings.md](settings.md)).
 
 ## Troubleshooting
 

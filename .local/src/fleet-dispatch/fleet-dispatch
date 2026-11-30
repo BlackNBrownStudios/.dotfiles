@@ -217,9 +217,10 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
-# The settle window is the start-load window too (pending_load): pace_get names a bad value and prints
-# nothing, which would count every start in the log, so a window that is not whole minutes stops here.
-[[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit 78; }
+# The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
+# nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
+# worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
+[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit 78; }
 # skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit 78; }

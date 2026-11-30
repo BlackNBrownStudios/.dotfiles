@@ -140,7 +140,7 @@ pub(crate) fn in_some_version(line: &str) -> bool {
 /// release tag, backlog does not ([`in_some_version`]). A standing epic (`<system> to standard`)
 /// is upkeep, not a feature, so neither counts it, the rule Deliverables uses (hub-core
 /// `page::is_standing`); an epic on the agent sheet is not read. What the board strip shows as
-/// `Epics E | Epic backlog B`.
+/// `Release epics E | Epic backlog B`.
 pub(crate) fn strip_counts(dir: &Path) -> (usize, usize) {
     let Some(content) = project_tasks::task_sheet(dir).and_then(|p| fs::read_to_string(p).ok())
     else {

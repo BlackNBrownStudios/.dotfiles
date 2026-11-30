@@ -923,7 +923,7 @@ fn screen(v: &CostsView, w: usize) -> String {
 }
 
 fn paced() -> Costs {
-    use hub_core::pace_conf::{Allowance, KeyRow, Schedule, View};
+    use hub_core::settings::{Allowance, KeyRow, Schedule, View};
     let row = |value: &str, state: &'static str, by: &str, can_end| Schedule {
         value: value.into(),
         from: "-".into(),
@@ -937,7 +937,7 @@ fn paced() -> Costs {
     c.pace = View {
         error: None,
         allowance: Some(Allowance {
-            key: "BURN_OVER_PCT",
+            key: "pace.BURN_OVER_PCT",
             in_force: "400%".into(),
             source: "window to Tue 22:00".into(),
             default: "200%".into(),
@@ -958,18 +958,18 @@ fn paced() -> Costs {
         }),
         keys: vec![
             KeyRow {
-                key: "BURN_OVER_PCT".into(),
+                key: "pace.BURN_OVER_PCT".into(),
                 value: "400".into(),
                 source: "window to Tue 22:00".into(),
                 default: "200".into(),
-                editable: true,
+                range: "0 to 1000".into(),
             },
             KeyRow {
-                key: "RESERVE_PCT".into(),
+                key: "pace.RESERVE_PCT".into(),
                 value: "10".into(),
                 source: "default".into(),
                 default: "10".into(),
-                editable: false,
+                range: "0 to 50".into(),
             },
         ],
     };
@@ -992,7 +992,10 @@ fn limits_shows_the_allowance_with_its_schedule_and_every_pace_key_read_only() {
         "{s}"
     );
     assert!(s.contains("In force") && s.contains("agent-web"), "{s}");
-    assert!(s.contains("RESERVE_PCT") && s.contains("SETTABLE"), "{s}");
+    assert!(
+        s.contains("pace.RESERVE_PCT") && s.contains("RANGE") && s.contains("0 to 1000"),
+        "{s}"
+    );
     assert!(s.contains("Set or end a window in agent-web"), "{s}");
 }
 
@@ -1016,10 +1019,10 @@ fn a_figure_from_before_the_change_says_so_and_the_verdict_is_the_views_not_the_
 #[test]
 fn an_unreadable_pace_config_says_why_in_both_sections() {
     let mut c = paced();
-    c.pace = hub_core::pace_conf::view(Err("pace-conf: boom".into()), &c.burn);
+    c.pace = hub_core::settings::view(Err("settings: boom".into()), &c.burn);
     let s = screen_of(&c, &on("limits"), 100);
-    assert!(s.contains("ALLOWANCE  pace-conf: boom"), "{s}");
-    assert!(s.contains("PACE CONFIG  pace-conf: boom"), "{s}");
+    assert!(s.contains("ALLOWANCE  settings: boom"), "{s}");
+    assert!(s.contains("PACE CONFIG  settings: boom"), "{s}");
 }
 
 #[test]

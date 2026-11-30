@@ -194,7 +194,7 @@ gate_text() {
 # last line. It reads Claude Code's own wording: a tool result's "Output is being written to: <path>.output"
 # (run_in_background, or a call moved to the background at its timeout) and a notification's <output-file>, so a reworded
 # transcript reads no task and the bucket falls back to transcript idle (pinned by "a gate shell whose open output file is
-# still being written ..." in tests/unit/fleet_sessions/fleet_sessions.bats). Only the lines holding those strings reach jq: a transcript
+# still being written ..." in tests/unit/fleet_sessions/fleet_sessions_waits.bats). Only the lines holding those strings reach jq: a transcript
 # runs to 100 MB.
 open_tasks() {
   [ -r "$1" ] || return 0

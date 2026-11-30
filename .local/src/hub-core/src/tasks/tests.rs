@@ -292,34 +292,23 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         labels,
         ["NOW (1)", "NEXT UP (1)", "BOARD (1)", "BACKLOG (1)"]
     );
-    // The tiers line: the whole feed's from totals, a project's from its entry, else none.
-    assert_eq!(f.agent_tiers(None), None, "no totals, no line");
-    f.totals = Some(Totals {
-        agent: 3,
-        epic_open: 4,
-        epic_backlog: 6,
-        sprint: Sprint {
-            open: 2,
-            committed: 5,
-        },
-        ..Default::default()
-    });
+    // The tiers line in the CLI's words: the whole feed's, a project's from its entry, else none.
+    assert_eq!(f.agent_tiers(None), None, "an older notes: no line");
+    f.tiers = Some("Sprint 2/5 | Today 3 | Release epics 4 | Epic backlog 6".into());
     f.projects = vec![Project {
         profile: "bnb".into(),
         project: "demo".into(),
-        agent_open: 2,
-        epic_open: 1,
-        epic_backlog: 2,
+        tiers: Some("Today 2 | Release epics 1 | Epic backlog 2".into()),
         ..Default::default()
     }];
     assert_eq!(
         f.agent_tiers(None).as_deref(),
-        Some("Sprint 2/5 | Today 3 | Epics 4 | Epic backlog 6")
+        Some("Sprint 2/5 | Today 3 | Release epics 4 | Epic backlog 6")
     );
     assert_eq!(
         f.agent_tiers(Some(("bnb", "demo"))).as_deref(),
-        Some("Today 2 | Epics 1 | Epic backlog 2"),
-        "a project with no window has no Sprint"
+        Some("Today 2 | Release epics 1 | Epic backlog 2"),
+        "a project's own line"
     );
     assert_eq!(f.agent_tiers(Some(("bnb", "garden"))), None);
     f.rows[0].state = "done".into();
@@ -1201,4 +1190,40 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         "a row link finds an agent row"
     );
     assert_eq!(on("id:=ar-1", ""), ["ar-1"], "and an epic");
+}
+
+// The AGENTS chip is the tiers line's Today: notes-cli counts it (`board::FeedRow::on_agent_board`)
+// and this crate cannot link that one, so both suites read one table and pin their rule to it.
+#[test]
+fn the_agents_chip_matches_the_shared_agent_board_fixture() {
+    use crate::table::View;
+    let mut n = 0;
+    let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+    for l in rows {
+        let [lane, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("five columns: {l}")
+        };
+        // The feed as notes-cli writes it: an epic's section is `epics`, a playtest check has no
+        // section, and a gate is labelled only on a row still open or started.
+        let section = match (lane, ty, state) {
+            ("playtest", _, _) => None,
+            (_, _, "done") => Some("done"),
+            (_, "epic", _) => Some("epics"),
+            _ => Some("board"),
+        };
+        let row = Row {
+            lane: lane.into(),
+            state: state.into(),
+            r#type: Some(ty.into()),
+            section: section.map(Into::into),
+            held_until: (gate != "-" && state != "done").then(|| "2099-12-31T00:00".into()),
+            ..Row::default()
+        };
+        let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
+        assert_eq!(on.len(), usize::from(want == "1"), "{l}");
+        n += 1;
+    }
+    assert!(n >= 8, "the fixture lost its rows");
 }
