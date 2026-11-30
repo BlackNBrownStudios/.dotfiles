@@ -1373,7 +1373,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -1564,7 +1564,7 @@ ask_row() {
   run jq -sc '[map(.sessions), (map(.date) | unique | length)]' <<<"$output"
   assert_output '[[0,1,1],3]'
   run "$SUBJECT" kpi --trend 3
-  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr | churn_admitted_per_day | churn_refused_per_day |'
+  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr | churn_admitted_per_day | churn_refused_per_day |'
   run "$SUBJECT" kpi --trend 0
   assert_failure 2
   run "$SUBJECT" kpi --at 'not a time'
@@ -1579,7 +1579,7 @@ ask_row() {
   run "$SUBJECT" effect $((T0 - 1728000)) --days 10 --json
   assert_success
   run jq -c '.kpis | map([.kpi, .before, .after, .verdict])' <<<"$output"
-  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["canary_runs",0,0,"-"],["canary_pass_rate",null,null,"-"],["canary_cost_per_task",null,null,"-"],["canary_min_per_task",null,null,"-"],["canary_turns_per_task",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
+  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["canary_runs",0,0,"-"],["canary_pass_rate",null,null,"-"],["canary_cost_per_task",null,null,"-"],["canary_min_per_task",null,null,"-"],["canary_turns_per_task",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
   run "$SUBJECT" effect $((T0 - 432000)) --days 10 --json
   assert_success
   run jq -c '([.kpis[] | .verdict] | unique), ([.kpis[] | .after] | unique)' <<<"$output"
@@ -1632,6 +1632,7 @@ tok_fixture() {
   local i
   for i in 1 2 4 5 6 7 8 9 10; do   # after the change at T0 - 10d, and the 7d window
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, context_split: {start: 400}, start_context_median: 44000,
+      hand_to_compact: {prompts: [3, 4, 5], responses: [90, 100, 200]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 200, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 52, reread_same_lines: 10}}'
   done
@@ -1639,6 +1640,7 @@ tok_fixture() {
   tok_day 3 '{merged_prs: null, start_context_median: null, totals: {responses: 99999, context: 0}}'
   for i in 11 12 13 14 15; do       # before the change; no context split yet
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, start_context_median: 50000,
+      hand_to_compact: {prompts: [2], responses: [80]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 300, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 50, reread_same_lines: 5}}'
   done
@@ -1649,16 +1651,18 @@ tok_fixture() {
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.responses_per_merged_pr, .context_per_merged_pr, .tool_chars_per_call, .locate_read_share, .reread_share,
-              .cache_write_share, .start_share, .compactions_per_session, .start_context_median] | map(.["7d"])' <<<"$output"
-  assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000]'
+              .cache_write_share, .start_share, .compactions_per_session, .start_context_median,
+              .hand_prompts_to_compact, .hand_responses_to_compact] | map(.["7d"])' <<<"$output"
+  # the hand medians pool every listed session of the window's days, the day burn failed (no list) adds none
+  assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000,4,100]'
 }
 
 @test "effect: a token lever gets a verdict from the snapshots before and after it" {
   kpi_setup; tok_fixture
   run "$SUBJECT" effect $((T0 - 864000)) --days 5 --json
   assert_success
-  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
-  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"]]'
+  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median", "hand_prompts_to_compact")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
+  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"],["hand_prompts_to_compact",2,4,"improved"]]'
 }
 
 @test "retro check: a claimed token KPI gets its verdict like any other" {
@@ -3063,6 +3067,30 @@ fix_item() {
   assert_output 1
   run outcome
   refute_output --partial FAILED
+}
+
+# ar-5747: a key's open row aimed at a later release is its row: read from the open release alone it was
+# missing, the add was refused as its twin, and every pass read FAILED (three check rows placed at v0.3.1).
+@test "triage: a key's open row aimed at a later release is edited in place, with no add and no failure" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
+  chmod +x "$SANDBOX/bin/notes-twin"
+  printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 -->\tv9.9.9\n' > "$BOARD.later"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  refute_output --partial 'board write failed'
+  run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent add check(watch): links' "$NLOG"
+  assert_output 0
+  run outcome
+  refute_output --partial FAILED
+  # negative control: with no such row the add is refused as a twin and the pass fails
+  rm "$BOARD.later"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  assert_output --partial 'board write failed for check(watch): links tripped since'
 }
 
 @test "triage: a dispatch hold or an unreadable queue queues nothing, and the row still files" {
@@ -4473,7 +4501,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[null,"-"],"step_age_p90_queued":[null,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[null,"-"],"step_age_p90_waiting":[null,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[null,"-"],"step_age_p90_queued":[null,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[null,"-"],"step_age_p90_waiting":[null,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -4766,6 +4794,11 @@ LIB
   open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
+  # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
+    {project: "game", lane: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
   restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
@@ -4785,12 +4818,38 @@ LIB
   # an open epic whose every leaf is done, waiting on proof of its outcome
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
   check 'landed_unverified 1 (max 0)'
+  # negative controls (ar-6771): a standing epic stays open by design, and an open leaf in another project
+  # is one the per-project rollup cannot see
+  jq -c '.[0].epics[0] += {open: 0, standing: true}' "$PJSON.ok" > "$PJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
+  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
   # the doctor failed a check
   printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
   check 'doctor_fail 1 (max 0)'
   # an open row whose #of/ parent is no open row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   check 'orphan_request_rows 1 (max 0)'
+  # negative control: a parent open in another project is a link, ptask keeps it as written (ar-6771: ar-2487)
+  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # negative control: a parent the open-version feed lacks but a later release holds open is a link (ar-6747)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
+  printf '{"rows":[{"project":"game","id":"g-9","state":"open","version":"v9.0.0"}]}\n' > "$SANDBOX/ids.json"
+  run "$SUBJECT" chain --check
+  assert_success
+  # an unreadable lookup is no count, never a guess
+  BENCH_BOARD_IDS_CMD=false run "$SUBJECT" chain --json
+  run jq -c '.orphan_request_rows["7d"]' <<<"$output"
+  assert_output 'null'
+  printf '{"rows":[]}\n' > "$SANDBOX/ids.json"
+  restore
   # an open row a merged item names as its subject while it worked another row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"ga-3: the fix","merged":"def456"}' >> "$DONE"
@@ -4843,9 +4902,6 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   restore
-  # a parent is looked up in the row's own project: t-1 is open on tools, not on game
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "t-1", tags: ["of/t-1"]}]' "$BJSON.ok" > "$BJSON"
-  check 'orphan_request_rows 1 (max 0)'
   # the judge skipped an open row for a split over 24h ago, and nothing split it
   jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
   run "$SUBJECT" chain

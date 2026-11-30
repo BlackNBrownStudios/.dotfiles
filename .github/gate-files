@@ -1,11 +1,15 @@
-# gate-guard's list for this repo: a PR that changes one of these waits for the human's gate-change
-# label. Format and modes: .local/bin/gate-guard. The list itself, the caller workflow, a dropped job
-# and an added continue-on-error are held without a line here.
-# The guard and the checks no agent may loosen in its own PR.
+# gate-guard's list for this repo: a PR that changes one of these is reported, not held (the hold's state:
+# .local/bin/gate-guard). Format and modes: the same header. The list itself, the caller workflow, a dropped job,
+# an added continue-on-error and a weakened test file (fewer tests, an added skip, fewer assertions)
+# are reported without a line here.
+# The guard and the checks an agent should not loosen in its own PR.
 .local/bin/gate-guard
 .claude/hooks/skip-guard.py
 .claude/hooks/walker-guards.py
 .githooks/pre-commit
+# The test picker: what it leaves out, CI never runs. Reported like the rest.
+tests/pick.sh
+.local/lib/test-pick.sh
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
 .config/shape-grow/*

@@ -107,6 +107,55 @@ setup() {
   refute_output --partial 'PAUSED'
 }
 
+# A session ran `agentctl pause --status` and `--help`, and each overwrote PAUSED with the flag as its reason.
+@test "pause: --help prints the usage and a reason starting with - is refused, PAUSED left as it was" {
+  run "$AGENTCTL_BIN" pause hot box
+  assert_success
+  before=$(cat "$AGENTCTL_STATE_DIR/PAUSED")
+  for a in --help -h; do
+    run "$AGENTCTL_BIN" pause "$a"
+    assert_success
+    assert_output --partial 'usage: agentctl pause [--] [reason]'
+  done
+  run "$AGENTCTL_BIN" pause --status
+  assert_failure 2
+  assert_output --partial 'a reason cannot start with "-" (--status; put -- before it), so PAUSED is left as it was'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/PAUSED")" "$before"
+  # Not paused: a refused flag pauses nothing.
+  "$AGENTCTL_BIN" resume >/dev/null
+  run "$AGENTCTL_BIN" pause -x
+  assert_failure 2
+  [ ! -e "$AGENTCTL_STATE_DIR/PAUSED" ] || fail "a refused reason paused the fleet"
+  # Positive control: a reason with a dash inside it pauses.
+  run "$AGENTCTL_BIN" pause hot-box --now
+  assert_success
+  grep -q ' hot-box --now$' "$AGENTCTL_STATE_DIR/PAUSED"
+}
+
+@test "pause: -- passes a reason that starts with -" {
+  run "$AGENTCTL_BIN" pause -- -3C over its thermal line
+  assert_success
+  grep -q ' -3C over its thermal line$' "$AGENTCTL_STATE_DIR/PAUSED"
+}
+
+@test "resume: --help prints the usage and an unknown option is refused, so neither lifts the pause" {
+  "$AGENTCTL_BIN" pause hot box >/dev/null
+  for a in --help -h; do
+    run "$AGENTCTL_BIN" resume "$a"
+    assert_success
+    assert_output --partial 'usage: agentctl resume'
+    [ -e "$AGENTCTL_STATE_DIR/PAUSED" ] || fail "resume $a lifted the pause"
+  done
+  run "$AGENTCTL_BIN" resume --status
+  assert_failure 2
+  assert_output --partial 'unknown option --status, so the pause stands'
+  [ -e "$AGENTCTL_STATE_DIR/PAUSED" ] || fail "a refused option lifted the pause"
+  # Positive control: a bare resume lifts it.
+  run "$AGENTCTL_BIN" resume
+  assert_success
+  [ ! -e "$AGENTCTL_STATE_DIR/PAUSED" ]
+}
+
 @test "a start skipped by the pause reports idle, not an error" {
   # systemd sets SERVICE_RESULT=exec-condition when ExecCondition skips the start, and
   # still runs ExecStopPost. Reading that as a fault would turn every paused tick red.

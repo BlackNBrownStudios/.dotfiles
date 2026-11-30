@@ -31,10 +31,11 @@ add_queue() { "$AP" add --stream usage-cleanup --project dotfiles --verb queue -
   assert_equal "$(wc -l < "$CALLS")" 1
 }
 
-@test "row verb files on the agent board" {
-  id="$("$AP" add --stream ci-failures --project agent-runtime --verb row --arg "fix(ci): x #size/s" "Own it")"
-  "$AP" accept "$id"
-  assert_equal "$(cat "$CALLS")" "notes ptask agent-runtime --agent add --origin agent-propose fix(ci): x #size/s"
+@test "the row verb is retired: add refuses it and names the outbox" {
+  run "$AP" add --stream ci-failures --project agent-runtime --verb row --arg "fix(ci): x #size/s" "Own it"
+  assert_failure
+  assert_output --partial "outbox"
+  assert_equal "$("$AP" count)" 0
 }
 
 @test "reject never runs the verb" {
@@ -213,13 +214,21 @@ past_due() { jq -c '.expires = "2020-01-01T00:00:00Z"' "$AGENT_PROPOSE_DIR/$1.js
 
 @test "list --json says what an accept will run, for each verb" {
   add_queue >/dev/null
-  "$AP" add --stream s --project dotfiles --verb row --arg "a row" "second"  >/dev/null
   "$AP" add --stream s --project dotfiles --verb none "third" >/dev/null
   run bash -c "\"$AP\" list --json | jq -r 'sort_by(.verb) | .[].does'"
   assert_success
   assert_line --index 0 "nothing runs: the decision is recorded"
   assert_line --index 1 "agent-queue add --project dotfiles --priority high -- fix it"
-  assert_line --index 2 "notes ptask dotfiles --agent add --origin agent-propose a row"
+}
+
+@test "a stored record with the retired row verb reads as retired and its accept fails" {
+  id="$("$AP" add --stream s --project p --verb none "legacy")"
+  jq -c '.verb = "row" | .arg = "a row"' "$AGENT_PROPOSE_DIR/$id.json" > "$BATS_TEST_TMPDIR/r" && cp "$BATS_TEST_TMPDIR/r" "$AGENT_PROPOSE_DIR/$id.json"
+  assert_equal "$("$AP" list --json | jq -r '.[0].does')" "nothing can run, the row verb is retired: reject it"
+  run "$AP" accept "$id"
+  assert_failure
+  assert_output --partial "unknown verb row"
+  [ ! -e "$CALLS" ]
 }
 
 @test "accept passes the arg as one argument, spaces and newlines intact" {
@@ -295,7 +304,7 @@ add_mem0() { "$AP" add --stream dream --project dotfiles --verb mem0 --arg "Pref
 
 # aged <id> <days>: the record was filed that many days ago.
 aged() { jq -c --arg c "$(date -u -d "-$2 days" +%Y-%m-%dT%H:%M:%SZ)" '.created = $c' "$AGENT_PROPOSE_DIR/$1.json" > "$BATS_TEST_TMPDIR/r" && cp "$BATS_TEST_TMPDIR/r" "$AGENT_PROPOSE_DIR/$1.json"; }
-add_ci() { "$AP" add --stream ci-failures --project p --verb row --arg "ci(infra): run ${1:-1}" "run ${1:-1}"; }
+add_ci() { "$AP" add --stream ci-failures --project p --verb none "run ${1:-1}"; }
 
 @test "a ci-failures proposal past its window reads expired before any sweep, and the sweep closes it unasked (ar-4966)" {
   old="$(add_ci 1)"; fresh="$(add_ci 2)"

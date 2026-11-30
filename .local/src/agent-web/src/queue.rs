@@ -269,7 +269,8 @@ fn render(
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
 /// only), the state cell (`state_word`, `stuck` for amber, `state_why` for its hover) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
-/// `waits_for`, `source` and `row_id`.
+/// `waits_for`, `source`, `row_id`, `session_name` (its own session's window), `ci` (that session's PR CI state) and `ci_tone` (its hue,
+/// `vocab::tone`).
 fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     use hub_core::table::Row;
     let mut v = item_view(r.item, now);
@@ -283,10 +284,23 @@ fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Val
     if let Some(why) = r.state_why() {
         v["state_why"] = why.into();
     }
-    for (key, col) in [("waits_for", "hold"), ("source", "from"), ("row_id", "row")] {
+    for (key, col) in [
+        ("waits_for", "hold"),
+        ("source", "from"),
+        ("row_id", "row"),
+        ("session_name", "session"),
+        ("ci", "ci"),
+    ] {
         if let Some(t) = r.val(col).shown() {
             v[key] = t.into();
         }
+    }
+    if let Some(l) = r
+        .val("ci")
+        .shown()
+        .and_then(|c| hub_core::vocab::tone(&[], &c))
+    {
+        v["ci_tone"] = serde_json::to_value(l).unwrap_or_default();
     }
     v
 }

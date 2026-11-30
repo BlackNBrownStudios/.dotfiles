@@ -864,7 +864,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR, then carry on with your plan."
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
-  grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
+  grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Shepherd nudge: Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
   grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
   # The target names the same row.
   : > "$HOME/sessions.calls"
@@ -3377,6 +3377,108 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   run checked
   assert_equal "$(parks)" 0
   grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), NEEDS: not parked, it is not spending' "$FLEET_SHEPHERD_DIR/log.md"
+}
+
+# --- a session waiting on CI or its landing turn parks, never idles (ar-5871) ---------------------
+# pr_setup: claude-acct records parks (STUB_PARK_BUSY refuses one as mid-turn); agent-queue shows item q1
+# with its PR recorded as open_pr, as agent-land leaves it before the checks.
+pr_setup() {
+  stub claude-acct 'case "$1" in
+  park) shift; echo "$*" >> "$HOME/park.calls"
+        [ -z "${STUB_PARK_BUSY:-}" ] || { echo "claude-acct: park: $1: busy mid-turn; park it once the turn ends" >&2; exit 1; } ;;
+esac'
+  stub agent-queue '[ "$1 $2" = "show q1" ] || exit 1
+echo "{\"slug\":\"q1\",\"open_pr\":\"o/r#12\"}"'
+}
+# prrow [extra json]: a dispatched session quiet 70m (FLEET_IDLE_CLOSE_MIN is 60) with q1's PR 12 open and its checks pending
+prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
+  '{dispatch:"dotfiles: q1", item:{slug:"q1", is:"own", row:null}, pr:"12", pr_state:"OPEN", ci:"PENDING", idle_min:70} + $x')"; }
+
+@test "pr park: a session quiet past the idle close with its PR open and checks pending is parked why=pr, not typed a close" {
+  pr_setup
+  doc "[$(prrow)]"
+  STUB_PANE="$IDLE" run "$SH" check
+  assert_equal "$(cat "$HOME/park.calls")" 'lab/1:1 --why pr --for q1 --pr o/r#12'
+  grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
+  refute_output --partial 'nudge'
+  [ ! -s "$HOME/panel.calls" ]
+  ! grep -q '^mark ' "$HOME/sessions.calls"
+}
+
+@test "pr park: a PR waiting in the landing lane (checks green, wait_min set) is parked on the PR the gate names, not nudged" {
+  pr_setup
+  doc "[$(prrow '{"ci":"PASS","wait_min":25,"wait_repo":"kblack0610/home-config","wait_pr":"1777"}')]"
+  run "$SH" check
+  assert_equal "$(cat "$HOME/park.calls")" 'lab/1:1 --why pr --for q1 --pr kblack0610/home-config#1777'
+  refute_output --partial 'nudge'
+}
+
+@test "pr park: a gate in another repo with no PR named is not joined to the session's own PR number" {
+  pr_setup
+  doc "[$(prrow '{"ci":"PASS","wait_min":25,"wait_repo":"kblack0610/home-config"}')]"
+  run "$SH" check
+  assert_equal "$(cat "$HOME/park.calls")" 'lab/1:1 --why pr --for q1 --pr o/r#12'
+}
+
+@test "pr park: a quiet session with no open PR, a red PR, a short quiet, an ask or green checks outside the lane is not parked" {
+  pr_setup
+  doc "[$(prrow '{"pr_state":null,"ci":null}')]";                         run "$SH" check
+  doc "[$(prrow '{"pr_state":"MERGED"}')]";                               run "$SH" check
+  doc "[$(prrow '{"ci":"FAIL"}')]";                                       run "$SH" check
+  doc "[$(prrow '{"ci":"PASS"}')]";                                       run "$SH" check
+  doc "[$(prrow '{"idle_min":59}')]";                                     run "$SH" check
+  doc "[$(prrow '{"own_asks":1}')]";                                      run "$SH" check
+  doc "[$(prrow '{"in_plan_mode":true}')]";                               run "$SH" check
+  doc "[$(prrow '{"dispatch":null}')]";                                   run "$SH" check
+  doc "[$(prrow '{"labels":["manual"]}')]";                               run "$SH" check
+  doc "[$(prrow '{"bucket":"NEEDS"}')]";                                  run "$SH" check
+  [ ! -e "$HOME/park.calls" ]
+}
+
+@test "pr park: a quiet DONE session with no open PR still takes the existing close path" {
+  pr_setup
+  doc "[$(crow 1 DONE now '{"dispatch":"dotfiles: q1","item":{"slug":"q1","is":"own","row":null},"pr_state":"MERGED","idle_min":70}')]"
+  STUB_PANE="$IDLE" run "$SH" check
+  [ ! -e "$HOME/park.calls" ]
+  run typed
+  assert_output 'send --wait 0 --pane lab/%1 /wind-down auto'
+}
+
+@test "pr park: a park refused because its turn is running is retried every sample, logged once, never closed, and takes when the turn ends" {
+  pr_setup
+  doc "[$(prrow)]"
+  export STUB_PARK_BUSY=1
+  STUB_PANE="$IDLE" run "$SH" check
+  STUB_PANE="$IDLE" run "$SH" check
+  assert_equal "$(grep -c . "$HOME/park.calls")" 2
+  assert_equal "$(grep -c 'pr park: lab/1:1 waits on o/r#12 (q1) and parks once its turn and background shells end' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  [ ! -s "$HOME/panel.calls" ]
+  unset STUB_PARK_BUSY
+  STUB_PANE="$IDLE" run "$SH" check
+  assert_equal "$(grep -c . "$HOME/park.calls")" 3
+  grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
+}
+
+@test "pr park: a refusal that is not a busy turn is logged once and tried again; an item whose PR is not recorded is skipped" {
+  pr_setup
+  stub claude-acct '[ "$1" = park ] || exit 0; shift; echo "$*" >> "$HOME/park.calls"; echo "claude-acct: park: o/r#12 is not open in the PR store" >&2; exit 1'
+  doc "[$(prrow)]"
+  run "$SH" check
+  run "$SH" check
+  assert_equal "$(grep -c . "$HOME/park.calls")" 2
+  assert_equal "$(grep -c 'pr park: could not park lab/1:1 on o/r#12 (q1): o/r#12 is not open in the PR store' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  : > "$HOME/park.calls"
+  doc "[$(prrow '{"pr":"99"}')]"
+  run "$SH" check
+  [ ! -s "$HOME/park.calls" ]
+}
+
+@test "a why=pr park is no pace line: the PR event resumes it, not unpark each on a CLEAR machine" {
+  doc "[$(prow lab/p:1), $(prow lab/q:1 'dotfiles: q2')]"
+  export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
+  printf 'session=p\ntarget=lab/p:1\nwhy=pr\npr=o/r#12\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
+  run "$SH" due
+  assert_output 'pace: parked lab/q:1 while the machine reads CLEAR with no hold; then: claude-acct unpark each'
 }
 
 @test "lean start: a pass gets the conf's PASS_TOOLS and lists by name only every skill and command the routing table names no row for" {

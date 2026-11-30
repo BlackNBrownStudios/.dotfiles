@@ -471,7 +471,7 @@ fn dispatch_list(d: &Dispatch, p: Palette, now: i64, w: usize) -> Vec<Line<'stat
     out.extend(
         Table {
             header: vec![
-                "WHEN", "PROJECT", "VERDICT", "TIER", "CLEAR", "ROW", "REASON",
+                "WHEN", "PROJECT", "VERDICT", "TIER", "DEFINED", "ROW", "REASON",
             ],
             rows,
             keep: vec![0, 2, 5, 1, 3, 4],

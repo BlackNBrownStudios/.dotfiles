@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# shape-grow: a function over 150 lines that a change makes longer is listed, in each language it
-# reads; with the repo's copy.conf at base, a copy the change adds is listed too. The copy fixtures
+# shape-grow: a function over 150 lines (or its size.conf cap) that a change makes longer is listed,
+# in each language it reads, and so is a file over its size.conf cap; with the repo's copy.conf at
+# base, a copy the change adds is listed too. The copy fixtures
 # model the 11-18b stack-review copies the gate can see (~/.agent/evals/dotfiles/stack-review-2026-11-18b):
 # a helper re-added under its name in a second tool, a pasted block, a constant set twice. The
 # stack-review skill adds one here for each copy a review finds that this missed.
@@ -119,6 +120,80 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   assert_output 'd.sh:2 decide 152->172'
 }
 
+# size <line>... -> the repo's size.conf; flat <file> <n> -> a shell script of n lines and no function
+size() { mkdir -p "$R/.config/shape-grow"; printf '%s\n' "$@" >"$R/.config/shape-grow/size.conf"; }
+flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do printf 'echo %s\n' "$i"; done; } >"$R/$1"; }
+
+@test "size: a file over its cap that grows is listed; one that shrinks, or a new file under the cap, is clean" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/tool file 25->30 lines, over 20'
+  # negative control: the same five lines moved to a new file under the cap
+  flat bin/tool 25; flat bin/part 6; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+  flat bin/fresh 21; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/fresh file 0->21 lines, over 20'
+}
+
+@test "size: a path no glob matches, or a file that is not code, has no file cap" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat other 25; seq 25 >"$R/bin/notes.txt"; a=$(commit)
+  flat other 30; seq 30 >"$R/bin/notes.txt"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "size: a functions line caps functions on its paths; other paths keep 150" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; py bin/a.py decide 59; py b.py decide 59; a=$(commit)
+  py bin/a.py decide 61; py b.py decide 61; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/a.py:1 decide 60->62'
+}
+
+@test "size: a function moved to another file keeps its old length as its base; lengthened, it is listed" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; shf bin/a.sh decide 98; shf bin/b.sh other 1; a=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 98; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf bin/a.sh decide 98; shf bin/b.sh other 1; c=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 108; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/b.sh:2 decide 100->110'
+}
+
+@test "size: a Split: line naming the file's base name covers a grown file" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-6694 tool'
+  assert_success
+  assert_output 'bin/tool file 25->30 lines, over 20 [Split: ar-6694]'
+}
+
+@test "size: the caps are read at the base, so a change cannot set or loosen its own; a bad line exits 2" {
+  mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  size 'files 20 bin/*'; flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  size 'files 100 bin/*'; flat bin/tool 35; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'bin/tool file 30->35 lines, over 20'
+  size 'files many bin/*'; d=$(commit)
+  size 'files 20 bin/*'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'size.conf:1: not "files <n> <glob>..."'* ]]
+}
+
 # cnf <line>... -> the repo's copy.conf
 cnf() { mkdir -p "$R/.config/shape-grow"; printf '%s\n' "$@" >"$R/.config/shape-grow/copy.conf"; }
 # blk -> six significant shell lines, the default-branch lookup N4 found pasted across tools
@@ -190,6 +265,21 @@ EOF
   assert_output ''
 }
 
+@test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/b.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/c.sh"; rm "$R/b.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output --partial 'copy block of 6 lines'
+}
+
 @test "copy: the checks run only when the base has copy.conf, so a change cannot turn its own off or on" {
   shf lib.sh helper 1; a=$(commit)
   cnf 'block-lines 6'; shf b.sh helper 1; b=$(commit)
@@ -217,6 +307,34 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
+}
+
+@test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
+  cnf 'block-lines 6'
+  mkdir -p "$R/c/src/a/tests" "$R/c/tests"
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | t; blk | t; printf '}\n'; } >"$R/c/src/a.rs"; a=$(commit)
+  printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n' >"$R/c/src/a.rs"
+  { printf 'const LIMIT: &str = "abcdef";\n'; blk | t; blk | t; } >"$R/c/src/a/tests.rs"
+  { blk | t; } >"$R/c/src/a/tests/part.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/tests/x.rs"; printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/src/lib.rs"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'c/tests/x.rs:1 copy constant LIMIT, also c/src/lib.rs:1'
+}
+
+@test "copy: a block removed from one file does not hide a copy of an untouched file's block pasted into another" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/z.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo gone'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/y.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output --partial 'y.sh:3 copy block of 6 lines, also z.sh:3'
 }
 
 @test "copy: --conf reads the conf from a file; a bad conf line exits 2" {
@@ -254,4 +372,71 @@ EOF
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Dup: ar-5-x helper'
   assert_failure 1
   assert_output 'b.sh:2 copy function helper, also lib.sh:2'
+}
+
+# --- --stock: the copies already in a tree, counted with the same indexes ---------------------------
+
+# stock_repo -> one repo: a function and a constant copied across two shell files, a pasted block, and a
+# namesake function with another body (never a copy); the two files also share a 6-line block
+stock_repo() {
+  { echo '#!/usr/bin/env bash'; echo 'BASE_URL=https://example.test/api'; printf 'helper() {\n  echo one\n  echo two\n  echo three\n}\n'
+    printf 'other() {\n  echo alpha\n  echo beta\n  echo gamma\n}\n'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'BASE_URL=https://example.test/api'; printf 'helper() {\n  echo one\n  echo two\n  echo three\n}\n'
+    printf 'other() {\n  grep -q zzz /dev/null\n  sed -n 1p /dev/null\n  wc -l /dev/null\n}\n'; } >"$R/b.sh"
+  commit >/dev/null
+}
+
+@test "stock: counts the function, constant and block copies already at HEAD as key=N lines" {
+  stock_repo
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_functions=1'
+  assert_line 'demo_constants=1'
+  assert_line 'demo_blocks=1'
+  assert_line 'demo_sites=3'
+}
+
+@test "stock: a namesake with another body is no copy (negative control)" {
+  { echo '#!/usr/bin/env bash'; printf 'other() {\n  echo alpha\n  echo beta\n  echo gamma\n}\n'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; printf 'other() {\n  grep -q zzz /dev/null\n  sed -n 1p /dev/null\n  wc -l /dev/null\n}\n'; } >"$R/b.sh"
+  commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_functions=0'
+  assert_line 'demo_sites=0'
+}
+
+@test "stock: a pasted block that stands in two files is one cluster, one site to remove" {
+  { echo '#!/usr/bin/env bash'; for i in 1 2 3 4 5 6 7 8; do echo "  run_step_$i --flag"; done; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'x=1'; for i in 1 2 3 4 5 6 7 8; do echo "  run_step_$i --flag"; done; } >"$R/b.sh"
+  commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_blocks=1'
+  assert_line 'demo_sites=1'
+}
+
+@test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
+  stock_repo
+  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  refute_output --partial 'over '
+  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  assert_line 'lower demo_sites to 3'
+  printf 'demo_functions=0\ndemo_constants=1\ndemo_blocks=1\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_failure 1
+  assert_line 'over demo_functions 1 (baseline 0)'
+  assert_line 'over demo_sites 3 (no baseline line)'
+}
+
+@test "stock: the repo's copy.conf names and skips apply" {
+  stock_repo
+  mkdir -p "$R/.config/shape-grow"
+  printf 'block-lines 6\nname helper BASE_URL\n' >"$R/.config/shape-grow/copy.conf"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_functions=0'
+  assert_line 'demo_constants=0'
 }

@@ -1045,6 +1045,38 @@ J
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
 }
 
+@test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    echo '{"today":"2026-11-30","totals":{"open":6,"agent":4,"backlog":1},
+      "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
+              {"lane":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
+              {"lane":"agent","project":"ops","state":"open","backlog":true,"filed":"2026-11-30"},
+              {"lane":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+              {"lane":"agent","project":null,"state":"open"},
+              {"lane":"human","project":"ops","state":"open","filed":"2026-11-30"}],
+      "done":[{"lane":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+              {"lane":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+              {"lane":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+              {"lane":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
+  }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
+  assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
+  # No row shipped in the window: days_left is null, the counts stay.
+  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
+  # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
+  notes() { echo '{"totals":{"open":1,"agent":1,"backlog":0},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
+}
+
 @test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
@@ -1276,11 +1308,12 @@ J
 
 @test "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it" {
   cloud_run_ready
-  printf '%s\n' '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}, {"number": 8, "createdAt": "2099-01-01T00:00:00Z", "body": "Item: cloud-fix-extra"}, {"number": 9, "createdAt": "2099-01-01T00:00:00Z", "body": "text\r\nItem: cloud-fix\r\nmore"}]' > "$NOTES_FIXTURE/prs.json"
+  ss_answer prs.out '[{"number": 7, "created_at": "2000-01-01T00:00:00Z", "items": ["cloud-fix"]}, {"number": 8, "created_at": "2099-01-01T00:00:00Z", "items": ["cloud-fix-extra"]}, {"number": 9, "created_at": "2099-01-01T00:00:00Z", "items": ["other", "cloud-fix"]}]'
   run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_success
   assert_called 'claude --cloud do the task'
-  assert_called 'gh pr list --repo acme/game --state all --search "Item: cloud-fix" in:body'
+  assert_called 'schedules-sync prs acme/game --state all --since '
+  assert_not_called 'gh '
   f=$(qitem review cloud-fix)
   [ -n "$f" ] || fail "the item is not in review"
   assert_equal "$(qfield "$f" pr)" 'acme/game#9'
@@ -1292,18 +1325,19 @@ J
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"; exit 3'
   CLOUD_TIMEOUT_MIN=60 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
-  assert_not_called 'gh pr list'
+  assert_not_called 'schedules-sync prs acme/game --state all'
   grep -q 'create failed (exit 3)' "$(qitem running cloud-fix)" || fail "the item is not flagged"
 }
 
-@test "claude-cloud-run names a gh failure instead of reading it as no PR yet, and never takes an older PR" {
+@test "claude-cloud-run names a PR store failure instead of reading it as no PR yet, and never takes an older PR" {
   cloud_run_ready
-  gh_script 'echo "gh auth: not logged in" >&2; exit 1'
+  ss_answer prs.rc 1
+  ss_answer prs.err 'the store is stale'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
-  assert_output --partial 'gh pr list failed: gh auth: not logged in'
-  gh_script 'cat "$NOTES_FIXTURE/prs.json"'
-  echo '[{"number": 7, "createdAt": "2000-01-01T00:00:00Z", "body": "Item: cloud-fix"}]' > "$NOTES_FIXTURE/prs.json"
+  assert_output --partial 'the PR store cannot answer for acme/game: the store is stale'
+  rm -f "$SS_FIXTURE/ss.prs.rc" "$SS_FIXTURE/ss.prs.err"
+  ss_answer prs.out '[{"number": 7, "created_at": "2000-01-01T00:00:00Z", "items": ["cloud-fix"]}]'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
   [ -n "$(qitem running cloud-fix)" ] || fail "an older PR moved the item"
@@ -1311,7 +1345,7 @@ J
 
 @test "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running" {
   cloud_run_ready
-  echo '[{"number": 8, "body": "Item: other"}]' > "$NOTES_FIXTURE/prs.json"
+  ss_answer prs.out '[{"number": 8, "created_at": "2099-01-01T00:00:00Z", "items": ["other"]}]'
   CLOUD_TIMEOUT_MIN=0 run "$REPO_ROOT/.local/bin/claude-cloud-run" cloud-fix acme/game "do the task"
   assert_failure
   f=$(qitem running cloud-fix)

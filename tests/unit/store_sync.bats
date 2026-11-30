@@ -886,6 +886,23 @@ SH
   assert_output --partial "store sync stale"
 }
 
+@test "rotating a log with a NUL run keeps the newest COMPLETE line and drops the NULs" {
+  peer a
+  local log="$SANDBOX/a/.sync/sync.log" pad
+  pad=$(printf '%01000d' 0)
+  { head -c 227 /dev/zero
+    echo "[2026-01-01 00:00:00] [h] COMPLETE: origin at abc1234 (backup at abc1234)"
+    for _ in $(seq 1050); do echo "[2026-01-01 00:00:01] [h] ERROR: could not commit . $pad"; done
+    head -c 227 /dev/zero
+    for _ in $(seq 50); do echo "[2026-01-01 00:00:02] [h] ERROR: could not commit . $pad"; done; } > "$log"
+  : > "$SANDBOX/a/.git/index.lock"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a
+  assert_failure 3
+  assert_equal "$(grep -ac '\] COMPLETE:' "$log")" 1
+  assert_equal "$(tr -cd '\0' < "$log" | wc -c)" 0
+}
+
 # close_item <machine> <status> -- the machine closes queue item x: queue/done/<day>/x.md, as agent-queue
 # writes it, with a merged: line for an ok close that had a PR.
 close_item() {
@@ -1003,6 +1020,74 @@ move_item() {
   assert_line 'status: ok'
   assert_equal "$(cat "$SANDBOX/d/queue/done/2026-11-21/y.md")" "$(show "$ORIGIN" queue/done/2026-11-21/y.md)"
   [ ! -e "$SANDBOX/d/queue/running/y.md" ]
+}
+
+# kept_close_lines <slug> <state> -> how many chain record lines (the notes stub's calls.log) close <slug>
+# as a store-sync merge that dropped its <state> copy writes it.
+kept_close_lines() { grep -c -- "--action item-moved .*--item $1 .*--to done --why $2 -> done (ok): store-sync kept the close over this stale copy" "$NOTES_FIXTURE/calls.log"; }
+
+# real_item <machine> <dir under queue/> <slug> [line] -- an item as agent-queue writes it (header, `---`,
+# task), long enough that git pairs its moves as renames, with one more header line; its old copies go.
+real_item() {
+  local i
+  rm -f "$SANDBOX/$1"/queue/*/"$3.md"
+  mkdir -p "$SANDBOX/$1/queue/$2"
+  { printf 'slug: %s\nproject: p\n' "$3"; for i in $(seq 1 20); do printf 'k%s: v%s\n' "$i" "$i"; done
+    [ -z "${4:-}" ] || printf '%s\n' "$4"; printf -- '---\ntask\n'; } > "$SANDBOX/$1/queue/$2/$3.md"
+}
+
+# razer-laptop closed after-deploy-3792-ce29a78-dotfiles at 19:53 and the fleet home's reap requeued its
+# stale copy at 19:55; the merge kept the close, but the record held the requeue, so drift counted it (ar-6542).
+@test "a merge that keeps a close over a stale open copy writes that close to the chain record, whichever syncs first (ar-6542)" {
+  peer a; real_item a queued x; on a --now >/dev/null; peer b
+  real_item a done/2026-11-21 x 'status: ok'
+  real_item b running x 'host: a'
+  on b --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on a --now
+  assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued queue/running
+  assert_output ''
+  run kept_close_lines x running
+  assert_output 1
+  # the other order: the close pushed first, the merge that drops the running copy is the open side's
+  peer c; real_item c queued y; on c --now >/dev/null; peer d
+  real_item c done/2026-11-21 y 'status: ok'
+  real_item d running y 'host: c'
+  on c --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on d --now
+  assert_success
+  run kept_close_lines y running
+  assert_output 1
+  # a short item git pairs as no rename goes through drop_twins, and writes its close the same way
+  peer e
+  mkdir -p "$SANDBOX/e/queue/running"
+  printf -- 'slug: s\nhost: e\n---\nt\n' > "$SANDBOX/e/queue/running/s.md"
+  on e --now >/dev/null
+  peer f
+  # Each side rewrites most of the short file as it moves it out of running/: a close here, a requeue there.
+  mkdir -p "$SANDBOX/e/queue/done/2026-11-21" "$SANDBOX/f/queue/queued"
+  printf -- 'slug: s\nstatus: ok\nfinished: 2026-11-21T01:00:00Z\nhost: e\n---\nt\n' > "$SANDBOX/e/queue/done/2026-11-21/s.md"
+  printf -- 'slug: s\nrequeued: 2026-11-21T01:02:00Z\nnote: reaped\n---\nt\n' > "$SANDBOX/f/queue/queued/s.md"
+  rm "$SANDBOX/e/queue/running/s.md" "$SANDBOX/f/queue/running/s.md"
+  on f --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run on e --now
+  assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
+  refute_output --partial 's.md'
+  run kept_close_lines s queued
+  assert_output 1
+  # Negative control: a sync whose merge drops no open copy writes no close.
+  printf -- 'slug: o\n---\nt\n' > "$SANDBOX/f/queue/queued/o.md"
+  on f --now >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  echo '{"n":"e"}' >> "$SANDBOX/e/queue/events.jsonl"
+  run on e --now
+  assert_success
+  run grep -c -- '--action item-moved' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
 }
 
 # razer-laptop 2026-11-23 18:05: an item closed between the pass's commit and its fetch went into the
@@ -1374,6 +1459,51 @@ close_run() {
     refute_line '- **2026-11-01** base'
     refute_output --partial '<<<<<<<'
   done
+}
+
+# ask <machine> <status> [key: value lines]: rewrite the ask asks/p/A1.md on that machine.
+ask() {
+  local m="$1" st="$2"; shift 2
+  mkdir -p "$SANDBOX/$m/asks/p"
+  { printf 'id: A1\nproject: p\nstatus: %s\nquestion: ship it?\n' "$st"; printf '%s\n' "$@"; } > "$SANDBOX/$m/asks/p/A1.md"
+}
+
+@test "an ask one host settled wins whole over a judge pass on its pending copy, from either side (ar-6756)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "s$1$2"; peer "j$1$2"
+    ask "s$1$2" pending 'delivery: none' 'judge: human'
+    on "s$1$2" >/dev/null; on "j$1$2" >/dev/null
+    # Both sides rewrite delivery:, so the text merge cannot take them apart.
+    ask "s$1$2" answered 'answer: close' 'delivery: done' 'judge: human'
+    ask "j$1$2" pending 'delivery: tried' 'judge: take-recommend' 'judge_rule: ship_deploy'
+    if [ "$1" = a ]; then on "s$1$2" >/dev/null; run on "j$1$2"; else on "j$1$2" >/dev/null; run on "s$1$2"; fi
+    assert_success
+    [ ! -f "$SANDBOX/j$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/s$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'status: answered'
+    assert_line 'answer: close'
+    assert_line 'delivery: done'
+    refute_line 'judge: take-recommend'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/sab/.git/info/attributes"
+  assert_line 'asks/*/*.md merge=ask'
+}
+
+@test "two settles of one ask that clash keep this side, file the other as lost, and the store goes on syncing (ar-6756)" {
+  peer a; peer b
+  ask a pending; on a >/dev/null; on b >/dev/null
+  ask a answered 'answer: close'
+  ask b answered 'answer: ship'
+  on a >/dev/null
+  run on b
+  assert_success
+  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
+  run show "$ORIGIN" asks/p/A1.md
+  assert_line 'answer: ship'
+  run ls "$SANDBOX/b/.sync/lost"
+  assert_output --partial 'asks__p__A1.md.lost-'
 }
 
 @test "a clone set up with the old close driver moves to the item driver" {

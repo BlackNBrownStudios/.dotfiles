@@ -36,7 +36,8 @@
 #                                   answered grant after since, naming the resource and each name;
 #                                   the id is kept beside each name on granted_ask:
 #   agent-hold lower <resource> <pid>...   CPUWeight=1 on each pid's tmux pane scope or
-#                                   agentctl unit, recorded on the hold; release restores it
+#                                   agentctl unit and each agent scope under it, recorded on
+#                                   the hold; release restores it
 #   agent-hold release <resource> [--by name] [--force]   ends the hold, restoring what lower
 #                                   slowed, and answers grant each open ask that asked only for a
 #                                   grant under it. A claim in force is released only by its holder
@@ -325,7 +326,8 @@ cmd_set() {
   # Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the
   # fleet pacing itself, not something the human acts on. At high it was 10 of the phone's
   # 270 pages in 48h (2026-10-28). The hold still shows in the briefing and the preflight.
-  notify -p low -t "hold: $resource" "$(oneline "$reason") (by $(oneline "$by"))"
+  # -i hold:<resource>: one card per hold, so a re-set replaces it and release clears it.
+  notify -p low -i "hold:$resource" -t "hold: $resource" "$(oneline "$reason") (by $(oneline "$by"))"
   audit_append "$(oneline "$by")" hold.placed "$resource" ok "$(oneline "$reason")"
   echo "held: $resource"
 }
@@ -508,16 +510,57 @@ cmd_lower() {
     # and the caller's own pane would slow the pass that has to lift the hold.
     agent_batch_unit "$unit" || { echo "agent-hold lower: pid $pid runs in $unit, not a tmux pane, agent session or agentctl unit; left alone" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
     [ "$unit" = "$self" ] && { echo "agent-hold lower: pid $pid is in this pane ($unit); left alone" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
-    if in_list "$unit" "$lowered"; then echo "lowered: $unit (pid $pid, already)"; continue; fi
-    # Recorded before it is applied, so no interrupted run leaves a unit lowered that the
-    # release does not know about. Restoring a unit that was never lowered is harmless.
-    lowered="${lowered:+$lowered,}$unit"
-    fm_set "$f" lowered "$lowered" || exit 1
-    systemctl --user set-property --runtime "$unit" "CPUWeight=$LOW_CPU_WEIGHT" ||
-      { echo "agent-hold lower: systemctl could not set CPUWeight on $unit" >&2; [ "$rc" -gt 1 ] || rc=1; continue; }
-    echo "lowered: $unit (pid $pid)"
+    if in_list "$unit" "$lowered"; then echo "lowered: $unit (pid $pid, already)"
+    else lower_unit "$unit" "pid $pid" || { [ "$rc" -gt 1 ] || rc=1; }
+    fi
+    # A claude started from a pane's shell runs in its own agent-* scope (claude-acct scope), so
+    # the pane's pid alone left the session and all its work at full weight: on 2026-11-29 the cpu
+    # hold's hand sessions had to be lowered by hand (ar-6765). Each batch unit under the pid goes too.
+    # A pane running a build has hundreds of processes in a few cgroups, and this runs under load,
+    # so each cgroup is resolved once and the reads fork nothing.
+    local seen=$'\n' cg kid
+    while read -r kid; do
+      cg=; read -r cg 2>/dev/null <"$PROC_ROOT/$kid/cgroup"
+      [ -n "$cg" ] && [[ "$seen" != *$'\n'"$cg"$'\n'* ]] || continue
+      seen+="$cg"$'\n'
+      unit="$(unit_of "$kid")" || continue
+      { agent_batch_unit "$unit" && [ "$unit" != "$self" ]; } || continue
+      in_list "$unit" "$lowered" && continue
+      lower_unit "$unit" "pid $kid, under $pid" || { [ "$rc" -gt 1 ] || rc=1; }
+    done < <(descendants "$pid")
   done
   return "$rc"
+}
+
+# lower_unit <unit> <what>: record <unit> on cmd_lower's hold file (its f and lowered), then set
+# its CPUWeight. Recorded before it is applied, so no interrupted run leaves a unit lowered that
+# the release does not know about; restoring a unit that was never lowered is harmless. A unit
+# systemctl refuses comes off the record again, so a re-run tries it rather than reading
+# "already"; rc 1.
+lower_unit() {
+  local before="$lowered"
+  lowered="${lowered:+$lowered,}$1"
+  fm_set "$f" lowered "$lowered" || exit 1
+  systemctl --user set-property --runtime "$1" "CPUWeight=$LOW_CPU_WEIGHT" && { echo "lowered: $1 ($2)"; return 0; }
+  echo "agent-hold lower: systemctl could not set CPUWeight on $1" >&2
+  lowered="$before"
+  fm_set "$f" lowered "$lowered" || exit 1
+  return 1
+}
+
+# descendants <pid> -> every pid under <pid>, one a line, from the kernel's children lists.
+descendants() {
+  local -a todo=("$1") kids
+  local p c
+  while [ ${#todo[@]} -gt 0 ]; do
+    p=${todo[0]}; todo=("${todo[@]:1}")
+    for c in "$PROC_ROOT/$p"/task/*/children; do
+      kids=(); read -ra kids 2>/dev/null <"$c"
+      [ ${#kids[@]} -gt 0 ] || continue
+      printf '%s\n' "${kids[@]}"
+      todo+=("${kids[@]}")
+    done
+  done
 }
 
 # settle_grant_asks <resource>: answer `grant` to each open ask that asked only for a grant under
@@ -611,6 +654,7 @@ cmd_release() {
   hold_locked rm -f "$f"
   # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
   dispatch_wake "agent-hold release $resource"
+  notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
   audit_append "$(default_by)" hold.released "$resource" ok "was: $reason$note"
   echo "released: $resource"

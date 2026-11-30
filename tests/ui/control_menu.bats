@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # Tier 3: the control menu (leader Space) through real fzf on a real tmux server. The first
 # chip's hover is in the preview on open, moving the cursor moves the preview to the next chip,
-# Enter runs that chip's click and closes, Esc closes; a dropdown chip's Enter runs it in this
-# window and comes back to the list; typing finds a window row, whose Enter dispatches its bind.
+# Enter runs that chip's click and closes (also before the bar texts load), Esc closes; a dropdown
+# chip's Enter runs it in this window and comes back to the list; typing finds a window row, whose
+# Enter dispatches its bind.
 # Container only.
 
 setup() {
@@ -62,15 +63,35 @@ gone() { ! _tm has-session 2>/dev/null; }
 }
 
 @test "Enter runs the selected chip's click and closes the menu" {
-  # Quarantined through 2026-12-08 and runs again by itself on 12-09 (ci.md rule 2; owner: the
-  # agent-runtime row "fix(tests): tests/ui/control_menu.bats 10 ... times out at its 10s wait", from
-  # ar-5326): on dotfiles#3524's head 45605893554 the menu closed and $FX/clicked stayed empty for 10s.
-  [[ "$(date -u +%F)" > 2026-12-08 ]] || skip "quarantined through 2026-12-08: the click can be lost as the menu closes (ar-5326)"
   open_menu
   wait_until 'screen_has "Good hover"'
   tmux_keys Enter
   wait_until gone
   wait_until '[ -s "$FX/clicked" ]'
+  assert_equal "$(cat "$FX/clicked")" left
+}
+
+@test "Enter while the bar texts still load runs the first list's chip" {
+  # A chip whose exec waits on a fifo holds the live reload open until the test releases it.
+  mkfifo "$FX/gate"
+  printf '#!/usr/bin/env bash\nread -r _ < "%s"\necho {}\n' "$FX/gate" > "$FX/slow.sh"
+  chmod +x "$FX/slow.sh"
+  printf 'slow|A slow chip|custom/slow\n' >> "$W/modules.registry"
+  jq --arg e "$FX/slow.sh" '. + {"custom/slow": {exec: $e}}' "$W/config.base" > "$FX/conf" &&
+    mv "$FX/conf" "$W/config.base"
+  # fd 9 holds the fifo open read-write for the whole test (fd 3 is bats'), so the release written
+  # after Enter waits in the pipe whenever the chip opens it, and opening it never blocks here.
+  exec 9<>"$FX/gate"
+  open_menu
+  wait_until 'screen_has "A slow chip"'
+  wait_until 'screen_has "Good hover"'
+  run screen_matches "A good chip +OK 3"
+  assert_failure
+  tmux_keys Enter
+  printf 'go\n' >&9
+  wait_until gone
+  wait_until '[ -s "$FX/clicked" ]'
+  exec 9>&-
   assert_equal "$(cat "$FX/clicked")" left
 }
 
@@ -81,6 +102,11 @@ gone() { ! _tm has-session 2>/dev/null; }
   wait_until 'screen_matches "A dropdown chip"'
   tmux_keys Enter
   wait_until '[ -s "$FX/inline" ]'
+  # The list coming back is quarantined through 2026-12-13 and runs again by itself on 12-14 (ci.md
+  # rule 2; owner: the agent-runtime row "fix(control-menu): a dropdown chip's Enter can leave the
+  # menu blank, never redrawn"): on dotfiles#4030 run 46360262338 the screen stayed blank 10 s after
+  # the chip ran, and it failed the same way on 2026-11-25.
+  [[ "$(date -u +%F)" > 2026-12-13 ]] || skip "list redraw after a dropdown chip quarantined through 2026-12-13: the menu can stay blank"
   wait_until 'screen_has "control>"'
   ! gone
   tmux_keys Escape

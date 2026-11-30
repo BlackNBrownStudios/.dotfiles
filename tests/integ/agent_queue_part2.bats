@@ -1887,7 +1887,7 @@ notes --profile work ptask level run lv-8'
   [ -z "$(item queued capped)" ]
 }
 
-@test "a plan whose first phase the cap refuses queues nothing and says to add it again tomorrow, not now" {
+@test "a plan whose first phase the cap refuses queues nothing and says to add it again the next day, not now" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
   echo 'level has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config), so nothing was added' > "$NOTES_FIXTURE/story.out"
@@ -1895,7 +1895,8 @@ notes --profile work ptask level run lv-8'
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cp.md" --project level --slug cp
   assert_failure
   assert_output --partial "the board's daily cap refused cp-p1"
-  assert_output --partial "run the same add again tomorrow"
+  assert_output --partial "run the same add again the next day"
+  refute_output --partial "approved.jsonl"
   refute_output --partial "run the same add again to queue them"
   [ -z "$(item queued cp-p1)" ]
 }
@@ -3469,4 +3470,116 @@ EOS
   assert_failure 75
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
+}
+
+@test "a listing that reads done/ lets the shared lock go before it reads the done index, so a writer is not held off by done/'s size (ar-5532)" {
+  "$AQ" add --project game --slug live "one item"
+  # A done file that is a fifo: the index (queue_index done) blocks at it until this test writes, so the test knows
+  # where the reader is and never sleeps. --date lists one other day's done file, which makes the listing read the index.
+  d="$AGENT_QUEUE_DIR/done/2026-11-07"
+  mkdir -p "$d" "$AGENT_QUEUE_DIR/done/2026-11-05"
+  printf 'slug: shown\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
+  mkfifo "$d/20261107-000000-old.md"
+  "$AQ" list --json --state all --date 2026-11-05 > "$SANDBOX/all.json" &
+  lister=$!
+  # The writer is its own bounded process, so a listing that never reaches the fifo fails the test at the timeout, not the CI job.
+  # Its open returns once the reader has the fifo, so the reader is past the lock it takes for the active states: an exclusive
+  # taker gets in. It feeds the reader after the check, so a failed check still lets the reader exit.
+  timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
+  wait "$lister"
+  [ "$(cat "$SANDBOX/lock-state")" = free ] || fail "the shared lock was held while the done index was read (or the listing never reached it)"
+  run jq -rs 'map(.slug) | sort | join(",")' "$SANDBOX/all.json"
+  assert_output live,shown
+}
+
+@test "backfill-outcome reads the done files without the queue lock, so a writer is not held off while it reads (ar-5532)" {
+  # A done file that is a fifo: the read of every file blocks at it until this test writes, so the test knows where the
+  # reader is and never sleeps. The writer is its own bounded process, so a backfill that never reaches the fifo fails
+  # the test at the timeout, not the CI job. It feeds the reader after the check, so a failed check still lets it exit.
+  d="$AGENT_QUEUE_DIR/done/$(date +%F)"
+  mkdir -p "$d"
+  mkfifo "$d/20261107-000000-old.md"
+  "$AQ" backfill-outcome > "$SANDBOX/bf.out" &
+  backfill=$!
+  timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\noutcome: no-pr\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state" || kill "$backfill"
+  wait "$backfill" || true
+  [ "$(cat "$SANDBOX/lock-state" 2>/dev/null)" = free ] || fail "the queue lock was held while backfill-outcome read the done files (or it never reached them)"
+  assert_equal "$(cat "$SANDBOX/bf.out")" "$(sed -n 1p "$SANDBOX/bf.out")"
+  grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
+}
+
+@test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
+  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
+  # lane_run), the launched session's preflight show first, as wt new starts it before the record.
+  export AQ
+  cat > "$SANDBOX/bin/fleet-dispatch" <<'STUB'
+#!/usr/bin/env bash
+echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"
+i=$3
+AGENT_QUEUE_LOCK_WAIT=1 "$AQ" show "$i" --json >/dev/null &&
+  "$AQ" set "$i" session=lab:agent-1 account=main origin=hand model=opus agent=claude routed= >/dev/null &&
+  "$AQ" move "$i" running >/dev/null &&
+  "$AQ" claim "$i" --sid sid-s >/dev/null &&
+  "$AQ" set "$i" lane_run=run1 >/dev/null
+STUB
+  chmod +x "$SANDBOX/bin/fleet-dispatch"
+  run "$AQ" add --project game --mode plan --slug p1 "plan this"
+  assert_success
+  assert_called 'fleet-dispatch start --item p1'
+  refute_output --partial 'could not start now'
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p1.md 2>/dev/null)" ] || fail "a copy of p1 is still queued"
+  f="$(item running p1)"
+  [ "$(field "$f" session)" = lab:agent-1 ]
+  [ "$(field "$f" sessions)" = sid-s ]
+  [ "$(field "$f" lane_run)" = run1 ]
+  [ -n "$(field "$f" started)" ]
+}
+
+@test "an item in two active states stops every command that resolves it, naming both files, and writes neither; one copy again works (plan cheerful-stardust P12)" {
+  "$AQ" add --project game --slug twin "one item"
+  q="$(item queued twin)"
+  "$AQ" move twin running >/dev/null
+  r="$(item running twin)"
+  # the stale copy a rewrite renamed back after the move (P0's start, 2026-11-29)
+  cp -- "$r" "$q"
+  run "$AQ" set twin note=x
+  assert_failure
+  assert_output --partial 'twin is one item in 2 active files'
+  assert_output --partial "$q"
+  assert_output --partial "$r"
+  refute_output --partial 'twin: note=x'
+  [ -z "$(field "$q" note)" ] && [ -z "$(field "$r" note)" ] || fail "a set wrote a copy of the twin"
+  run "$AQ" claim twin --sid sid-t
+  assert_failure
+  [ -z "$(field "$q" sessions)" ] && [ -z "$(field "$r" sessions)" ] || fail "a claim wrote a copy of the twin"
+  # an add asks whether the slug is queued through the same lookup: no third copy
+  run "$AQ" add --project game --slug twin "again"
+  assert_failure
+  assert_equal "$(find "$AGENT_QUEUE_DIR" -name '*-twin.md' | wc -l)" 2
+  rm -- "$q"
+  run "$AQ" set twin note=x
+  assert_success
+  [ "$(field "$r" note)" = x ]
+}
+
+@test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
+  "$AQ" add --project game --slug solo "one item"
+  f="$(item queued solo)"
+  export AQ
+  # The functions without the entry point: a write that holds no lock is refused before it touches the file.
+  for w in 'fm_set "$1" note x' 'header_del "$1" priority' 'move_to "$1" running'; do
+    run bash -c '. "$AQ"; '"$w" _ "$f"
+    assert_failure
+    assert_output --partial 'was to be written without the queue lock'
+  done
+  [ -z "$(field "$f" note)" ] && [ -n "$(field "$f" priority)" ] && [ -f "$f" ] || fail "an unlocked write reached $f"
+  # A move under another holder's lock waits on it (75 at the wait's end), whatever its environment says.
+  exec {held}>"$AGENT_QUEUE_DIR/.lock"
+  flock -x "$held"
+  AQ_LOCKED=1 AQ_HELD=excl AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" move solo running {held}>&-
+  exec {held}>&-
+  assert_failure 75
+  [ -f "$f" ] || fail "a move with AQ_LOCKED from the environment took no lock"
 }
