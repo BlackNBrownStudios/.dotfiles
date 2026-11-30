@@ -206,6 +206,21 @@ close_page() {
   cmd_log "close-failed: $target: paged, closing its window failed ($fact)" >/dev/null
 }
 
+# still_quiet <host|-> <server/pane> <target>: exit 0 unless agent-panel, read now, shows the pane's
+# session active under FLEET_IDLE_CLOSE_MIN ago. The verdict rests on idle readings the pass collected at
+# its start, a minute or more before close_sample acts: hub/dotfiles:1 was closed at 18:19Z on 2026-11-30,
+# within two minutes of the human typing into it. No row for the pane (its claude gone, or a list that
+# failed) is no news of activity, so the verdict stands: a failed source already blinds the pass's own row.
+still_quiet() {
+  local out since
+  out="$(pane_run "$1" agent-panel list --json 2>/dev/null)" || true
+  since="$(jq -rn --arg p "$2" 'first(inputs | select(.pane == $p) | .idle_since // empty)' <<<"$out" 2>/dev/null)"
+  [ -n "$since" ] || return 0
+  [ $(( ($(date +%s) - since) / 60 )) -lt "${FLEET_IDLE_CLOSE_MIN:-60}" ] || return 0
+  cmd_log "close: $3: active since this pass read it (idle since $(date -u -d "@$since" +%H:%MZ)), kept" >/dev/null
+  return 1
+}
+
 # close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ in
 # fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, nothing that would lose work), so it re-proves none of it
 # but the quiet, which still_quiet reads again right before it acts.
@@ -220,25 +235,6 @@ close_page() {
 # tree), its own open asks set to reopen it first (logged once in .reopen-failed when one cannot be).
 # A failed close is recorded in .close-failed (not tried again) and paged once (close_page). A worker's pane goes over
 # ssh (pane_run). Having acted, it refreshes the document so cmd_due reads it.
-# still_quiet <host|-> <server/pane> <target>: exit 0 when the pane's session is still quiet
-# FLEET_IDLE_CLOSE_MIN on agent-panel's idle_since read now. The verdict rests on idle readings the pass
-# collected at its start, a minute or more before close_sample acts: hub/dotfiles:1 was closed at 18:19Z
-# on 2026-11-30, within two minutes of the human typing into it. Fails, logged, on activity since that read,
-# or on a failed list that may have hidden it; a pane with no live row (its claude is gone) keeps the verdict.
-still_quiet() {
-  local out rc=0 since
-  out="$(pane_run "$1" agent-panel list --json 2>/dev/null)" || rc=$?
-  since="$(jq -rn --arg p "$2" 'first(inputs | select(.pane == $p) | .idle_since // empty)' <<<"$out" 2>/dev/null)"
-  if [ -z "$since" ]; then
-    [ "$rc" = 0 ] && return 0
-    cmd_log "close: $3: agent-panel list failed ($rc), so its quiet is unproven; the next check closes it" >/dev/null
-    return 1
-  fi
-  [ $(( ($(date +%s) - since) / 60 )) -lt "${FLEET_IDLE_CLOSE_MIN:-60}" ] || return 0
-  cmd_log "close: $3: active since this pass read it (idle since $(date -u -d "@$since" +%H:%MZ)), kept" >/dev/null
-  return 1
-}
-
 close_sample() {
   local sid target pane close fact asks nasks host server cmd when now rc wdc how st mode att wa fg screen
   local acted="" failed="$LEDGER/.close-failed"

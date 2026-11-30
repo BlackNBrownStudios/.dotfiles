@@ -126,9 +126,11 @@ resolve_sid() {
       else [$r[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
              or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)]
         | if length > 0 or ($w | length) < 8 then .
-          else [$r[] | select(.session_id | startswith($w))] | if length == 1 then . else [] end end end
+          else [$r[] | select(.session_id | startswith($w))]
+            | if length > 1 then [{session_id: "ambiguous:\(length)"}] else . end end end
       | map(.session_id) | .[:1][]')"
   [ -n "$sid" ] || { echo "fleet-sessions: no live session matches '${pane:-$who}'" >&2; return 2; }
+  [[ "$sid" != ambiguous:* ]] || { echo "fleet-sessions: '$who' starts ${sid#ambiguous:} live session ids; give more of it" >&2; return 2; }
   echo "$sid"
 }
 

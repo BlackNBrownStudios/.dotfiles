@@ -4289,6 +4289,19 @@ SS
   assert_failure 2
 }
 
+@test "label names an id prefix that starts two live sessions as ambiguous" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "echo '{\"target\":\"lab/s1:1\",\"pane\":\"lab/%7\",\"session_id\":\"a34ec339-1\"}'" \
+    "echo '{\"target\":\"lab/s2:1\",\"pane\":\"lab/%8\",\"session_id\":\"a34ec339-2\"}'" > "$SANDBOX/bin/agent-panel"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339 +manual
+  assert_failure 2
+  [[ "$stderr" == *"'a34ec339' starts 2 live session ids"* ]]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339-2 +manual
+  assert_success; assert_output manual
+}
+
 @test "label refuses an unknown session and a malformed op" {
   landed_fixture
   run "$REPO_ROOT/.local/bin/fleet-sessions" label nope +x

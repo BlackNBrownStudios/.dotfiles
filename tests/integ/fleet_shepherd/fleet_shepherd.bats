@@ -790,11 +790,11 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   doc "[$(crow 2 DONE now)]"
   STUB_PANEL_LIST="$(fresh 2 120)" STUB_PANE='a dialog: 1. Yes  2. No' "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
-  # A failed list may have hidden the prompt: nothing closes.
+  # A failed list with no row for the pane is no news of activity: the verdict stands, typed as before.
   doc "[$(crow 3 DONE now)]"
   STUB_PANEL_LIST_RC=3 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  [ -z "$(typed)" ]
-  grep -q 'close: lab/3:1: agent-panel list failed (3)' "$FLEET_SHEPHERD_DIR/log.md"
+  run typed; assert_output 'send --wait 0 --pane lab/%3 /wind-down auto'
+  : > "$HOME/panel.calls"
   # Negative control: quiet past the timer on the fresh read, it is typed its close as before.
   doc "[$(crow 4 DONE now)]"
   STUB_PANEL_LIST="$(fresh 4 7200)" STUB_PANE="$IDLE" "$SH" check >/dev/null || true
