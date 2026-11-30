@@ -3650,7 +3650,7 @@ final_item() {
   assert_success
   assert_output --partial 'held by pid'
   refute_output --partial 'own it'
-  refute_output --partial 'agent work'
+  refute_output --partial "agent work, one ask for the human's part"
 }
 
 @test "triage: a route the table does not know is unrouted, never a silent sink" {

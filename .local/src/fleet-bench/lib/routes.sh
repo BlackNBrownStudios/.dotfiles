@@ -119,7 +119,7 @@ triage_route() {
       case "$route" in
         # The row opens on the agent's work: a note that opened "the human decides" read to the
         # dispatch judge as a row only the human can do, and it skipped ar-6521 and ar-6525 (ar-7085).
-        alert) note="agent work, one ask for the human's part: $fix; own it: file that part as one agent-ask with a recommendation, and fix the rest" ;;
+        alert) note="agent work, one ask for the human's part: $fix; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
       esac
     fi
