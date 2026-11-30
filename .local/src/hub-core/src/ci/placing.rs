@@ -127,8 +127,9 @@ pub(super) fn starts(
     best.map_or((String::new(), None), |(t, h)| (h.to_string(), Some(t)))
 }
 
-/// The hosts with an online runner holding every label (`now_of`), and the pools that may take the job holding them (`pools`, state `pool`), after
-/// an idle runner: a pool starts a pod once a node has room.
+/// The hosts with an online runner holding every label (`now_of`), and the pools that may take
+/// the job holding them (`pools`, state `POOL_FIT`), after an idle runner: a pool starts a pod
+/// once a node has room.
 pub(super) fn fits(all: &[Runner], pools: &[&Pool], need: &[String]) -> Vec<Fit> {
     let mut by: BTreeMap<&str, &str> = BTreeMap::new();
     let rank = |s: &str| {
