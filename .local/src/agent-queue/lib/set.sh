@@ -179,9 +179,11 @@ repoint_row() {
 # (ar-5938; agent-land found the row by id since ar-2751). Ids are minted per board prefix, so an item on
 # another board with the same id is left alone. Not `set row=`: that un-starts the row the item leaves,
 # and that row left with the move. The item's project: stays, it is the work's project, not the row's.
+# `--to <new-id> --slug <slug>`: the row kept its board and took a new id (store-sync's board driver on a
+# clash, ar-6517), and only that item was its; the old id is the other host's row, left as it stands.
 cmd_rehome() {
-  local id="${1:-}" from="" board="" prof="" lane="" slug f rb rows n=0 old
-  [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || die "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human]"
+  local id="${1:-}" from="" board="" prof="" lane="" to="" only="" slug f rb rows n=0 old
+  [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || die "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human] [--to <new-id> --slug <slug>]"
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -189,25 +191,30 @@ cmd_rehome() {
       --board) board="${2:?--board needs a project}"; shift 2 ;;
       --profile) prof="${2:?--profile needs a name}"; shift 2 ;;
       --lane) lane="${2:?--lane needs agent or human}"; shift 2 ;;
+      --to) to="${2:?--to needs a row id}"; shift 2 ;;
+      --slug) only="${2:?--slug needs an item}"; shift 2 ;;
       *) die "rehome: unknown argument: $1" ;;
     esac
   done
   [ -n "$board" ] && [ -n "$from" ] || die "rehome needs --from <project> and --board <project>"
   case "$lane" in '' | agent | human) ;; *) die "rehome --lane is agent or human, not $lane" ;; esac
+  # A new id is one item's: every item on the old id would take the other host's items with it.
+  [ -z "$to" ] || { [[ "$to" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] && [ -n "$only" ]; } || die "rehome --to needs a row id and --slug <slug>"
+  [ -n "$to" ] || to=$id
   lock
   rows="$(collect_rows $ACTIVE)" || die "could not read the queue"
   while IFS=$'\t' read -r slug rb; do
-    [ -n "$slug" ] || continue
+    [ -n "$slug" ] && { [ -z "$only" ] || [ "$slug" = "$only" ]; } || continue
     # The same board by name, or by owner when the map folds one project's board into another's.
     [ "${rb,,}" = "${from,,}" ] || { [ -n "$(project_resolve "$rb")" ] && [ "$(project_resolve "$rb")" = "$(project_resolve "$from")" ]; } || continue
     f="$(find_item "$slug" any)"; [ -n "$f" ] || continue
     old="$rb:$id"
-    fm_set "$f" row "$board:$id"
-    [ "$(fm_get "$f" from)" != "board:$old" ] || fm_set "$f" from "board:$board:$id"
+    fm_set "$f" row "$board:$to"
+    [ "$(fm_get "$f" from)" != "board:$old" ] || fm_set "$f" from "board:$board:$to"
     [ -z "$prof" ] || fm_set "$f" profile "$prof"
     [ -z "$lane" ] || fm_set "$f" lane "$lane"
-    item_event item-set "$f" --why "row=$board:$id (the row moved boards)"
-    echo "$slug: row $board:$id"
+    item_event item-set "$f" --why "row=$board:$to (the row moved $([ "$to" = "$id" ] && echo boards || echo "from $id"))"
+    echo "$slug: row $board:$to"
     n=$((n + 1))
   done < <(jq -r --arg id "${id,,}" '.[] | select((.row // "" | ascii_downcase) | endswith(":" + $id)) | [.slug, (.row | sub(":[^:]*$"; ""))] | @tsv' <<<"$rows")
 }

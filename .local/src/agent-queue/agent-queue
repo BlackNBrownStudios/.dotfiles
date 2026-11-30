@@ -71,10 +71,12 @@
 #   claim <slug> [--sid id]    record a Claude session as working this item (default $CLAUDE_CODE_SESSION_ID; that own claim starts a queued item)
 #   mine [--session s | --sid id] [--newest]  the slug of the running, waiting or review item this session records;
 #       exit 2 when more than one does, unless --newest: a running one before the rest, then the one whose file changed last
-#   rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human]
+#   rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human] [--to <new-id> --slug <slug>]
 #       re-point every active item working board row <row-id> on board <from> to <board> (row:, profile:, lane:): `notes ptask move --project`
 #       calls it after a move, since the row keeps its id and the item's row: would name the board it left. The old row left with
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
+#       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
+#       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
 #   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close

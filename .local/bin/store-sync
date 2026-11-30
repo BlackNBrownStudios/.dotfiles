@@ -11,6 +11,7 @@
 #   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
+#   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
@@ -104,6 +105,8 @@ CONFLICT="$SYNC_DIR/conflict"
 BACKUP_FAILS="$SYNC_DIR/backup-failures"
 # The short HEAD whose missing trees a refetch that reached a remote could not restore (heal_head).
 REFETCHED="$SYNC_DIR/refetched"
+# The notes HEAD follow_merges read last: merges after it get their renumbered rows followed into the queue.
+RENUMBER_SEEN="$SYNC_DIR/renumber-seen"
 
 log() {
   mkdir -p "$SYNC_DIR"
@@ -497,8 +500,8 @@ proj_hi() {
 #  2. The text merge; a conflict in it falls back to the union of both sides' lines.
 #  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's,
 #     else the first.
-# So two hosts' rows both stay and the sync goes on. The old id is logged: a queue item that names it
-# (`--row`, `Task:`) must be pointed at the new one.
+# So two hosts' rows both stay and the sync goes on. The old id is logged, and once the merge is committed
+# follow_merges points the queue item that worked this side's row at the new id (ar-6517).
 cmd_merge_board() {
   [ $# -eq 4 ] || die "merge-board needs <base> <ours> <theirs> <path>"
   local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi base_hi mb proj
@@ -529,7 +532,7 @@ cmd_merge_board() {
       y="$code-$(( hi + 1 + $(wc -l < "$tmp/pairs") ))"
     fi
     printf '%s\t%s\n' "$x" "$y" >> "$tmp/pairs"
-    QUIET=1 log "merge-board: $4: $x was taken on both hosts; this side's row is now $y (a queue item that names $x needs $y)"
+    QUIET=1 log "merge-board: $4: $x was taken on both hosts; this side's row is now $y (its queue item follows once the merge lands)"
   done < "$tmp/clash"
   if [ -s "$tmp/pairs" ]; then
     awk -F'\t' 'function rep(s, a, b,   out, i, pre, post) {
@@ -581,6 +584,68 @@ cmd_merge_board() {
   local rc=$?
   rm -rf "$tmp"
   return "$rc"
+}
+
+# renumbered_rows <merge>: each row the merge's board driver gave a new id (cmd_merge_board step 1), as
+# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>`: a row of the first parent that
+# stands in the merge under an id neither parent has, where the second parent took the old id too. Ids
+# anywhere on the line are masked when the lines are compared, since the driver moves `#after/` refs too.
+renumbered_rows() {
+  local m="$1" f
+  g rev-parse -q --verify "$m^2" >/dev/null || return 0
+  g diff --no-renames --name-only "$m^1" "$m" -- lab/projects | grep -E '^lab/projects/[^/]+/[^/]+/(agent/)?README\.md$' |
+    while IFS= read -r f; do
+      awk -v proj="$(cut -d/ -f4 <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
+        function mask(s) { gsub(/[a-z][a-z0-9]*-[0-9]+/, "#", s); return s }
+        function words(s) { sub(/^[ \t]*- \[.\] /, "", s); sub(/<!--.*/, "", s); gsub(/#[^ ]+/, "", s); return s }
+        match($0, re) {
+          id = substr($0, RSTART + 8, RLENGTH - 8)
+          if (FILENAME == ARGV[1]) { one[id] = $0; k = mask($0); n[k]++; at[k] = id }
+          else if (FILENAME == ARGV[2]) two[id] = $0
+          else if (!(id in one) && !(id in two) && n[k = mask($0)] == 1 && (at[k] in two))
+            printf "%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]])
+        }' <(g show "$m^1:$f" 2>/dev/null) <(g show "$m^2:$f" 2>/dev/null) <(g show "$m:$f" 2>/dev/null)
+    done
+}
+
+# follow_renumbered <merge>...: each active queue item on a row a merge renumbered follows it to the new id
+# (agent-queue rehome --to), when the item's words share more with this side's row than with the other
+# host's row on the old id: both hosts' items can name the old id, and only this side's row moved.
+follow_renumbered() {
+  local m p x y ours theirs slug out
+  command -v agent-queue >/dev/null || return 0
+  for m in "$@"; do
+    while IFS=$'\t' read -r p x y ours theirs; do
+      [ -n "$y" ] || continue
+      out=$(agent-queue list --json --state active 2>/dev/null | jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
+        def words: ascii_downcase | [scan("[a-z0-9]{3,}")] | unique;
+        def shared($w): . - (. - $w) | length;
+        select((.row // ((.from // "") | ltrimstr("board:")) | ascii_downcase) == ($r | ascii_downcase))
+        | ("\(.title // "") \(.task // "" | split("\n")[0])" | words) as $i
+        | select(($i | shared($o | words)) > ($i | shared($t | words))) | .slug') ||
+        { log "renumber: $p:$x is now $y, and the queue could not be read; its item needs agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"; continue; }
+      while IFS= read -r slug; do
+        [ -n "$slug" ] || continue
+        agent-queue rehome "$x" --from "$p" --board "$p" --to "$y" --slug "$slug" >/dev/null 2>&1 &&
+          log "renumber: $slug follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))" ||
+          log "renumber: $slug works $p:$x, now $y, and rehome failed; run agent-queue rehome $x --from $p --board $p --to $y --slug $slug"
+      done <<<"$out"
+    done < <(renumbered_rows "$m")
+  done
+}
+
+# follow_merges: follow_renumbered over each merge on HEAD's first-parent line since the last sync read
+# (RENUMBER_SEEN), so a merge made by hand in the store is followed too. A first run, or a seen commit HEAD
+# no longer holds, only records HEAD.
+follow_merges() {
+  local seen ms=()
+  [ "$STORE_NAME" = notes ] || return 0
+  seen=$(cat "$RENUMBER_SEEN" 2>/dev/null)
+  if [ -n "$seen" ] && g merge-base --is-ancestor "$seen" HEAD 2>/dev/null; then
+    mapfile -t ms < <(g rev-list --merges --first-parent --reverse "$seen..HEAD")
+    [ "${#ms[@]}" -eq 0 ] || follow_renumbered "${ms[@]}"
+  fi
+  mkdir -p "$SYNC_DIR" && g rev-parse HEAD > "$RENUMBER_SEEN"
 }
 
 # cmd_merge_lease <base> <ours> <theirs> <path>: the driver for singleton state, leaving the result in
@@ -1083,6 +1148,7 @@ cmd_sync() {
     for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
   done
+  follow_merges
 
   local head bk="backup none"
   head=$(g rev-parse --short HEAD)
@@ -1160,6 +1226,7 @@ case "${1:-}" in
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
+  follow-renumbered) shift; follow_renumbered "$@" ;;
   -h | --help) usage ;;
   *) cmd_sync "$@" ;;
 esac

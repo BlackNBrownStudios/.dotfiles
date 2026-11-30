@@ -145,3 +145,36 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   local ids; ids=$({ origin_file "$BOARD"; origin_file "$P/README.md"; } | grep -o 'id:ar-68[0-9]*' | sort)
   assert_equal "$ids" "$(printf 'id:ar-6800\nid:ar-6818\nid:ar-6819\nid:ar-6820\nid:ar-6821\nid:ar-6822')"
 }
+
+# ar-6517: b's renumbered row left its running item on the old id, a started row no item named
+# (board_orphan_started). The sync after the merge points b's item at the new id; a's item, whose row
+# kept the old id, stays.
+@test "a renumbered row's queue item follows it to the new id, and the other host's item on the old id stays" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/agent-queue" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  list) printf '%s\n' '{"slug":"a-item","row":"agent-runtime:ar-6819","task":"canary ascii install windows readme"}' \
+    '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"land orphaned private pull request\nmore"}' \
+    '{"slug":"other","row":"agent-runtime:ar-6818","task":"base row"}' ;;
+  *) echo "$*" >> "$AQ_LOG" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/agent-queue"
+  export AQ_LOG="$SANDBOX/aq.log"
+  add_rows a $BOARD '- [x] feat(agent-runtime): canary ascii-install-windows-readme <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [/] fix(agent-runtime): land orphaned private pull request #c1 <!-- id:ar-6819 run:1130 -->'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "land orphaned private pull request #c1 <!-- id:ar-6820 run:1130 -->"
+  run cat "$SANDBOX/aq.log"
+  assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item"
+  grep -q "renumber: b-item follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # The next sync reads no merge twice.
+  run sync_on b
+  assert_success
+  [ "$(wc -l < "$SANDBOX/aq.log")" = 1 ]
+}
