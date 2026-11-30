@@ -45,6 +45,19 @@ setup() {
   assert_success
 }
 
+@test "a run of NUL bytes from an unclean shutdown does not hide a later COMPLETE line" {
+  {
+    printf '[2026-11-17 09:00:00] [h] COMPLETE: Sync finished\n'
+    # The NULs run into the next line, as on razer-laptop's sync.log line 5545.
+    head -c 227 /dev/zero
+    printf '[2026-11-17 10:00:00] [h] COMPLETE: Sync finished\n'
+    printf '[2026-11-17 11:50:00] [h] COMPLETE: Sync finished\n'
+  } > "$LOG"
+  run "$BIN" "$LOG"
+  assert_success
+  assert_output --partial "10 min ago"
+}
+
 @test "a missing log is unreadable, not a pass" {
   run "$BIN" "$BATS_TEST_TMPDIR/none.log"
   assert_failure 1
