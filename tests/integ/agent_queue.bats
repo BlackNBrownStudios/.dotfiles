@@ -679,7 +679,7 @@ load 'agent_queue/common'
 
 # ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
 # classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
-@test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a plain --after follow-up and a low phase keep their place (ar-4436)" {
+@test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a held phase, a plain --after follow-up and a low phase keep their place (ar-4436)" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
   jq -n '{on: true, window_days: 7, classes: [
@@ -692,12 +692,13 @@ load 'agent_queue/common'
   legacy ph "after: p0" --project app --from shepherd --priority high "Phase 2 of the plan /plans/x.md: two."
   legacy v1 $'after: p0\ntags: validate' --project app --from shepherd --priority high "review p0"
   legacy lo "after: p0" --project app --from shepherd --priority low "Phase 3 of the plan /plans/y.md: three."
-  n=0; for s in g1 g2 f1 ph v1 lo; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
+  legacy hp "after: g1" --project app --from shepherd --priority high "Phase 3 of the plan /plans/x.md: three."
+  n=0; for s in hp g1 g2 f1 ph v1 lo; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
   # The phase and the validate item, both ready, go first in the high tier; gamework, under its min_live, next,
-  # then the plain follow-up in its class place. The low phase stays in its own tier.
+  # then the plain follow-up in its class place. A held phase (hp, behind queued g1) and the low phase keep theirs.
   run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
   assert_success
-  assert_output 'ph v1 g1 g2 f1 lo'
+  assert_output 'ph v1 g1 g2 hp f1 lo'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = ph ]
 }

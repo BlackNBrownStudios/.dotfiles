@@ -102,7 +102,7 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
 # `chain` share door, the chain floor), so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
-  and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
+  and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
     or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));'
 
 # plan_gated_rows -> each open board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/), one
