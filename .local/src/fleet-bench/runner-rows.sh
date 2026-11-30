@@ -8,14 +8,13 @@
 # activity.log line. A singleton runner runs only on the fleet lease's holder, so off the holder its
 # last-outcome is whatever it said before the lease moved: a hand triage on razer filed comms
 # STALLED from an 11-19 verdict while the holder ran it WORKED every 30 minutes (ar-6922). Off the
-# holder only an every-node runner counts, the rule agentctl liveness applies; no fleet-lease
-# (exit 127) counts every runner.
+# holder (fleet-lease held exit 1) only an every-node runner counts, as in agentctl liveness. An
+# unknown holder (exit 2) or no fleet-lease (127) counts every runner: a fault detector errs loud.
 triage_runner_rows() {
-  local c name sd v detail held=1 lrc
+  local c name sd v detail held=1
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] || return 0
-  fleet-lease held >/dev/null 2>&1 && lrc=0 || lrc=$?
-  case $lrc in 1|2) held=0 ;; esac
+  fleet-lease held >/dev/null 2>&1 || [ $? != 1 ] || held=0
   for c in "$LEDGER_CONF_DIR"/*.conf; do
     [ -e "$c" ] || continue
     grep -qE '^KIND=["'"'"']?call' "$c" && continue
