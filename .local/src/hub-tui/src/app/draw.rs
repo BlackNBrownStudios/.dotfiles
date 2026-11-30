@@ -192,7 +192,7 @@ impl App {
             "<- -> inner tabs  j/k pick  / search  f chip  c sort  S flip  a add  s start  d done  D unverified  x drop  X dup  m move  e edit  t/T tag  +/- release  o open  Esc clear, back  r refresh  {tabs} tabs  q quit"
         ),
         _ => format!(
-            "<- -> inner tabs  j/k pick  Enter open  a board  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  r refresh  {tabs} tabs  q quit"
+            "<- -> inner tabs  j/k pick  Enter open  a board  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  I intake  r refresh  {tabs} tabs  q quit"
         ),
         }
     }

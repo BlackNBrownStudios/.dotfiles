@@ -118,6 +118,8 @@ No project ranks another's work. Three levers steer the fleet, each in one place
 
 `fleet-dispatch sprint-stalled` exits 1 naming each agent row of an open sprint that has gone `DISPATCH_STARVED_MIN` (60) minutes with no active queue item, no session and no open gate or child, with the row's last verdict; 2 with an `unreadable:` line on a failed queue, gate, board or worker read; 0 under a dispatch `agent-hold`. First sightings live in `~/.agent/dispatch/sprint-stalled.tsv`. The watch `sprint-stalled` runs it. Its owner reads `fleet-dispatch suggest` for each named row and fixes what holds it: a stale verdict, a tier no worker takes (`no worker takes it:`), or a `#plan` row inbox-plan has not taken. Queuing the row clears it.
 
+`fleet-dispatch requested-stalled` exits 1 naming each open `#requested` agent row the human asked for (an agent's own is not a want) that has sat 72 hours (counted from the row's board date) with no active queue item and no pending gate, open child, `hold/` gate or dispatch hold on it; 2 with an `unreadable:` line on a failed queue, gate, board or worker read; 0 under a dispatch `agent-hold`. Each line gives the age, why nothing started it (`no worker takes it:` for an off project or a tier-3-only row, `dispatch does not list it`, `listed and runnable, no pass started it`) and the row's last verdict. It stores nothing: the age is the row's own date. Its owner starts the row (`fleet-dispatch start`) or reports why it cannot: an off project is the human's choice (`DISPATCH_OFF_PROJECTS`), so the report is the page. `fleet-bench chain` still prints `requested_unstarted_h`, the oldest such row's age, with no bar.
+
 ## Do NOT
 
 The fleet-wide list is in `fleet-lead`; this is this role's own.
