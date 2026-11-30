@@ -263,10 +263,24 @@ def copy_hits(r, files):
 _TEST_START = {}
 
 
+def is_rust_test_file(path):
+    """A Rust file that is a test module split out of its source file (`src/foo/tests.rs`, `src/foo/inbox_tests.rs`,
+    `src/foo/tests/x.rs`): the code `#[cfg(test)]` cuts off below. Same rule as shape-grow's `is_rust_test_file`."""
+    parts = path.split("/")
+    if not path.endswith(".rs") or "src" not in parts[:-1]:
+        return False
+    below = parts[parts.index("src") + 1:]
+    below[-1] = below[-1][:-3]
+    return any(c.startswith("tests") or c.endswith("_tests") for c in below)
+
+
 def in_test_module(path, num):
-    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line: a test spells what it checks."""
+    """Whether line `num` of a Rust file sits at or below its `#[cfg(test)]` line, or the file is a test module
+    split out of its source: a test spells what it checks."""
     if not path.endswith(".rs") or not num.isdigit():
         return False
+    if is_rust_test_file(path):
+        return True
     if path not in _TEST_START:
         lines = read(path).splitlines()
         _TEST_START[path] = next((i + 1 for i, ln in enumerate(lines) if ln.strip() == "#[cfg(test)]"), 1 << 30)
@@ -388,7 +402,7 @@ def line_vocab(ln, words):
 
 def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks."""
-    lines = [] if "/tests/" in f else read(f).splitlines()
+    lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
     if f.endswith(".rs") and not tests:
         for i, ln in enumerate(lines):
             if ln.strip() == "#[cfg(test)]":
