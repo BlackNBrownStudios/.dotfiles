@@ -4288,6 +4288,50 @@ STUB
   done
 }
 
+# 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h behind their own source's weekly pace.
+@test "canary release: cancels a queued canary as sent back to its lane, which queues it again in its week however often; refuses a non-canary and a bad call" {
+  canary_fixture
+  QLOG="$SANDBOX/q.log"; export BENCH_CANARY_QUEUE_CMD=aq-stub
+  printf '#!/usr/bin/env bash\nL=%q\n' "$QLOG" > "$SANDBOX/bin/aq-stub"
+  cat >> "$SANDBOX/bin/aq-stub" <<'STUB'
+case "$1" in
+  list) cat "$L.list" ;;
+  show) cat "$L.show.$2" 2>/dev/null || exit 1 ;;
+  cancel|add) printf '%s\n' "$*" >> "$L" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/aq-stub"
+  week=$(date -d "@$T0" +%Gw%V)
+  title="check(canary): greet $week" slug="canary-greet-$week"
+  echo '{"slug":"'"$slug"'","from":"canary","state":"queued"}' > "$QLOG.show.$slug"
+  run "$SUBJECT" canary release "$slug" --why "held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  assert_success
+  run cat "$QLOG"
+  assert_output "cancel $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  # Released twice, past BENCH_CANARY_RETRIES=1: a release spends no retry, so the lane queues it again.
+  rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
+  jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
+  rm -f "$QLOG"
+  run "$SUBJECT" canary queue
+  assert_success
+  assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
+  run grep -c "^add " "$QLOG"
+  assert_output 1
+  # Refused, nothing cancelled: a board item, a running canary, no such item, no --why, no slug.
+  rm -f "$QLOG"
+  echo '{"slug":"fix-x","from":"board:game:gm-1","state":"queued"}' > "$QLOG.show.fix-x"
+  echo '{"slug":"c-run","from":"canary","state":"running"}' > "$QLOG.show.c-run"
+  for s in fix-x c-run gone; do
+    run "$SUBJECT" canary release "$s" --why x
+    assert_failure 1
+  done
+  run "$SUBJECT" canary release "$slug"
+  assert_failure 2
+  run "$SUBJECT" canary release --why x
+  assert_failure 2
+  [ ! -e "$QLOG" ] || fail "a refused release cancelled: $(cat "$QLOG")"
+}
+
 # 2026-11-17: 22 week-46 codex canaries were still queued beside the week-47 set (ar-2774).
 @test "canary retire: cancels the queued canaries of an earlier week, keeps this week's and every other item; the top-up runs it, retro does not" {
   canary_fixture
@@ -4545,6 +4589,27 @@ echo "$2: room"; exit 0
   [ ! -f "$CQ/canary-greet-$week-ocfree-beam.json" ]
   [ -f "$CQ/canary-greet-$week-opencode-go-glm.json" ]
   assert_equal "$(tr '\n' '|' < "$SANDBOX/room.log")" '--source ocfree --model beam-free|--source go --model glm-go|'
+}
+
+@test "canary lanes: a lane whose source a provider hold holds queues nothing, though it has room, so a canary sent back to its lane is not queued again while the hold stands (ar-4554)" {
+  kpi_setup; kpi_fixture; canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_LANES="$SANDBOX/canary-lanes" BENCH_HARNESSES="$SANDBOX/harnesses.json" BENCH_ROOM_CMD=true
+  printf 'agy-claude sonnet\ncodex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"agy-claude":{"source":"agy-3p"},"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho '"'"'{"agy-3p":"a run on agy-3p ended on a provider refusal"}'"'"'\n' "$SANDBOX/holds.log" > "$SANDBOX/bin/holds-stub"
+  chmod +x "$SANDBOX/bin/holds-stub"
+  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: agy-claude/sonnet not queued, agy-3p: a run on agy-3p ended on a provider refusal"
+  [ ! -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
+  [ -f "$CQ/canary-greet-$week-codex-sol.json" ]
+  assert_equal "$(wc -l < "$SANDBOX/holds.log")" 1   # read once a top-up, not once a lane
+  # negative control: no hold stands (an unreadable holds read counts as none), so the lane queues
+  rm "$CQ"/*.json
+  BENCH_HOLDS_CMD=false run "$SUBJECT" canary queue --max 9
+  assert_success
+  [ -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
 }
 
 @test "canary top-up: --max N queues at most N, one task a lane a round, so lanes run together; a rerun queues the rest and a full week queues nothing" {
