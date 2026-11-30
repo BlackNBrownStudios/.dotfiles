@@ -13,6 +13,12 @@
       URL or a ref in its arguments is the review's target. A re-report after fixes
       (a finding with an `outcome`) records nothing. Never fails the tool call: an error goes to
       stderr and exits 0.
+  review-findings lanes
+      the reviewers the record names, one a line: judge-eval's review-fixed lanes.
+  review-findings label [--now EPOCH]
+      every finding and miss in the record labelled against git and the PR store, a JSON array of
+      judge-eval's verdict rows (agent is the reviewer, rule the category, outcome tp, fp, fn,
+      pending or unscorable). judge-eval is the scorer; this is the reader of its truth.
 
 The record (REVIEW_FINDINGS, default ~/.agent/reviews/findings.jsonl) is append-only, one JSON
 object a line. A review line: {kind: "review", rid, at, reviewer, repo, root, branch, head, pr,
@@ -30,6 +36,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 RECORD = os.environ.get("REVIEW_FINDINGS") or os.path.expanduser("~/.agent/reviews/findings.jsonl")
 LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
@@ -39,6 +46,12 @@ LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
 CTX_LINES = 3
 # Seconds one git, lib or PR-store call may take: the hook's own timeout (settings.json) is 30.
 CALL_TIMEOUT = 8
+# Days after a merge in which a fix or revert commit on the default branch that changes a flagged
+# neighbourhood makes the finding right, and one that changes an unflagged merged line is a miss. A
+# finding is pending until the window closes. Revisit when misses land later than this.
+REVIEW_WINDOW_D = 14
+# A commit subject that fixes or reverts: conventional `fix:`/`fix(x):`, `revert`, and git's `Revert "..."`.
+FIX_SUBJECT = re.compile(r"^(fix|revert)\b|^Revert \"", re.I)
 # The transcript tail read for the review command: a review's turn is far smaller than this.
 TAIL_BYTES = 2_000_000
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
@@ -154,14 +167,7 @@ def target(args):
 
 def store_head(repo, pr):
     """The PR store's head sha of PR `pr` (schedules-sync prs is its one reader), or ""."""
-    # A store over 30 minutes old exits 1 and still prints; its head is the best there is.
-    try:
-        r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True,
-                           timeout=CALL_TIMEOUT)
-        rows = json.loads(r.stdout or "[]")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    return next((p.get("head_sha") or "" for p in rows if p.get("number") == pr), "")
+    return next((p.get("head_sha") or "" for p in pr_store(repo, CALL_TIMEOUT) if p.get("number") == pr), "")
 
 
 def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=False):
@@ -211,6 +217,225 @@ def append_review(findings, cwd, reviewer, pr=None, level=None, ref=None, other=
     return len(findings)
 
 
+def iso_epoch(v):
+    try:
+        return datetime.fromisoformat((v or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def read_record():
+    try:
+        with open(RECORD, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f if x.strip()]
+    except OSError:
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def windows(text, n):
+    """The hash of every run of n consecutive lines in text, as ctx_hash reads a neighbourhood."""
+    if text is None or n < 1:
+        return set()
+    rows = text.split("\n")
+    if text.endswith("\n"):
+        rows.pop()
+    return {ctx_hash(rows[i:i + n]) for i in range(0, max(0, len(rows) - n + 1))}
+
+
+class Repo:
+    """One clone's git history, read through git and cached for one label run."""
+
+    def __init__(self, root):
+        self.root = root
+        self.files = {}
+        self.ref = out("bash", "-c", '. "$1" && merge_proof_ref "$2"', "review-findings",
+                       os.path.join(LIB, "agent-merge-proof.sh"), root)
+
+    def has(self, sha):
+        return bool(sha) and bool(git_out(self.root, "rev-parse", "--verify", "--quiet", sha + "^{commit}"))
+
+    def show(self, sha, path):
+        key = (sha, path)
+        if key not in self.files:
+            r = subprocess.run(["git", "-C", self.root, "show", f"{sha}:{path}"], capture_output=True)
+            self.files[key] = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+        return self.files[key]
+
+    def renamed(self, old, new, path):
+        """path as it is at `new`, following a rename from `old`."""
+        for ln in git_out(self.root, "diff", "--name-status", "-M", old, new).splitlines():
+            f = ln.split("\t")
+            if f[0].startswith("R") and len(f) == 3 and f[1] == path:
+                return f[2]
+        return path
+
+    def after(self, merge, until):
+        """[(sha, epoch, subject, [(status, old, new)])] of the default branch's first-parent
+        commits after `merge` up to epoch `until`, oldest first."""
+        if not self.ref:
+            return []
+        log = git_out(self.root, "log", "--first-parent", "--reverse", "-M", "--name-status",
+                      f"--until=@{int(until)}", "--format=%x00%H%x09%ct%x09%s", f"{merge}..{self.ref}")
+        commits = []
+        for block in log.split("\0")[1:]:
+            head, _, rest = block.partition("\n")
+            sha, ct, subject = (head.split("\t", 2) + ["", ""])[:3]
+            changes = []
+            for ln in rest.splitlines():
+                f = ln.split("\t")
+                if len(f) >= 2:
+                    changes.append((f[0], f[1], f[-1]))
+            commits.append((sha, int(ct or 0), subject, changes))
+        return commits
+
+    def blamed(self, commit, path, merge):
+        """Whether `commit` changes a line of `path` that `merge` added (blame --first-parent of its parent)."""
+        hunks = re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git_out(self.root, "diff", "-U0", f"{commit}^", commit, "--", path), re.M)
+        for start, count in hunks:
+            n = 1 if count == "" else int(count)
+            if n == 0:
+                continue
+            b = git_out(self.root, "blame", "--first-parent", "--porcelain", "-L", f"{start},+{n}", f"{commit}^", "--", path)
+            if any(ln.split(" ")[0] == merge for ln in b.splitlines() if re.match(r"^[0-9a-f]{40} ", ln)):
+                return True
+        return False
+
+
+def pick_pr(r, prs):
+    """The PR a review line was of: its number, else the first PR of its branch still open when it ran."""
+    if r.get("pr") is not None:
+        return next((p for p in prs if p.get("number") == r["pr"]), None)
+    if not r.get("branch") or r["branch"] == "HEAD":
+        return None
+    at = iso_epoch(r.get("at")) or 0
+    mine = [p for p in prs if p.get("branch") == r["branch"]
+            and (iso_epoch(p.get("closed_at") or p.get("merged_at")) or float("inf")) >= at]
+    return min(mine, key=lambda p: iso_epoch(p.get("created_at")) or 0, default=None)
+
+
+def stamp(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def fix_word(subject):
+    """`fix` or `revert`: the word of a fix or revert commit's subject that made it one."""
+    return "revert" if subject.lower().startswith("revert") else "fix"
+
+
+def verdict(f, outcome, human="", answered=None, unscorable=None):
+    """A finding as judge-eval's verdict row: the reviewer is the agent, the category the rule."""
+    return {"agent": f["reviewer"], "id": f"{f['repo']}#{f.get('pr_n') or '-'} {f.get('file')}:{f.get('line')}",
+            "project": f["repo"], "question": f.get("summary") or "", "rule": f.get("category") or "",
+            "kind": "answer", "want": "fixed", "human": human, "reason": f.get("severity") or "",
+            "at": f["at"], "answered_at": answered, "judge_call": "", "outcome": outcome,
+            "unscorable": unscorable if outcome == "unscorable" else None}
+
+
+def label_finding(f, p, repo, commits, now):
+    """One finding's verdict row, and the sha of the commit that fixed it after merge, or None."""
+    win = REVIEW_WINDOW_D * 86400
+    if p is None:
+        young = now - (iso_epoch(f["at"]) or now) < win
+        return (verdict(f, "pending") if young else verdict(f, "unscorable", unscorable="no PR names its branch")), None
+    if p.get("state") == "OPEN":
+        return verdict(f, "pending"), None
+    if p.get("state") != "MERGED":
+        return verdict(f, "unscorable", unscorable="PR closed unmerged"), None
+    if not f.get("ctx"):
+        return verdict(f, "unscorable", unscorable="no line, or a file the reviewer could not read"), None
+    merge = p.get("merge_sha") or ""
+    final = p.get("head_sha") if repo.has(p.get("head_sha")) else merge
+    if not repo.has(merge):
+        return verdict(f, "unscorable", unscorable="merge not in the clone"), None
+    # The file as the PR left it, following a rename since the review.
+    path = repo.renamed(f["head"], final, f["file"]) if repo.has(f.get("head")) else f["file"]
+    if f["ctx"] not in windows(repo.show(final, path), f["ctx_n"]):
+        return verdict(f, "tp", f"changed before merge ({final[:7]})", p.get("merged_at")), None
+    for sha, ct, subject, changes in commits:
+        moved = [c for c in changes if c[1] == path]
+        if not moved:
+            continue
+        new = moved[0][2]
+        if f["ctx"] not in windows(repo.show(sha, new), f["ctx_n"]):
+            if FIX_SUBJECT.search(subject):
+                return verdict(f, "tp", f"{fix_word(subject)} after merge ({sha[:7]})", stamp(ct)), sha
+            # A feature or refactor rewrote the neighbourhood: no later fix can be of this finding.
+            break
+        path = new
+    if now - (iso_epoch(p.get("merged_at")) or now) < win:
+        return verdict(f, "pending"), None
+    return verdict(f, "fp", "untouched in the window"), None
+
+
+def label_misses(r, p, repo, unit):
+    """A reviewer's misses on one merged PR: each fix or revert commit in the window that changes a
+    line the merge added and that no finding of this reviewer moved with."""
+    rows = []
+    for sha, ct, subject, changes in unit["commits"]:
+        if not FIX_SUBJECT.search(subject) or sha in unit["fixed"].get(r["reviewer"], set()):
+            continue
+        if (r["reviewer"], sha) in unit["missed"]:
+            continue
+        if any(repo.blamed(sha, c[1], p["merge_sha"]) for c in changes if not c[0].startswith("A")):
+            unit["missed"].add((r["reviewer"], sha))
+            rows.append({"agent": r["reviewer"], "id": f"{r['repo']}#{p.get('number')} {sha[:7]}",
+                         "project": r["repo"], "question": subject, "rule": "unflagged", "kind": "miss",
+                         "want": "flagged", "human": f"{fix_word(subject)} after merge ({sha[:7]})", "reason": "",
+                         "at": stamp(ct), "answered_at": stamp(ct), "judge_call": "", "outcome": "fn",
+                         "unscorable": None})
+    return rows
+
+
+def pr_store(repo, timeout=60):
+    """Every PR of `repo` in the PR store (schedules-sync prs, its one reader), or []."""
+    # A store over 30 minutes old exits 1 and still prints; a finding waits out far longer than that.
+    try:
+        r = subprocess.run(["schedules-sync", "prs", repo, "--state", "all"], capture_output=True, text=True,
+                           timeout=timeout)
+        return json.loads(r.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+
+def label(now):
+    """Every finding's verdict and every miss in the record, as judge-eval's verdict rows."""
+    rows = read_record()
+    reviews = [r for r in rows if r.get("kind") == "review"]
+    stores, repos, units, pr_of, labelled = {}, {}, {}, {}, []
+    for r in reviews:
+        if r.get("repo") and r["repo"] not in stores:
+            stores[r["repo"]] = pr_store(r["repo"])
+        pr_of[r.get("rid")] = pick_pr(r, stores.get(r.get("repo"), []))
+
+    def unit(root, p):
+        """The fix or revert commits in a merged PR's window, and who flagged or missed each."""
+        key = (root, p["merge_sha"])
+        if key not in units:
+            until = min((iso_epoch(p.get("merged_at")) or now) + REVIEW_WINDOW_D * 86400, now)
+            units[key] = {"commits": repos[root].after(p["merge_sha"], until), "fixed": {}, "missed": set()}
+        return units[key]
+
+    for f in (r for r in rows if r.get("kind") == "finding"):
+        p, root = pr_of.get(f.get("rid")), f.get("root") or ""
+        f["pr_n"] = p.get("number") if p else f.get("pr")
+        if root not in repos and os.path.isdir(root):
+            repos[root] = Repo(root)
+        if root not in repos:
+            labelled.append(verdict(f, "unscorable", unscorable="no clone of the repo"))
+            continue
+        merged = p is not None and p.get("state") == "MERGED" and bool(p.get("merge_sha"))
+        row, by = label_finding(f, p, repos[root], unit(root, p)["commits"] if merged else [], now)
+        labelled.append(row)
+        if by:
+            unit(root, p)["fixed"].setdefault(f["reviewer"], set()).add(by)
+    # Misses only for a review that left its review line, so a reviewer that never saw the PR has none.
+    for r in reviews:
+        p, root = pr_of.get(r.get("rid")), r.get("root") or ""
+        if p and p.get("state") == "MERGED" and p.get("merge_sha") and root in repos:
+            labelled += label_misses(r, p, repos[root], unit(root, p))
+    return labelled
+
 def cmd_record(argv):
     hook, reviewer, pr, level = False, None, None, None
     while argv:
@@ -244,6 +469,14 @@ def main():
     argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
+        return 0
+    if argv[0] == "lanes":
+        print("\n".join(sorted({r.get("reviewer") for r in read_record()
+                                if r.get("kind") == "review" and r.get("reviewer")})))
+        return 0
+    if argv[0] == "label":
+        now = int(argv[2]) if argv[1:2] == ["--now"] and len(argv) > 2 else time.time()
+        print(json.dumps(label(now), separators=(",", ":")))
         return 0
     if argv[0] != "record":
         print(f"review-findings: unknown command {argv[0]}", file=sys.stderr)
