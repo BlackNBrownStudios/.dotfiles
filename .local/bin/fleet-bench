@@ -68,8 +68,8 @@
 #                                2 with an unreadable: line for a KPI it could not count;
 #                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
 #   fleet-bench prio-defaults [--json]
-#                                the open rows that rank by default (no priority tag or no #why/<reason>) by the filer
-#                                that wrote them, most first, with sample ids: the rows behind the prio_default KPI
+#                                the open rows that rank by default (no priority tag or no #why/<reason>) that the last
+#                                priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI
 #   fleet-bench inflow [--project P] [--days N] [--json]
 #                                every open agent-lane row of a project (default agent-runtime) attributed to its source (the ingest
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
@@ -2469,7 +2469,7 @@ chain_notes() {
     (.playtest // [] | select(. != []) | "playtest_waiting_d: oldest open check per game: " + (map("\(.project) \(.game) \(.days)d") | few))' 2>/dev/null
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
-  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
+  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
   local projects
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') && release_kpis "$t" "$projects" | jq -r '
     (.overdue | select(. != []) | "release_overdue: " + (map("\(.project) \(.version) \(if .by == "target" then "targeted for" elif .by == "tag" then "untagged, due since" else "due since" end) \(.due_on)") | join(", "))),
@@ -4665,8 +4665,8 @@ cmd_chain() {
   esac
 }
 
-# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>), by the
-# filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
+# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>) that the
+# last priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
 cmd_prio_defaults() {
   local pd
   case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac

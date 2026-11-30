@@ -4764,7 +4764,7 @@ LIB
   } > "$BENCH_INGEST"
   run "$SUBJECT" chain
   assert_success
-  assert_line 'prio_default: 4 open rows with no priority or no #why, by filer: agent-queue 2, human 1, unrecorded 1'
+  assert_line 'prio_default: 4 open rows with no priority or no #why that the last priority pass missed, by filer: agent-queue 2, human 1, unrecorded 1'
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'prio_default 4 (max 0)'
@@ -4794,8 +4794,10 @@ LIB
 @test "chain: prio_default counts only the rows filed before the last nightly priority pass, the ones it missed" {
   chain_fixture
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
-  # the pass last tagged at 04:30Z on the 30th; d-2 was added before it, d-3 after; d-4 has no event and
-  # was written on the 29th (a since day counts from its end), d-5 on the 30th, d-6 says neither
+  # the last pass tagged from 04:30Z to 04:36Z on the 30th, in the record's own form (nanoseconds, a local
+  # offset); d-2 was added before it, d-3 while it ran (it read the board at the start, so never saw d-3);
+  # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
+  # d-5 on the 30th, d-6 says neither
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
@@ -4805,17 +4807,18 @@ LIB
   mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
-    jq -cn '{ts: "2026-11-30T09:00:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
-    jq -cn '{ts: "2026-11-30T04:30:00-00:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
   } > "$BENCH_INGEST"
-  run "$SUBJECT" prio-defaults
+  TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
   assert_output "$(printf '%s\n' 'prio_default 3' '  unrecorded 2  d-4 d-6' '  agent-queue 1  d-2')"
   # negative control: with no pass in the record every row counts, as before
   sed -i '/inbox-priority/d' "$BENCH_INGEST"
-  run "$SUBJECT" prio-defaults
+  TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
   assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 3  d-4 d-5 d-6' '  agent-queue 2  d-2 d-3')"
 }
