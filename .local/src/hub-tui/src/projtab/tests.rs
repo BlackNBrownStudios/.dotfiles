@@ -163,17 +163,12 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
-        sprint: hub_core::tasks::Sprint {
-            open: 12,
-            committed: 71,
-        },
-        board: 75,
-        epics: 2,
-        epic_backlog: 5,
+        words: Some("Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5".into()),
+        ..Default::default()
     });
     let t = draw(&tiered, Some(&pg), &pv).join("\n");
     assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Epics 2 | Epic backlog 5"),
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
             "{t}"
         );
     // In flight is a linked count to the Queue filtered to the project, never a table.
