@@ -642,10 +642,14 @@ so_repo_here() {
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
 # an <owner>/<repo>#<N> ref names, through the project map (one project spans repos: agent-runtime
 # lands in .dotfiles, .dotfiles-private and home-config), else, for a bare number, the project's own.
-# Needs project-name.sh, which each caller sources.
+# A mapped checkout none of whose remotes is the ref's repo prints nothing, so the ref is read with
+# gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a same-numbered
+# PR from that checkout's forge (ar-6805). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
+  local dir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
-  project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')"
+  dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
+  ! so_repo_here "$dir" "${1%#*}" || printf '%s\n' "$dir"
 }
 
 # so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:

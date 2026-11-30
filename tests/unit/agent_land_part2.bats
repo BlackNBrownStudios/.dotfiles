@@ -887,7 +887,7 @@ EOS
   echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial 'queue item ship records o/p#1794, closed unmerged: drop it from'
+  assert_output --partial 'queue item ship records o/p#1794, closed unmerged or not found: drop it from'
   agent-queue set ship 'pr=o/p#1794 o/q#7' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$LAND" 42 --item ship
   assert_failure 2

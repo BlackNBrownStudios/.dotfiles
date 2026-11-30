@@ -1976,15 +1976,14 @@ own_item
 done_as=$(item_pr_gate) || exit $?
 # settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its
 # merge commit before this one joins them. One recorded with none (its pr= set while it was open, or
-# merged outside agent-land) takes it from its forge (so_pr_view, so a Forgejo ref in a GitHub PR's
-# item reads too) into prior_oid; one not merged refuses here, before
+# merged outside agent-land) takes it from its forge (so_pr_view) into prior_oid; one not merged refuses here, before
 # the merge, never after it. Why: private #762 merged and was left off its item, whose public #1794
 # had no merge recorded (2026-11-11). A --partial landing takes one still OPEN: pr: lists
 # both before either merges (move review, --pr-only), and refusing each landing for the other's merge
 # deadlocked them (ar-1267, seen on ar-314 2026-11-09).
 declare -A prior_oid=()
 settle_prior() {
-  local refs oids i out dir rc
+  local refs oids i out rc
   read -ra refs <<<"$it_pr"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   # Space-split lists lose an empty slot, so a shorter merged: cannot say which PR lacks its merge.
@@ -1993,20 +1992,11 @@ settle_prior() {
   for i in "${!refs[@]}"; do
     [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] && [ -z "${oids[i]:-}" ] || continue
     [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
-    # The project map gives a project's checkout, which may be a sibling repo's: one whose remotes do
-    # not name this ref's repo would read a same-numbered PR on its own forge, so gh -R reads it instead.
-    dir=$(so_pr_dir "${refs[i]}")
-    so_repo_here "$dir" "${refs[i]%#*}" || dir=''
-    rc=0
-    out=$(so_pr_view "${refs[i]}" "$dir" state,mergeCommit '.mergeCommit.oid // .state') || rc=$?
-    case $rc in
-    0) ;;
-    3) die "queue item $item records ${refs[i]}, which its forge says does not exist: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
-    *) die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run" ;;
-    esac
+    out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
+      { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
     case "$out" in
     MERGED) die "queue item $item records ${refs[i]}, which its forge reads MERGED with no merge commit: record it (agent-queue set $item merged=<sha>), then re-run" ;;
-    CLOSED) die "queue item $item records ${refs[i]}, closed unmerged: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
+    CLOSED) die "queue item $item records ${refs[i]}, closed unmerged or not found: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
     esac
     [ "$partial" -eq 0 ] || [ "$out" != OPEN ] || continue
     [[ "$out" =~ ^[0-9a-f]{40}$ ]] ||
