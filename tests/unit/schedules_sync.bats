@@ -2211,7 +2211,7 @@ for want, r in [
     ("checks", row("o/dot", ".github/workflows/tests.yml", "push")),
     ("unclassed", row("o/dot", ".github/workflows/tests.yml", "workflow_dispatch")),
 ]:
-    got = m.classify(r)
+    got = m.run_classes().of(r)
     assert got == want, (r, got, want)
 print("ok")
 PY

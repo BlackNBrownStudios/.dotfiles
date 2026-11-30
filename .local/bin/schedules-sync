@@ -124,14 +124,12 @@ MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAI
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
 `class` is the run's class (gate, landing, full, release, store, checks, perf, maintenance, or
-`unclassed`), the first rule of SCHEDULES_RUN_CLASSES (~/.config/ci/run-classes.toml, dotfiles
-.config/ci/run-classes.toml) that matches its repo, workflow file, run name and event: the one
-place a class is decided. A pass reads the file first and exits 2, writing nothing, on an unknown
-class or key or a rule with no match key. It then brings every row on disk to the rules' answer and
-rewrites a ledger whose rows changed, so an edit to a rule reclassifies old rows on the next pass
-and a ledger from before `class` is backfilled with no second writer. A job record carries its
-run's class; one whose run left the run ledger (30 days, against the archive's 90) keeps the class
-it was stamped with, `unclassed` when it never had one. Runner kind and cost are ar-6127's.
+`unclassed`): the first rule of SCHEDULES_RUN_CLASSES (dotfiles .config/ci/run-classes.toml) that
+matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads the rules first and
+exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
+ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
+pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
+Runner kind and cost are ar-6127's.
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
@@ -189,7 +187,7 @@ closed, like the `pr:` hold when gh cannot answer).
 
 import base64
 import fcntl
-import fnmatch
+import importlib.util
 import io
 import json
 import os
@@ -198,7 +196,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -225,12 +222,15 @@ RUN_TAGS = os.environ.get("SCHEDULES_RUN_TAGS", os.path.join(os.path.dirname(LED
 # A step's env (TAG, RUN_ID) or a reusable workflow's input (tag), as the log echoes them.
 LOG_NAMES = re.compile(rb"^\S+Z\s+(TAG|tag|RUN_ID): (\S+)\s*$", re.M)
 JOBS_KEEP = timedelta(days=90)  # the job archive's window
-# The class rules (ar-6126): one ordered list, the only place a run's class is decided. It sits
-# beside the other ci config, so a worktree run points at its own copy with this variable.
+# The class rules (ar-6126, .local/lib/ci-run-classes.py): the only place a run's class is decided.
+# They sit beside the other ci config, so a worktree run points at its own copy with this variable.
 RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "ci/run-classes.toml")
-UNCLASSED = "unclassed"
-RULE_KEYS = ("repo", "file", "workflow", "event")  # what a rule may match on
+_spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), "../lib/ci-run-classes.py"))
+ci_classes = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ci_classes)
+_CLASSES = None
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
 # The repo's own quarantine reader and list; a repo whose base has the script has a lane.
@@ -662,6 +662,13 @@ def window(entry, open_since, t):
     return max(stop, floor)
 
 
+def run_classes():
+    """The class rules, read once per process; a bad file raises ci_classes.ClassRules."""
+    global _CLASSES
+    _CLASSES = _CLASSES or ci_classes.RunClasses(RUN_CLASSES)
+    return _CLASSES
+
+
 def gh_row(repo, r):
     done = r.get("status") == "completed"
     row = {"forge": "github", "repo": repo, "id": r["id"], "attempt": r.get("run_attempt", 1),
@@ -672,7 +679,7 @@ def gh_row(repo, r):
            "ended_at": r.get("updated_at") if done else None,
            "queue_wait_s": wait_s(r.get("created_at"), r.get("run_started_at")),
            "url": r.get("html_url")}
-    return {**row, "class": classify(row), **({"gone": True} if r.get("gone") else {})}
+    return {**row, "class": run_classes().of(row), **({"gone": True} if r.get("gone") else {})}
 
 
 def fj_run(host, repo, n):
@@ -742,7 +749,7 @@ def forgejo_rows(host, repo, entry, open_since, t, last):
                "status": "completed" if done else ("in_progress" if "running" in st else "queued"),
                "conclusion": conclusion, "created_at": created, "started_at": started, "ended_at": ended,
                "queue_wait_s": wait_s(created, started), "url": j.get("url")}
-        rows.append({**row, "class": classify(row)})
+        rows.append({**row, "class": run_classes().of(row)})
     return rows, runs
 
 
@@ -1304,90 +1311,6 @@ def run_key(r):
 
 def job_key(r):
     return (r["forge"], r["repo"].lower(), r["run_id"], r["attempt"])  # GitHub names are case-blind
-
-
-class ClassRules(Exception):
-    """The class rule file cannot be used: the pass stops (exit 2) before it writes a row."""
-
-
-_RULES = None  # (classes, rules, memo) of RUN_CLASSES, read once per process
-
-
-def load_rules(path):
-    """-> [(class, {key: [lowercase glob]})] in file order. Refuses an unknown class, an unknown
-    key, a rule with no match key or a malformed value, naming it: a rule gone wrong must never
-    degrade to a quiet `unclassed`."""
-    try:
-        with open(path, "rb") as f:
-            doc = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        raise ClassRules(f"{path}: {e}")
-    classes = doc.get("classes")
-    if not isinstance(classes, list) or not classes or not all(isinstance(c, str) for c in classes):
-        raise ClassRules(f"{path}: `classes` must be a list of class names")
-    rules = []
-    for i, rule in enumerate(doc.get("rule") or [], 1):
-        where = f"{path}: rule {i}"
-        if not isinstance(rule, dict) or rule.get("class") not in classes:
-            raise ClassRules(f"{where}: class {rule.get('class') if isinstance(rule, dict) else rule!r} is not one of {', '.join(classes)}")
-        extra = set(rule) - {"class", *RULE_KEYS}
-        if extra:
-            raise ClassRules(f"{where}: unknown key {sorted(extra)[0]} (match on {', '.join(RULE_KEYS)})")
-        match = {}
-        for k in RULE_KEYS:
-            if k in rule:
-                v = [rule[k]] if isinstance(rule[k], str) else rule[k]
-                if not isinstance(v, list) or not v or not all(isinstance(g, str) for g in v):
-                    raise ClassRules(f"{where}: {k} must be a glob or a list of globs")
-                match[k] = [g.lower() for g in v]
-        if not match:
-            raise ClassRules(f"{where}: no match key ({', '.join(RULE_KEYS)})")
-        rules.append((rule["class"], match))
-    return rules
-
-
-def classify(row):
-    """The class of a run row (or anything with repo, path, workflow and event): the first rule
-    every key of which matches, else UNCLASSED. Memoised on the facts a rule reads, so a
-    ledger of tens of thousands of rows costs one rule walk per distinct workflow."""
-    global _RULES
-    if _RULES is None:
-        _RULES = (load_rules(RUN_CLASSES), {})
-    rules, memo = _RULES
-    facts = {"repo": row.get("repo"), "file": os.path.basename(row.get("path") or ""),
-             "workflow": row.get("workflow"), "event": row.get("event")}
-    at = tuple(facts.values())
-    if at not in memo:
-        low = {k: (v or "").lower() for k, v in facts.items()}
-        memo[at] = next((c for c, m in rules if all(any(fnmatch.fnmatchcase(low[k], g) for g in gs) for k, gs in m.items())), UNCLASSED)
-    return memo[at]
-
-
-def stamp_jobs(recs, runs):
-    """Give each job record its run's class, from `runs` (run rows, any repo spelling); a record
-    whose run is not among them is UNCLASSED until a pass that holds the run (reclass) says."""
-    by = {job_key({**r, "run_id": r["id"]}): r["class"] for r in runs}
-    for rec in recs:
-        rec["class"] = by.get(job_key(rec), UNCLASSED)
-    return recs
-
-
-def reclass(last, jlast):
-    """Bring every row the ledgers hold to the rules' answer -> whether any changed (the caller
-    then rewrites the file whole, as a row edited in place is not one `last` would append). The
-    same call is the backfill of a ledger written before class existed, and what an edit to the
-    rule file does to the rows already on disk."""
-    changed = False
-    for r in last.values():
-        c = classify(r)
-        changed |= r.get("class") != c
-        r["class"] = c
-    by = {job_key({**r, "run_id": r["id"]}): r["class"] for r in last.values()}
-    for j in jlast.values():
-        c = by.get(job_key(j)) or j.get("class") or UNCLASSED
-        changed |= j.get("class") != c
-        j["class"] = c
-    return changed
 
 
 def read_ledger(repo=None, path=None, key=run_key, stale=None):
@@ -2140,6 +2063,31 @@ def pending(name, t, day=None):
     return out
 
 
+def oldest_open(last):
+    """-> {(forge, repo): the oldest run the ledger still has open}."""
+    opened = {}
+    for r in last.values():
+        c = when(r.get("created_at")) if r.get("status") != "completed" else None
+        if c:
+            k = (r["forge"], r["repo"])
+            opened[k] = min(opened.get(k, c), c)
+    return opened
+
+
+def repo_failed(e, entry):
+    """Record a repo's GhError on its sync entry -> the reset time of a budget error, if it has one."""
+    entry["error"] = str(e)
+    if isinstance(e, GhShared):
+        entry["error_shared"] = e.kind
+    else:
+        entry.pop("error_shared", None)
+    reset = budget_reset() if getattr(e, "kind", None) == "budget" else None
+    if reset:
+        entry["error_reset"] = reset
+    else:
+        entry.pop("error_reset", None)
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -2193,22 +2141,21 @@ def main(argv):
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return 2
     try:
-        classify({})  # read the class rules now: a bad file stops the pass before it writes a row
-    except ClassRules as e:
+        classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
+    except ci_classes.ClassRules as e:
         print(f"schedules-sync: class rules: {e}", file=sys.stderr)
         return 2
     prev, t, out, bad = read_prev(), now(), [], 0
     last, n, torn = read_ledger()
     sync = read_sync() if last is not None else {}  # no ledger: an ETag would hide its rows
     last = last or {}
-    opened = {}  # (forge, repo) -> the oldest run the ledger still has open
     jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key)
     exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
     jlast = jlast or {}
-    redo = reclass(last, jlast)  # rows older than the rules, or than an edit of them: rewritten whole once
+    redo = classes.reclass(last, jlast, job_key)  # rows older than the rules, or than an edit of them: rewritten whole once
     fed_jobs, fed_runs = import_feed(exporter, t)
     fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
-    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, stamp_jobs(fed_jobs, [*last.values(), *fed_rows])), t,
+    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key)), t,
                              JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
     try:
         repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
@@ -2221,11 +2168,7 @@ def main(argv):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
     budget = [0, BACKFILL_CALLS]
     fj_share = max(1, FJ_JOB_CALLS // max(1, sum(1 for r in repos if r[0] == "forgejo")))
-    for r in last.values():
-        c = when(r.get("created_at")) if r.get("status") != "completed" else None
-        if c:
-            k = (r["forge"], r["repo"])
-            opened[k] = min(opened.get(k, c), c)
+    opened = oldest_open(last)
     for forge, repo, base, host in repos:
         if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
             bad += bool(sync_prs("github", repo, None, t))
@@ -2248,13 +2191,13 @@ def main(argv):
                 seen = {**last, **{run_key(r): r for r in rows}}
                 recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
                                                          tasks, jlast, [0, fj_share], t)
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, stamp_jobs(recs, seen.values())), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
             elif forge == "github":
                 got = fed_runs.get(repo.lower(), [])
                 got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
                 rows.extend(gh_row(repo, r) for r in got)
                 seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
-                direct = stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values())
+                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key)
                 jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
                 state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
                 if exporter.get("error"):
@@ -2269,16 +2212,7 @@ def main(argv):
         except GhError as e:
             bad += not isinstance(e, GhDeferred)
             print(f"schedules-sync: {repo}: {e.detail}", file=sys.stderr)
-            entry["error"] = str(e)
-            if isinstance(e, GhShared):
-                entry["error_shared"] = e.kind
-            else:
-                entry.pop("error_shared", None)
-            reset = budget_reset() if getattr(e, "kind", None) == "budget" else None
-            if reset:
-                entry["error_reset"] = reset
-            else:
-                entry.pop("error_reset", None)
+            repo_failed(e, entry)
             if forge == "github":
                 kept = dict(state or p or {"repo": repo, "base": base, "synced_at": None, "workflows": []})
                 kept["error"] = str(e)
