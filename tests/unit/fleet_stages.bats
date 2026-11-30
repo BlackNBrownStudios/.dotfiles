@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/tool_text'
   sandbox_init basic
   export TZ=America/Los_Angeles
   SUBJECT="$REPO_ROOT/.local/lib/fleet-stages.py"
@@ -128,7 +129,7 @@ EOF
 }
 
 @test "every NEEDS and STALLED reason fleet-sessions writes falls in a named class, never other" {
-  grep -oP 'echo "\K(NEEDS|STALLED) [^"]*' "$REPO_ROOT/.local/bin/fleet-sessions" | sort -u > "$SANDBOX/reasons"
+  grep -oP 'echo "\K(NEEDS|STALLED) [^"]*' "$(tool_file fleet-sessions)" | sort -u > "$SANDBOX/reasons"
   [ "$(wc -l < "$SANDBOX/reasons")" -ge 10 ]
   run python3 -c '
 import importlib.util, sys

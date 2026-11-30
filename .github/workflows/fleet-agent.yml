@@ -13,6 +13,7 @@ on:
       - .local/bin/fleet-node
       - .local/bin/fleet-dispatch
       - .local/bin/claude-acct
+      - .local/src/claude-acct/**
       - .local/bin/skill-deploy
       - .local/bin/wt
       - .local/lib/fleet-hosts.sh
@@ -30,6 +31,7 @@ on:
       - .local/bin/fleet-node
       - .local/bin/fleet-dispatch
       - .local/bin/claude-acct
+      - .local/src/claude-acct/**
       - .local/bin/skill-deploy
       - .local/bin/wt
       - .local/lib/fleet-hosts.sh

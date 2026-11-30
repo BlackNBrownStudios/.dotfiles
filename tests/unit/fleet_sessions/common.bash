@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_sessions.bats and fleet_sessions_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_sessions/fleet_sessions.bats and fleet_sessions_part2.bats both load, so CI shards can spread the two halves.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   export FLEET_MAIN_TTL=0 # each test's gh answers decide

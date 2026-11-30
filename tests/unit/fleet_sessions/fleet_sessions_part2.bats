@@ -3,7 +3,7 @@
 # The setup and fixtures both use are in fleet_sessions/common.bash.
 # shard-seconds: 213 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_sessions/common'
+load 'common'
 
 @test "tick on a machine that does not hold the fleet lease leaves the shared ledger alone (ar-3439)" {
   bats_require_minimum_version 1.5.0
@@ -2494,7 +2494,7 @@ GH
   worker_ssh
   holder_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
 
-  load '../helpers/submodule'
+  load '../../helpers/submodule'
   local sub="$HOME/.worktrees/sup/module"
   pinned_submodule "$HOME/.worktrees/sup"
 
@@ -2758,7 +2758,7 @@ GH
 
 @test "a resume that killed its background gate is STALLED with its own fact until the gate runs again (ar-1902)" {
   landed_fixture
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
   killed_gate_transcript "$SANDBOX/t.jsonl"
   # idle 5m is under FLEET_IDLE_MIN, so before this the row read WORKING idle 5m
@@ -2801,7 +2801,7 @@ GH
 }
 
 @test "resume_killed_gate names the newest notice's first killed gate or test until any gate runs, and a finished session is left to DONE (ar-1902)" {
-  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../.config/agent-panel/time-use.conf"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
   killed_gate_transcript "$SANDBOX/t.jsonl" 'scripts/test/run.sh --filter Playground.PlayTests.OutfitsPlayTests'
   run resume_killed_gate "$SANDBOX/t.jsonl"
   assert_output "$(printf 'test scripts/test/run.sh\t2026-11-12T15:43')"

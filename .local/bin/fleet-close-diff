@@ -19,10 +19,16 @@ self=0
 [ $# -eq 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -r "$state" ] || { echo "fleet-close-diff: no state document at $state" >&2; exit 2; }
 
-# source_of <rev|path>: that version's fleet-sessions.
+# source_of <rev|path>: that version's fleet-sessions, the entry of its tool folder
+# (.local/src/fleet-sessions/fleet-sessions, where CLOSE_JQ and the thresholds live), else the
+# single file an older version has at .local/bin/fleet-sessions.
 source_of() {
-  if [ -d "$1" ]; then cat "$1/.local/bin/fleet-sessions"
-  else git -C "$repo" show "$1:.local/bin/fleet-sessions"; fi
+  local f
+  for f in .local/src/fleet-sessions/fleet-sessions .local/bin/fleet-sessions; do
+    if [ -d "$1" ]; then [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && { cat "$1/$f"; return; }
+    else git -C "$repo" show "$1:$f" 2>/dev/null && return; fi
+  done
+  return 1
 }
 
 # close_jq: the CLOSE_JQ program on stdin's source, the single-quoted body of `CLOSE_JQ='...'`.

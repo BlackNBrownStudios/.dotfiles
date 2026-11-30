@@ -11,13 +11,13 @@
   ],
   "oracle": {
     "paths": [
-      "tests/unit/fleet_sessions.bats"
+      "tests/unit/fleet_sessions/fleet_sessions.bats"
     ],
     "cmd": [
       "tests/vendor/bats-core/bin/bats",
       "-f",
       "^(no PR on the branch, but the transcript's own PRs all merged: the plan decides, as for a merged PR)$",
-      "tests/unit/fleet_sessions.bats"
+      "tests/unit/fleet_sessions/fleet_sessions.bats"
     ]
   }
 }
