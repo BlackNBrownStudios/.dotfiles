@@ -31,7 +31,12 @@
 //!
 //! The suite's false-red rate is counted from the same rows: a gate run is red when a class failed
 //! in it (`cases::class_share`), and it is a false red when a later gate run of the same tested
-//! commit was green. A run with no rows (an infra mark) is in neither count.
+//! commit was green. A run with no rows (an infra mark) is in neither count. The rate is counted
+//! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
+//! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
+//! the policy's budget, which is the number Sentinel's `flake-false-red` watch reads.
+//!
+//! Each case's `flipped` lists its latest flipping commits, so a reader can name the evidence.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -53,6 +58,13 @@ pub const DEFAULT_LIFT_BOUND: f64 = 0.05;
 pub const MAIN_BRANCHES: [&str; 2] = ["main", "master"];
 /// The lane whose runs the false-red rate counts.
 pub const GATE_LANE: &str = "gate";
+/// The gate false-red budget when no cause table gives one: 0.5% of gate runs. Provisional: the
+/// table's `policy.gateFalseRedBudget` is the home; revisit when the rate holds under it 2 weeks.
+pub const DEFAULT_FALSE_RED_BUDGET: f64 = 0.005;
+/// The days the false-red budget is counted over when no cause table gives them.
+pub const DEFAULT_FALSE_RED_DAYS: i64 = 7;
+/// The flipping commits a case keeps, newest first.
+pub const KEEP_FLIPS: usize = 5;
 
 /// The Wilson score interval's upper bound for `f` fails in `n` executions (1.0 for none).
 pub fn wilson_upper(f: u64, n: u64) -> f64 {
@@ -92,6 +104,10 @@ pub struct Causes {
     pub causes: Vec<CauseDef>,
     /// `policy.liftBound.value`, when the table gives one.
     pub lift_bound: Option<f64>,
+    /// `policy.gateFalseRedBudget.value`, when the table gives one.
+    pub false_red_budget: Option<f64>,
+    /// `policy.gateFalseRedBudget.windowDays`, when the table gives it.
+    pub false_red_days: Option<i64>,
 }
 
 impl Causes {
@@ -138,10 +154,18 @@ impl Causes {
             });
         }
         let lift_bound = v.pointer("/policy/liftBound/value").and_then(Value::as_f64);
+        let policy = "/policy/gateFalseRedBudget";
         Ok(Causes {
             path: path.to_path_buf(),
             causes,
             lift_bound,
+            false_red_budget: v
+                .pointer(&format!("{policy}/value"))
+                .and_then(Value::as_f64),
+            false_red_days: v
+                .pointer(&format!("{policy}/windowDays"))
+                .and_then(Value::as_i64)
+                .filter(|d| *d > 0),
         })
     }
 
@@ -219,6 +243,13 @@ struct Exec {
     msg: u32,
 }
 
+/// A flipping commit: the first failing execution on it.
+struct FlipAt {
+    sha: u32,
+    run: u64,
+    at: i64,
+}
+
 /// A fail that counted in `f`, kept to name its cause.
 struct Evidence {
     msg: u32,
@@ -227,7 +258,7 @@ struct Evidence {
 }
 
 /// Scores `execs` as one group.
-fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>) {
+fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>, Vec<FlipAt>) {
     execs.sort_by_key(|e| (e.at, e.run, e.attempt));
     // commits in the order they were first tested
     let mut order: Vec<u32> = vec![];
@@ -246,6 +277,7 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>) {
     let on_main = |sha: &u32| per[sha].iter().any(|e| e.main);
     let main_order: Vec<u32> = order.iter().copied().filter(|s| on_main(s)).collect();
     let mut counted = vec![];
+    let mut flipped = vec![];
     let (mut passes, mut flips, mut unproven) = (0u64, 0u64, 0u64);
     for sha in &order {
         let es = &per[sha];
@@ -262,6 +294,13 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>) {
             });
         if flip {
             flips += 1;
+            if let Some(e) = es.iter().find(|e| !e.pass) {
+                flipped.push(FlipAt {
+                    sha: *sha,
+                    run: e.run,
+                    at: e.at,
+                });
+            }
         }
         if flip || lone_on_main {
             counted.extend(es.iter().filter(|e| !e.pass).map(|e| Evidence {
@@ -302,7 +341,7 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>) {
         upper: wilson_upper(f, n),
         verdict,
     };
-    (block, counted)
+    (block, counted, flipped)
 }
 
 #[derive(Debug, Serialize)]
@@ -315,6 +354,20 @@ pub struct CaseScore {
     /// Why it flakes: the table's cause, `unclassified` when none fits; None for a case with no
     /// flake evidence, or when no table was read.
     pub cause: Option<String>,
+    /// The latest commits that flipped (a pass and a fail), newest first, at most `KEEP_FLIPS`: the
+    /// evidence a fix row cites, and how a reader tells a new flip from an old one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flipped: Vec<Flip>,
+}
+
+/// One commit a case flipped on.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct Flip {
+    pub sha: String,
+    /// The first failing run on it.
+    pub run: u64,
+    /// When that run started, unix seconds.
+    pub at: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -338,6 +391,22 @@ pub struct FalseRed {
     pub rate: f64,
 }
 
+/// The false-red rate over the policy window ending at the score's `generated_at`, against the
+/// policy's budget.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct FalseRedWindow {
+    pub days: i64,
+    /// The window's start, unix seconds.
+    pub from: i64,
+    pub budget: f64,
+    /// The cause table that gave the budget, or `default`.
+    pub budget_from: String,
+    #[serde(flatten)]
+    pub counts: FalseRed,
+    /// The rate is over the budget, with at least one gate run counted.
+    pub over: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Score {
     pub generated_at: i64,
@@ -351,6 +420,7 @@ pub struct Score {
     pub runs_read: u64,
     pub executions: u64,
     pub false_red: FalseRed,
+    pub false_red_window: FalseRedWindow,
     pub classes: BTreeMap<String, ClassScore>,
     pub cases: BTreeMap<String, CaseScore>,
 }
@@ -452,9 +522,10 @@ impl Scorer {
         }
     }
 
-    fn false_red(&self) -> FalseRed {
+    /// The false-red count over the gate runs started at or after `since`.
+    fn false_red(&self, since: i64) -> FalseRed {
         let mut by_sha: HashMap<u32, Vec<(i64, bool)>> = HashMap::new();
-        for (sha, at, red) in &self.gate {
+        for (sha, at, red) in self.gate.iter().filter(|(_, at, _)| *at >= since) {
             by_sha.entry(*sha).or_default().push((*at, *red));
         }
         let mut false_red = 0;
@@ -467,7 +538,7 @@ impl Scorer {
                 .filter(|(i, (_, red))| *red && last_green.is_some_and(|g| *i < g))
                 .count() as u64;
         }
-        let runs = self.gate.len() as u64;
+        let runs = by_sha.values().map(|v| v.len() as u64).sum::<u64>();
         FalseRed {
             runs,
             false_red,
@@ -487,7 +558,26 @@ impl Scorer {
             Some(p) => p.display().to_string(),
             None => "default".to_string(),
         };
-        let false_red = self.false_red();
+        let false_red = self.false_red(i64::MIN);
+        let days = causes
+            .and_then(|c| c.false_red_days)
+            .unwrap_or(DEFAULT_FALSE_RED_DAYS);
+        let budget = causes
+            .and_then(|c| c.false_red_budget)
+            .unwrap_or(DEFAULT_FALSE_RED_BUDGET);
+        let from = now - days * 86_400;
+        let counts = self.false_red(from);
+        let false_red_window = FalseRedWindow {
+            days,
+            from,
+            budget,
+            budget_from: match causes.and_then(|c| c.false_red_budget.map(|_| &c.path)) {
+                Some(p) => p.display().to_string(),
+                None => "default".to_string(),
+            },
+            over: counts.runs > 0 && counts.rate > budget,
+            counts,
+        };
         let mut out = BTreeMap::new();
         let mut classes: BTreeMap<String, ClassScore> = BTreeMap::new();
         for (case, (class, execs)) in &self.cases {
@@ -499,7 +589,17 @@ impl Scorer {
                 .into_iter()
                 .map(|(a, es)| (self.strings[a as usize].clone(), evaluate(es, lift).0))
                 .collect();
-            let (pooled, evidence) = evaluate(execs.iter().collect(), lift);
+            let (pooled, evidence, flips) = evaluate(execs.iter().collect(), lift);
+            let mut flipped: Vec<Flip> = flips
+                .into_iter()
+                .map(|f| Flip {
+                    sha: self.strings[f.sha as usize].clone(),
+                    run: f.run,
+                    at: f.at,
+                })
+                .collect();
+            flipped.sort_by(|a, b| b.at.cmp(&a.at).then(a.sha.cmp(&b.sha)));
+            flipped.truncate(KEEP_FLIPS);
             let cause = causes.and_then(|t| self.cause(t, &evidence));
             let class = self.strings[*class as usize].clone();
             let c = classes.entry(class.clone()).or_insert(ClassScore {
@@ -525,6 +625,7 @@ impl Scorer {
                     arms,
                     pooled,
                     cause,
+                    flipped,
                 },
             );
         }
@@ -542,6 +643,7 @@ impl Scorer {
             runs_read: self.runs_read,
             executions: self.executions,
             false_red,
+            false_red_window,
             classes,
             cases: out,
         }
@@ -697,8 +799,9 @@ pub fn summary(s: &Score) -> String {
         *by.entry(c.pooled.verdict).or_default() += 1;
     }
     let says: Vec<String> = by.iter().map(|(v, n)| format!("{n} {v:?}")).collect();
+    let w = &s.false_red_window;
     format!(
-        "{}: {} cases from {} runs ({}); gate false-red {} of {} runs ({:.2}%); lift bound {} from {}\n",
+        "{}: {} cases from {} runs ({}); gate false-red {} of {} runs ({:.2}%), {}d {} of {} ({:.2}%) against a {:.2}% budget; lift bound {} from {}\n",
         s.repo,
         s.cases.len(),
         s.runs_read,
@@ -706,6 +809,11 @@ pub fn summary(s: &Score) -> String {
         s.false_red.false_red,
         s.false_red.runs,
         100.0 * s.false_red.rate,
+        w.days,
+        w.counts.false_red,
+        w.counts.runs,
+        100.0 * w.counts.rate,
+        100.0 * w.budget,
         s.lift_bound,
         s.lift_bound_from
     )
@@ -1010,6 +1118,64 @@ mod tests {
         let mut full = row("T.A", "X", 10, false);
         full.lane = "full".into();
         assert_eq!(score(vec![full]).false_red.runs, 0);
+    }
+
+    #[test]
+    fn the_false_red_window_counts_only_the_policy_days_against_the_budget() {
+        // an old false red (day 1) and a recent one (day 9 of 10); the window is 7 days to day 10
+        let day = 86_400;
+        let rows = vec![
+            row("T.A", "O", day, false),
+            row("T.A", "O", day + 10, true),
+            row("T.A", "N", 9 * day, false),
+            row("T.A", "N", 9 * day + 10, true),
+            row("T.A", "M", 9 * day + 20, true),
+        ];
+        let mut sc = Scorer::new(Opts::default());
+        for r in rows {
+            sc.add_run(vec![r]);
+        }
+        let s = sc.finish("o/r", None, 10 * day);
+        assert_eq!((s.false_red.runs, s.false_red.false_red), (5, 2));
+        let w = &s.false_red_window;
+        assert_eq!((w.days, w.counts.runs, w.counts.false_red), (7, 3, 1));
+        assert_eq!((w.budget, w.budget_from.as_str()), (0.005, "default"));
+        assert!(w.over, "1 of 3 is over 0.5%");
+        // negative control: no gate run in the window is never over
+        let s = Scorer::new(Opts::default()).finish("o/r", None, 10 * day);
+        assert!(!s.false_red_window.over);
+        // the table's budget and window win over the defaults
+        let t = Causes::parse(
+            r#"{"causes": [], "policy": {"gateFalseRedBudget": {"value": 0.5, "windowDays": 2}}}"#,
+            Path::new("t.json"),
+        )
+        .unwrap();
+        let mut sc = Scorer::new(Opts::default());
+        sc.add_run(vec![row("T.A", "N", 9 * day, false)]);
+        sc.add_run(vec![row("T.A", "N", 9 * day + 10, true)]);
+        let s = sc.finish("o/r", Some(&t), 10 * day);
+        let w = &s.false_red_window;
+        assert_eq!((w.days, w.budget, w.counts.false_red), (2, 0.5, 1));
+        assert!(!w.over, "1 of 2 is exactly at a 50% budget, not over");
+        assert_eq!(w.budget_from, "t.json");
+    }
+
+    #[test]
+    fn a_case_lists_its_latest_flipping_commits_newest_first_with_the_failing_run() {
+        let mut rows = passes("T.A", 3, 100);
+        // commits p100 and p101 each also fail once: runs 500 and 600
+        rows.push(row("T.A", "p100", 500, false));
+        rows.push(row("T.A", "p101", 600, false));
+        let s = score(rows);
+        let c = &s.cases["T.A"];
+        assert_eq!(c.pooled.flips, 2);
+        let shas: Vec<_> = c.flipped.iter().map(|f| (f.sha.as_str(), f.run)).collect();
+        assert_eq!(shas, [("p101", 600), ("p100", 500)]);
+        // negative control: a stable case lists none, and the key is left out of the json
+        let s = score(passes("T.B", 3, 100));
+        assert!(s.cases["T.B"].flipped.is_empty());
+        let v = serde_json::to_value(&s.cases["T.B"]).unwrap();
+        assert!(v.get("flipped").is_none());
     }
 
     #[test]
