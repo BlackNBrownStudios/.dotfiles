@@ -25,6 +25,8 @@ Not for what is waiting on the human across the fleet (`fleet-bench`), or moving
 
 ## File an ask
 
+Before an ask that hands the human an action (run, click, sign in, label, merge, re-run), look it up in `~/.local/src/docs/capabilities.md`. Do any action outside its human-only table yourself; for one inside it, `--context` carries a line `capability: <key>`.
+
 1. Ask in the conversation AND file it in the same turn:
    `agent-ask post --options 'a=<what a does>|b=<what b does>' --recommend a --why '<why a>' --context '<why>' '<one-line question>?'`
 2. The rules `post` enforces: one line ending in `?`, at most 150 characters (`AGENT_ASK_QUESTION_MAX`); every option is `slug=meaning`; every session term in the question, an option's meaning or `--why` (camelCase, a dotted name or file, snake_case, a `--flag`, an id like `ucp-526`, a backticked span; double-quoted text is exempt) is named in `--context`, which opens with one plain-words line saying what each is; `--why` needs `--recommend`, and the recommendation must be one of the options. `--kind` is question, gate or approval. `--resume '<cmd>'` continues the work once answered: a prompt, or `run: <command>` for a command (a bare fleet command is refused). A queue item waiting on the ask restarts on the answer with no resume; a `run: fleet-dispatch start --item <slug>` of an item a park ended is pointed at the live item of its row. `--preview <image>` (repeatable) shows an image above the answers on the Waiting page; agent-web serves only files inside the outbound ledger (`mkt draft` uses it).
