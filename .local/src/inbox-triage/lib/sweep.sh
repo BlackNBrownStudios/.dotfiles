@@ -34,7 +34,7 @@ pass() {
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
   cap_load
-  local rec; rec="$(record_seen "${BASH_SOURCE[0]}")"
+  local rec; rec="$(record_seen "$HERE/agentctl-inbox-triage")"
   seen="$(jq -c .seen <<<"$rec")" near="$(jq -c .near <<<"$rec")"
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest

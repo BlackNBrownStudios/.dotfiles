@@ -52,7 +52,7 @@ door_held() {
   [ "$(door_room)" = 0 ]
 }
 
-# record_seen <script>: the ingest record read for pass, {seen, near}. seen: the lines left or
+# record_seen <entry>: the ingest record read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line a daily quota held (`held: cap <board>:` or
@@ -62,7 +62,8 @@ door_held() {
 # rows), from its newest left record that names them.
 record_seen() {
   local since none='{"seen": {}, "near": {}}'
-  since="$(stat -c %Y "$(readlink -f "$1")" 2>/dev/null || echo 0)"
+  # The script changed when the entry or any of its lib parts did: the newest mtime of them all.
+  since="$(stat -c %Y "$(readlink -f "$1")" "$IT_LIB"/*.sh 2>/dev/null | sort -n | tail -n 1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" --arg door "$(door_room)" '
