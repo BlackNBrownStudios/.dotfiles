@@ -1218,7 +1218,8 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             state: state.into(),
             r#type: Some(ty.into()),
             section: section.map(Into::into),
-            held_until: (gate.starts_with("at/") && state != "done").then(|| "2099-12-31T00:00".into()),
+            held_until: (gate.starts_with("at/") && state != "done")
+                .then(|| "2099-12-31T00:00".into()),
             parked: gate.starts_with("hold/row-") && state == "open",
             ..Row::default()
         };
