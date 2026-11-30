@@ -1510,8 +1510,8 @@ J
 @test "fill-codex: the dispatch codex source keeps at most 20 percent of its week back, so a week can end at 80 percent used" {
   run grep -E '^codex +codex ' "$REPO_ROOT/.config/claude-acct/sources"
   assert_success
-  [[ $output =~ reserve=([0-9]+) ]] || fail "the codex row names no reserve: $output"
-  [ "${BASH_REMATCH[1]}" -le 20 ] || fail "the codex dispatch reserve is ${BASH_REMATCH[1]} percent: dispatch stops at $((100 - BASH_REMATCH[1])) percent used, short of the 80 percent a filled week reaches"
+  [[ $output =~ (^| )reserve=([0-9]+) ]] || fail "the codex row names no reserve: $output"
+  [ "${BASH_REMATCH[2]}" -le 20 ] || fail "the codex dispatch reserve is ${BASH_REMATCH[2]} percent: dispatch stops at $((100 - BASH_REMATCH[2])) percent used, short of the 80 percent a filled week reaches"
 }
 
 @test "a metered harness is overflow: only a promoted class or its trial pick, only with no account room, only tier 1" {

@@ -14,9 +14,9 @@
 # still trips; dispatch keeps to its room either way. priority is the consumer class the source serves,
 # for a source the gateway does not label (a gateway team or key carries its own metadata.priority): the
 # Costs tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.
-# Priority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (30% until 2026-11-30: the human chose to fill the Pro plan, ask zxI9fj, plan ar-codex-fill, and a week that may end at 80% or more used cannot stop dispatch at 70%), and
+# Priority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (so a filled week can pass 80% used; ask zxI9fj), and
 # `codex-core` reads the same rollouts with reserve=5, so priority-must headless work (agentctl-run
-# SOURCE=codex-core) runs on to 95%. Of the two Codex rows only codex-core alerts: codex inside its 15%
+# SOURCE=codex-core) runs on to 95%, the last 10 points past where dispatch stops. Of the two Codex rows only codex-core alerts: codex inside its 15%
 # is priority-must work spending as intended, not a red. `core` is the gateway team lazer-core (priority
 # must: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key
 # in it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its
