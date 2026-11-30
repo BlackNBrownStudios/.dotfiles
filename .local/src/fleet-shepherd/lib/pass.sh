@@ -13,16 +13,13 @@ publish() {
   proof_outcome "$NAME" "$1" "$2" 2>/dev/null || true
 }
 
-# pass_entry <id> -> the registry file of the live claude holding session <id>; exit 1 when none.
+# pass_entry <id> -> the registry file of the live claude holding session <id>, in any account; exit 1 when
+# none. Which sessions run is live-sessions.sh's rule (live_session_rows), sourced by the entry point.
 pass_entry() {
-  local f pid
-  for f in "$HOME/.claude/sessions"/*.json; do
-    grep -qF "\"$1\"" "$f" 2>/dev/null && [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null)" = "$1" ] || continue
-    pid="$(jq -r '.pid // empty' "$f")"
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
-    echo "$f"
-    return 0
-  done
+  local f sid
+  while IFS=$'\t' read -r f _ sid; do
+    [ "$sid" = "$1" ] && { echo "$f"; return 0; }
+  done < <(live_session_rows)
   return 1
 }
 
