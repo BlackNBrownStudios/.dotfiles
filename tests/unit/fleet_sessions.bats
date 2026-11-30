@@ -3012,7 +3012,7 @@ SH
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
   clean_fixture
-  cp "$SANDBOX/bin/agent-queue" "$SANDBOX/agent-queue.ok"
+  cp -P "$SANDBOX/bin/agent-queue" "$SANDBOX/agent-queue.ok"
   local doc="$XDG_STATE_HOME/fleet/state.json"
   # running here with nothing on the branch: STALLED by its item
   queue_item running lab:s1
@@ -3033,7 +3033,7 @@ SH
 
   # NEGATIVE CONTROL: a good read that really has no item logs the move, names nothing unreadable,
   # and the same CHAT row closes now
-  cp "$SANDBOX/agent-queue.ok" "$SANDBOX/bin/agent-queue"
+  cp -P "$SANDBOX/agent-queue.ok" "$SANDBOX/bin/agent-queue"
   rm -r "$HOME/.agent/queue/running"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
