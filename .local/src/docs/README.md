@@ -14,7 +14,6 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [dashboards.md](dashboards.md) | What a dashboard shows and how to add or change a tab, section or tile (hub, agent-web, waybar, Grafana) |
 | [fleet-dispatch contract](../fleet-dispatch/docs/contract.md) | What `fleet-dispatch` does with the queue: run, start, session record, urgent preemption, fill, reap, fleet workers |
 | [fleet-states.md](fleet-states.md) | The fleet state document and its words: buckets, activity, the close verdict ([fleet-close-flow.svg](fleet-close-flow.svg) is its picture) |
-| [hub-section-order.md](hub-section-order.md) | Proposed section order for the hub's Infra, Log and Costs tabs, as ASCII mockups awaiting approval |
 | [judges.md](judges.md) | How a judge or scored runner is graded against each lane's ground truth |
 | [layout.md](layout.md) | Where code, tooling, config, tests and docs go in a repo; `repo-layout-check` checks it |
 | [lifecycle.md](lifecycle.md) | Which step a piece of work is at, from idea to verified, and each step's template and check |
