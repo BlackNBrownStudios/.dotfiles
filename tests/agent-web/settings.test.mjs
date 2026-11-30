@@ -23,10 +23,13 @@ let asked = [];
 const done = { ok: true, status: 204, headers: { get: () => "" } };
 // Every write is followed by a read of the page, which answers with the page as it stands.
 let now = null;
-const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : write(url, init));
+let appsNow = null;
+const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/apps" ? json(appsNow) : write(url, init));
+let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
   console,
+  confirm: (m) => { prompts.push(m); return yes; },
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
@@ -212,4 +215,57 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   await tick(); await tick();
   assert.deepEqual(asked, []);
   run("st.tab = 'settings'");
+});
+
+const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shown("Tool calls in chat."), confirm: false, ...o });
+const apps = (flags, o = {}) => ({
+  error: null, repo: "o/home-config", git_ref: "master",
+  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: "committed, not yet in the cluster", level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
+  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: "In its own admin screen." }], ...o,
+});
+const showApps = (a) => { appsNow = a; show(page([item()])); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
+
+test("Apps lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", () => {
+  const h = showApps(apps([flag(), flag({ name: "MODE", value: "fast", on: null })]));
+  assert.match(h, /id="sec-settings-apps">Apps <span class="n">1<\/span>/);
+  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
+  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
+  assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
+});
+
+test("an Apps read that failed says so and leaves the registry groups drawn", () => {
+  const h = showApps(apps([], { error: "no token: FORGEJO_TOKEN unset" }));
+  assert.match(h, /no token: FORGEJO_TOKEN unset/);
+  assert.match(h, /id="sec-settings-pace"/);
+});
+
+test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
+  showApps(apps([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
+  answer = () => done;
+  asked = []; prompts = []; yes = true;
+  click({ flip: "a/X_ENABLED", to: "false" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "X_ENABLED", value: "false", confirm: false })]);
+  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
+  assert.ok(asked.some(([u]) => u === "/api/settings/apps"), "the page reads the flags again");
+  asked = []; yes = false;
+  click({ flip: "a/AUTH_DISABLED", to: "true" });
+  await tick(); await tick();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
+  assert.equal(asked.filter(([u]) => u === "/api/settings/apps/set").length, 0, "declined, so nothing is committed");
+  yes = true;
+  click({ flip: "a/AUTH_DISABLED", to: "true" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked.find(([u]) => u === "/api/settings/apps/set"), ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "AUTH_DISABLED", value: "true", confirm: true })]);
+});
+
+test("a refused flip shows the server's words on its row", async () => {
+  showApps(apps([flag()]));
+  answer = (u) => (u === "/api/settings/apps/set" ? refuse("a/X_ENABLED guards nothing") : done);
+  click({ flip: "a/X_ENABLED", to: "false" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  answer = () => done;
 });

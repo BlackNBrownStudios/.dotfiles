@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# app-flags - the feature flags of the apps we run, read from home-config master on Forgejo
+# (apps/<app>/flags.properties, home-config docs/app-lifecycle.md "Feature flags"), and the one way to
+# flip one without a checkout. A flip is a one-line commit to master through the Forgejo contents API:
+# Flux applies it and the hash on the app's flags ConfigMap rolls the Deployment, as for any merge.
+#
+#   app-flags [--json]                  every app's flags: value on master, what it gates, the commit
+#                                       that last changed the file, and the rollout: applied (the live
+#                                       ConfigMap holds master's values), pending (it does not yet) or
+#                                       unread (the cluster did not answer); --json adds the links to
+#                                       apps whose flags live in their own admin screen (PMP)
+#   app-flags set APP NAME true|false [--confirm]
+#                                       commit NAME=value to apps/APP/flags.properties on master; a flag
+#                                       the config lists under "confirm" (auth, compliance) needs --confirm
+#
+# Only a true/false flag is flipped; a flag with another value is listed and left to a PR. The token is
+# forgejo-token's (env, a worker's file, rbw), sent only to the host in the private config (~/.config/app-flags/app-flags.json). Every flip
+# is a commit named "flags(APP): NAME old -> new (by agent-web|hand)" and, from agent-web, an audit-log
+# line. Usage and troubleshooting: .local/src/docs/settings.md "Apps".
+set -euo pipefail
+
+LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
+CONF=${APP_FLAGS_CONF:-$HOME/.config/app-flags/app-flags.json}
+[ -r "$CONF" ] || { echo "app-flags: no config at $CONF (host, repo and links live in the private overlay: ~/.dotfiles-private/.config/app-flags/)" >&2; exit 1; }
+HOST=$(jq -er .host "$CONF") REPO=$(jq -er .repo "$CONF") REF=$(jq -er .ref "$CONF") CTX=$(jq -er .kube_context "$CONF")
+KUBECTL=${APP_FLAGS_KUBECTL:-kubectl}
+# the only host the token goes to, whatever the private runner conf lists
+export SO_FORGEJO_HOSTS=$HOST
+# shellcheck source=../lib/session-outcomes.sh
+. "$LIB/session-outcomes.sh"
+
+die() { echo "app-flags: $*" >&2; exit 1; }
+usage() { sed -n '/^#   app-flags/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
+
+# api PATH [CURL ARG...] -> the Forgejo answer for the repo, or die with its words
+api() {
+    local out
+    out=$(so_forgejo_get "$HOST/$REPO" "$@") || die "Forgejo refused ${1%%\?*}: $(jq -r '.message // empty' <<< "$out" 2> /dev/null || true) ${out:0:200}"
+    printf '%s' "$out"
+}
+
+auth() { so_forgejo_auth "$HOST/$REPO" || die "$SO_FORGEJO_ERR"; }
+
+# app_names -> the apps with a flags.properties on master, one a line: the repo tree is paged (its
+# answer is cut at 1000 entries), so a search of it is the one read that sees every app
+app_names() {
+    local page=1 out total
+    while :; do
+        out=$(api "git/trees/$REF?recursive=true&per_page=1000&page=$page")
+        jq -r '.tree[] | .path | capture("^apps/(?<a>[^/]+)/flags[.]properties$") | .a' <<< "$out"
+        total=$(jq -r '.total_count // 0' <<< "$out")
+        ((page * 1000 >= total)) && break
+        page=$((page + 1))
+    done
+}
+
+# flags_of TEXT -> NAME<TAB>value<TAB>what it gates, one a line: the comment lines directly above a flag
+# (a blank line ends one, so the file's header is nobody's comment)
+flags_of() {
+    awk -F= '
+        /^[[:space:]]*#/ { c = c (c == "" ? "" : " ") substr($0, index($0, "#") + 1); sub(/^ +/, "", c); next }
+        /^[[:space:]]*$/ { c = ""; next }
+        /^[A-Za-z_][A-Za-z0-9_]*=/ { v = substr($0, length($1) + 2); gsub(/\t/, " ", c); printf "%s\t%s\t%s\n", $1, v, c; c = "" }
+    ' <<< "$1"
+}
+
+# live_flags -> {"<app>": {"NAME": "value"}} from the newest <app>-flags-<hash> ConfigMap, or the JSON
+# string "unread" when the cluster did not answer
+live_flags() {
+    local out
+    out=$(timeout 20 "$KUBECTL" --context "$CTX" get cm -A -o json 2> /dev/null | jq -c '
+        [.items[] | select(.metadata.name | test("-flags-[a-z0-9]+$"))]
+        | group_by(.metadata.name | sub("-flags-[a-z0-9]+$"; ""))
+        | map(sort_by(.metadata.creationTimestamp) | last | {key: (.metadata.name | sub("-flags-[a-z0-9]+$"; "")), value: (.data // {})})
+        | from_entries' 2> /dev/null) || out=""
+    echo "${out:-\"unread\"}"
+}
+
+cmd_list() {
+    local json=0 a f sha live apps="" rows=""
+    case "${1:-}" in --json) json=1 ;; "") ;; *) usage ;; esac
+    auth
+    live=$(live_flags)
+    while IFS= read -r a; do
+        f=$(api "contents/apps/$a/flags.properties?ref=$REF")
+        sha=$(api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
+        rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --argjson ask "$(jq -c .confirm "$CONF")" --arg app "$a" --arg path "apps/$a/flags.properties" --argjson commit "$sha" --argjson live "$live" '
+            [split("\n")[] | select(. != "") | split("\t") | {name: .[0], value: .[1], gates: (.[2] // ""), confirm: (($app + "/" + .[0]) as $k | $ask | index($k) != null)}] as $flags
+            | {app: $app, path: $path, commit: $commit, flags: $flags,
+               rollout: (if $live == "unread" or ($live[$app] == null) then "unread"
+                         elif all($flags[]; . as $f | $live[$app][$f.name] == $f.value) then "applied" else "pending" end)}')
+        apps+="$rows"$'\n'
+    done < <(app_names)
+    [[ -n "$apps" ]] || die "no apps/*/flags.properties on $REPO $REF"
+    if ((json)); then
+        jq -sc --slurpfile c "$CONF" '{repo: $c[0].repo, ref: $c[0].ref, apps: ., links: $c[0].links}' <<< "$apps"
+    else
+        jq -r '. as $a | .flags[] | [$a.app, .name, .value, $a.rollout, $a.commit.sha, .gates[0:60]] | @tsv' <<< "$apps" | column -t -s $'\t'
+    fi
+}
+
+cmd_set() {
+    [[ $# -eq 3 || ( $# -eq 4 && "$4" == --confirm ) ]] || usage
+    local app=$1 name=$2 value=$3 confirmed=${4:-} path f sha cur old new by
+    [[ "$app" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "'$app' is not an app name"
+    [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$name' is not a flag name"
+    [[ "$value" == true || "$value" == false ]] || die "$name takes true or false, not '$value'"
+    path=apps/$app/flags.properties
+    auth
+    f=$(api "contents/$path?ref=$REF") || exit 1
+    sha=$(jq -er .sha <<< "$f")
+    cur=$(jq -r .content <<< "$f" | base64 -d)
+    old=$(sed -n "s/^$name=//p" <<< "$cur")
+    [[ -n "$old" ]] || die "$path has no flag $name"
+    [[ "$old" == true || "$old" == false ]] || die "$name is '$old', not true or false: change it by a PR"
+    if jq -e --arg k "$app/$name" '.confirm | index($k)' "$CONF" > /dev/null && [[ "$confirmed" != --confirm ]]; then
+        die "$app/$name guards auth or compliance: say so with --confirm"
+    fi
+    [[ "$old" != "$value" ]] || { echo "$app $name is already $value on $REF"; return 0; }
+    # shellcheck disable=SC2001 # a whole-line replace by anchored pattern, not a substring
+    new=$(sed "s/^$name=.*/$name=$value/" <<< "$cur")
+    if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then by=agent-web; else by=hand; fi
+    local body
+    body=$(jq -nc --arg c "$(printf '%s\n' "$new" | base64 -w0)" --arg sha "$sha" --arg ref "$REF" \
+        --arg msg "flags($app): $name $old -> $value (by $by)" '{content: $c, sha: $sha, branch: $ref, message: $msg}')
+    local out
+    out=$(api "contents/$path" -X PUT -H 'Content-Type: application/json' --data-binary "$body") || exit 1
+    echo "$app $name $old -> $value: commit $(jq -r '.commit.sha[0:9]' <<< "$out") on $REF; Flux applies it and rolls $app"
+}
+
+case "${1:-}" in
+    set) shift; cmd_set "$@" ;;
+    "" | --json) cmd_list "$@" ;;
+    *) usage ;;
+esac

@@ -77,6 +77,17 @@ agent-web alone sets and ends: a typed editor on each key (a number, a switch, a
 
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
+## Apps
+
+The Apps section of the Settings tab (agent-web) lists the feature flags of the apps we run, which are not registry keys: their one home is `apps/<app>/flags.properties` in home-config on Forgejo master (home-config `docs/app-lifecycle.md`, Feature flags), and a flag is on or off only as the cluster holds it. `app-flags` is the one reader and writer (`hub_core::app_flags` words it for the page):
+
+- `app-flags [--json]` reads master through the Forgejo API (no checkout): each flag's value, the comment above it (what it gates), the commit that last changed the file, and the rollout. The rollout compares master's values with the newest `<app>-flags-<hash>` ConfigMap on `home-k3s`: `applied` when they match, `pending` when Flux has not applied the commit yet, `unread` when the cluster did not answer (shown as "not read", never as applied).
+- `app-flags set APP NAME true|false` commits that one line to master (`flags(APP): NAME old -> new (by hand|agent-web)`); Flux applies it and the hash on the ConfigMap rolls the app, as for a merge. Undo a flip with a revert commit or the opposite flip. Only a true/false flag is flipped; any other value is a PR. A flag listed under `confirm` in the config (the auth and compliance flags) needs `--confirm`, which the page asks for in a dialog.
+- The token is `forgejo-token`'s (env, a worker's file, rbw `forgejo_repo_admin`) and goes only to the host in the config; a host with none shows the page's error instead of the group.
+- The config (`host`, `repo`, `ref`, `kube_context`, `confirm`, `links`) is `~/.config/app-flags/app-flags.json`, from the private overlay (`~/.dotfiles-private/.config/app-flags/`), because it names hosts and repos; with none, `app-flags` exits 1 saying where it looked.
+- agent-web posts `/api/settings/apps/set {app, name, value, confirm}`, audited as `settings.flag_flipped`; `hub_core::app_flags` checks the app and flag are on master, the value is true or false and a guarded flag is confirmed before the argv is built.
+- PMP's own in-app flags (platform `feature-flags.service.ts`) are a runtime override in its audited admin screen behind an admin sign-in. The page links to it (`links` in the config) and does not toggle them: the route takes a signed-in admin, there is no service credential, and a flag there is a database row where ours is a commit.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -87,9 +98,13 @@ A burn passing the allowed rate is red (dispatch holds there), over sustainable 
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
 | The hub's spare or allowed figure lags a set or an end | those two come from the claude-acct textfile, written every 15 minutes; dispatch and room read the value in force on each call | wait for the timer (claude-acct-usage); `settings` and `claude-acct status` show the new value at once |
 | The Settings tab or the Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| The Apps section says "app-flags: no config at ..." | the private overlay is not stowed on this host | stow `~/.dotfiles-private`, or point `APP_FLAGS_CONF` at a copy |
 | `settings stale` exits 1, or the `settings-stale` watch is red | a standing override has stood past `stale_days` | `settings promote KEY` for a value worth keeping, `settings end KEY` for one that is not; `settings stale` names each |
 | `settings promote` says "its row ... lives in the private repo" | the key's default is its registry row; only a conf line can be promoted | change the row's `default` by a PR to `~/.dotfiles-private`, then `settings end KEY` |
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |
+| Apps shows "no token: ..." | `forgejo-token` found no env, token file or rbw entry on the host agent-web runs on | give that host a Forgejo token (`~/.config/forgejo/token`, or rbw `forgejo_repo_admin`) |
+| A flipped flag stays "committed, not yet in the cluster" | Flux has not applied master yet, or the apply failed | `flux get kustomizations -A` on home-k3s; the page re-reads every 30s |
+| `app-flags set` says "Forgejo refused ... sha" | the file changed between the read and the commit | run it again; it reads the file's sha each time |

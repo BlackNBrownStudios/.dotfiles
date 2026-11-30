@@ -14,6 +14,11 @@ const SETTINGS_REFRESH_MS = 300e3;
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "muted" };
 
+// The Apps group: the flags of home-config's apps on Forgejo master (/api/settings/apps). A flip is a
+// commit that Flux rolls out, so its row says pending until the cluster holds the value; a flag that
+// guards auth or compliance asks to be confirmed first. PMP's own in-app flags are a link.
+const sapps = { data: null, err: null, msg: {}, busy: "" };
+
 const sset = {
   data: null, err: null,
   open: {},
@@ -100,10 +105,36 @@ function settingsItem(it) {
   return cfold("set:" + it.key, sum, `<div class="sdet">${inner}</div>`, sset.open);
 }
 
+const APPS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
+
+function appsFlag(a, f) {
+  const key = `${a.app}/${f.name}`, busy = sapps.busy === key;
+  const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
+    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || sapps.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+  return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
+    (sapps.msg[key] ? `<tr><td colspan="4">${errPanel(sapps.msg[key])}</td></tr>` : "");
+}
+
+function appsApp(a) {
+  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(a.rollout_text, APPS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
+  const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
+    `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">flag</th><th>value</th><th>gates</th><th></th></tr>${a.items.map((f) => appsFlag(a, f)).join("")}</table></div>`;
+  return cfold("app:" + a.app, sum, `<div class="sdet">${inner}</div>`, sset.open);
+}
+
+function appsBody(d) {
+  if (!d) return sapps.err ? errPanel(sapps.err, { card: true }) : "";
+  if (d.error) return secHead("settings-apps", "Apps", 0) + errPanel(d.error, { card: true });
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(l.note)}</span></div>`).join("");
+  return secHead("settings-apps", "Apps", d.apps.length) +
+    `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+    `${d.apps.map(appsApp).join("")}${links}</div>`;
+}
+
 function settingsBody(d) {
   if (d.error) return errPanel(d.error, { card: true });
   return settingsTally(d) + d.groups.map((g) =>
-    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("");
+    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("") + appsBody(sapps.data);
 }
 
 // The field in use keeps focus through a repaint: a poll or a pushed event redraws the tab.
@@ -123,9 +154,26 @@ function settingsRender() {
 }
 
 const settingsRefresh = coalesce(async () => {
+  // The two reads are apart: Forgejo and the cluster are slower than the overrides file, and one failing does not blank the other.
+  const apps = api("/api/settings/apps").then((d) => { sapps.data = d; sapps.err = null; }, (e) => { sapps.err = e.message; });
   try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
+  await apps;
+  settingsRender();
 });
+
+// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
+async function appsFlip(key, to) {
+  const [app, name] = key.split("/"), it = sapps.data?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
+  if (!it) return;
+  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
+  sapps.busy = key; sapps.msg[key] = "";
+  settingsRender();
+  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
+  catch (e) { sapps.msg[key] = e.message; }
+  sapps.busy = "";
+  settingsRefresh();
+}
 
 async function settingsHistoryLoad(key) {
   sset.hist[key] = "loading";
@@ -179,7 +227,8 @@ $("settings").addEventListener("change", settingsOnEdit);
 $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
-  if (b.dataset.set) settingsSend(b.dataset.set);
+  if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
+  else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
 });
