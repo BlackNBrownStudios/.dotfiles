@@ -87,6 +87,8 @@ fn every_verb_edits_the_phone_section_and_list_reads_it() {
 
     assert_eq!(code(&h.run(&["phone", "add", "buy", "milk"])), 0);
     assert_eq!(code(&h.run(&["phone", "add", "call mum"])), 0);
+    assert_eq!(code(&h.run(&["phone", "add", "-3", "eggs"])), 0);
+    assert_eq!(code(&h.run(&["phone", "rm", "--exact", "-3 eggs"])), 0);
     assert!(h
         .note()
         .contains("## Notes\n\n## Phone\n- [ ] buy milk\n- [ ] call mum\n\n## Focus\n"));

@@ -11,7 +11,8 @@
 //! the file. A verb matches by text only: when the line changed since it was read, nothing
 //! matches, the note is not written and the verb exits 3 ([`EXIT_NOT_FOUND`]). Single-line verbs
 //! have no lost-update window, so that miss is the whole conflict check. Every verb holds the
-//! phone flock around its read and write, so two verbs started together both land.
+//! phone flock around its read and write, so two phone verbs started together both land. `notes
+//! today` and an editor save do not take it, so a write that races one of those is not covered.
 //!
 //! `notes today` carries the open lines to the next day's note (`daily::create_note`) and
 //! `notes doctor` checks the section's shape ([`doctor_findings`]).
@@ -38,7 +39,7 @@ pub enum Cmd {
     },
     /// Append `- [ ] <text>` under the heading, creating it on first use
     Add {
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
         text: Vec<String>,
     },
     /// Tick the item whose text is exactly `--exact`; exit 3 when no item has that text
@@ -61,7 +62,7 @@ pub enum Cmd {
         #[arg(long)]
         exact: String,
         /// The new text
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
         text: Vec<String>,
     },
 }
@@ -91,15 +92,18 @@ enum Outcome {
     Already(String),
     /// No item has the `--exact` text.
     Missing,
+    /// `edit` would give an item the text another item already has.
+    Taken,
 }
 
-/// The text of a checkbox line: what follows `- [?]`, trimmed.
-fn text_of(line: &str) -> &str {
-    line.trim_start()
-        .strip_prefix("- [")
-        .and_then(|r| r.get(r.find(']').map_or(0, |i| i + 1)..))
-        .unwrap_or("")
-        .trim()
+/// The text of a checkbox line: what follows `- [?]`, whitespace runs collapsed as a verb's
+/// `--exact` is, so what `list` gives is what a verb matches even for a hand-spaced line.
+fn text_of(line: &str) -> String {
+    let rest = line.trim_start().strip_prefix("- [").unwrap_or("");
+    one_line(
+        rest.get(rest.find(']').map_or(0, |i| i + 1)..)
+            .unwrap_or(""),
+    )
 }
 
 fn line_of(done: bool, text: &str) -> String {
@@ -113,8 +117,8 @@ pub(crate) fn items(content: &str, heading: &str) -> Vec<Item> {
         .into_iter()
         .filter(|l| md::is_task(l))
         .map(|l| Item {
-            uid: md::fnv1a(text_of(l)),
-            text: text_of(l).to_string(),
+            uid: md::fnv1a(&text_of(l)),
+            text: text_of(l),
             done: md::is_checked(l),
         })
         .collect()
@@ -189,8 +193,13 @@ fn apply(content: &str, heading: &str, op: &Op) -> (String, Outcome) {
     match op {
         Op::Add(text) => {
             let line = line_of(false, text);
-            if at(text).is_some() {
-                return (content.to_string(), Outcome::Already(line));
+            if let Some(i) = at(text) {
+                // Adding what is ticked opens it again: a second line would be one `--exact` cannot reach.
+                if !md::is_checked(lines[i]) {
+                    return (content.to_string(), Outcome::Already(line));
+                }
+                out[i] = md::set_checkbox(lines[i], ' ');
+                return (join(out, ends_nl), Outcome::Wrote(line));
             }
             match &span {
                 Some(s) => {
@@ -237,7 +246,11 @@ fn apply(content: &str, heading: &str, op: &Op) -> (String, Outcome) {
             if text == new {
                 return (content.to_string(), Outcome::Already(line));
             }
-            out[i] = line.clone();
+            if at(new).is_some() {
+                return (content.to_string(), Outcome::Taken);
+            }
+            let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
+            out[i] = format!("{indent}{line}");
             (join(out, ends_nl), Outcome::Wrote(line))
         }
     }
@@ -310,6 +323,13 @@ fn write(p: &Profile, log: &Logger, op: &Op) -> Result<i32> {
             eprintln!(
                 "no `## {}` item with that exact text in {}",
                 p.phone_heading,
+                note.display()
+            );
+            Ok(EXIT_NOT_FOUND)
+        }
+        (_, Outcome::Taken) => {
+            eprintln!(
+                "another item already has the new text in {}",
                 note.display()
             );
             Ok(EXIT_NOT_FOUND)

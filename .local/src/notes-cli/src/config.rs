@@ -555,10 +555,12 @@ fn default_carryover() -> String {
     "backlogs/carryover.md".to_string()
 }
 
-/// A heading setting as its name: `## Phone` and `Phone` both give `Phone`; blank gives the default.
+/// A heading setting as its name: `## Phone` and `Phone` both give `Phone`; blank or a section of the note's own (Focus, Notes) gives the default.
 fn heading_name(raw: &str) -> String {
     let name = raw.trim().trim_start_matches('#').trim();
-    if name.is_empty() {
+    // Focus and Notes are the note's own sections: the phone verbs would edit the task list.
+    let own = ["focus", "notes", "due", "priority"];
+    if name.is_empty() || own.contains(&name.to_lowercase().as_str()) {
         default_phone_heading()
     } else {
         name.to_string()

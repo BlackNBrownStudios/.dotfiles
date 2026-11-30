@@ -118,3 +118,27 @@ fn doctor_flags_prose_and_duplicates_only() {
         "{f:?}"
     );
 }
+
+#[test]
+fn a_hand_spaced_line_is_listed_as_a_verb_matches_it() {
+    let note = "## Phone\n- [ ] buy  milk\n\n## Focus\n";
+    assert_eq!(items(note, "Phone")[0].text, "buy milk");
+    assert!(wrote(note, &Op::Done("buy milk")).contains("- [x] buy  milk"));
+}
+
+#[test]
+fn adding_a_ticked_item_opens_it_and_editing_into_another_is_refused() {
+    let note = wrote(&wrote(NOTE, &Op::Add("a")), &Op::Add("b"));
+    let ticked = wrote(&note, &Op::Done("a"));
+    assert_eq!(wrote(&ticked, &Op::Add("a")), note);
+    assert_eq!(
+        apply(&note, "Phone", &Op::Edit("b", "a")),
+        (note.clone(), Outcome::Taken)
+    );
+}
+
+#[test]
+fn edit_keeps_the_indent() {
+    let note = "## Phone\n    - [ ] sub\n\n## Focus\n";
+    assert!(wrote(note, &Op::Edit("sub", "sub 2")).contains("\n    - [ ] sub 2\n"));
+}

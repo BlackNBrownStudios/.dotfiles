@@ -458,7 +458,10 @@ fn check_daily(r: &mut Report, p: &Profile) {
 /// Today's phone section must stay a checkbox list: `notes phone` is its writer, so prose or a
 /// repeated item there came from a hand edit and `--exact` cannot tell the repeats apart.
 fn check_phone(r: &mut Report, p: &Profile) {
-    let content = fs::read_to_string(crate::daily::today_path(p)).unwrap_or_default();
+    let Ok(content) = fs::read_to_string(crate::daily::today_path(p)) else {
+        r.add(Status::Pass, "phone section", "no note today");
+        return;
+    };
     let found = crate::phone::doctor_findings(&content, &p.phone_heading);
     if found.is_empty() {
         r.add(Status::Pass, "phone section", "checkbox lines only");
