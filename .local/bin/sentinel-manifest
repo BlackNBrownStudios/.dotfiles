@@ -601,35 +601,39 @@ def expiry_errors(path, doc):
 
 
 FLEET_TRIAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "fleet-triage")
+ROUTE_CHECK_SECS = 60  # coverage reads the board for owned: routes; a hung read fails the lint, never hangs it
 
 
-def route_errors(path, doc):
+def route_errors(path):
     """--strict only: a standing watch has its own triage-routes line, written in the same change.
 
     The answer is `fleet-triage triage --coverage`, the triage-coverage watch's own probe, run over
-    this manifest's directory, so the lint and the watch cannot disagree. The rule lived only in the
+    this manifest's directory, so the lint and the watch cannot disagree: coverage alone decides which
+    watch is standing (an expiry needs no line) and which line names it. The rule lived only in the
     sentinel skill, so each watch written without its line tripped triage-coverage an hour later and
-    read as one red coming back (ar-5748). A watch with an expiry needs no line. A host with no routes
-    file (a CI box without the private overlay) cannot tell, so only there is it skipped.
+    read as one red coming back (ar-5748). A paused manifest is no watch triage reads. A host with no
+    routes file (a CI box without the private overlay) cannot tell, so only there is it skipped.
     """
-    if scalar(doc.get("expiry")):
-        return []
     routes = os.environ.get("TRIAGE_ROUTES") or os.path.expanduser("~/.config/agentctl/triage-routes")
-    if not os.path.isfile(routes):
-        return []
     directory, base = os.path.split(os.path.abspath(path))
+    if not os.path.isfile(routes) or base.endswith(".yaml.paused"):
+        return []
     if not base.endswith(".yaml"):
         return [f"cannot check the triage route: the file must be <name>.yaml, as triage reads it, not {base!r}"]
     name = base[: -len(".yaml")]
     env = dict(os.environ, TRIAGE_WATCHES=directory, TRIAGE_ROUTES=routes)
-    proc = subprocess.run([FLEET_TRIAGE, "triage", "--coverage"], env=env, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True)
+    try:
+        proc = subprocess.run([FLEET_TRIAGE, "triage", "--coverage"], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=ROUTE_CHECK_SECS)
+    except subprocess.TimeoutExpired:
+        return [f"cannot check the triage route: fleet-triage triage --coverage ran past {ROUTE_CHECK_SECS}s"]
     if proc.returncode not in (0, 1):
         why = (proc.stderr or proc.stdout).strip().replace("\n", " ")
         return [f"cannot check the triage route: fleet-triage triage --coverage exited {proc.returncode}: {why}"]
     return [
-        f"{line}: a standing watch needs its own line in {routes} (route, skill, fix), written in this"
-        " change and never a catch-all; a one-off watch gets an expiry instead"
+        line + (f": a standing watch needs its own line in {routes} (route, skill, fix), written in this"
+                " change and never a catch-all; a one-off watch gets an expiry instead"
+                if line == f"watch {name}" else f" ({routes})")
         for line in proc.stdout.splitlines()
         if line == f"watch {name}" or line.startswith(f"watch {name} ")
     ]
@@ -675,7 +679,7 @@ def cmd_validate(path, strict=False):
     errors = []
     if strict:
         errors.extend(legibility_errors(doc))
-        errors.extend(expiry_errors(path, doc) + route_errors(path, doc))
+        errors.extend(expiry_errors(path, doc) + route_errors(path))
         for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):

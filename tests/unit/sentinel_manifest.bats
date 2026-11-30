@@ -611,6 +611,18 @@ routes() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/routes"; export TRIAGE_ROUTES
   assert_success
 }
 
+@test "--strict skips the route of a paused manifest and refuses a file triage would not read" {
+  legible
+  routes $'^check\\(watch\\): other tripped\tagent\t-\tfix it\t-'
+  cp "$M" "$BATS_TEST_TMPDIR/w.yaml.paused"
+  run "$SM" validate --strict "$BATS_TEST_TMPDIR/w.yaml.paused"
+  assert_success
+  cp "$M" "$BATS_TEST_TMPDIR/w.yml"
+  run "$SM" validate --strict "$BATS_TEST_TMPDIR/w.yml"
+  assert_failure
+  assert_output --partial 'the file must be <name>.yaml'
+}
+
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
 
 @test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
