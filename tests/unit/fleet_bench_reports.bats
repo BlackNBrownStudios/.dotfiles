@@ -3746,6 +3746,10 @@ epics_fixture() {
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  # the plans-capped record the old next-day hold wrote, still on disk with today's date for both boards:
+  # it holds nothing now, so both plans count and no board is named
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf 'game\t%s\nsite\t%s\n' "$(date +%F)" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-capped"
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1
   assert_line --partial 'plans_unqueued 2 (max 0)'
