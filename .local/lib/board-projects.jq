@@ -2,7 +2,7 @@
 # --json --done-days 7`, whose done feed always spans the last 7 days; output is {board_projects: {<project>: {...}}},
 # or {} when the board has no `today` or no rows (an older notes), so a reader shows - and never 0. A row with no
 # project sits under "-", so the open keys sum to board_agent. Each project with agent rows has:
-#   open          its open agent rows (rows still carrying the retired backlog token excluded, as board_agent does)
+#   open          its open agent rows
 #   filed_today   rows whose filed day (else their since day, the created stamp) is the board's today, closed ones included
 #   closed_today  rows closed today with a PR on them: shipped work, not a dup or a drop
 #   closed_7d     the same over the done feed, so days_left follows board_days' rule
