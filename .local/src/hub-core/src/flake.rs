@@ -30,10 +30,11 @@
 //! cancelled one and a mass-red run have no rows, so they add no `f` to any case.
 //!
 //! The suite's false-red rate is counted from the same rows: a gate run is red when a class failed
-//! in it (`cases::class_share`), and it is a false red when a later gate run of the same tested
-//! commit was green and ran every class (or bats file) that went red. A green run that ran other
-//! classes clears nothing: two branches' class runs share a commit, and a main run of three classes
-//! once read as clearing reds it never re-ran (ar-6983). A run with no rows (an infra mark) is in neither count. The rate is counted
+//! in it (`cases::class_share`), and it is a false red when each class (or bats file) that went red
+//! in it passed in a later gate run of the same tested commit. A run that never re-ran a red class
+//! clears nothing: two branches' class runs share a commit, and a main run of three other classes
+//! once read as clearing reds it never re-ran (ar-6983).
+//! A run with no rows (an infra mark) is in neither count. The rate is counted
 //! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
 //! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
 //! the policy's budget, which is the number Sentinel's `flake-false-red` watch reads.
@@ -427,11 +428,13 @@ pub struct Score {
     pub cases: BTreeMap<String, CaseScore>,
 }
 
-/// A gate run as the false-red count reads it: its tested commit, its start, and the classes it
-/// ran and those that went red, each interned as `tier/class` (a bats report's as `report/<file>`).
+/// A gate run as the false-red count reads it: its tested commit, its start and id (the order),
+/// and the classes it ran and those that went red, each interned as `tier/class` (a bats report's
+/// as `tier/report/<file>`).
 struct GateRun {
     sha: u32,
     at: i64,
+    run: (u64, u32),
     ran: Vec<u32>,
     red: Vec<u32>,
 }
@@ -495,7 +498,9 @@ impl Scorer {
                 .map(|((tier, class), red)| (format!("{tier}/{class}"), red))
                 .collect();
             for r in gate.iter().filter(|r| r.source == "report") {
-                *classes.entry(format!("report/{}", r.class)).or_default() |= r.result == "failed";
+                *classes
+                    .entry(format!("{}/report/{}", r.tier, r.class))
+                    .or_default() |= r.result == "failed";
             }
             let (mut ran, mut red) = (vec![], vec![]);
             for (class, failed) in classes {
@@ -508,6 +513,7 @@ impl Scorer {
             let run = GateRun {
                 sha: self.intern(&first.sha),
                 at: first.started,
+                run: (first.run, first.attempt),
                 ran,
                 red,
             };
@@ -550,7 +556,7 @@ impl Scorer {
     }
 
     /// The false-red count over the gate runs started at or after `since`: a red run is false when
-    /// a later green run of the same commit ran every class that went red in it.
+    /// each class that went red in it passed in a later run of the same commit.
     fn false_red(&self, since: i64) -> FalseRed {
         let mut by_sha: HashMap<u32, Vec<&GateRun>> = HashMap::new();
         for g in self.gate.iter().filter(|g| g.at >= since) {
@@ -558,14 +564,16 @@ impl Scorer {
         }
         let mut false_red = 0;
         for runs in by_sha.values_mut() {
-            runs.sort_by_key(|g| g.at);
+            runs.sort_by_key(|g| (g.at, g.run));
             false_red += runs
                 .iter()
                 .enumerate()
                 .filter(|(i, g)| {
                     !g.red.is_empty()
-                        && runs[i + 1..].iter().any(|later| {
-                            later.red.is_empty() && g.red.iter().all(|c| later.ran.contains(c))
+                        && g.red.iter().all(|c| {
+                            runs[i + 1..]
+                                .iter()
+                                .any(|later| later.ran.contains(c) && !later.red.contains(c))
                         })
                 })
                 .count() as u64;
@@ -1176,6 +1184,31 @@ mod tests {
         assert_eq!(s.false_red.false_red, 0);
         let s = score(vec![bats("a.bats", 10, false), bats("a.bats", 20, true)]);
         assert_eq!(s.false_red.false_red, 1);
+        // nor does a green of the same file in another tier
+        let tiered = |tier: &str, at: i64, pass: bool| Row {
+            tier: tier.into(),
+            ..bats("a.bats", at, pass)
+        };
+        let s = score(vec![
+            tiered("tmux-3.3", 10, false),
+            tiered("tmux-3.5", 20, true),
+        ]);
+        assert_eq!(s.false_red.false_red, 0);
+        // each red class may pass in its own later run, and one still red elsewhere does not matter
+        let mut sc = Scorer::new(Opts::default());
+        sc.add_run(vec![in_class("C", 10, false), in_class("D", 10, false)]);
+        sc.add_run(vec![in_class("C", 20, true), in_class("E", 20, false)]);
+        assert_eq!(
+            sc.finish("o/r", None, 0).false_red.false_red,
+            0,
+            "D not re-run yet"
+        );
+        let mut sc = Scorer::new(Opts::default());
+        sc.add_run(vec![in_class("C", 10, false), in_class("D", 10, false)]);
+        sc.add_run(vec![in_class("C", 20, true), in_class("E", 20, false)]);
+        sc.add_run(vec![in_class("D", 30, true)]);
+        // run 1 is false (C passed in run 2, D in run 3); run 2's E never re-ran, so it is real
+        assert_eq!(sc.finish("o/r", None, 0).false_red.false_red, 1);
     }
 
     #[test]
