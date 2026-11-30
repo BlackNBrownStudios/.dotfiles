@@ -161,11 +161,20 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" "ms-a2"
 }
 
+@test "a no with a namespace warning on stderr still skips and exits 0" {
+  touch "$SANDBOX/nswarn" "$SANDBOX/noperm"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_equal "$(off_nodes)" ""
+}
+
 @test "an API that cannot be asked fails loudly instead of skipping" {
   touch "$SANDBOX/apidown"
   run "$CN" apply
   assert_failure
-  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+  assert_output "ci-node: cannot ask home-k3s whether this login may patch nodes: Unable to connect to the server"
 }
 
 @test "a taint a racing apply already lifted is not an error when this one lifts it" {
