@@ -1,5 +1,5 @@
 // One home per figure (docs/dashboards.md rules 2 and 8): a waybar chip, agent-mqtt-publish, a tmux
-// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its board-links.sh,
+// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its board-links.sh and canary-lanes.sh,
 // fleet-shepherd, agent-ask) lay out what hub-core counted (`hub <verb> --json`, the publisher's
 // summary/cards `figures`), never a count of their own. This sweep fails when one of them counts
 // records: jq `group_by`, `add`, a `select(...) | length` or `[...] | length`, a shell
@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/bin/fleet-shepherd", ".local/bin/agent-ask"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/bin/fleet-shepherd", ".local/bin/agent-ask"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/agent/README.md`;
 
 const SITE =

@@ -43,7 +43,7 @@
 #   claude-acct models <source>
 #                        # the model ids a litellm-key source's key may call (the gateway's /v1/models), one a line;
 #                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
-#   claude-acct check tokens # one line, exit 1 when a token is missing, expired or inside TOKEN_WARN_DAYS (pace.conf), 2 when rbw cannot be read
+#   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
 #   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
 #   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one marked alert=off only when unread)
 #   claude-acct check underuse [source...]
@@ -924,44 +924,18 @@ cmd_token_prefix() {
     printf 'CLAUDE_CODE_OAUTH_TOKEN="$(claude-acct token %q)" ' "${1:--}"
 }
 
-# token_expiry <name> -> the YYYY-MM-DD in the entry's notes (empty when none); exit 1 when rbw has no
-# entry for the account
-token_expiry() {
-    local raw
-    raw=$(rbw get --raw "$TOKEN_ENTRY$1" 2>/dev/null) || return 1
-    jq -r '(.notes // "") | capture("(?m)^expires: (?<d>[0-9-]+)").d // empty' <<< "$raw" 2>/dev/null
-    return 0
-}
-
-# check_tokens: one line; exit 1 when a token is missing, expired or inside TOKEN_WARN_DAYS, 2 when rbw cannot
-# be read. An account with no token trips it too: the token is its only sign-in, so a session on it
-# stops on "Not logged in". The claude-acct-tokens Sentinel watch runs this hourly. A locked rbw says
-# `unreadable:`, which the watch reads as UNKNOWN (ERROR past its hold), not a token trip: the
-# 2026-11-24 reboot locked it and the watch paged a token fault with every token good (ar-3611).
+# check_tokens: exit 1 when a token is expired, inside TOKEN_WARN_DAYS or missing, 2 when rbw cannot be read.
+# The reader of the `expires:` notes is token-expiry (every rbw entry that carries one); this adds the
+# one Claude fact it cannot know, that every account in the accounts file must hold a token: it is the
+# account's only sign-in, so a session on it stops on "Not logged in". The claude-acct-tokens Sentinel
+# watch runs this hourly. A locked rbw says `unreadable:`, which the watch reads as UNKNOWN (ERROR past
+# its hold), not a token trip: the 2026-11-24 reboot locked it and the watch paged a token fault with
+# every token good (ar-3611).
 check_tokens() {
-    local warn now="${CLAUDE_ACCT_NOW:-$(date +%s)}" name dir exp end days ok=0 out=''
-    local -a none=() soon=()
-    warn=$(pace_get TOKEN_WARN_DAYS)
-    [[ -n "$warn" ]] || { echo "unreadable: TOKEN_WARN_DAYS is not set"; return 2; }
-    if ! command -v rbw >/dev/null 2>&1 || ! rbw unlocked >/dev/null 2>&1; then
-        echo "unreadable: rbw is missing or locked, so no token was checked (rbw unlock)"; return 2
-    fi
-    while IFS=$'\037' read -r name dir; do
-        if ! exp=$(token_expiry "$name"); then none+=("$name"); continue; fi
-        if [[ -z "$exp" ]] || ! end=$(date -d "$exp" +%s 2>/dev/null); then soon+=("$name expiry unknown"); continue; fi
-        days=$(( (end - now) / 86400 ))
-        if (( end < now )); then soon+=("$name expired $exp")
-        elif (( days <= ${warn%.*} )); then soon+=("$name expires $exp, in ${days}d")
-        else ok=$((ok + 1)); fi
-    done < <(accounts)
-    # A read that failed because rbw locked mid-loop is no missing token.
-    if (( ${#none[@]} )) && ! rbw unlocked >/dev/null 2>&1; then
-        echo "unreadable: rbw locked while tokens were read (rbw unlock)"; return 2
-    fi
-    if (( ${#soon[@]} )); then out="token: $(printf '%s; ' "${soon[@]}")"; out="${out%; }"; fi
-    if (( ${#none[@]} )); then out+="${out:+; }no token: ${none[*]} (claude-acct setup-token <name>)"; fi
-    echo "${out:-$ok tokens good}"
-    (( ${#soon[@]} + ${#none[@]} == 0 ))
+    local name dir
+    local -a req=()
+    while IFS=$'\037' read -r name dir; do req+=(--require "$TOKEN_ENTRY$name"); done < <(accounts)
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/token-expiry" "${req[@]}"
 }
 
 # setup_one <name> <dir> <renew> -> mint, verify and store one account's token. Exit 0 stored or
