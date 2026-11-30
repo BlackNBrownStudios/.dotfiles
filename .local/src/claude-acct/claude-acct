@@ -193,7 +193,7 @@ WEEK=604800
 # token, link, trust) skip this, so a host without the private registry, like the fleet-agent image
 # at build, can still link and sign in.
 case "${1:-}" in
-plans-store|token|token-prefix|setup-token|link|trust|-h|--help|"") ;;
+plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
 *)
     PACE_SLACK_PCT="$(settings_get pace.PACE_SLACK_PCT)"
     RESERVE_PCT="$(settings_get pace.RESERVE_PCT)"

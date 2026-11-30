@@ -30,6 +30,9 @@ setup() {
   MAP="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   SANDBOX="$BATS_TEST_TMPDIR"
   export SO_PROJECT_LIB="$SANDBOX/project-name.sh"
+  # The readers source fleet-dispatch, which reads pace.* settings; the registry is private, so the
+  # fixture copy (the sandbox helper this file does not load sets the same).
+  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json"
   echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
 }
 
