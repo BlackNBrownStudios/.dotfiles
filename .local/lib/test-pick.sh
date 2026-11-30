@@ -123,12 +123,13 @@ _test_pick_unstub() {
 # _test_pick_hop_readable <path>: whether the one-level script hop may read <path> through
 # uncomment, whose awk runs per character. Only a small text file: session_send.bats names the
 # git-ignored 28 MB .local/src/agent-panel/target/debug/agent-panel, and pick.sh ui spun on it for
-# hours (ar-6686). A script is far under the cap; a binary has a NUL in its first block.
+# hours (ar-6686). A script is far under the cap; a binary has a NUL in its first block. LC_ALL=C
+# makes grep -I mean NUL only, not invalid UTF-8 (a script with a stray Latin-1 byte stays read).
 _TEST_PICK_HOP_MAX=${_TEST_PICK_HOP_MAX:-1048576}
 _test_pick_hop_readable() {
   [ -f "$1" ] || return 1
   [ "$(wc -c <"$1")" -le "$_TEST_PICK_HOP_MAX" ] || return 1
-  grep -qI . "$1"
+  LC_ALL=C grep -qI . "$1"
 }
 
 # _test_pick_otherdir: stdin to stdout without each changed word that ends a path in another

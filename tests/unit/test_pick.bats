@@ -266,7 +266,11 @@ EOF
   printf 'x\0 .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
   _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
   assert_failure
-  printf '"$R/.local/src/tmux/worktree.sh"\n' >"$repo/target/tool"
+  # Positive controls: the same text without the NUL is read, and so is one with a Latin-1 byte.
+  printf 'x .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
+  _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  assert_success
+  printf '\xe9 .local/src/tmux/worktree.sh\n' >"$repo/target/tool"
   _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
   assert_success
   _TEST_PICK_HOP_MAX=10 _TEST_PICK_REPO=$repo run test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
