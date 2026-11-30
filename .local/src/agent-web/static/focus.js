@@ -60,7 +60,7 @@ function briefFold() {
   const b = fcs.data.brief;
   if (!b || !b.note.exists) return "";
   seed("brief", true);
-  const body = b.sections.map((s) => (shownFull(s.title) ? `<h3>${esc(shownFull(s.title))}</h3>` : "") + md(s.markdown, { notes: true })).join("");
+  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("");
   return cfold("brief", `<b>Briefing</b> <a class="muted" href="${focusHref(b.note.target)}">open</a>`, `<div class="md">${body}</div>`, fcs.open);
 }
 

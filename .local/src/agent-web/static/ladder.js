@@ -28,12 +28,13 @@ const ladst = tblTab({
 // A project: its check could not run (red, why on hover), or its target stage's counts. A not-yet row
 // is a TODO, never a failure; a human row waits on a sign-off.
 function lRow(r) {
+  const next = shownFull(r.next);
   const why = r.error ? `<td class="n bad" title="${esc(r.error)}">${NOT_READ}</td>` :
     `<td class="n${r.fail ? " bad" : ""}" title="${r.fail} failing, ${r.todo} not yet (TODO), ${r.human} human">${r.fail}${r.todo ? ` <span class="muted">${r.todo} todo</span>` : ""}</td>`;
   return `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.name)}" data-inner="stage">` +
     `<td>${rec2(esc(r.name), r.name, esc(r.profile), r.profile)}</td>` +
-    `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td><td>${pDash(shownFull(r.next))}</td>` +
-    `<td class="n" title="${r.met} of ${r.total} checked rows of ${esc(shownFull(r.next))} pass">${pDash(r.met_says)}</td>${why}` +
+    `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td><td>${pDash(next)}</td>` +
+    `<td class="n" title="${r.met} of ${r.total} checked rows of ${esc(next)} pass">${pDash(r.met_says)}</td>${why}` +
     `<td class="n" title="filed by the nightly pass: open/closed">${pDash(r.filed_says)}</td></tr>`;
 }
 

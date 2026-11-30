@@ -193,7 +193,11 @@ impl Shown {
 /// field through a role constructor, which sets the role.
 impl Default for Shown {
     fn default() -> Shown {
-        Shown::plain(Role::Note, "")
+        Shown {
+            role: Role::Note,
+            text: String::new(),
+            full: None,
+        }
     }
 }
 
@@ -239,10 +243,6 @@ pub mod read {
 
     pub fn name<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::name)
-    }
-
-    pub fn sub<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::sub)
     }
 
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
@@ -693,11 +693,11 @@ mod tests {
         }
     }
 
-    /// The `pub <name>: String` fields of hub-core a person reads, per source file: a string
-    /// sent as a sentence. There are none; a field that needs one is a [`Shown`].
-    fn prose_fields() -> std::collections::BTreeMap<String, usize> {
+    /// The source files of hub-core with a `pub <name>: String` field a person reads, a string
+    /// sent as a sentence, with how many. There are none; a field that needs one is a [`Shown`].
+    fn prose_fields() -> Vec<String> {
         let names: Vec<&str> = FIELD_ROLES.iter().map(|(n, _)| *n).collect();
-        let mut out = std::collections::BTreeMap::new();
+        let mut out = Vec::new();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files: Vec<PathBuf> = Vec::new();
         let mut todo = vec![dir.clone()];
@@ -723,20 +723,16 @@ mod tests {
                 .count();
             if n > 0 {
                 let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
-                out.insert(rel, n);
+                out.push(format!("{rel}: {n} prose String fields: send a display::Shown, or a Count, When or Block"));
             }
         }
+        out.sort();
         out
     }
 
     #[test]
     fn no_prose_field_is_a_string() {
-        let bad: Vec<String> = prose_fields()
-            .iter()
-            .map(|(f, n)| {
-                format!("{f}: {n} prose String fields: send a display::Shown, or a Count, When or Block")
-            })
-            .collect();
+        let bad = prose_fields();
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

@@ -98,7 +98,8 @@ function alertRow(a) {
 function alertCount(a) {
   const pages = a.pages || [];
   if (pages.length > 1) return ` <span class="muted">(${pages.length} alerts)</span>`;
-  return pages.length && shownFull(pages[0].what) !== shownFull(a.what) ? ` <span class="muted">${esc(shownFull(pages[0].what))}</span>` : "";
+  const one = pages.length ? shownFull(pages[0].what) : "";
+  return one && one !== shownFull(a.what) ? ` <span class="muted">${esc(one)}</span>` : "";
 }
 
 function alertDetail(a) {

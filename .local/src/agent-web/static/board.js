@@ -177,7 +177,8 @@ const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i)
 // opened row has the whole line.
 function bLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = shownFull(r.summary) ? `<div class="bsum muted">${esc(shownFull(r.summary))}</div>` : "";
+  const s = shownFull(r.summary);
+  const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   // A task under no epic says so, for triage.
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
@@ -194,7 +195,8 @@ function bLine(r, i) {
 // them (hub-core `Kind::Children`), then priority, project and id. The opened record is bLine's.
 function bEpicLine(r, i) {
   const open = bSel(r) === bst.sel;
-  const sum = shownFull(r.summary) ? `<div class="bsum muted">${esc(shownFull(r.summary))}</div>` : "";
+  const s = shownFull(r.summary);
+  const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   const c = r.children;
   const rows = c ? tblLink(tblLinks(bst.feed.table, i).rows, `${c.open} open / ${c.done} done`) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +

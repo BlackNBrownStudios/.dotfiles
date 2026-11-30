@@ -68,7 +68,7 @@ function releaseRow(a, i) {
   return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
     `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(a.stage_text)}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
     `<td class="${relDim(a.live_text, "wrap")}">${esc(a.live_text)}</td><td>${statePill(a.status_text, relPill(a.level))}</td>` +
-    `<td${shownFull(a.checks.says) === "no check" ? ` class="muted"` : ""}>${shownFull(a.checks.says) === "no check" ? esc(shownFull(a.checks.says)) : statePill(shownFull(a.checks.says), relPill(a.checks.level))}</td>` +
+    ((c) => `<td${c === "no check" ? ` class="muted"` : ""}>${c === "no check" ? esc(c) : statePill(c, relPill(a.checks.level))}</td>`)(shownFull(a.checks.says)) +
     `<td class="wrap${a.unread ? " warn" : ""}">${esc(a.channels_text)}</td><td class="${relDim(a.released_text)}">${esc(a.released_text)}</td>` +
     `<td class="${relDim(a.last_deploy_text, levelClass(a.deploy_level))}">${esc(a.last_deploy_text)}</td></tr>`;
 }
@@ -403,7 +403,7 @@ function relPipeline(p, tag = "h2") {
   const rows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td><td class="n">${esc(c.at_text)}</td>` +
     `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
   const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
-    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${shownFull(p.note) ? `<div class="cline muted">${esc(shownFull(p.note))}</div>` : ""}</div>`;
+    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note))}</div>`;
   return pipe + cuts;
 }
 function releasePage() {

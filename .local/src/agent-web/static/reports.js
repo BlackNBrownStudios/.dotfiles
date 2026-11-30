@@ -100,7 +100,7 @@ const refreshReports = coalesce(async () => {
 async function readBody(r) {
   try {
     const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
-    rps.body = {}; rps.body[r.id] = { html: v.sections.map((s) => (shownFull(s.title) ? `<h3>${esc(shownFull(s.title))}</h3>` : "") + md(s.markdown, { notes: true })).join("") };
+    rps.body = {}; rps.body[r.id] = { html: v.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("") };
   } catch (e) { rps.body = { [r.id]: { err: e.message } }; }
   if (st.tab === "reports" && rps.sel === r.id) renderReports();
 }

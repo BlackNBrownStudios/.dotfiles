@@ -401,14 +401,8 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     ));
     out.push(Line::raw(""));
     out.push(sec_head("OPEN ASKS", &s.asks.len().to_string(), "", p, w));
-    for k in s.asks.iter().take(KNOWLEDGE_SHOWN) {
-        out.extend(wrapped(
-            &format!("  {}  ", k.id),
-            k.title.full(),
-            p.dim(),
-            p,
-            w,
-        ));
+    for hub_core::boards::Ask { id, title, .. } in s.asks.iter().take(KNOWLEDGE_SHOWN) {
+        out.extend(wrapped(&format!("  {id}  "), title.full(), p.dim(), p, w));
     }
     out.extend(crate::fmt::older(
         s.asks.len(),
