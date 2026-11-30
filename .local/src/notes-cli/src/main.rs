@@ -382,17 +382,19 @@ enum Cmd {
         #[arg(long)]
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it
-        /// holds, its oldest, in and out over 1h, 6h and 24h, `done` split into ok and failed, and dwell p50/p90 in minutes. An intake
-        /// line is keyed by its words without tags, so a line filed with other tags still closes;
-        /// inbox open also counts a worker's outbox lines whose add event reached this record, which
-        /// `fleet-bench chain` sets against the live inbox as chain_inbox_drift
+        /// holds, its oldest, in and out over 1h, 6h and 24h, `done` split into ok and failed
+        /// (failed is a `(failed)` status, ok is any other), and dwell p50/p90 in minutes. An
+        /// intake line is keyed by its words without tags, so a line filed with other tags still
+        /// closes; inbox open also counts a worker's outbox lines whose add event reached this
+        /// record, which `fleet-bench chain` sets against the live inbox as chain_inbox_drift
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         /// With --steps, the window's start: an RFC 3339 time or a YYYY-MM-DD day (its local
         /// midnight); default 24 hours before --to. The 24h columns and dwell cover the window
         #[arg(long, requires = "steps", value_parser = steps::parse_when)]
         from: Option<chrono::DateTime<chrono::FixedOffset>>,
-        /// With --steps, the window's end, same forms; default now. Later events are not read, so
+        /// With --steps, the window's end, same forms, so a bare-day --to ends at
+        /// that day's midnight and leaves the day out; default now. Later events are not read, so
         /// open and oldest are the state then. The 1h and 6h figures count back from it
         #[arg(long, requires = "steps", value_parser = steps::parse_when)]
         to: Option<chrono::DateTime<chrono::FixedOffset>>,
