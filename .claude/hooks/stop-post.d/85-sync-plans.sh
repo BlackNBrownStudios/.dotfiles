@@ -32,6 +32,9 @@
 
 set -uo pipefail
 
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "85-sync-plans: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+
 PLANS_ROOT="$HOME/.agent/plans"
 SRC_DIR="$PLANS_ROOT/_live"
 [ -d "$SRC_DIR" ] || exit 0
@@ -58,19 +61,8 @@ else
 fi
 
 # --- project ---
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"
-# Guarded source: under stow --no-folding this hook can run from a commit that
-# lands before the symlink does, and an unguarded source would leave
-# resolve_project_name undefined rather than fall back.
-if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
-  . "$HOME/.config/shared-hooks/project-name.sh"
-fi
-if declare -F resolve_project_name >/dev/null 2>&1; then
-  PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
-else
-  PROJECT_NAME=$(basename "$PROJECT_DIR")
-  PROJECT_NAME=${PROJECT_NAME#.}
-fi
+hook_context "$STDIN_JSON"
+hook_project_name
 [ -n "$PROJECT_NAME" ] || exit 0
 
 # plan_epic_dir <plan> -> $PLANS_ROOT/<project> for the project whose registry `code` the plan's
