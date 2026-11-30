@@ -1,0 +1,637 @@
+//! epic proof, settling children, rewriting and re-briefing rows
+
+use super::*;
+
+/// Every open row on the project's live sheets ([`live_sheets`]), with the lane of its sheet.
+pub(super) fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String, Lane)>> {
+    let mut out = Vec::new();
+    for (path, _, lane) in live_sheets(p, name)? {
+        let content = fs::read_to_string(&path)?;
+        out.extend(
+            md::section_numbered(&content, sheet::TASKS)
+                .into_iter()
+                .filter(|(_, l)| md::is_open_task(l))
+                .map(|(_, l)| (l.to_string(), lane)),
+        );
+    }
+    Ok(out)
+}
+
+/// One line per open row in `rows` gated `#after/<id>`, for a `--why` drop of `id`: a dropped row
+/// never closes done, so that gate never clears, and only a person knows whether the waiter's work
+/// still stands. Each line names the command that frees it on its own lane. A dup needs none:
+/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: ar-2856 was
+/// dropped on 2026-11-25 while ar-3032 waited on it, and queue-starved paged on the dead gate
+/// (ar-5747).
+pub(super) fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec<String> {
+    let gate = format!("after/{id}");
+    rows.iter()
+        .filter(|(l, _)| md::row_id(l).as_deref() != Some(id))
+        .filter(|(l, _)| md::find_hashtags(l).contains(&gate))
+        .map(|(l, lane)| {
+            let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
+            let flag = if *lane == Lane::Agent { " --agent" } else { "" };
+            format!(
+                "{wid} waits on {id} with #{gate}, which never clears now that {id} is dropped: \
+                 notes ptask {name}{flag} tag --remove {gate} {wid}, or drop {wid} if its work went with {id}"
+            )
+        })
+        .collect()
+}
+
+/// Refuse an epic written to the agent board: the human owns epics, and dispatch would start
+/// one as a session. `add` and `file` both write rows, so both ask here.
+pub(super) fn refuse_epic_on_board(lane: Lane, texts: &[&str]) -> Result<()> {
+    if lane == Lane::Agent && texts.iter().any(|t| crate::epics::is_epic(t)) {
+        bail!("an epic belongs on the human sheet: file it on the human lane, not the agent board");
+    }
+    Ok(())
+}
+
+/// Refuse to close an epic on a PR alone: all its leaves landing is the state before verified,
+/// and closing there would turn merged back into done. Checked before the edit, so a refusal
+/// writes nothing. `--unverified` stays open to it: that stamp says so out loud, and the
+/// epic then reads closed but not verified.
+pub(super) fn refuse_landed_as_proof(
+    p: &Profile,
+    name: &str,
+    pick: &Pick,
+    lane: Lane,
+    stamp: &str,
+) -> Result<()> {
+    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+        return Ok(());
+    };
+    match find_open(&content, pick) {
+        Some(row) => check_epic_proof(&row, stamp),
+        None => Ok(()),
+    }
+}
+
+/// The gate itself, kept out of [`refuse_landed_as_proof`] so it is testable without a vault.
+pub(super) fn check_epic_proof(row: &str, stamp: &str) -> Result<()> {
+    if crate::epics::is_epic(row) && !crate::epics::proves_outcome(stamp) {
+        // One line: agent-land reports only a failure's last line.
+        bail!(
+            "an epic closes on proof of its outcome, and a PR only proves it landed: pass \
+             --proof with what was seen live (a URL, a run, a screenshot, the human's word)"
+        );
+    }
+    Ok(())
+}
+
+/// What `--children` does with the open children of a row that closes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Children {
+    /// `--children drop`: close every open row under it, at any depth, with its own stamp.
+    Close,
+    /// `--children <id>`: move each open child under that row.
+    Onto(String),
+}
+
+impl Children {
+    pub(crate) fn parse(raw: &str) -> Result<Children> {
+        let r = raw.trim().to_lowercase();
+        if r == "drop" {
+            return Ok(Children::Close);
+        }
+        if md::is_row_id(&r) {
+            return Ok(Children::Onto(r));
+        }
+        bail!(
+            "--children takes drop (close them with this row) or the id of the row to move them under (like ar-142), not '{raw}'"
+        )
+    }
+}
+
+/// How a closing row closes a child: its verb, its stamp, the rewrite, and a check each child
+/// must pass first.
+pub(super) type Closer<'a> = (
+    &'a str,
+    &'a str,
+    &'a dyn Fn(&str) -> String,
+    &'a dyn Fn(&str) -> Result<()>,
+);
+
+/// Settle the open children (`#of/<its id>`) of the row `pick` names before it closes: a parent
+/// weighs what its children weigh, so closing it over them would report open work as done.
+/// `how` says what happens to them: [`Children::Close`] closes every open row under it with
+/// `closer`, [`Children::Onto`] moves each open child under that row. With no `how`, open
+/// children are refused, naming both. Every refusal comes before any write.
+pub(super) fn settle_children(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    lane: Lane,
+    how: Option<&Children>,
+    closer: Closer,
+) -> Result<()> {
+    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+        return Ok(());
+    };
+    let Some(row) = find_open(&content, pick) else {
+        return Ok(());
+    };
+    let Some(id) = md::row_id(&row) else {
+        return Ok(());
+    };
+    let dir = projects::project_dir(p, name)?;
+    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
+    let open = ix.open_under(&id);
+    if open.is_empty() {
+        return Ok(());
+    }
+    let (verb, stamp, close, check) = closer;
+    let child_of = |l: &str, ids: &HashSet<String>| {
+        !crate::epics::is_epic_check(l)
+            && crate::epics::parent_of(l).is_some_and(|p| ids.contains(&p))
+    };
+    // The row's own close passes edit's refusals before any child is written.
+    if how.is_some() {
+        refuse_row_edit(&row, &written(&row, close(&row)))?;
+    }
+    match how {
+        None => {
+            // One line: agent-land reports only a failure's last line.
+            bail!(
+                "{id} has {} open child row(s) ({}); pass --children drop to close them with it, \
+                 or --children <id> to move them under another row",
+                open.len(),
+                open.join(", ")
+            );
+        }
+        Some(Children::Onto(to)) => {
+            if *to == id {
+                bail!("{id} cannot take its own children: name another row for them");
+            }
+            if let Some(chain) = ix.chain(&id, to) {
+                bail!(
+                    "{to} is under {id} ({}), so moving {id}'s children onto it would make a loop; \
+                     pass --children drop, or --children <id> naming a row outside {id}",
+                    chain.join(" -> ")
+                );
+            }
+            let open_ids = live_rows(p, name)?;
+            if !open_ids
+                .iter()
+                .any(|l| md::row_id(l).as_deref() == Some(to.as_str()))
+            {
+                bail!(
+                    "{to} is no open row of {name}, so {id}'s {} open child row(s) have nowhere \
+                     to go; pass --children drop, or --children <id> naming an open row",
+                    open.len()
+                );
+            }
+            let ids = HashSet::from([id.clone()]);
+            let (from, onto) = (format!("#of/{id}"), format!("#of/{to}"));
+            let why = format!("-{from} +{onto}");
+            let moved = |l: &str| md::add_tag(&md::drop_tag(l, &from), &onto);
+            for row in open_ids.iter().filter(|l| child_of(l, &ids)) {
+                refuse_row_edit(row, &moved(row))?;
+            }
+            rewrite_rows(p, log, name, "tagged", &why, |l| child_of(l, &ids), moved)?;
+        }
+        Some(Children::Close) => {
+            let mut ids: HashSet<String> = ix.descendants(&id).into_iter().collect();
+            ids.insert(id.clone());
+            for row in live_rows(p, name)?.iter().filter(|l| child_of(l, &ids)) {
+                if is_running(row) {
+                    bail!(
+                        "{} under {id} is running as a queue item, so its session closes it; \
+                         pass --children <id> to move the open children instead",
+                        md::row_id(row).unwrap_or_else(|| md::task_text(row))
+                    );
+                }
+                check(row)?;
+                refuse_row_edit(row, &written(row, close(row)))?;
+            }
+            rewrite_rows(p, log, name, verb, stamp, |l| child_of(l, &ids), close)?;
+        }
+    }
+    Ok(())
+}
+
+/// Close each open parent, from `parent` up, whose last open child just closed: a parent whose
+/// children carry its work is done when they are, so it is never the reason a finished or
+/// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
+/// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
+/// queue item is running (its session closes it).
+pub(super) fn close_spent_parents(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    mut parent: Option<String>,
+    day: chrono::NaiveDate,
+) -> Result<()> {
+    let dir = projects::project_dir(p, name)?;
+    let mut seen = HashSet::new();
+    while let Some(id) = parent.take() {
+        if !seen.insert(id.clone()) {
+            break;
+        }
+        let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
+        let Some(spent) = ix.spent(&id) else {
+            break;
+        };
+        let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
+        let rows = if spent.done == 0 {
+            let stamp = "dropped: every child was dropped or moved";
+            rewrite_rows(p, log, name, "dropped", stamp, hit, |l| {
+                md::add_marker(&closed(l), stamp)
+            })?
+        } else {
+            // The proof is on the children; one closed unverified leaves the parent unverified too.
+            let ids = match spent.ids.join(" ") {
+                ids if ids.is_empty() => "closed".to_string(),
+                ids => ids,
+            };
+            let stamp = if spent.unverified {
+                format!("unverified: its children closed, {ids}")
+            } else {
+                format!("children: {ids}")
+            };
+            let on = done_token(day);
+            rewrite_rows(p, log, name, "done", &stamp, hit, |l| {
+                md::add_marker(&md::add_marker(&closed(l), &on), &stamp)
+            })?
+        };
+        parent = rows.first().and_then(|l| crate::epics::parent_of(l));
+    }
+    Ok(())
+}
+
+/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes,
+/// then those of the projects it versions, each as (sheet, project, lane).
+pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, String, Lane)>> {
+    let dir = projects::project_dir(p, name)?;
+    let mut dirs = vec![(dir.clone(), name.to_string())];
+    dirs.extend(projects::version_child_dirs(&dir).into_iter().map(|c| {
+        let n = c
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        (c, n)
+    }));
+    let mut out = Vec::new();
+    for (d, n) in dirs {
+        for lane in [Lane::Human, Lane::Agent] {
+            if let Some(sheet) = task_sheet(&lane.dir(&d)) {
+                out.push((sheet, n.clone(), lane));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every open row on the project's live sheets ([`live_sheets`]).
+pub(super) fn live_rows(p: &Profile, name: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for (path, ..) in live_sheets(p, name)? {
+        let content = fs::read_to_string(&path)?;
+        out.extend(
+            md::section_numbered(&content, sheet::TASKS)
+                .into_iter()
+                .filter(|(_, l)| md::is_open_task(l))
+                .map(|(_, l)| l.to_string()),
+        );
+    }
+    Ok(out)
+}
+
+/// Rewrite with `f` every open row on the project's live sheets that `hit` names, each sheet
+/// written once and each row recorded as `verb` with `why`. The rows as written, sheet order.
+pub(super) fn rewrite_rows(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    verb: &str,
+    why: &str,
+    hit: impl Fn(&str) -> bool,
+    f: impl Fn(&str) -> String,
+) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for (path, proj, lane) in live_sheets(p, name)? {
+        let content = fs::read_to_string(&path)?;
+        let rows: Vec<usize> = md::section_numbered(&content, sheet::TASKS)
+            .into_iter()
+            .filter(|(_, l)| md::is_open_task(l) && hit(l))
+            .map(|(n, _)| n - 1)
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+        let mut changed = Vec::new();
+        for i in rows {
+            let new = f(&lines[i]);
+            changed.push((std::mem::replace(&mut lines[i], new.clone()), new));
+        }
+        let mut joined = lines.join("\n");
+        if content.ends_with('\n') {
+            joined.push('\n');
+        }
+        write_sheet(&path, &joined)?;
+        log.info("ptask", &format!("{verb} in {} ({proj})", path.display()));
+        for (old, new) in changed {
+            let mut ev = crate::ingest::Event::row(verb, &proj, "", lane.name(), &old);
+            if verb == "done" {
+                ev = ev.proof(why);
+            }
+            ev.why = Some(why.to_string());
+            crate::ingest::record(p, &ev);
+            println!("{verb} {}", new.trim());
+            out.push(new);
+        }
+    }
+    Ok(out)
+}
+
+/// The marker a `drop` stamps, or the error saying it needs a reason.
+pub(crate) fn drop_stamp(why: Option<&str>, dup: Option<&str>) -> Result<String> {
+    match (why.map(str::trim), dup.map(str::trim)) {
+        (Some(_), Some(_)) => bail!("--why and --dup are alternatives; pick one"),
+        (Some(w), None) if !w.is_empty() => Ok(format!("dropped: {w}")),
+        (None, Some(d)) if md::is_row_id(d) => Ok(format!("dup:{d}")),
+        (None, Some(d)) => {
+            bail!("--dup takes the id of the row this one duplicates (like ar-142), not '{d}'")
+        }
+        _ => bail!(
+            "drop needs a reason. one of:\n  \
+             --why \"<why>\"   stale, superseded, moved to its home (\"moved: ideas.md\")\n  \
+             --dup <id>      the row it duplicates"
+        ),
+    }
+}
+
+/// A rewrite's `type(area): title #tags` with the title cut to [`projects::TITLE_MAX`] at a word,
+/// and the whole title when it was cut, for a `full:` detail line. A title that fits comes back as
+/// it is, so the words are never refused and never lost.
+pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
+    let bare = text
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let Some((ty, area, title)) = projects::row_prefix(&bare) else {
+        return (text.to_string(), None);
+    };
+    if title.chars().count() <= projects::TITLE_MAX {
+        return (text.to_string(), None);
+    }
+    let tags = text.split_whitespace().filter(|w| w.starts_with('#'));
+    let head = format!("{ty}({area}): {}", crate::propose::cut(title));
+    let fitted: Vec<&str> = std::iter::once(head.as_str()).chain(tags).collect();
+    (fitted.join(" "), Some(title.to_string()))
+}
+
+/// `notes ptask <name> edit <query> --brief <text>` - replace the first matching open row's
+/// brief ([`md::replace_brief`]): its detail lines become `brief`, its child rows stay. The row
+/// owns its task's brief, so a correction lands here and a queue item re-snapshots it.
+pub fn rebrief(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    brief: &str,
+    lane: Lane,
+) -> Result<i32> {
+    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+        bail!("'{name}' has no task sheet yet");
+    };
+    let details = [brief.to_string()];
+    let Some(new) = md::replace_brief(&content, sheet::TASKS, |l| pick.hits(l), &details) else {
+        eprintln!("no open task matches '{pick}' in {name}");
+        return Ok(1);
+    };
+    write_sheet(&sheet, &new)?;
+    log.info(
+        "ptask",
+        &format!("rebriefed in {} ({name})", sheet.display()),
+    );
+    let row = content.lines().find(|l| pick.hits(l));
+    let mut ev = crate::ingest::Event::row(
+        "detailed",
+        name,
+        "",
+        lane.name(),
+        row.unwrap_or(&pick.to_string()),
+    );
+    ev.why = Some("brief replaced".into());
+    crate::ingest::record(p, &ev);
+    println!("rebriefed '{pick}'");
+    Ok(0)
+}
+
+/// `notes ptask <name> edit <query> --text|--append` - change the first matching task's
+/// text in place: replace it, or add `append` to the end of it. Its place on the sheet, its
+/// checkbox state and its tags stay as they were ([`md::retext_task`]); the one exception is
+/// text-borne tags such as `#plan`, which `--text` drops when it leaves them out, while the
+/// sizing (`#size/x`, `#pts/N`) is kept unless `--text` types its own, and a gate tag
+/// (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept ([`carry_sizing`]).
+/// A `#c` stamp or `#of/` link typed in `--text` is dropped when the row has one; a typed `#of/`
+/// naming another parent is refused (re-parent with `ptask tag`).
+///
+/// Each of `details` becomes an indented line at the end of the row's block, after its
+/// existing detail lines and child rows. `--detail` alone leaves the row's own line as it is.
+///
+/// `was` is the triager's rewrite of an open row, the backlog twin of [`file`]: the new text
+/// must be `type(area): title`, the old words go first among `details` as `was: <words>`, a title
+/// over 80 chars is cut at a word with the whole title on a `full:` line after it ([`fit_title`]), and
+/// the old text's own tags (`#requested`, `#tier/3`, `#size/m`) carry over unless the new text
+/// sets one of the same name ([`carry_tags`]).
+///
+/// `systems` (`--link`, the triager's backlog link pass) names the systems command, and the new
+/// text then gets the standing-epic default link `add` gives a row ([`link_standing`]); a leaf
+/// with no `#of/` that would stay unlinked is refused, exit 1, so a caller never counts it linked.
+#[allow(clippy::too_many_arguments)]
+pub fn retext(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    text: Option<&str>,
+    append: Option<&str>,
+    details: &[String],
+    was: bool,
+    systems: Option<&str>,
+    lane: Lane,
+    writer: &Writer,
+) -> Result<i32> {
+    let (text, append) = (text.map(str::trim), append.map(str::trim));
+    let rewrite;
+    let mut with_was = Vec::new();
+    let (text, details) = if was {
+        let Some(t) = text.filter(|t| !t.is_empty()) else {
+            bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
+        };
+        if !projects::is_typed(t) {
+            bail!(
+                "'{t}' is not `type(area): title` (README \"The task row\"), so nothing was edited"
+            );
+        }
+        let (t, full) = fit_title(t);
+        let t = t.as_str();
+        let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+            bail!("'{name}' has no task sheet yet");
+        };
+        let Some((_, line)) =
+            md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), |l| Some(l.into()))
+        else {
+            eprintln!("no open task matches '{pick}' in {name}");
+            return Ok(1);
+        };
+        let old = md::task_text(&line);
+        let words = |s: &str| -> Vec<String> {
+            s.split_whitespace()
+                .filter(|w| !w.starts_with('#'))
+                .map(str::to_string)
+                .collect()
+        };
+        if words(&old) == words(t) {
+            eprintln!("unchanged: '{t}' has the row's own words, so nothing was edited");
+            return Ok(0);
+        }
+        rewrite = carry_tags(&old, t);
+        with_was.push(format!("was: {old}"));
+        with_was.extend(full.map(|f| format!("full: {f}")));
+        with_was.extend(details.iter().cloned());
+        (Some(rewrite.as_str()), &with_was[..])
+    } else {
+        (text, details)
+    };
+    let linked;
+    let text = match (text, systems) {
+        (Some(t), Some(bin)) if !t.is_empty() => {
+            // The row is found first: filing a standing epic for an edit that then matches
+            // nothing would leave the epic behind with no row under it.
+            let found = sheet_and_content(p, name, lane)?.and_then(|(_, content)| {
+                md::edit_first_in_section(
+                    &content,
+                    sheet::TASKS,
+                    |l| pick.hits(l),
+                    |l| Some(l.into()),
+                )
+            });
+            let Some((_, row)) = found else {
+                eprintln!("no open task matches '{pick}' in {name}");
+                return Ok(1);
+            };
+            // Refused here too, before the epic is filed, for the same reason.
+            projects::refuse_retired_priority(&row, t)?;
+            crate::reasons::refuse_bad(&row, t)?;
+            // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
+            // filed for it would have no child.
+            if md::split_parent(&row).1.is_some() {
+                Some(t)
+            } else {
+                let proj_dir = projects::project_dir(p, name)?;
+                linked = link_standing(p, log, name, &proj_dir, &[t.to_string()], bin)?;
+                match &linked {
+                    Some(l) => Some(l[0].as_str()),
+                    None if crate::standing::wants_link(t).is_some() => {
+                        eprintln!(
+                        "--link: '{t}' names no system of {name} (or {name} has no systems list), so nothing was edited"
+                    );
+                        return Ok(1);
+                    }
+                    None => Some(t),
+                }
+            }
+        }
+        _ => text,
+    };
+    let has_details = details.iter().any(|d| !d.trim().is_empty());
+    if text.or(append).is_none_or(str::is_empty) && !has_details {
+        bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
+    }
+    if let Some(t) = text {
+        let row = sheet_and_content(p, name, lane)?.and_then(|(_, c)| find_open(&c, pick));
+        refuse_reparent(row.as_deref(), name, t)?;
+    }
+    if let Some(t) = text.filter(|t| crate::epics::is_epic(t)) {
+        refuse_epic_on_board(lane, &[t])?;
+        let was_epic = sheet_and_content(p, name, lane)?
+            .and_then(|(_, c)| find_open(&c, pick))
+            .is_some_and(|row| crate::epics::is_epic(&row));
+        if !was_epic {
+            bail!("edit does not turn a row into an epic: a new epic is an add (`notes ptask {name} add \"epic(<system>): <outcome>\"`), which a session's goes through intake, so nothing was edited");
+        }
+    }
+    if has_details {
+        if let Some(rc) = write_details(
+            p,
+            log,
+            name,
+            pick,
+            lane,
+            details,
+            text.or(append).is_none_or(str::is_empty),
+        )? {
+            return Ok(rc);
+        }
+    }
+    let new_row = |l: &str| {
+        let new = match (text, append) {
+            (Some(t), _) => carry_sizing(&md::task_text(l), t),
+            (None, Some(a)) => format!("{} {a}", md::task_text(l)),
+            (None, None) => unreachable!("checked above"),
+        };
+        Some(md::retext_task(l, &new))
+    };
+    refuse_rewrite(p, name, pick, lane, writer, |l| {
+        new_row(l).unwrap_or_default()
+    })?;
+    Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
+}
+
+/// `edit` keeps a row's `#of/` ([`md::retext_task`]), so a `--text` naming another parent would
+/// be dropped in silence: refused, with the command that does re-parent.
+pub(super) fn refuse_reparent(row: Option<&str>, name: &str, text: &str) -> Result<()> {
+    let kept = row.and_then(|r| md::split_parent(r).1);
+    if let (Some(kept), Some(typed)) = (kept, md::split_parent(text).1) {
+        if kept != typed {
+            bail!("the row is under #of/{kept}, and edit keeps its parent: #of/{typed} in --text would be dropped. Re-parent with `notes ptask {name} tag <id> --remove of/{kept} --add of/{typed}`, so nothing was edited");
+        }
+    }
+    Ok(())
+}
+
+/// `edit --detail`: the lines go at the end of the row's block, and the call is done there
+/// (`Some(exit code)`) when no new text comes with them.
+pub(super) fn write_details(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    lane: Lane,
+    details: &[String],
+    only_details: bool,
+) -> Result<Option<i32>> {
+    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+        bail!("'{name}' has no task sheet yet");
+    };
+    let Some(new) = md::append_details(&content, sheet::TASKS, |l| pick.hits(l), details) else {
+        eprintln!("no open task matches '{pick}' in {name}");
+        return Ok(Some(1));
+    };
+    write_sheet(&sheet, &new)?;
+    log.info(
+        "ptask",
+        &format!("detailed in {} ({name})", sheet.display()),
+    );
+    let row = content.lines().find(|l| pick.hits(l));
+    let mut ev = crate::ingest::Event::row(
+        "detailed",
+        name,
+        "",
+        lane.name(),
+        row.unwrap_or(&pick.to_string()),
+    );
+    ev.why = Some(details.join("; "));
+    crate::ingest::record(p, &ev);
+    if only_details {
+        println!("detailed '{pick}'");
+        return Ok(Some(0));
+    }
+    Ok(None)
+}
