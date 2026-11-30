@@ -16,7 +16,10 @@ impl Drop for Home {
 impl Home {
     /// A HOME holding one profile with one project, `demo`.
     fn new() -> Home {
-        let root = std::env::temp_dir().join(format!("intake-pause-{}", std::process::id()));
+        // One dir per Home: the tests of this file share a process and run in parallel threads.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(proj.join("agent")).unwrap();
