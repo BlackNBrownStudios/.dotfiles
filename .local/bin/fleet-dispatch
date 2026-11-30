@@ -9119,10 +9119,13 @@ reap_replays() {
 # clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
 # copy makes a second close of the same item, a merge conflict that stops the peer's sync
 # (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
+# A full sync, never `--now`, for board_fresh's reason: a clean `--now` fetches nothing, and the age
+# check then passed on the last write's push. Why: razer-laptop closed after-deploy-3792-ce29a78-dotfiles
+# at 19:53 and a reap here requeued its stale running copy at 19:55 (2026-11-27, ar-6542).
 # The check, not store-sync's exit code, is the verdict (worker_store_pull): a SKIP or BACKUP exits 0.
 store_fresh() {
   if [ -z "${REAP_FRESH:-}" ]; then
-    if timeout "$WORKER_PULL_SECS" store-sync --now </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
+    if timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
       REAP_FRESH=yes
     else
       REAP_FRESH=no
