@@ -42,16 +42,17 @@ const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
 const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
 
+const shown = (text) => ({ role: "note", text });
 const sched = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "In force", start: null, can_end: true, ...o });
 const item = (o) => ({
   key: "pace.PACE_SLACK_PCT", label: "Pace slack", kind: "int", value: 9, value_text: "9", default: 5, default_text: "5", source: "override", source_text: "override since Mon 09:00",
   until: null, by: "hand", since: "Mon 09:00", min: 0, max: 50, values: [], range: "0 to 50", description: "How far past the line a session may start.", reader: "claude-acct room", scope: "fleet",
-  level: "ok", note: "", overridden: true, stale: false, schedule: [sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })], ...o,
+  level: "ok", note: shown(""), overridden: true, stale: false, schedule: [sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })], ...o,
 });
 const page = (items, o = {}) => ({
   error: null,
   tally: { total: items.length, overridden: 1, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  groups: [{ id: "pace", title: "Pace", items }], ...o,
+  groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
 const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
@@ -68,8 +69,8 @@ test("the page opens on the Fleet strip and says what is changed, with its group
 });
 
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
-  const stale = item({ stale: true, level: "warn", note: "a standing override since Mon 09:00 is a second default" });
-  const bad = item({ key: "pace.RESERVE_PCT", label: "Reserve", source: "unreadable", source_text: "unreadable", level: "bad", note: "unreadable: a bad row stops its readers" });
+  const stale = item({ stale: true, level: "warn", note: shown("a standing override since Mon 09:00 is a second default") });
+  const bad = item({ key: "pace.RESERVE_PCT", label: "Reserve", source: "unreadable", source_text: "unreadable", level: "bad", note: shown("unreadable: a bad row stops its readers") });
   const h = show(page([stale, bad], { tally: { ...page([]).tally, total: 2, stale: 1, unreadable: 1 } }));
   assert.match(h, /1 standing override older than 14 days: promote or end it/);
   assert.match(h, /1 unreadable: a bad row stops its readers/);
@@ -180,7 +181,7 @@ test("End posts the window's start, or no start for the standing override, and a
 test("History is read on demand, for the key asked, and drawn newest first as the server words it", async () => {
   show(page([item()]));
   assert.match(box.innerHTML, /<button class="btn" data-hist="pace\.PACE_SLACK_PCT">History<\/button>/);
-  answer = (url) => json([{ when: 2, at: "Tue 10:00", op: "set", by: "agent-web", what: "set 12" }, { when: 1, at: "Mon 09:00", op: "end", by: "hand", what: "ended the standing override" }]);
+  answer = (url) => json([{ when: 2, at: "Tue 10:00", op: "set", by: "agent-web", what: shown("set 12") }, { when: 1, at: "Mon 09:00", op: "end", by: "hand", what: shown("ended the standing override") }]);
   asked = [];
   click({ hist: KEY });
   await tick(); await tick(); await tick();

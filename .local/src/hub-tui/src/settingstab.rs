@@ -83,7 +83,7 @@ pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     for g in &page.groups {
         out.push(clip_line(
             Line::styled(
-                format!("{}  {} settings", g.title.to_uppercase(), g.items.len()),
+                format!("{}  {} settings", g.title.text().to_uppercase(), g.items.len()),
                 p.dim(),
             ),
             w,
@@ -100,7 +100,7 @@ pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
         );
         for i in g.items.iter().filter(|i| !i.note.is_empty()) {
             let style = if i.level == "bad" { p.bad() } else { p.warn() };
-            for l in wrap(&[format!("{}: {}", i.key, i.note)], " ", w) {
+            for l in wrap(&[format!("{}: {}", i.key, i.note.full())], " ", w) {
                 out.push(clip_line(Line::styled(l, style), w));
             }
         }
@@ -119,6 +119,7 @@ pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
     use hub_core::settings_page::{Group, Tally};
 
     fn item(key: &str, value: &str, overridden: bool, note: &str, level: &'static str) -> Item {
@@ -129,7 +130,7 @@ mod tests {
             default_text: "200".into(),
             range: "0 to 1000".into(),
             overridden,
-            note: note.into(),
+            note: Shown::note(note),
             level,
             ..Item::default()
         }
@@ -147,13 +148,13 @@ mod tests {
             },
             groups: vec![Group {
                 id: "pace".into(),
-                title: "Pace".into(),
+                title: Shown::name("Pace"),
                 items: vec![
                     item(
                         "pace.BURN_OVER_PCT",
                         "400",
                         true,
-                        "Standing override, older than 30 days: `settings promote pace.BURN_OVER_PCT` or `settings end pace.BURN_OVER_PCT`.",
+                        "a standing override is a second default: settings promote pace.BURN_OVER_PCT makes it the default, settings end pace.BURN_OVER_PCT drops it",
                         "warn",
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),

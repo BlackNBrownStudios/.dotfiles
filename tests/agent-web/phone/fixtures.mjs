@@ -466,7 +466,7 @@ const setItem = (key, label, kind, value, def, source, extra = {}) => ({
   key, label, kind, value, value_text: String(value), default: def, default_text: String(def), source,
   source_text: source === "override" ? "override since Mon 09:00" : source === "window" ? "window to Tue 22:00" : "default",
   until: null, by: source === "default" ? "" : "agent-web", since: source === "default" ? "" : "Mon 09:00", min: null, max: null, values: [], range: "",
-  description: "How far past the line a session may start.", reader: "claude-acct room", scope: "fleet", level: "ok", note: "", overridden: source !== "default", stale: false,
+  description: "How far past the line a session may start.", reader: "claude-acct room", scope: "fleet", level: "ok", note: shown("note", ""), overridden: source !== "default", stale: false,
   schedule: [{ value: String(value), from: "-", until: "-", by: "agent-web", state: "In force", start: null, can_end: source !== "default" }, { value: String(def), from: "-", until: "-", by: "config file", state: "Default", start: null, can_end: false }],
   ...extra,
 });
@@ -474,11 +474,11 @@ const settings = {
   error: null,
   tally: { total: 4, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: "Tue 22:00", stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
   groups: [
-    { id: "pace", title: "Pace", items: [
+    { id: "pace", title: shown("title", "Pace"), items: [
       setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: "0 to 50", stale: true }),
       setItem("pace.BURN_OVER_PCT", "Burn allowance", "int", 400, 200, "window", { min: 100, max: 1000, range: "100 to 1000" }),
     ] },
-    { id: "dispatch", title: "Dispatch", items: [
+    { id: "dispatch", title: shown("title", "Dispatch"), items: [
       setItem("dispatch.ENABLED", "Dispatch running", "bool", "true", "true", "default"),
       setItem("dispatch.MODE", "Mode", "enum", "open", "open", "default", { values: ["open", "clock", "closed"] }),
     ] },

@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
@@ -67,7 +68,7 @@ pub struct Item {
     /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
     pub level: &'static str,
     /// Why the level is not `ok`, with the command that clears it.
-    pub note: String,
+    pub note: Shown,
     pub overridden: bool,
     /// A standing override older than the CLI's `stale_days`.
     pub stale: bool,
@@ -79,7 +80,7 @@ pub struct Item {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Group {
     pub id: String,
-    pub title: String,
+    pub title: Shown,
     pub items: Vec<Item>,
 }
 
@@ -245,7 +246,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         level,
-        note,
+        note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),
         stale,
         schedule: schedule(s, k),
@@ -271,7 +272,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
             Some(g) => g.items.push(it),
             None => groups.push(Group {
                 id: k.group.clone(),
-                title: heading(&k.group),
+                title: Shown::name(&heading(&k.group)),
                 items: vec![it],
             }),
         }
@@ -314,7 +315,7 @@ pub struct Event {
     pub op: String,
     pub by: String,
     /// What happened, in a line: `set 300 until Tue 22:00`, `ended the standing override`.
-    pub what: String,
+    pub what: Shown,
 }
 
 #[derive(Deserialize, Default)]
@@ -343,7 +344,7 @@ fn event(l: Line) -> Event {
         at: at(l.at),
         op: l.op,
         by: l.by,
-        what,
+        what: Shown::note(&what),
     }
 }
 
@@ -410,7 +411,7 @@ mod tests {
         let ids: Vec<_> = p
             .groups
             .iter()
-            .map(|g| (g.id.as_str(), g.title.as_str()))
+            .map(|g| (g.id.as_str(), g.title.text()))
             .collect();
         assert_eq!(ids, [("pace", "Pace"), ("runner", "Runner")]);
         let it = items(&p);
@@ -453,14 +454,14 @@ mod tests {
         assert!(slack.stale && slack.overridden);
         assert_eq!(slack.level, "warn");
         assert!(
-            slack.note.contains("settings promote pace.PACE_SLACK_PCT"),
+            slack.note.full().contains("settings promote pace.PACE_SLACK_PCT"),
             "{}",
-            slack.note
+            slack.note.full()
         );
         assert!(
-            slack.note.contains("settings end pace.PACE_SLACK_PCT"),
+            slack.note.full().contains("settings end pace.PACE_SLACK_PCT"),
             "{}",
-            slack.note
+            slack.note.full()
         );
         // negative control: a window is never stale, however long ago it began
         assert!(!items(&p)[2].stale);
@@ -477,7 +478,7 @@ mod tests {
             (bad.source, bad.level, bad.value_text.as_str()),
             ("unreadable", "bad", "-")
         );
-        assert!(bad.note.contains("settings end pace.RESERVE_PCT"));
+        assert!(bad.note.full().contains("settings end pace.RESERVE_PCT"));
     }
 
     #[test]
@@ -520,12 +521,12 @@ mod tests {
         assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
         let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
         assert_eq!(ops, ["end", "set", "set"]);
-        assert_eq!(h[0].what, "ended the standing override");
+        assert_eq!(h[0].what.full(), "ended the standing override");
         assert_eq!(
-            h[1].what,
+            h[1].what.full(),
             format!("set 3 from {} until {}", at(200), at(900))
         );
-        assert_eq!(h[2].what, "set 9, standing");
+        assert_eq!(h[2].what.full(), "set 9, standing");
     }
 
     #[test]

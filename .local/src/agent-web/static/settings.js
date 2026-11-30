@@ -82,7 +82,7 @@ function settingsHistory(it) {
   if (h.err) return errPanel(h.err);
   if (!h.rows.length) return `<div class="muted">No change has been made to ${esc(it.key)} with settings.</div>`;
   return `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">when</th><th>by</th><th>what</th></tr>` +
-    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(e.what)}</td></tr>`).join("") + `</table></div>`;
+    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`).join("") + `</table></div>`;
 }
 
 function settingsItem(it) {
@@ -93,7 +93,7 @@ function settingsItem(it) {
   const promote = it.source === "override"
     ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
-    (it.note ? `<div class="${levelClass(it.level)}">${esc(it.note)}</div>` : "") +
+    (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
     (it.source === "default" ? "" : kvLine("Set by", `${esc(it.by)} (${esc(it.since)})`)) + promote +
     settingsEditor(it) + settingsSchedule(it) + settingsHistory(it);
@@ -103,7 +103,7 @@ function settingsItem(it) {
 function settingsBody(d) {
   if (d.error) return errPanel(d.error, { card: true });
   return settingsTally(d) + d.groups.map((g) =>
-    secHead("settings-" + g.id, g.title, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("");
+    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("");
 }
 
 // The field in use keeps focus through a repaint: a poll or a pushed event redraws the tab.
