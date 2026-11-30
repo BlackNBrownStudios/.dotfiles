@@ -570,6 +570,11 @@ struct ProjectsArgs {
     /// own priority orders work. The retired high and low are refused
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
+    /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
+    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// still works the rows already there
+    #[arg(long, value_name = "NAME")]
+    intake: Option<String>,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
     #[arg(long)]
     prios: bool,
@@ -598,7 +603,7 @@ struct ProjectsArgs {
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,

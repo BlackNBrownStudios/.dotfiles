@@ -6,6 +6,9 @@
 //! `/api/projects/{name}/page` is one project's page (`hub_core::page`: its flow, what needs the
 //! human, epics by system, next stage and shipped versions), for a card to read when it is
 //! opened, never for every card. Its chain is the Deliverables' kept read (`crate::epics`).
+//! `POST /api/projects/intake {profile, name, intake}` pauses or reopens a project's intake
+//! (`paused` or `open`) through `projects::set_intake`, the one writer: a paused board takes no new
+//! agent row but the person's own words.
 //! `POST /api/projects/prio {profile, name, prio, hours}` sets or clears a project's focus
 //! (`focus` or `normal`) through `projects::set_prio`, the one writer: a focus lasts `hours`
 //! (notes' default when absent).
@@ -71,6 +74,26 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
         projects::set_prio(&System, &b.profile, &b.name, &b.prio, b.hours)
     })
     .await;
+    if r.is_ok() {
+        GATHERED.clear();
+    }
+    r
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeBody {
+    profile: String,
+    name: String,
+    intake: String,
+}
+
+/// Pause or reopen one project's intake. The cards read it, so their read is dropped and the
+/// page's next read shows the write.
+pub async fn set_intake(Json(b): Json<IntakeBody>) -> ApiResult<StatusCode> {
+    let r =
+        crate::queue::act(move || projects::set_intake(&System, &b.profile, &b.name, &b.intake))
+            .await;
     if r.is_ok() {
         GATHERED.clear();
     }
