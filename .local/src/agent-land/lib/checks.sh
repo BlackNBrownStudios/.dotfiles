@@ -107,15 +107,15 @@ checks_by_conclusion() {
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
-# a refusal turns the handoff off, so it is asked once.
+# a refusal sets handoff_off, so it is asked once.
 wait_handoff() {
-  [ "$HANDOFF_AFTER" -gt 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
   [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$HOME/.agent/handoffs/$item-land-${pr_ref//[\/#]/-}.md"
-  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { HANDOFF_AFTER=0; return 0; }
+  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
   out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
-    HANDOFF_AFTER=0
+    handoff_off=1
     echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
     return 0
   }
@@ -145,8 +145,7 @@ wait_checks() {
   local try out rc left failed listed cancelled names queued rollup read_err stale skipping deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   unlisted=0
   for ((try = 1; ; try++)); do
-    left=$((deadline - SECONDS))
-    wait_handoff
+    wait_handoff; left=$((deadline - SECONDS))
     [ "$left" -gt 0 ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
     rc=0
     out=$(timeout "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1) || rc=$?
