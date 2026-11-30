@@ -87,8 +87,8 @@ pace_target() {
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
-  TOTAL_LIVE=$(jq -r '.live // empty' <<<"$live" 2>/dev/null)
-  run_types_ok || TOTAL_LIVE=''   # a profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds)
+  # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
+  TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
   WORKING_LIVE=$(jq -r '.working // empty' <<<"$live" 2>/dev/null)
   IDLE_LIVE=$(jq -r '.idle[]? // empty' <<<"$live" 2>/dev/null)
