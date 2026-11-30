@@ -1825,7 +1825,7 @@ EOF2
   run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first" --dry-run
   assert_line 'rows: close ucp-134 with pr:42, the rows the item takes (takes:)'
   # NEGATIVE CONTROL: an item with no takes: closes nothing, whatever its plan line says.
-  item two human
+  item two 'board:dotfiles:last' agent
   run "$LAND" 42 --item two --plan "$PLAN" --phase "2. last" --dry-run
   refute_output --partial 'rows:'
   run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first"
@@ -1834,8 +1834,7 @@ EOF2
   run grep -E 'done ucp-134' "$LOG"
   assert_output 'notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654'
   # A real landing of an item with no takes: still ticks its phase.
-  item three 'board:dotfiles:last' agent
-  run "$LAND" 43 --item three --plan "$PLAN" --phase "2. last"
+  run "$LAND" 43 --item two --plan "$PLAN" --phase "2. last"
   assert_success
   assert_line 'plan: ticked "2. last"'
   assert_line --index -1 'landed #43'
