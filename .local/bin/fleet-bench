@@ -66,7 +66,8 @@
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;
-#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
+#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch),
+#                                or since SENTINEL_RECHECK_AT (a watch-companion-loop recheck)
 #   fleet-bench prio-defaults [--json]
 #                                the open rows that rank by default (no priority tag or no #why/<reason>) by the filer
 #                                that wrote them, most first, with sample ids: the rows behind the prio_default KPI
@@ -449,6 +450,9 @@ CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe w
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check
 # pools keeps its whole window: it shares a watch with the stall check, and a sessions fix must not clear it.
 FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi
+# A Sentinel recheck's start (SENTINEL_RECHECK_AT, an epoch, 0 for a daemon pass): a chain count taken
+# before it is not reused (chain_snapshot), so a recheck reads the sources now.
+RECHECK_AT=0; if [[ "${SENTINEL_RECHECK_AT:-}" =~ ^[0-9]+$ ]]; then RECHECK_AT=$SENTINEL_RECHECK_AT; fi
 : "${BENCH_LEAD_DAYS:=28}"            # request_to_live_h: days of done items read back, so a merge released this week counts
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
@@ -4627,12 +4631,14 @@ chain_json() {
 # counts are kept: the caller grades them (kpi_json), so a thresholds edit holds at once. The file is
 # per fix watermark (FIX_SINCE, from the watch's SENTINEL_SINCE), since the counts honor it, and a key
 # whose source could not be read (`<key>=?`) is counted again rather than read as clear for an hour.
+# A recheck (RECHECK_AT) reuses only a count taken since it started: one taken before a fix went live read
+# 1 for 55 min after it (ar-6517, 2026-11-30), and the first chain watch of a `recheck --tripped` counts for the rest.
 chain_snapshot() {
   local f="$DIR/chain.$FIX_SINCE.counts" at counts
   command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
-    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
+    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
        && grep -qE "^$2=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f"; then
       tail -n +2 "$f"; return 0
     fi
