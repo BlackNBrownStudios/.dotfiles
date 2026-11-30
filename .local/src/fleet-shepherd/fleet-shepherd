@@ -153,6 +153,8 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
+# shellcheck source=../lib/launch-ready.sh
+. "$SHEPHERD_BIN/../lib/launch-ready.sh"   # launch_ready: what the pass pane shows once bypass is on
 # shellcheck source=../lib/board-keys.sh
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
 # shellcheck source=../lib/live-sessions.sh

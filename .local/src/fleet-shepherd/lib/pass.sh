@@ -324,7 +324,7 @@ lean_flags() {
 # BatchMode ssh, and a hub pane holds whatever the last client to attach brought (an ssh attach with
 # no forwarding unset it, so 2026-11-27's passes skipped every razer-laptop nudge as unreachable, ar-5878).
 launch_pass() {
-  local id="$1" n acct v cmd pane skill model
+  local id="$1" n acct v cmd pane skill model ready
   skill="$(pass_skill)" || return 1
   n="$(printf '%s\n' "$2" | grep -c .)"
   acct="$(pass_account)"
@@ -390,8 +390,10 @@ launch_pass() {
   write_lease runner "$id"
   one_pass "$pane"
   tag_pane $(( $(date +%s) + FLEET_SHEPHERD_LEASE_MIN * 60 )) "$pane"
-  claude-acct trust "$SERVER" "$pane" "bypass permissions on" >/dev/null 2>&1 ||
-    echo "$NAME: claude did not show bypass mode; look at the pane: $ATTACH" >&2
+  ready=$(launch_ready "${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}" claude bypassPermissions) ||
+    { echo "$NAME: the pass pane is not waited on, claude's ready is unknown: $ready" >&2; return 0; }
+  [ -z "$ready" ] || claude-acct trust "$SERVER" "$pane" "$ready" >/dev/null 2>&1 ||
+    echo "$NAME: claude did not show \"$ready\"; look at the pane: $ATTACH" >&2
 }
 
 # sweeping -> "<id>\t<status>\t<minutes>" for the lease holder or the last pass when it is mid-sweep:
