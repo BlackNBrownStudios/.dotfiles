@@ -105,8 +105,8 @@ def decide(data):
     # gate: hook-host-power-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     global FORGE
-    tool, cmd = data.get("tool_name", "Bash"), (data.get("tool_input") or {}).get("command") or ""
-    if tool != "Bash" or "ssh" not in cmd:
+    cmd = data.get("tool_input", {}).get("command", "") if data.get("tool_name", "Bash") == "Bash" else ""
+    if "ssh" not in (cmd or ""):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), ssh_power)
