@@ -694,9 +694,14 @@ setup_dotfiles_private() {
             log_warning "No GitHub auth; skipping private overlay (public-only machine)"
             return 0
         fi
-    else
-        ( cd "$PRV" && git pull --ff-only 2>/dev/null || true )
     fi
+    # GitHub is the overlay's mirror and its canonical forge is private, so the clone comes from
+    # GitHub and the overlay's own script points origin at that forge, keeping GitHub as `github`.
+    if [ -x "$PRV/.local/bin/dotfiles-private-remotes" ]; then
+        "$PRV/.local/bin/dotfiles-private-remotes" "$PRV" >/dev/null ||
+            log_warning "Could not point $PRV at its canonical forge (dotfiles-private-remotes)"
+    fi
+    ( cd "$PRV" && git pull --ff-only 2>/dev/null || true )
 
     # The overlay's pre-commit is its secret scan; a clone does not carry this setting.
     git -C "$PRV" config core.hooksPath .githooks \

@@ -44,6 +44,11 @@ pub fn other_query() -> String {
     )
 }
 
+/// The ScaledJob whose pods are Forgejo's runners: each polls for a job and registers no GitHub
+/// runner, so a running one is idle unless `github_pool_jobs_running` counts a job for it
+/// (`ci::forgejo_running`).
+pub const FORGEJO_POD: &str = "forgejo-runner";
+
 /// Each CI node's allocatable CPU and memory.
 pub fn alloc_query() -> String {
     format!(

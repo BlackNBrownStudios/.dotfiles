@@ -18,6 +18,9 @@
 // unless the big project page reports it.
 // The nav check (web-kit's <kb-shell>): at phone width the menu button shows, the list is hidden,
 // a tap opens every group and tab, Escape closes it; at a desktop width the sidebar shows.
+// The apps check (web-kit's `.kb-apps`): a page with an apps block shows its links as plain anchors when kb-shell.js
+// does not load; with it, the Apps button opens and closes the list, by keyboard too (Tab reaches the button, Enter
+// opens, Escape closes and returns focus), and aria-expanded follows. The block is injected into agent-web's page.
 // --no-kit answers kb-shell.js with a 404 and fails unless the nav check reports no menu button.
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
@@ -371,6 +374,80 @@ async function navCheck(browser, page0) {
   return errors;
 }
 
+// A page carrying a `.kb-apps` block, the markup contract in web-kit/README.md. agent-web has none of its own, so
+// the harness adds one beside the brand; a site's real app list lives only in its own HTML.
+const APPS_FIXTURE = ["Hub", "Trader", "Notes"];
+const APPS = { btn: "kb-shell .kb-apps-btn", links: "kb-shell > .kb-apps > a" };
+const withApps = (page0) => ({ ...page0, index: page0.index.replace('<h1 class="kb-brand">', `<nav class="kb-apps" aria-label="Apps">${APPS_FIXTURE.map((n) => `<a href="#app-${n.toLowerCase()}">${n}</a>`).join("")}</nav><h1 class="kb-brand">`) });
+
+// Each width twice: without kb-shell.js every link is a visible anchor and there is no button; with it the button
+// is the only thing shown until it opens the list. Each failed expectation is one error line.
+async function appsCheck(browser, page0) {
+  const errors = [];
+  const expect = (ok, what) => { if (!ok) errors.push(what); };
+  const shown = (page, sel) => page.locator(sel).first().isVisible().catch(() => false);
+  const visibleLinks = (page) => page.locator(APPS.links).evaluateAll((es) => es.filter((e) => e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().width > 0).length);
+  const state = (page) => page.evaluate((sel) => ({ attr: document.querySelector("kb-shell").hasAttribute("apps-open"), expanded: document.querySelector(sel).getAttribute("aria-expanded"), focused: document.activeElement === document.querySelector(sel) }), APPS.btn);
+  for (const [width, viewport, phone] of [["phone", VIEWPORT, true], ["wide", WIDE, false]]) {
+    for (const script of [false, true]) {
+      const name = `${width} ${script ? "with" : "without"} script`;
+      const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
+      try {
+        if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
+        await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(async () => { await document.fonts.ready; });
+        const total = await page.locator(APPS.links).count();
+        expect(total === APPS_FIXTURE.length, `${name}: ${total} app links in the page, not ${APPS_FIXTURE.length}`);
+        if (!script) {
+          expect(!(await shown(page, APPS.btn)), `${name}: an Apps button shows with no script`);
+          const vis = await visibleLinks(page);
+          expect(vis === total, `${name}: ${vis} of ${total} app links visible as plain anchors`);
+          await page.screenshot({ path: join(out, `apps-${width}-no-js.png`) });
+        } else {
+          expect(await shown(page, APPS.btn), `${name}: no Apps button`);
+          expect((await visibleLinks(page)) === 0, `${name}: the app links show before the button is used`);
+          expect((await state(page)).expanded === "false", `${name}: aria-expanded is not false when closed`);
+          let reached = false;
+          await page.evaluate(() => document.activeElement?.blur());
+          for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press("Tab"); reached = (await state(page)).focused; }
+          expect(reached, `${name}: Tab does not reach the Apps button`);
+          if (reached) {
+            await page.keyboard.press("Enter");
+            const open = await state(page);
+            expect(open.attr && open.expanded === "true", `${name}: Enter did not open the menu with aria-expanded true (open ${open.attr}, expanded ${open.expanded})`);
+            const vis = await visibleLinks(page);
+            expect(vis === total, `${name}: ${vis} of ${total} app links visible in the open menu`);
+            await page.screenshot({ path: join(out, `apps-${width}-open.png`) });
+            await page.keyboard.press("Escape");
+            const shut = await state(page);
+            expect(!shut.attr && shut.expanded === "false", `${name}: Escape did not close the menu with aria-expanded false (open ${shut.attr}, expanded ${shut.expanded})`);
+            expect(shut.focused, `${name}: Escape did not return focus to the Apps button`);
+            expect((await visibleLinks(page)) === 0, `${name}: the app links still show after Escape`);
+            await page.locator(APPS.btn).first().click();
+            expect((await state(page)).attr, `${name}: a click on the button did not open the menu`);
+            await page.mouse.click(viewport.width / 2, viewport.height - 20);
+            const away = await state(page);
+            expect(!away.attr && away.expanded === "false", `${name}: a click outside did not close the menu (open ${away.attr}, expanded ${away.expanded})`);
+            await page.locator(APPS.btn).first().click();
+            await page.locator(APPS.links).first().evaluate((a) => a.addEventListener("click", (e) => e.preventDefault(), { once: true }));
+            await page.locator(APPS.links).first().click();
+            const pick = await state(page);
+            expect(!pick.attr && pick.focused, `${name}: picking an app did not close the menu with focus on the button (open ${pick.attr}, focused ${pick.focused})`);
+          }
+        }
+        const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
+        expect(over <= 0, `${name}: the page scrolls sideways by ${over}px`);
+      } catch (e) {
+        errors.push(`${name}: ${e.message.split("\n")[0]}`);
+      }
+      errors.push(...seen.errors.filter((e) => script || !e.startsWith("console:")).map((e) => `${name}: ${e}`));
+      await context.close();
+    }
+  }
+  return errors;
+}
+
 // Home's cards at phone width: every card shown (none inside a closed fold), two across, the whole
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
 // At phone and desk width each card starts one gap under the card above it in its column (cards.js
@@ -506,7 +583,8 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, results, heights] = await Promise.all([
+  const [appsErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, results, heights] = await Promise.all([
+    control || wide || noKit ? [] : slot(() => appsCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
@@ -517,6 +595,7 @@ async function main() {
   ]);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
+  for (const e of appsErrors) console.log(`APPS ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
@@ -533,6 +612,8 @@ async function main() {
   const fail = [];
   if (navErrors.length) fail.push(`nav check, ${navErrors.length} error(s)`);
   else if (!control && !wide) console.log("nav ok: phone menu opens and closes, wide sidebar shows");
+  if (appsErrors.length) fail.push(`apps check, ${appsErrors.length} error(s)`);
+  else if (!control && !wide) console.log("apps ok: .kb-apps links show as anchors without the script; with it the Apps button opens and closes them by keyboard");
   if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
   else if (!control && !wide) console.log("cards ok: Home's cards show two across, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
