@@ -349,16 +349,20 @@ door_filed() {
   done >>"$HOME/.local/state/notes/ingest.jsonl"
 }
 
-@test "door allowance: a session's row past the door's allowance is kept as an improvement, no board row, and the reason is logged (ar-6540)" {
+# A daily quota holds a line and never demotes it (ar-6777): 11-28/29 sent 137 such lines to
+# improvements.md and left 114 more in the inbox, never asked again.
+@test "door allowance: a session's row past the door's allowance is held in its inbox, no board row and no improvement, and the reason is logged (ar-6540, ar-6777)" {
   door_filed inbox-triage 6
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   assert_output --partial 'held, inbox-triage allowance 6 a day (0 shipped in 7 days x 150%, floor 6), 6 taken today'
-  assert_output --partial 'improvements 1'
-  run cat "$PROJ/scratch/improvements.md"
-  assert_output --partial 'a nicer empty state'
+  assert_output --partial 'improvements 0, held 1'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "a quota demoted the line"
+  inbox | grep -q 'a nicer empty state' || fail "the held line left the inbox: $(cat "$SHEET")"
+  run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp '^held: door inbox-triage: inbox-triage allowance 6 a day'
   [ "$(jq -r 'select(.action == "filed" and (.text | test("empty state"))) | .id' "$HOME/.local/state/notes/ingest.jsonl" | wc -l)" = 0 ] || fail "a row was filed past the allowance"
   [ ! -e "$PROJ/scratch/agent/README.md" ] || ! grep -q 'empty state' "$PROJ/scratch/agent/README.md" || fail "the row reached the board"
 }
@@ -403,6 +407,34 @@ door_filed() {
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_output --partial 'held, inbox-triage allowance 6 a day'
+}
+
+@test "daily cap: a line past its board's cap is held in its inbox, a repeat of it with it, asked again only once the board has room (ar-6777)" {
+  sed -i '1i intake_daily_cap = 0' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): an empty state that reads nicer #agent #from/ef56ab78\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "dup", "line": 1}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake_daily_cap)'
+  assert_output --partial 'improvements 0, held 1'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the cap demoted the line"
+  [ "$(inbox | grep -c 'empty state')" = 2 ] || fail "a held line left the inbox: $(cat "$SHEET")"
+  run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  [ "$(grep -c '^held: cap scratch: ' <<<"$output")" = 2 ] || fail "both lines should be held on the cap: $output"
+  # No room yet: neither line goes to the model again, though this script did not change.
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a held line was asked with no room"
+  # Room opens: both are asked again, the line is filed and its repeat joins it.
+  sed -i 's/^intake_daily_cap = 0$/intake_daily_cap = 10/' "$HOME/.config/notes/config.toml"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the held lines were not asked again once the board had room"
+  assert_output --partial 'held 0'
+  run inbox
+  refute_output --partial 'empty state'
+  grep -q 'chore(ui): a nicer empty state' "$PROJ/scratch/agent/README.md" || fail "the line was not filed once room opened"
 }
 
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
