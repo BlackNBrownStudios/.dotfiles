@@ -396,8 +396,10 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
              a task on its agent sheet, never here._",
         ),
     };
+    // `generated: true`: every host regenerates the feed, so store-sync's `derived` driver keeps one
+    // side's copy whole instead of stopping the sync on a text conflict (ar-6890).
     let mut s = format!(
-        "---\nid: {id}\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
+        "---\nid: {id}\ngenerated: true\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
     );
 
     // Order and fold are read from config, not decided here. A board whose lead org depends

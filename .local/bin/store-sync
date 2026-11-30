@@ -216,6 +216,19 @@ apply_merge_drivers() {
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
   [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/*/*/README.md merge=board'
     'lab/projects/*/*/agent/README.md merge=board' 'outbox.md merge=board' 'lab/projects/*/*/.ids merge=ids')
+  # The rest of what two hosts write in the notes store (ar-6890): razer-laptop's sync stopped on the same
+  # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
+  # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
+  # a version sheet holds closed rows, merged as `board` with no renumbering, as its ids came from the
+  # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds and a refs `_index.md` are
+  # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day.
+  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/*/projects/*/*/README.md merge=board'
+    'lab/*/projects/*/*/agent/README.md merge=board' 'lab/*/projects/*/*/.ids merge=ids'
+    'lab/projects/*/*/versions/*.md merge=board' 'lab/projects/*/*/agent/versions/*.md merge=board'
+    'lab/*/projects/*/*/versions/*.md merge=board' 'lab/*/projects/*/*/agent/versions/*.md merge=board'
+    'lab/projects/*/*/summary.md merge=derived' 'lab/*/projects/*/*/summary.md merge=derived'
+    'lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived'
+    'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
     grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done
@@ -349,13 +362,16 @@ keep_ours() {
 }
 
 # cmd_merge_derived <base> <ours> <theirs> <path>: the driver, leaving the result in <ours>. A JSON
-# snapshot keeps the local copy whole, never a mix of two passes (an etag from one and the body from
+# snapshot, or a markdown file whose frontmatter says `generated: true` (the notes board feeds, a refs
+# `_index.md`), keeps the local copy whole, never a mix of two passes (an etag from one and the body from
 # the other). Any other file keeps the local copy of each AUTO:START..AUTO:END block and merges the
 # lines around them as text, so a hand edit beside an anchor's auto block survives and two clashing
 # hand edits still conflict (exit 1). The next regen rewrites whatever the local side held.
 cmd_merge_derived() {
   [ $# -eq 4 ] || die "merge-derived needs <base> <ours> <theirs> <path>"
   case "$4" in *.json) return 0 ;; esac
+  awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } $0 == "generated: true" { g = 1; exit }
+    END { exit !g }' "$2" && return 0
   local tmp n
   tmp=$(mktemp -d) || return 1
   # Each block collapses to one fixed line, so blocks that differ merge as unchanged text.
@@ -390,17 +406,19 @@ cmd_merge_derived() {
 # day's note, and two machines' blocks appended at once always clash at the end of the file; the
 # union merge this replaces kept the lines the two blocks share (`## Done`, `- Nothing.`) once and
 # folded both under one header (70c4594d1 in the store, 2026-11-24, and most two-sided merges since;
-# ar-4023).
+# ar-4023). The notes store's continuous log merges the same way, its block a `### <YYYY-MM-DD>` day that
+# `notes summarize` appends: two hosts that each summarized before a sync clashed at its end (ar-6890).
 cmd_merge_note() {
   [ $# -eq 4 ] || die "merge-note needs <base> <ours> <theirs> <path>"
-  local tmp
+  local tmp hdr='^# Session wrap-up'
+  case "$4" in journal/summaries/continuous/*) hdr='^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ;; esac
   tmp=$(mktemp) || return 1
   if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     local lead='\n'
     [ -n "$(tail -n1 -- "$2" | tr -d '[:space:]')" ] || lead=''
     { cat -- "$2"
       [ -z "$(tail -c1 -- "$2")" ] || echo
-      awk -v lead="$lead" 'function flush(  k) {
+      awk -v lead="$lead" -v hdr="$hdr" 'function flush(  k) {
              k = b; sub(/\n+$/, "\n", k)
              if (k ~ /[^[:space:]]/) {
                if (bf == 1) inbase[k]++
@@ -409,7 +427,7 @@ cmd_merge_note() {
              }
              b = ""
            }
-           f != bf || /^# Session wrap-up/ { flush(); bf = f }
+           f != bf || $0 ~ hdr { flush(); bf = f }
            { b = b $0 "\n" }
            END { flush() }' f=1 "$1" f=2 "$2" f=3 "$3"
     } > "$tmp.out" && mv -f "$tmp.out" "$tmp" || { rm -f "$tmp" "$tmp.out"; return 1; }
@@ -487,7 +505,9 @@ proj_hi() {
 }
 
 # cmd_merge_board <base> <ours> <theirs> <path>: the driver for a project's sheets (`lab/projects/*/*/README.md`,
-# `agent/README.md`) and `outbox.md`, leaving the result in <ours>. A row is its first line, which ends in
+# `agent/README.md`, in a profile's `lab/*/projects` tree too), its version sheets (`versions/*.md`, which skip
+# step 1: a row there was moved from a sheet, so an id both sides added is one row) and `outbox.md`, leaving
+# the result in <ours>. A row is its first line, which ends in
 # `<!-- id:<code>-<n> ... -->`, and the indented lines after it. Three steps (ar-6829):
 #  1. An id both sides took for a different row (neither the base has it) is a collision: the notes store has
 #     no one writer for ids, and two hosts minting inside one sync window take the same numbers. This
@@ -508,10 +528,13 @@ cmd_merge_board() {
     awk -v re="$rowid" 'match($0, re) { print substr($0, RSTART + 8, RLENGTH - 8) "\t" $0 }' "${!f}" > "$tmp/ids.$f"
   done
   # Collisions, in this side's order: an id in both files, not in the base, with first lines that differ.
-  awk -F'\t' 'FILENAME == b { inb[$1] = 1; next } FILENAME == t { th[$1] = $2; next }
-    ($1 in th) && !($1 in inb) && th[$1] != $2 { print $1 }' b="$tmp/ids.1" t="$tmp/ids.3" "$tmp/ids.1" "$tmp/ids.3" "$tmp/ids.2" > "$tmp/clash"
+  : > "$tmp/clash"
+  case "$4" in */versions/*) ;; *)
+    awk -F'\t' 'FILENAME == b { inb[$1] = 1; next } FILENAME == t { th[$1] = $2; next }
+      ($1 in th) && !($1 in inb) && th[$1] != $2 { print $1 }' b="$tmp/ids.1" t="$tmp/ids.3" "$tmp/ids.1" "$tmp/ids.3" "$tmp/ids.2" > "$tmp/clash" ;;
+  esac
   : > "$tmp/pairs"
-  proj=$(printf '%s' "$4" | cut -d/ -f1-4)
+  proj=$(printf '%s' "$4" | sed -E 's#^(lab/([^/]+/)?projects/[^/]+/[^/]+)/.*#\1#')
   while read -r x; do
     [ -n "$x" ] || continue
     code=${x%-*}
