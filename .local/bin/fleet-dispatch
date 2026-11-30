@@ -253,9 +253,7 @@ LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdic
 unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
 NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could take; NO_ROOM, the account reason
 
-SAY_PREFIX='fleet-dispatch'
-# shellcheck source=../lib/say.sh
-. "$HERE/../lib/say.sh"
+SAY_PREFIX='fleet-dispatch'; . "$HERE/../lib/say.sh"   # say
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
 # --- facts ---------------------------------------------------------------------------

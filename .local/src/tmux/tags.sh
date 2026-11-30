@@ -64,11 +64,10 @@ case "$SELF" in /*) ;; *) SELF="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/$(
 
 # flash: say.sh's warn, always stderr - scripts and agents call this CLI and need the reason, not
 # just the exit code - plus the same line in tmux, additive, for keybinding use.
-SAY_PREFIX='tags'
 # shellcheck source=../../lib/say.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/say.sh"
 flash() {
-    warn "$@"
+    SAY_PREFIX='tags' warn "$@"
     tmux display-message "tags: $*" 2>/dev/null || true
 }
 
