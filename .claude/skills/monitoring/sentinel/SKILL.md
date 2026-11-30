@@ -61,7 +61,8 @@ manifest CRUD; the running service does the watching.
  is genuinely needed - it is the only path that spends tokens. Prefer an http/metric/command
    probe whenever the health question can be expressed as a status/threshold/exit code.
 5. **Always set `expiry` on temporary watches** (bake windows, "watch X for the next hour"), or
-   they become zombies. The loop removes expired manifests + their state automatically.
+   they become zombies. The loop removes expired manifests + their state automatically. A watch a
+   registry target lists under `telemetry` is not temporary: give it no `expiry`.
 
 ## Verb: `watch` / `add`
 
@@ -166,7 +167,15 @@ The same pass as the daemon's (state, evidence, recovery page), so a red clears 
 
 ## Verb: `stop` / `remove <name>`
 
-`rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
+First drop the name from every registry target that lists it under `telemetry`, in the same change. This lists them; the edit is a private-repo PR (`dotfiles-land`):
+
+```sh
+jq -r --arg w <name> '.. | objects | select(has("channel")) | select(.telemetry // [] | index($w)) | .id' ~/.config/shared-hooks/project-map.json
+```
+
+Why: a target naming a gone watch trips `release-links` (`hub releases check`); ar-6865 removed `prod-mercury-payouts` without it (ar-5591).
+
+Then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
 watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`
