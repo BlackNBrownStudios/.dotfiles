@@ -22,7 +22,7 @@ setup() {
   git checkout -q -b pr
 }
 
-commit() { git add -A && git -c user.name=t -c user.email=t@t commit -qm "$1"; }
+commit() { git add -A && git -c user.name=t -c user.email=t@t commit -qm "$1" ${2:+-m "$2"}; }
 check() { python3 "$GG" check --hold "$@" main HEAD; }
 # A bats file and a pytest file on main, for the test-content checks.
 base_tests() {
@@ -281,4 +281,137 @@ base_tests() {
   run check --labels ''
   assert_failure 1
   assert_output --partial '.github/workflows/w.yml: drops the job `build`'
+}
+
+# gate-guard report: the gate changes merged lately, read from a fixture origin and a gh stub.
+# main holds C0 (the list and a gate file), then PR 11 (edits the gate file, a review fail then a pass),
+# PR 12 (README only), PR 13 (raises a baseline, the human's label) and a commit that reverts PR 11.
+
+report_fixture() {
+  O="$BATS_TEST_TMPDIR/origin.git"; W="$BATS_TEST_TMPDIR/work"; B="$BATS_TEST_TMPDIR/bin"; FIX="$BATS_TEST_TMPDIR/gh"
+  mkdir -p "$B" "$FIX"
+  git init -q --bare -b main "$O"
+  git clone -q "$O" "$W" 2>/dev/null
+  cd "$W"
+  mkdir -p tests tools .github
+  printf '%s\n' 'tools/check.sh' 'down tests/baseline.txt' > .github/gate-files
+  printf '%s\n' 'echo check' > tools/check.sh
+  printf '%s\n' 'threshold: 3' > tests/baseline.txt
+  commit base
+  git branch -M main
+  printf '%s\n' 'echo check -x' > tools/check.sh && commit "gate (#11)"; P11=$(git rev-parse HEAD)
+  printf '%s\n' 'hello' > README.md && commit "docs (#12)"; P12=$(git rev-parse HEAD)
+  printf '%s\n' 'threshold: 9' > tests/baseline.txt && commit "baseline (#13)"; P13=$(git rev-parse HEAD)
+  printf '%s\n' 'echo check' > tools/check.sh && commit "Revert gate (#11)" "Reverts o/r#11"
+  printf '%s\n' 'hello again' > README.md && commit "docs: no need to revert #13 (#14)"
+  git push -q origin main
+  local at; at=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+  cat > "$FIX/prs.json" <<JSON
+[{"number":11,"title":"gate","url":"https://x/11","mergedAt":"$at","mergeCommit":{"oid":"$P11"},"headRefOid":"h11","baseRefName":"main","labels":[]},
+ {"number":12,"title":"docs","url":"https://x/12","mergedAt":"$at","mergeCommit":{"oid":"$P12"},"headRefOid":"h12","baseRefName":"main","labels":[]},
+ {"number":13,"title":"baseline","url":"https://x/13","mergedAt":"$at","mergeCommit":{"oid":"$P13"},"headRefOid":"h13","baseRefName":"main","labels":[{"name":"gate-change"}]}]
+JSON
+  echo '[{"context":"review","state":"success"},{"context":"ci","state":"success"},{"context":"review","state":"failure"}]' > "$FIX/status-h11.json"
+  cat > "$B/gh" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  pr) cat "$FIX/prs.json" ;;
+  api) sha="\${2#repos/o/r/commits/}"; cat "$FIX/status-\${sha%%/*}.json" 2>/dev/null || echo '[]' ;;
+  *) exit 9 ;;
+esac
+STUB
+  chmod +x "$B/gh"
+  printf '%s\n' "o/r $W" > "$BATS_TEST_TMPDIR/repos"
+  export PATH="$B:$PATH" GATE_REPORT_REPOS="$BATS_TEST_TMPDIR/repos"
+  cd "$W"
+}
+
+report() { run "$GG" report "$@"; }
+
+@test "report: each merged gate change says what passed it, its review fails, its revert command and its revert" {
+  report_fixture
+  report --json
+  assert_success
+  run jq -c '[.changes[] | [.pr, .via, .review_failed, (.reverted_by != null), .revert]]' <<<"$output"
+  assert_output '[[11,"agent review",true,true,"gh pr revert 11 --repo o/r"],[13,"human label",false,false,"gh pr revert 13 --repo o/r"]]'
+  report --json
+  run jq -r '.changes[0].reverted_by' <<<"$output"
+  assert_output --regexp '^[0-9a-f]{40}$'   # one clean sha, though a later commit follows the revert
+}
+
+@test "report: a PR that changes no gate is not listed, and the counts are the sentence" {
+  report_fixture
+  report --line
+  assert_success
+  assert_output "2 gate changes merged in 7 days: 1 on the human's label, 1 on an agent review, 0 on neither; 1 reviewer fail, 1 revert, 1 to move into root."
+}
+
+@test "report: a reverted change is flagged for the root class, with its files" {
+  report_fixture
+  report
+  assert_success
+  assert_output --partial '## Move into root'
+  assert_output --partial 'r#11 reverted'
+  assert_output --partial 'moves tools/check.sh into the root class'
+  assert_output --partial '[r#13](https://x/13)'
+}
+
+@test "report: a window with no gate change says so" {
+  report_fixture
+  jq -c '[.[1]]' "$FIX/prs.json" > "$FIX/one" && mv "$FIX/one" "$FIX/prs.json"
+  report --line
+  assert_success
+  assert_output 'No gate change merged in 7 days.'
+}
+
+@test "report: a repo that cannot be read is named and exits 1, never skipped" {
+  report_fixture
+  printf '%s\n' "o/gone $BATS_TEST_TMPDIR/nowhere" > "$GATE_REPORT_REPOS"
+  report
+  assert_failure 1
+  assert_output --partial '## Not read'
+  assert_output --partial 'o/gone: no checkout at'
+}
+
+@test "report --file files one inbox report per ISO week, its slug the week" {
+  report_fixture
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/notes-args"\n' "$BATS_TEST_TMPDIR" > "$B/notes"
+  chmod +x "$B/notes"
+  GATE_REPORT_NOTES="$B/notes" report --file
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/notes-args"
+  assert_output --regexp '^report add --title Gate changes merged, week [0-9]+ of 20[0-9]{2} --summary 2 gate changes merged .* --body .*\.md --slug gate-changes-20[0-9]{2}-w[0-9]{2}$'
+}
+
+@test "report --until ends the window at that day and names the week by it" {
+  report_fixture
+  report --until 2020-01-02 --line
+  assert_success
+  assert_output 'No gate change merged in 7 days.'
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/notes-args"\n' "$BATS_TEST_TMPDIR" > "$B/notes"
+  chmod +x "$B/notes"
+  GATE_REPORT_NOTES="$B/notes" report --until 2020-01-05 --file
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/notes-args"
+  assert_output --partial '--title Gate changes merged, week 1 of 2020'
+  assert_output --partial '--slug gate-changes-2020-w01'
+  report --until nope
+  assert_failure 2
+}
+
+@test "report: a PR git cannot compare is named, not dropped" {
+  report_fixture
+  jq -c '.[0].mergeCommit.oid = "0000000000000000000000000000000000000001"' "$FIX/prs.json" > "$FIX/x" && mv "$FIX/x" "$FIX/prs.json"
+  report --json
+  assert_failure 1
+  run jq -r '.unread | keys[]' <<<"$output"
+  assert_output 'o/r#11'
+}
+
+@test "report: --days takes a whole number, anything else is usage" {
+  report_fixture
+  report --days 0
+  assert_failure 2
+  report --bogus
+  assert_failure 2
 }
