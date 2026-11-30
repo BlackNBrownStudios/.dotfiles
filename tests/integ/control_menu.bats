@@ -214,7 +214,7 @@ EOF
   run cat "$FX/binds"
   assert_line 'ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,page-down:preview-page-down,page-up:preview-page-up'
   # Negative control: the menu's own keys are still there beside them.
-  assert_line --partial 'ctrl-r:reload('
+  assert_line --partial 'ctrl-r:reload-sync('
 }
 
 @test "pango_ansi: a close restores the tag still open; NO_COLOR strips; entities decode" {
