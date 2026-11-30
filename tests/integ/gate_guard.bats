@@ -22,6 +22,8 @@ setup() {
   git checkout -q -b pr
 }
 
+teardown() { [ -z "${SRV_PID:-}" ] || kill "$SRV_PID" 2>/dev/null || true; }
+
 commit() { git add -A && git -c user.name=t -c user.email=t@t commit -qm "$1"; }
 check() { python3 "$GG" check "$@" main HEAD; }
 
@@ -147,11 +149,17 @@ check() { python3 "$GG" check "$@" main HEAD; }
   echo 'exit 0' >> tools/check.sh && commit loosen
   local label a b c api="$BATS_TEST_TMPDIR/api"; label=$(python3 "$GG" label); a=$(git rev-parse HEAD)
   git checkout -q main && echo other >> README.md && commit main-moves && git checkout -q pr
-  git merge -q --no-edit main && b=$(git rev-parse HEAD)
+  git -c user.name=t -c user.email=t@t merge -q --no-edit main && b=$(git rev-parse HEAD)
   mkdir -p "$api/repos/o/r/actions"
+  # The runs API is served over http.server, which drops the query string: a file:// URL keeps it
+  # in the path on Python 3.13 (the CI image) and drops it on 3.14. Its first line names the port.
+  local line
+  coproc SRV { exec python3 -u -m http.server --bind 127.0.0.1 --directory "$api" 0 2>/dev/null 3>&-; }
+  read -r line <&"${SRV[0]}"
+  [[ $line =~ port\ ([0-9]+) ]]
   runs() { printf '{"workflow_runs":[{"head_sha":"%s","path":"%s","event":"pull_request_target","conclusion":"%s","pull_requests":[{"number":%s}]}]}' "$1" "$2" "$3" "${4:-7}" > "$api/repos/o/r/actions/runs"; }
   event() { printf '{"action":"synchronize","before":"%s","pull_request":{"number":7,"head":{"sha":"%s"},"labels":[{"name":"%s"}]}}' "$1" "$2" "$label" > "$BATS_TEST_TMPDIR/event.json"; }
-  export GITHUB_EVENT_PATH="$BATS_TEST_TMPDIR/event.json" GITHUB_API_URL="file://$api" GITHUB_REPOSITORY=o/r
+  export GITHUB_EVENT_PATH="$BATS_TEST_TMPDIR/event.json" GITHUB_API_URL="http://127.0.0.1:${BASH_REMATCH[1]}" GITHUB_REPOSITORY=o/r NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
   event "$a" "$b"
   runs "$a" .github/workflows/gate-guard.yml success
   run check
