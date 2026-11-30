@@ -443,7 +443,7 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
 # queue moved 594 items in 24h with a dwell p50 of 7m).
 ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else tostring end
     | [splits("\\s+")] | index([$t])) == null;
-  def tier: ({"urgent":0,"high":1,"normal":2,"low":3}[.priority] // 1) as $p
+  def tier: (__PRIO_RANK__[.priority] // 1) as $p
     | if $p <= 1 or $agestep <= 0 or .state != "queued" then $p
       else ((.ready // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) as $r
         | if $r == null then $p else [[$p - (($agenow - $r) / 60 / $agestep | floor), $p] | min, 1] | max end end;
@@ -455,6 +455,7 @@ ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else
     (human_ask | not), tier, ((chain_high and .hold == null) | not)];
   (if $rowprio == null then . else map(row_prio) end)
   | if $mix == null then sort_by(bucket, .queued) else mix($mix; bucket) end'
+ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are priorities.json's, as a jq object literal
 
 # Classes of service (AQ_CLASSES, plan can-we-move-our-mellow-sphinx P3): an item is in the first class
 # whose `tags` it carries, else whose `from` it came from, else whose `projects` holds its project,

@@ -9,7 +9,8 @@
 #   prio_sort_rank <word>      the same, but an unknown word or none ranks after the last word
 #   prio_text_rank <text>      the rank of the `#<word>` tag in a row's text; untagged is row_default's
 #   prio_text_rank_set <text>  the same, set in PRIO (no subshell, for a loop)
-#   prio_text_word <text>      the word of the tag in the text, nothing when it has none
+#   prio_text_word <text>      the word of the tag in the text, nothing when it has none; a row tagged twice
+#                              takes the most urgent word, as prio_text_rank does
 #   prio_valid <word>          rc 0 for a priority word
 #
 # Variables: PRIO_WORDS (the array, in rank order), PRIO_ALT (urgent|high|normal|low, for a regex),
@@ -21,11 +22,12 @@
 
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/exit-codes.sh"
 
+# One jq call: the default word, the {word: rank} object, then the words in rank order.
 prio_load() {
-  local default w i
-  mapfile -t PRIO_WORDS < <(jq -er '.words[]' "$PRIORITIES_FILE" 2>/dev/null)
-  [ "${#PRIO_WORDS[@]}" -gt 0 ] || { echo "priority.sh: no words in $PRIORITIES_FILE" >&2; exit "$EX_CONFIG"; }
-  default=$(jq -er '.row_default' "$PRIORITIES_FILE" 2>/dev/null) || default=
+  local default w i out
+  mapfile -t out < <(jq -r '.row_default, ([.words | to_entries[] | {(.value): .key}] | add | tojson), .words[]' "$PRIORITIES_FILE" 2>/dev/null)
+  [ "${#out[@]}" -gt 2 ] || { echo "priority.sh: no words in $PRIORITIES_FILE" >&2; exit "$EX_CONFIG"; }
+  default=${out[0]} PRIO_RANK_JSON=${out[1]} PRIO_WORDS=("${out[@]:2}")
   PRIO_DEFAULT_RANK=
   PRIO_ALT='' PRIO_LIST=''
   for i in "${!PRIO_WORDS[@]}"; do
@@ -35,7 +37,6 @@ prio_load() {
     PRIO_LIST+="${PRIO_LIST:+, }$w"
   done
   [ -n "$PRIO_DEFAULT_RANK" ] || { echo "priority.sh: row_default is not one of the words in $PRIORITIES_FILE" >&2; exit "$EX_CONFIG"; }
-  PRIO_RANK_JSON=$(jq -c '[.words | to_entries[] | {(.value): .key}] | add' "$PRIORITIES_FILE")
   PRIO_LIST="${PRIO_LIST%, *} or ${PRIO_WORDS[${#PRIO_WORDS[@]} - 1]}"
 }
 prio_load
