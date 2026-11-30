@@ -636,7 +636,8 @@ EOS
   assert_line "after-merge: .agent-land/after-merge line 'lonely/' names no step, skipped"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): $step (left by o/r#42)"
+  # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): $step (left by o/r#42)"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
@@ -668,7 +669,7 @@ EOS
   assert_success
   assert_line "after-merge: added $s: apply ansible to the hosts that run roles: ci-host time-sync"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
   run grep -cx 'Roles: ci-host time-sync' "$SANDBOX/aq.task"
   assert_output 1
   # a queued item naming both roles carries the next merge of either
