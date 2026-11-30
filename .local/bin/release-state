@@ -1162,9 +1162,10 @@ cmd_released() {
     elif [ "$walk" = 0 ]; then fields+=("$sha" "" "tag lookup failed")
     else fields+=("$sha" "${hit[${full[$sha]}]:-}" ""); fi
   done
+  # `--` ends jq's options, so a sha argument such as --all reads as a positional, never a flag
   jq -nc '$ARGS.positional as $a | range(0; $a | length; 3) as $i | $a[$i] as $s | $a[$i + 1] as $h | $a[$i + 2] as $e
     | ($h | split(" ")) as $f
-    | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)' --args "${fields[@]}"
+    | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)' --args -- "${fields[@]}"
 }
 
 # cmd_provenance <project> [value...] -> with no value, every tag the project owns (its release
