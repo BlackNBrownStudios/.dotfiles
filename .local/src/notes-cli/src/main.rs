@@ -719,7 +719,7 @@ struct TagArgs {
 #[derive(clap::Subcommand)]
 enum PtaskCmd {
     /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
-    /// with --version/--all a fifth `version` column is appended). Epics are `epics`'
+    /// with --version/--all a fifth `version` column is appended). Epics are listed by `epics`
     List {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]

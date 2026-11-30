@@ -33,6 +33,12 @@ fn list_is_tasks_and_epics_lists_the_epics() {
         ["dm-1", "dm-2"],
         "every open epic, whichever release it aims at"
     );
+    let agent = h.run(&["ptask", "demo", "--agent", "epics"]);
+    assert!(
+        !agent.status.success()
+            && String::from_utf8_lossy(&agent.stderr).contains("human sheet only"),
+        "the agent board holds no epic, so --agent epics is refused, not the human's printed"
+    );
 }
 
 #[test]
