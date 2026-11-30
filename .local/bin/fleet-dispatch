@@ -6813,7 +6813,7 @@ canary_top_up() {
   if [ -n "$full" ]; then off=(--off-claude "$full"); note+=", Claude lanes skip the full share of $full"; fi
   out=$(AGENT_QUEUE_PULL=dispatch fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
-  [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-bench exited $rc"
+  [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
 }
 
@@ -9972,7 +9972,7 @@ settle_board() {
 }
 
 # triage_pass: reds become rows and red items before the pass counts its room, so a fix queued here
-# starts this pass. The guards live in fleet-bench. A failure is named in the outcome, never stops the pass.
+# starts this pass. The guards live in fleet-triage. A failure is named in the outcome, never stops the pass.
 # It reports under fleet-bench's own name: under this unit's AGENTCTL_NAME its NOOP or WORKED became
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
