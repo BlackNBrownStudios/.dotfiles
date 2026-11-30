@@ -199,6 +199,7 @@ load 'common'
 }
 
 @test "behind main before the checks, but the head's own run is pending or green: it is waited on first, and the base merged up only after it (ar-5865)" {
+  own_lines_move
   echo live >"$NOTES_FIXTURE/checks.live"
   touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
@@ -254,7 +255,8 @@ load 'common'
   assert_output 0
 }
 
-@test "behind after a green gate, base with no protection or rulesets: merged in, pushed, and that head lands only once its own checks pass" {
+@test "behind after a green gate, base with no protection or rulesets, a move on the head's own lines: merged in, pushed, and that head lands only once its own checks pass" {
+  own_lines_move
   printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
   assert_line 'fetch: merged origin/main (1 behind) into the head and pushed it'
@@ -306,6 +308,7 @@ load 'common'
 }
 
 @test "a merged-up head whose own checks go red is never merged (dotfiles #1504)" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' green 'Checks	fail	1m' >"$NOTES_FIXTURE/checks.seq"
   run "$LAND" 42 --item ship
@@ -317,13 +320,13 @@ load 'common'
   assert_output 0
 }
 
-@test "no strict checks and the base moves on again during the merged-up head's checks: that green head lands behind it, no second merge-up" {
-  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+@test "no strict checks and the base moves on during the gate's checks: that green head lands behind it, no merge-up and no second run (ar-6934)" {
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
-  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head; landing that green head behind it (no strict checks on main)'
-  second_wait
-  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
+  moved_again 0 1
+  run grep -c '^git merge -q --no-edit origin/main$' "$LOG"
+  assert_output 0
 }
 
 @test "no strict checks and the base moves on again by a commit that changes a file the head changes: merged up and re-checked, never landed behind it (#2962, #2963)" {
@@ -338,17 +341,15 @@ load 'common'
   [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
 }
 
-@test "the base moves on again by a commit on a file the head changes, far from the head's lines: that green head lands behind it, no re-run (ar-6682)" {
-  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+@test "the base moves on by a commit on a file the head changes, far from the head's lines: that green head lands behind it, no re-run (ar-6682)" {
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
   printf '%s\n' '@@ -7000,2 +7000,3 @@ fn' >"$NOTES_FIXTURE/hunks.base"
   printf '%s\n' '@@ -120 +120 @@ fn' '@@ -300,0 +301,4 @@ fn' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
-  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head; landing that green head behind it (no strict checks on main)'
-  second_wait
-  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
+  moved_again 0 1
 }
 
 @test "the base moves on again by a hunk within HUNK_NEAR lines of the head's own: merged up and re-checked (ar-6682)" {
@@ -434,13 +435,13 @@ load 'common'
   assert_output 0
 }
 
-@test "the base moves on again by files the head does not change: the green head still lands behind it" {
-  printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
+@test "the base moves on by files the head does not change: the green head lands behind it" {
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' README.md >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item ship
-  assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head; landing that green head behind it (no strict checks on main)'
-  moved_again 1 2
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
+  moved_again 0 1
 }
 
 # pick_fixture: a checkout whose tests/pick.sh answers from files, so the head's pick (mine.<tier>) and
@@ -486,14 +487,15 @@ EOS
   assert_output 1
 }
 
-@test "main's new files pick a test the head's run picked: merged up and re-run, as before" {
+@test "main's new files pick a test the head's run picked: no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   printf '%s\n' unit/a.bats >"$PICKDIR/theirs.unit"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
 @test "main's new files pick no test the head's run picked, but change a file the head changes: merged up and re-run, not landed behind" {
@@ -519,78 +521,85 @@ EOS
   assert_output 0
 }
 
-@test "main's new files send the picker to the whole tier (the harness): merged up and re-run" {
+@test "main's new files send the picker to the whole tier (the harness): no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   : >"$PICKDIR/theirs.full"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "a picker that fails: merged up and re-run, never landed behind on a guess" {
+@test "a picker that fails: no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   : >"$PICKDIR/pick.fail"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "main's new files pick a integ-tier entry the head's run ran: merged up and re-run" {
+@test "main's new files pick a integ-tier entry the head's run ran: no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   printf '%s\n' integ/x >"$PICKDIR/mine.integ"
   printf '%s\n' integ/x >"$PICKDIR/theirs.integ"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "main's new files pick a rust-tier entry the head's run ran: merged up and re-run" {
+@test "main's new files pick a rust-tier entry the head's run ran: no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   printf '%s\n' rust/x >"$PICKDIR/mine.rust"
   printf '%s\n' rust/x >"$PICKDIR/theirs.rust"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "main's new files pick a ui-tier entry the head's run ran: merged up and re-run" {
+@test "main's new files pick a ui-tier entry the head's run ran: no miss, and the green head lands behind it all the same (ar-6934)" {
   pick_fixture
   printf '%s\n' ui/x >"$PICKDIR/mine.ui"
   printf '%s\n' ui/x >"$PICKDIR/theirs.ui"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "main touches the gate's own machinery (CI files, lint, the notes binary): merged up and re-run, whatever the pick says" {
+@test "main touches the gate's own machinery (CI files, lint, the notes binary): no miss whatever the pick says, and the green head lands behind it (ar-6934)" {
   pick_fixture
   printf '%s\n' .local/src/notes-cli/src/main.rs >"$NOTES_FIXTURE/diff.status"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
-@test "main adds a test file the head's changed files reach: merged up and re-run, though the picker never saw the file" {
+@test "main adds a test file the head's changed files reach: no miss though the picker never saw the file, and the green head lands behind it (ar-6934)" {
   pick_fixture
   printf '%s\n' tests/unit/new_thing.bats >"$NOTES_FIXTURE/diff.status"
   : >"$PICKDIR/picked.yes"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'none of it can affect'
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 1
+  assert_output 0
 }
 
 @test "main adds a test file the head's changed files do not reach: the green head lands behind it" {
@@ -631,6 +640,7 @@ EOS
 }
 
 @test "a pushed head that reports no checks, after the gate's head ran green, is never merged" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf 'green\n' >"$NOTES_FIXTURE/checks.seq"
   printf "no checks reported on the 'x' branch\n" >"$NOTES_FIXTURE/checks.out"
@@ -651,11 +661,11 @@ EOS
   assert_output 0
 }
 
-@test "merged up before the gate, then the base moves on twice: one merge-up after the gate, then the green head lands behind it" {
-  printf '2\n1\n1\n' >"$NOTES_FIXTURE/behind.seq"
+@test "merged up before the gate, then the base moves on: no merge-up after the gate, the green head lands behind it (ar-6934)" {
+  printf '2\n1\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
   assert_output --partial 'landing that green head behind it'
-  moved_again 2 2
+  moved_again 1 1
 }
 
 @test "--merge-commit lands a train with a merge commit, never a squash, so its member heads stay reachable" {
@@ -734,14 +744,14 @@ EOS
   assert_output 0
 }
 
-@test "the base moves on again, required checks that are not strict: the green merged-up head lands behind it" {
-  printf '0\n1\n1\n' >"$NOTES_FIXTURE/behind.seq"
+@test "the base moves on, required checks that are not strict: the green head lands behind it" {
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   echo '[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false}}]' >"$NOTES_FIXTURE/rules.json"
   echo '{"required_status_checks":{"strict":false,"contexts":["Checks"]}}' >"$NOTES_FIXTURE/protection.json"
   for _ in 1 2 3; do echo '[{"name":"Checks","bucket":"pass","workflow":"Checks"}]'; done >"$NOTES_FIXTURE/checks.cancelled"
   run "$LAND" 42 --item ship
   assert_output --partial 'landing that green head behind it'
-  moved_again 1 2
+  moved_again 0 1
 }
 
 @test "the base moves on again, protection that cannot be read (not a 404): counted strict, merged up again" {
@@ -772,6 +782,7 @@ EOS
 }
 
 @test "a pushed catch-up head is merged only once GitHub reads that head with a known mergeable" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' 'fedcba9876543210 MERGEABLE' '0123456789abcdef UNKNOWN' >"$NOTES_FIXTURE/mergeable.seq"
   AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
@@ -783,6 +794,7 @@ EOS
 }
 
 @test "behind after a green gate: the catch-up pushes to the PR's head branch, whatever the local branch tracks" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf 'feat/x\n' >"$NOTES_FIXTURE/head.ref"
   printf '%s\n' 'worktree /srv/here' 'HEAD 0123456789abcdef' 'branch refs/heads/agent-11' >"$NOTES_FIXTURE/worktree.list"
@@ -793,6 +805,7 @@ EOS
 }
 
 @test "behind after a green gate with a fork head: names the push to run, nothing pushed or merged" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   printf 'true\n' >"$NOTES_FIXTURE/head.cross"
   run "$LAND" 42 --item ship
@@ -803,6 +816,7 @@ EOS
 }
 
 @test "behind after a green gate with a conflicting merge: aborted, exit 3, nothing pushed or merged" {
+  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
   : >"$NOTES_FIXTURE/merge.conflicts"
   run "$LAND" 42 --item ship
@@ -860,11 +874,11 @@ git rev-parse HEAD
 gh pr view 42 --json body -q .body
 gh pr edit 42 --body-file -
 notes ingest record --stage queue --action item-set --from dotfiles --item ship --id ship it --pr  --sha  --why open_pr=o/r#42 -- ship
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
 git fetch -q origin
 git rev-list --count HEAD..origin/main
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
@@ -1972,7 +1986,7 @@ EOF2
   assert_line --index 0 --partial 'item-line: gh pr view 42 --json body, then gh pr edit 42 --body-file -'
   assert_line --index 1 --partial 'head: git rev-parse HEAD must equal the PR'
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
-  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files, then gh api -i user'
+  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows stops here, before the checks, exit 7'
   assert_line --index 4 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
   assert_line --index 5 --partial 'checks: gh pr checks 42 --watch'
   assert_line --index 6 --partial 'fetch: git fetch origin'

@@ -282,6 +282,29 @@ PROM
   assert_output "$(printf 'session-median(1)\t40\t%s' $((T0 + 4200 + 2 * 40 * 60)))"
 }
 
+@test "past BENCH_PROGRESS_SEAL_BYTES the live log seals into progress.d by first epoch, and the ETA still reads every segment" {
+  export BENCH_PROGRESS_SEAL_BYTES=1
+  row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
+  row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800
+  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 4200
+  # each sample sealed the one before it, so the live file holds only the newest
+  assert_equal "$(cd "$FLEET_BENCH_DIR/progress.d" && echo *)" "$T0.jsonl $((T0 + 1800)).jsonl"
+  assert_equal "$(jq -r .epoch "$FLEET_BENCH_DIR/progress.jsonl")" $((T0 + 4200))
+  # the same ETA as one unsealed log: the 40 min phase spans two segments and the live file
+  run jq -r 'select(.phases_done == 2) | [.basis, .per_phase_min] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
+  assert_output "$(printf 'session-median(1)\t40')"
+  # a taken name gets _<n>, so a sealed segment is never appended to, and no row is lost
+  sample_at 4200; sample_at 4200
+  assert_equal "$(cd "$FLEET_BENCH_DIR/progress.d" && echo *)" "$T0.jsonl $((T0 + 1800)).jsonl $((T0 + 4200)).jsonl $((T0 + 4200))_1.jsonl"
+  assert_equal "$(cat "$FLEET_BENCH_DIR"/progress.d/*.jsonl "$FLEET_BENCH_DIR/progress.jsonl" | wc -l)" 5
+  # negative control: under the cap nothing seals
+  rm -rf "$FLEET_BENCH_DIR/progress.d" "$FLEET_BENCH_DIR/progress.jsonl"
+  export BENCH_PROGRESS_SEAL_BYTES=4194304
+  sample_at 0; sample_at 600
+  [ ! -e "$FLEET_BENCH_DIR/progress.d" ]
+  assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 2
+}
+
 @test "a session with nothing measured falls back to its project's median, then the default" {
   row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
   row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 600
@@ -1836,6 +1859,25 @@ tok_fixture() {
   assert_success
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
+@test "triage: a TRIP this host no longer polls files no row and, unknown like ERROR, retires none; a fresh one files (hc-1376)" {
+  triage_setup
+  watch kcert TRIP -25200 high
+  printf 'interval: 6h\n' >> "$TRIAGE_WATCHES/kcert.yaml"
+  printf '%s' $((T0 - 3 * 21600 - 60)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"   # past 3 polls: frozen
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'check(watch): kcert'
+  board_row ' ' 'check(watch): kcert tripped since 2026-11-19, expected: kcert is healthy.'
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): kcert'
+  # negative control: the same trip polled an hour ago is a live red
+  sed -i '/kcert tripped since/d' "$BOARD"
+  printf '%s' $((T0 - 3600)) > "$TRIAGE_WATCH_STATE/kcert.lastrun"
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): kcert tripped since '
+}
 @test "triage: one row per broken runner, failed unit and long trip; a second run only lists" {
   triage_setup
   printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
@@ -1882,6 +1924,25 @@ tok_fixture() {
   assert_output 0
   run outcome
   assert_output NOOP
+}
+
+@test "triage: off the lease holder a singleton runner's stale verdict files no row, an every-node one does (ar-6922)" {
+  triage_setup
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  printf "NAME=beta\nSCHEDULE='*-*-* 04:00'\nSCOPE=every-node\n" > "$LEDGER_CONF_DIR/beta.conf"
+  for n in alpha beta; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; printf STALLED > "$AGENTCTL_STATE_DIR/$n/last-outcome"; done
+  FLEET_LEASE_STUB_RC=1 run "$SUBJECT" triage --dry-run
+  assert_success
+  refute_line --partial 'fix(runner): alpha'
+  assert_line 'fix(runner): beta is STALLED: no detail #low'
+  # negative control: on the holder the same singleton verdict is a row
+  run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is STALLED: no detail #low'
+  # an unknown holder counts every runner: an unreadable lease never hides a fault
+  FLEET_LEASE_STUB_RC=2 run "$SUBJECT" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is STALLED: no detail #low'
 }
 
 @test "triage: a gone unit whose reset-failed fails is still filed" {

@@ -578,7 +578,7 @@ impl Row for App {
             "live" => text(&self.live_text),
             // `not read` is a status word here, not a blank.
             "status" => Val::Text(self.status_text.clone()),
-            "checks" => text(&self.checks.says),
+            "checks" => text(self.checks.says.full()),
             "channels" => text(&self.channels_text),
             "released" => text(&self.released_text),
             "last_deploy" => text(&self.last_deploy_text),
@@ -607,7 +607,7 @@ impl Row for App {
             self.project.clone(),
             self.live_text.clone(),
             self.status_text.clone(),
-            self.checks.says.clone(),
+            self.checks.says.full().to_string(),
             self.channels_text.clone(),
             self.released_text.clone(),
             self.last_deploy_text.clone(),
@@ -750,7 +750,7 @@ pub struct Releases {
     /// The tab's question, from `hub_core::layout`.
     pub question: String,
     /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`.
-    pub summary: String,
+    pub summary: crate::display::Shown,
     /// `9 channels not read: steam GetAppBetas failed (6), ...`; empty when every one was read.
     pub gaps: String,
     /// Every app's [`Coverage`] summed: `coverage: prev 40/40, deployed 20/30, ...`.
@@ -1213,7 +1213,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
             Releases {
                 at: s.generated_epoch,
                 question,
-                summary: says(&apps),
+                summary: crate::display::Shown::sub(&says(&apps)),
                 gaps: gaps(&rows),
                 coverage,
                 apps,
@@ -1229,7 +1229,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
         }
         Err(e) => Releases {
             question,
-            summary: NOT_READ.into(),
+            summary: crate::display::Shown::sub(NOT_READ),
             errors: vec![e],
             ..Default::default()
         },
@@ -1240,7 +1240,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Badge {
     /// `v1.19.0 prod, ok; channels 4 ok, 1 released, 2 not read`.
-    pub says: String,
+    pub says: crate::display::Shown,
     pub level: Level,
     /// Where its words lead (the page that holds the fact in full), when it knows its project.
     pub link: Option<crate::links::Link>,
@@ -1250,7 +1250,7 @@ impl Badge {
     /// A badge that leads nowhere (yet: `linked` adds the page).
     pub fn new(says: impl Into<String>, level: Level) -> Badge {
         Badge {
-            says: says.into(),
+            says: crate::display::Shown::note(&says.into()),
             level,
             link: None,
         }

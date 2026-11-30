@@ -1822,6 +1822,59 @@ esac'
   assert_not_called 'gh pr list'
 }
 
+# fj_branch_item -- branch_item's `tk` on a Forgejo-canonical checkout; fj_list <PR json>... sets what its API lists (page 1).
+fj_branch_item() {
+  branch_item OPEN
+  mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+case "$url" in */pulls\?state=all*) cat "$NOTES_FIXTURE/fj.list" ;; *) exit 22 ;; esac'
+  : > "$NOTES_FIXTURE/calls.log"
+}
+fj_list() { printf '[%s]' "$(IFS=,; echo "$*")" > "$NOTES_FIXTURE/fj.list"; }
+# fj_pr_json <number> <merged> <state> <head ref> <sha> -- one PR of Forgejo's list
+fj_pr_json() {
+  jq -cn --argjson n "$1" --argjson m "$2" --arg st "$3" --arg r "$4" --arg s "$5" \
+    '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
+}
+
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  assert_not_called 'gh pr list'
+  grep -q 'git.example.test/api/v1/repos/o/game/pulls?state=all' "$NOTES_FIXTURE/fj.urls" || fail "the forge's PR list was not read"
+}
+
+@test "reap: branch_pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 4 false open work 0123456789abcdef0123456789abcdef01234567)"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  fj_list
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  stub gh 'echo "[]"'
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+}
+
+@test "reap: a Forgejo PR whose branch was deleted after the merge reads head.ref as refs/pull/N/head and still matches by its head sha (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 7 true closed refs/pull/7/head "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+}
+
 @test "reap: a green PR parked in review whose validate item is live gets no lander; that item's session lands it (ar-1689)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
@@ -1838,6 +1891,22 @@ esac'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
 }
 
 @test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {

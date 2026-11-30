@@ -492,7 +492,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     a.handle(key('j'));
     assert_eq!(
         a.av.selected(a.alerts.as_ref().unwrap())
-            .map(|r| r.what.as_str()),
+            .map(|r| r.what.text()),
         Some("dream")
     );
     // Esc shuts the row first, then clears a view, then is no longer the tab's.

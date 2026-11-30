@@ -167,7 +167,7 @@ mod tests {
             (0..n)
                 .map(|i| boards::Rundown {
                     file: format!("r{i}.md"),
-                    title: String::new(),
+                    title: Default::default(),
                     stamp: String::new(),
                     body: String::new(),
                 })

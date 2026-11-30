@@ -21,7 +21,8 @@ pub const TOP: u32 = 20;
 pub struct Ranked {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::first_line")]
+    pub title: crate::display::Shown,
     pub updated: String,
     pub friction: i64,
     pub why: String,
@@ -50,7 +51,7 @@ impl Ranked {
             wall,
             cost,
             prs,
-            cap(&headline(&self.title).0, TITLE_MAX),
+            cap(&headline(self.title.full()).0, TITLE_MAX),
             self.why,
         )
     }
@@ -137,7 +138,7 @@ mod tests {
     }
 
     const WORST: &str = concat!(
-        r#"{"session_id":"6f296b73-b7a5-4f30-8046-5d583d1f7c61","project":"dotfiles","title":"fix the gate","friction":11,"why":"2 x 1 closed unmerged + 9 nudges","cost_usd":41.2,"duration_s":22200,"prs_merged":24,"prs_open":0,"prs_closed_unmerged":1,"activity":{"tool_calls":3}}"#,
+        r#"{"session_id":"6f296b73-b7a5-4f30-8046-5d583d1f7c61","project":"dotfiles","title":"fix the gate\nthe pasted log under it","friction":11,"why":"2 x 1 closed unmerged + 9 nudges","cost_usd":41.2,"duration_s":22200,"prs_merged":24,"prs_open":0,"prs_closed_unmerged":1,"activity":{"tool_calls":3}}"#,
         "\n",
         "not json\n",
         r#"{"session_id":"aa","friction":1}"#,

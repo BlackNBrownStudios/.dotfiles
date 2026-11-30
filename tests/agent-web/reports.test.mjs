@@ -46,7 +46,7 @@ const loc = { pathname: "/", hash: "" };
 const srv = { read: false };
 const answer = (url) => {
   if (url === "/api/reports/read") { srv.read = true; return view(false); }
-  return url.startsWith("/api/focus") ? { note: {}, sections: [{ title: "", markdown: "Load fell 76% -> 41%" }] } : view(!srv.read);
+  return url.startsWith("/api/focus") ? { note: {}, sections: [{ title: { role: "title", text: "" }, markdown: "Load fell 76% -> 41%" }] } : view(!srv.read);
 };
 const ctx = vm.createContext({
   console,

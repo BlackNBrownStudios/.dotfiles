@@ -574,7 +574,7 @@ fn naming(alerts: &[Alert], names: &[String]) -> Vec<Alert> {
     alerts
         .iter()
         .filter(|a| {
-            [&a.what, &a.place, &a.about, &a.evidence]
+            [a.what.full(), &a.place, &a.about, &a.evidence]
                 .iter()
                 .any(|t| names.iter().any(|n| names_word(t, n)))
         })
@@ -865,7 +865,7 @@ mod tests {
     #[test]
     fn alerts_are_the_ones_naming_it_as_a_whole_word() {
         let a = |what: &str| Alert {
-            what: what.into(),
+            what: crate::display::Shown::note(what),
             ..Default::default()
         };
         let alerts = [
@@ -875,7 +875,7 @@ mod tests {
             a("all quiet"),
         ];
         let p = page(&infra(), "workstation", "", &alerts);
-        let what: Vec<&str> = p.alerts.iter().map(|x| x.what.as_str()).collect();
+        let what: Vec<&str> = p.alerts.iter().map(|x| x.what.text()).collect();
         assert_eq!(
             what,
             ["workstation is hot", "disk full on cachyos-x8664-main."]

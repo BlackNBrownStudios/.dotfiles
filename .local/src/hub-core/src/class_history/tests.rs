@@ -12,7 +12,7 @@ fn run(id: u64, started: i64) -> PickRun {
         attempt: 1,
         branch: "main".into(),
         sha: format!("sha{id}"),
-        title: "Tests (all)".into(),
+        title: crate::display::Shown::name("Tests (all)"),
         state: "green".into(),
         level: Level::Ok,
         started,
@@ -224,7 +224,7 @@ fn the_window_is_main_nights_newest_per_lane_without_quarantine_only_runs() {
     let mut push = nightly(6);
     push.event = "push".into();
     let mut quarantine = nightly(7);
-    quarantine.title = "Tests, all red".into();
+    quarantine.title = crate::display::Shown::name("Tests, all red");
     let mut dispatch = nightly(8);
     dispatch.event = "workflow_dispatch".into();
     let mut elsewhere = nightly(9);

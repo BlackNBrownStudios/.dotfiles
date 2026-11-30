@@ -6,7 +6,7 @@
 // createElement is for review to catch): a new tab that builds one fails here. Two files are exempt by
 // kind, ui.js because readPanel draws its own down panel, and md.js because it turns the human's own
 // markdown into HTML, where a list is the content and not a record. Run by `node --test` from
-// tests/unit/agent_web_queue.bats. The Rust side is hub-core's display.rs (`prose_fields_never_grow`),
+// tests/unit/agent_web_queue.bats. The Rust side is hub-core's display.rs (`no_prose_field_is_a_string`),
 // the live side `comms-lint report` on the `ui` channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";

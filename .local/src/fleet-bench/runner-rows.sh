@@ -1,0 +1,31 @@
+# shellcheck shell=bash
+# runner-rows.sh - triage_runner_rows, the runner half of fleet-bench triage_rows. Sourced by
+# fleet-bench, whose LEDGER_CONF_DIR, scheduled_runner and proof_lib it uses; split out because
+# fleet-bench is at its file cap (shape-grow).
+
+# triage_runner_rows -> key, text and priority (tab-separated) for each scheduled runner whose
+# last-outcome is FAILED (#high) or STALLED (#low), with the reason from its newest matching
+# activity.log line. A singleton runner runs only on the fleet lease's holder, so off the holder its
+# last-outcome is whatever it said before the lease moved: a hand triage on razer filed comms
+# STALLED from an 11-19 verdict while the holder ran it WORKED every 30 minutes (ar-6922). Off the
+# holder (fleet-lease held exit 1) only an every-node runner counts, as in agentctl liveness. An
+# unknown holder (exit 2) or no fleet-lease (127) counts every runner: a fault detector errs loud.
+triage_runner_rows() {
+  local c name sd v detail held=1
+  proof_lib && sd=$(proof_state_dir)
+  [ -n "$sd" ] || return 0
+  fleet-lease held >/dev/null 2>&1 || [ $? != 1 ] || held=0
+  for c in "$LEDGER_CONF_DIR"/*.conf; do
+    [ -e "$c" ] || continue
+    grep -qE '^KIND=["'"'"']?call' "$c" && continue
+    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
+    [ "$held" = 1 ] || grep -qE '^SCOPE=["'"'"']?every-node' "$c" || continue
+    name=$(scheduled_runner "$c") || continue
+    v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
+    case "$v" in FAILED|STALLED) ;; *) continue ;; esac
+    detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
+      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
+    printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \
+      "$([ "$v" = FAILED ] && echo '#high' || echo '#low')"
+  done
+}

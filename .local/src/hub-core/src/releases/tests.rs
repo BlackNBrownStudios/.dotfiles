@@ -819,7 +819,7 @@ fn an_app_without_a_badge_says_no_check_and_a_failed_read_says_not_read() {
     r.with_checks(&Ok(HashMap::from([("pmp".to_string(), up.clone())])));
     assert_eq!(r.apps[0].checks, up.linked(crate::links::Kind::App, "pmp"));
     assert_eq!(r.apps[1].checks.says, "no check");
-    assert!(blank(&r.apps[1].checks.says));
+    assert!(blank(r.apps[1].checks.says.text()));
     r.with_checks(&Err("vm: refused".into()));
     assert!(r
         .apps
