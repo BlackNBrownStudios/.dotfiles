@@ -221,14 +221,18 @@ apply_merge_drivers() {
   # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
   # a version sheet holds closed rows, merged as `board` with no renumbering, as its ids came from the
   # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds and a refs `_index.md` are
-  # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day.
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/*/projects/*/*/README.md merge=board'
-    'lab/*/projects/*/*/agent/README.md merge=board' 'lab/*/projects/*/*/.ids merge=ids'
-    'lab/projects/*/*/versions/*.md merge=board' 'lab/projects/*/*/agent/versions/*.md merge=board'
-    'lab/*/projects/*/*/versions/*.md merge=board' 'lab/*/projects/*/*/agent/versions/*.md merge=board'
-    'lab/projects/*/*/summary.md merge=derived' 'lab/*/projects/*/*/summary.md merge=derived'
-    'lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived'
-    'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note')
+  # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day. A job
+  # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
+  local root
+  [ "$STORE_NAME" = notes ] && for root in 'lab' 'lab/*' 'employment/jobs/*'; do
+    agent_attrs+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
+      "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board")
+    [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board"
+      "$root/projects/*/*/agent/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
+  done
+  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived'
+    'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
+    'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
     grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done
@@ -362,34 +366,39 @@ keep_ours() {
 }
 
 # cmd_merge_derived <base> <ours> <theirs> <path>: the driver, leaving the result in <ours>. A JSON
-# snapshot, or a markdown file whose frontmatter says `generated: true` (the notes board feeds, a refs
-# `_index.md`), keeps the local copy whole, never a mix of two passes (an etag from one and the body from
-# the other). Any other file keeps the local copy of each AUTO:START..AUTO:END block and merges the
-# lines around them as text, so a hand edit beside an anchor's auto block survives and two clashing
+# snapshot, or a markdown file whose frontmatter on either side says `generated: true` (the notes board
+# feeds, a refs `_index.md`), keeps the local copy whole, never a mix of two passes (an etag from one and the
+# body from the other). Any other file keeps the local copy of each AUTO:START..AUTO:END block (and
+# STATUS:START..STATUS:END, a lab summary's agent note, ar-6890) and merges the lines around them as text, so a hand edit beside an anchor's auto block survives and two clashing
 # hand edits still conflict (exit 1). The next regen rewrites whatever the local side held.
 cmd_merge_derived() {
   [ $# -eq 4 ] || die "merge-derived needs <base> <ours> <theirs> <path>"
   case "$4" in *.json) return 0 ;; esac
-  awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } $0 == "generated: true" { g = 1; exit }
-    END { exit !g }' "$2" && return 0
-  local tmp n
+  local tmp f
+  for f in "$2" "$3"; do
+    awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
+      END { exit !g }' "$f" && return 0
+  done
   tmp=$(mktemp -d) || return 1
-  # Each block collapses to one fixed line, so blocks that differ merge as unchanged text.
-  local f
+  # Each block collapses to one fixed line of its kind, so blocks that differ merge as unchanged text.
   for f in base:"$1" ours:"$2" theirs:"$3"; do
-    awk '/^<!-- AUTO:START/ {print "<!-- AUTO:BLOCK -->"; skip=1; next}
-         skip && /^<!-- AUTO:END/ {skip=0; next} !skip' "${f#*:}" > "$tmp/${f%%:*}"
+    awk 'match($0, /^<!-- (AUTO|STATUS):START/) { print "<!-- " substr($0, 6, RLENGTH - 11) ":BLOCK -->"; skip = 1; next }
+         skip && /^<!-- (AUTO|STATUS):END/ { skip = 0; next } !skip' "${f#*:}" > "$tmp/${f%%:*}"
   done
   if ! git merge-file -q -p "$tmp/ours" "$tmp/base" "$tmp/theirs" > "$tmp/merged"; then
     rm -rf "$tmp"; return 1
   fi
-  n=$(grep -c '^<!-- AUTO:START' "$2")
-  [ "$(grep -c '^<!-- AUTO:BLOCK -->$' "$tmp/merged")" = "$n" ] || { rm -rf "$tmp"; return 1; }
-  # Put the local blocks back, in order.
-  awk 'NR == FNR { if (/^<!-- AUTO:START/) {i++; inb=1} if (inb) blk[i] = blk[i] $0 "\n"
-                   if (inb && /^<!-- AUTO:END/) inb=0; next }
-       /^<!-- AUTO:BLOCK -->$/ {printf "%s", blk[++j]; next} {print}' "$2" "$tmp/merged" > "$tmp/out" \
-    && cat "$tmp/out" > "$2"
+  # Put the blocks back, in order: each kind's n-th block from this side, or from the other side when only
+  # it holds one (the first STATUS note written there); a placeholder neither side fills is a conflict.
+  awk '{ fi = FILENAME == ARGV[1] ? 1 : FILENAME == ARGV[2] ? 2 : 3 }
+       fi <= 2 { if (match($0, /^<!-- (AUTO|STATUS):START/)) { k = substr($0, 6, RLENGTH - 11); id = fi SUBSEP k SUBSEP (++c[fi, k]); inb = 1 }
+                 if (inb) blk[id] = blk[id] $0 "\n"
+                 if (inb && /^<!-- (AUTO|STATUS):END/) inb = 0; next }
+       match($0, /^<!-- (AUTO|STATUS):BLOCK -->$/) { k = substr($0, 6, RLENGTH - 15); j = ++u[k]
+         if ((1, k, j) in blk) printf "%s", blk[1, k, j]; else if ((2, k, j) in blk) printf "%s", blk[2, k, j]; else bad = 1
+         next }
+       { print }
+       END { exit bad }' "$2" "$3" "$tmp/merged" > "$tmp/out" && cat "$tmp/out" > "$2"
   local rc=$?
   rm -rf "$tmp"
   return "$rc"
@@ -534,7 +543,11 @@ cmd_merge_board() {
       ($1 in th) && !($1 in inb) && th[$1] != $2 { print $1 }' b="$tmp/ids.1" t="$tmp/ids.3" "$tmp/ids.1" "$tmp/ids.3" "$tmp/ids.2" > "$tmp/clash" ;;
   esac
   : > "$tmp/pairs"
-  proj=$(printf '%s' "$4" | sed -E 's#^(lab/([^/]+/)?projects/[^/]+/[^/]+)/.*#\1#')
+  # The project's folder, `<root>/projects/<lane>/<name>`, under any profile's root.
+  local r=${4#*/projects/}
+  local n=${r#*/}
+  proj=$4
+  case "$4" in */projects/*/*/*) proj=${4%%/projects/*}/projects/${r%%/*}/${n%%/*} ;; esac
   while read -r x; do
     [ -n "$x" ] || continue
     code=${x%-*}

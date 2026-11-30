@@ -184,23 +184,51 @@ seed() {
   refute_output --partial "pa-5"
 }
 
-@test "summary.md keeps this host's AUTO block and both hosts' edits around it" {
+@test "summary.md keeps this host's AUTO and STATUS blocks and both hosts' edits around them" {
   local S=lab/projects/current/agent-runtime/summary.md
-  seed "$S" 'STATUS: base\n\n<!-- AUTO:START -->\nfeed base\n<!-- AUTO:END -->\n\nnotes\n'
-  sed -i 's/feed base/feed a/; s/^STATUS: base/STATUS: from a/' "$SANDBOX/a/$S"
-  sed -i 's/feed base/feed b/; s/^notes$/notes from b/' "$SANDBOX/b/$S"
+  seed "$S" 'top\n\n<!-- STATUS:START -->\nstatus base\n<!-- STATUS:END -->\n\n<!-- AUTO:START -->\nfeed base\n<!-- AUTO:END -->\n\nnotes\n'
+  sed -i 's/feed base/feed a/; s/status base/status a/; s/^top$/top from a/' "$SANDBOX/a/$S"
+  sed -i 's/feed base/feed b/; s/status base/status b/; s/^notes$/notes from b/' "$SANDBOX/b/$S"
   sync_on a >/dev/null
   run sync_on b
   assert_success
   run origin_file "$S"
   assert_line "feed b"
-  assert_line "STATUS: from a"
+  assert_line "status b"
+  assert_line "top from a"
   assert_line "notes from b"
+  refute_output --partial "status a"
 }
 
-@test "a generated feed keeps this host's copy whole" {
-  seed lab/projects/board.md '---\nid: board\ngenerated: true\n---\n\n# Board - 2026-11-29\n'
-  sed -i 's/2026-11-29/2026-11-30 a/' "$SANDBOX/a/lab/projects/board.md"
+@test "summary.md takes the other host's first STATUS block when this one has none" {
+  local S=lab/projects/current/agent-runtime/summary.md
+  seed "$S" 'top\n\n<!-- AUTO:START -->\nfeed base\n<!-- AUTO:END -->\n'
+  sed -i 's/^top$/top\n\n<!-- STATUS:START -->\nstatus a\n<!-- STATUS:END -->/' "$SANDBOX/a/$S"
+  sed -i 's/feed base/feed b/' "$SANDBOX/b/$S"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$S"
+  assert_line "status a"
+  assert_line "feed b"
+}
+
+@test "a job profile's sheet merges as board" {
+  local J=employment/jobs/acme/projects/current/x/agent/README.md
+  seed "$J" '# x\n\n## Tasks\n- [ ] base <!-- id:x-1 -->\n'
+  printf -- '- [ ] a row <!-- id:x-2 -->\n' >> "$SANDBOX/a/$J"
+  printf -- '- [ ] b row <!-- id:x-2 -->\n' >> "$SANDBOX/b/$J"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$J"
+  assert_line "- [ ] a row <!-- id:x-2 -->"
+  assert_line "- [ ] b row <!-- id:x-3 -->"
+}
+
+@test "a generated feed keeps this host's copy whole, also when only the other side's copy is marked" {
+  seed lab/projects/board.md '---\nid: board\ntags: [board]\n---\n\n# Board - 2026-11-29\n'
+  sed -i 's/2026-11-29/2026-11-30 a/; s/^id: board$/id: board\ngenerated: true/' "$SANDBOX/a/lab/projects/board.md"
   sed -i 's/2026-11-29/2026-11-30 b/' "$SANDBOX/b/lab/projects/board.md"
   sync_on a >/dev/null
   run sync_on b
