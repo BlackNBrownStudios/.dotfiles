@@ -84,6 +84,40 @@ refused() {
   [ "$DRY" = 1 ] || notes ingest record --action refused --from "$1" --why "$2" -- "$3" >/dev/null 2>&1
 }
 
+# add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
+# plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
+# board did not take, as the door's held rows have (ar-6670 and ar-6675 said "split: 5 rows" with
+# none under them). Sets SPLIT_WHY, the record's words for it.
+add_splits() {
+  local p="$1" id="$2" lane="$3" r rc n=0 capped=0; shift 3
+  local -a lanes=() after=()
+  [ "$lane" = agent ] && lanes=(--agent)
+  for r; do
+    r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
+    notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" = 0 ]; then
+      n=$((n + 1)); SPLIT=$((SPLIT + 1)); { [ "$lane" != agent ] || DOOR_TAKEN=$((DOOR_TAKEN + 1)); }
+    elif [ "$rc" = 3 ]; then
+      say "$p $id: split row already open: $r"
+    elif [ "$rc" = 6 ]; then
+      # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
+      say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
+    else
+      say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
+    fi
+  done
+  [ "$n" -gt 0 ] && after=(--detail "split: $n rows under $id" "${after[@]}")
+  # By id: a bare id is an exact pick in notes (Pick::Id), never the child whose text names #of/<id>.
+  if [ "${#after[@]}" -gt 0 ] && ! notes ptask "$p" "${lanes[@]}" edit "${after[@]}" -- "$id" >/dev/null 2>&1; then
+    say "$p $id: planned, but its split lines were not written"; FAILED=$((FAILED + 1))
+  fi
+  SPLIT_WHY=""
+  [ "$n" -gt 0 ] && SPLIT_WHY=", split into $n rows"
+  [ "$capped" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $capped held by the daily cap"; proof_why "$p $id: $capped split rows held by the board's daily cap"; }
+  return 0
+}
+
 # plan_row <row json> <board json>: one model call and its writes.
 plan_row() {
   local row="$1" board="$2" p id lane text raw details open epics epic repo sub prompt out rc wd err ans first
@@ -123,7 +157,7 @@ plan_row() {
   ans="$(sed -n '/^INBOX-PLAN-START$/,/^INBOX-PLAN-END$/p' <<<"$out" | sed '1d;$d' | jq -c -n '[inputs | select(type == "object")] | .[:1][]' 2>/dev/null)"
   [ -n "$ans" ] || { refused "$p" "the model returned no plan" "$text"; return 1; }
 
-  local goal size new d r n=0 why
+  local goal size new d r why
   local -a dets=() rows=()
   goal="$(jq -r '.goal // "" | tostring' <<<"$ans" | clean 200)"
   [ -n "$goal" ] || { refused "$p" "the plan had no goal" "$text"; return 1; }
@@ -173,32 +207,9 @@ plan_row() {
   elif [ "${#tags[@]}" = 0 ] && [ -n "$parent" ] && [ -n "$epic" ] && [ "$epic" != "$parent" ]; then
     say "$p $id: stays under $parent, not the plan's $epic"
   fi
-  # A split row the board does not take stays on the plan as a `held split:` line, as the door's
-  # held rows do, and the `split:` line counts only the rows added (ar-6670 and ar-6675 said
-  # "split: 5 rows" with none under them).
-  local -a after=(); local capped=0
-  for r in "${rows[@]}"; do
-    r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
-    notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
-    rc=$?
-    if [ "$rc" = 0 ]; then
-      n=$((n + 1)); SPLIT=$((SPLIT + 1)); { [ "$lane" != agent ] || DOOR_TAKEN=$((DOOR_TAKEN + 1)); }
-    elif [ "$rc" = 3 ]; then
-      say "$p $id: split row already open: $r"
-    elif [ "$rc" = 6 ]; then
-      # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
-      say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
-    else
-      say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
-    fi
-  done
-  [ "$n" -gt 0 ] && after=(--detail "split: $n rows under $id" "${after[@]}")
-  if [ "${#after[@]}" -gt 0 ] && ! notes ptask "$p" "${lanes[@]}" edit "${after[@]}" -- "$id" >/dev/null 2>&1; then
-    say "$p $id: planned, but its split lines were not written"; FAILED=$((FAILED + 1))
-  fi
-  [ "$n" -gt 0 ] && why="$why, split into $n rows"
+  add_splits "$p" "$id" "$lane" "${rows[@]}"
+  why="$why$SPLIT_WHY"
   [ "$held" -gt 0 ] && why="$why, $held held by the door allowance"
-  [ "$capped" -gt 0 ] && { why="$why, $capped held by the daily cap"; proof_why "$p $id: $capped split rows held by the board's daily cap"; }
   notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null 2>&1 \
     || say "$p $id: not recorded as planned"
 }
