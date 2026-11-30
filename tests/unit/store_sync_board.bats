@@ -100,6 +100,31 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   [ "$(printf '%s\n' "$output" | grep -c 'its note')" = 1 ]
 }
 
+@test "a row started on this host and closed on the other keeps the close (ar-6521)" {
+  sed -i 's/^- \[ \] base row #c1/- [x] base row #c1/' "$SANDBOX/a/$BOARD"
+  sed -i 's/^- \[ \] base row #c1/- [\/] base row #c1/' "$SANDBOX/b/$BOARD"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6818')" = 1 ]
+  assert_line --partial "- [x] base row #c1"
+}
+
+@test "a closed row reopened on the other host while this one edits it stays reopened" {
+  sed -i 's/^- \[ \] base row #c1/- [x] base row #c1/' "$SANDBOX/a/$BOARD"
+  sync_on a >/dev/null
+  sync_on b >/dev/null
+  sed -i 's/^- \[x\] base row #c1/- [ ] base row #c1/' "$SANDBOX/a/$BOARD"
+  sed -i 's/^- \[x\] base row #c1/- [x] base row #c1 #high/' "$SANDBOX/b/$BOARD"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  [ "$(printf '%s\n' "$output" | grep -c '<!-- id:ar-6818')" = 1 ]
+  assert_line --partial "- [ ] base row #c1"
+}
+
 @test "the same new row on both sides is one row, not a collision" {
   add_rows a $BOARD '- [ ] same <!-- id:ar-6819 -->'
   add_rows b $BOARD '- [ ] same <!-- id:ar-6819 -->'
