@@ -73,6 +73,12 @@ wt_base_ref() {
 # guard that stops `reap` ever pointing at a main checkout.
 wt_is_linked() { is_linked_checkout "$1"; }
 
+# wt_is_husk <path> -- true when <path> has no .git and holds nothing but what a tool rewrote
+# after the worktree was removed: whole cache dirs (WT_HUSK_CACHES), and a few named files
+# (WT_HUSK_FILES) a Unity editor, Claude Code or pnpm writes into a project it still has open.
+# Such a dir is no worktree, so nothing git-based ever reaped it, and it pinned its agent-N
+# slot for good: 2026-11-03, 15 of them, eight holding a slot number. Anything else in a
+# git-less dir may be someone's only copy of their work, so it stays out.
 wt_is_husk() {
   local e f
   [ -d "$1" ] && [ ! -e "$1/.git" ] || return 1

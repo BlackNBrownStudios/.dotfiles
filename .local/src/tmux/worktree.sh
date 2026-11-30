@@ -102,11 +102,18 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 # The verbs and helpers, by concern (they read the globals below and are called from the dispatch).
-for _part in repo procs state new reap gc; do
-  # shellcheck source=/dev/null
-  . "${SELF%/*}/worktree/$_part.sh" || exit 1
-done
-unset _part
+# shellcheck source=worktree/lib/repo.sh
+. "${SELF%/*}/worktree/lib/repo.sh" || exit 1
+# shellcheck source=worktree/lib/procs.sh
+. "${SELF%/*}/worktree/lib/procs.sh" || exit 1
+# shellcheck source=worktree/lib/state.sh
+. "${SELF%/*}/worktree/lib/state.sh" || exit 1
+# shellcheck source=worktree/lib/new.sh
+. "${SELF%/*}/worktree/lib/new.sh" || exit 1
+# shellcheck source=worktree/lib/reap.sh
+. "${SELF%/*}/worktree/lib/reap.sh" || exit 1
+# shellcheck source=worktree/lib/gc.sh
+. "${SELF%/*}/worktree/lib/gc.sh" || exit 1
 
 WT_ROOT="${WT_ROOT:-$HOME/.worktrees}"
 # The command a new session's first window runs. Empty = a plain shell, which is the honest
@@ -141,21 +148,11 @@ WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 
-# ── Repo plumbing ────────────────────────────────────────────────────────────
-
-# wt_is_husk <path> -- true when <path> has no .git and holds nothing but what a tool rewrote
-# after the worktree was removed: whole cache dirs (WT_HUSK_CACHES), and a few named files
-# (WT_HUSK_FILES) a Unity editor, Claude Code or pnpm writes into a project it still has open.
-# Such a dir is no worktree, so nothing git-based ever reaped it, and it pinned its agent-N
-# slot for good: 2026-11-03, 15 of them, eight holding a slot number. Anything else in a
-# git-less dir may be someone's only copy of their work, so it stays out.
+# What counts as a husk: the cache dirs and files wt_is_husk (worktree/lib/repo.sh) ignores.
 WT_HUSK_CACHES=' Library Logs Temp obj UserSettings node_modules '
 WT_HUSK_FILES=' .claude/settings.local.json Packages/manifest.json Packages/packages-lock.json pnpm-lock.yaml '
 
-# ── tmux state ───────────────────────────────────────────────────────────────
-
-# wt_await_exit <pid>... -- wait for pids to exit. The timeout is a guard: the caller looks
-# at what is still there afterwards.
+# The longest wt_await_exit (worktree/lib/procs.sh) waits for a pid to exit.
 WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}"
 
 # ── Eligibility ──────────────────────────────────────────────────────────────
@@ -164,16 +161,7 @@ WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}"
 # in .local/src/tmux/README.md names the same words; tests/unit/worktree.bats pins the two.
 WT_GC_STATES='landed husk claimed held not-a-worktree'
 
-# ── Rows ─────────────────────────────────────────────────────────────────────
-
-# ── Verbs ────────────────────────────────────────────────────────────────────
-
-# wt_to_agent_world [<session>] -- send this run's sessions to the agent world (`@agents`, lab),
-# from whichever world the key was pressed in, or from no tmux at all: every worktree session
-# lives there, the human's and the dispatched ones alike, and only main checkouts sit in hub.
-# A <session> already live on some server stays there: a second session on the same directory
-# would be a second Claude in it. An explicit --server still wins. Inside tmux the client has to
-# cross servers too, which WT_HOP tells wt_focus.
+# 1 while a hop to the agent world is in progress; wt_to_agent_world (worktree/lib/new.sh) sets it, wt_focus reads it.
 WT_HOP=0
 
 # The one ref a bundle carries, in the main repo only while one is written or read back:
@@ -193,8 +181,6 @@ WT_TMUX="${WT_TMUX:-tmux}"
 # WT_KILL_ROUNDS -- how many times a scope with a kept process is read and SIGKILLed by pid: a
 # leftover that forks between the read and the kill leaves a child the next round ends.
 WT_KILL_ROUNDS="${WT_KILL_ROUNDS:-3}"
-
-# ── Picker ───────────────────────────────────────────────────────────────────
 
 # ── The test seam ────────────────────────────────────────────────────────────
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0

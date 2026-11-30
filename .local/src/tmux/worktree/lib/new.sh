@@ -153,6 +153,12 @@ wt_lock() {
   ln -s "$$" "$lock" 2>/dev/null
 }
 
+# wt_to_agent_world [<session>] -- send this run's sessions to the agent world (`@agents`, lab),
+# from whichever world the key was pressed in, or from no tmux at all: every worktree session
+# lives there, the human's and the dispatched ones alike, and only main checkouts sit in hub.
+# A <session> already live on some server stays there: a second session on the same directory
+# would be a second Claude in it. An explicit --server still wins. Inside tmux the client has to
+# cross servers too, which WT_HOP tells wt_focus.
 wt_to_agent_world() {
   local session="${1:-}" world=''
   [ -z "$WT_SERVER" ] || return 0

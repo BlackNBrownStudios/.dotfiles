@@ -64,7 +64,7 @@ _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "$1" ] && return 0
   _TEST_PICK_EXT_FOR="$1" _TEST_PICK_EXT="$1"
   local libs seen="" new f
-  local _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+/lib)/[^/]+\.sh$'
+  local _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+(/[^/]+)?/lib)/[^/]+\.sh$'
   new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" | sed 's#.*/##')" || true
   while [ -n "$new" ]; do
     seen+="$new"$'\n'

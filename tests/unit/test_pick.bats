@@ -159,6 +159,15 @@ setup() {
   assert_success
 }
 
+# ar-6824 P3: worktree.sh sources its parts from .local/src/tmux/worktree/lib/, two folders below src.
+@test "picker: a part under .local/src/<tool>/<sub>/lib/ picks the tests that name its entry" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  run test_picked .local/src/tmux/worktree/lib/reap.sh tests/unit/worktree.bats <"$REPO_ROOT/tests/unit/worktree.bats"
+  assert_success
+  run test_picked .local/src/tmux/worktree/lib/reap.sh tests/unit/test_pick.bats <<<"nothing here"
+  assert_failure
+}
+
 @test "picker: a stub's body naming its own fake does not pick the test; another name in it does (ar-3036)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   run test_picked .local/bin/store-sync tests/x.bats <<<"  stub store-sync 'echo \"store-sync \$*\" >> \"\$NOTES_FIXTURE/calls.log\"'"
