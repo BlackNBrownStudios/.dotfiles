@@ -305,7 +305,7 @@ cmd_merge_ask() {
     cat "$tmp" > "$2"; rm -f "$tmp"; return 0
   fi
   rm -f "$tmp"
-  o=$(sed -n 's/^status: //p' "$2" | head -n 1); t=$(sed -n 's/^status: //p' "$3" | head -n 1)
+  o=$(sed -n '/^status: /{s///p;q;}' "$2"); t=$(sed -n '/^status: /{s///p;q;}' "$3")
   case "$o:$t" in
     answered:pending|cancelled:pending) return 0 ;;
     pending:answered|pending:cancelled) cat "$3" > "$2"; return 0 ;;
