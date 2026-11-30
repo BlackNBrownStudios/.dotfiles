@@ -14,6 +14,7 @@ setup() {
   unset FORGEJO_TOKEN
   export PROJECT_MAP="$SANDBOX/project-map.json" SCHEDULES_NOW=1762430400  # 2025-11-06T12:00Z
   export SCHEDULES_CURL=curl-stub SCHEDULES_RBW=rbw-stub SCHEDULES_KUBECTL=kube-stub
+  export SCHEDULES_RUN_CLASSES="$REPO_ROOT/.config/ci/run-classes.toml"  # the worktree's rules, not the stowed ones
   KD="$SANDBOX/kube"; mkdir -p "$KD"
   JOBS="$XDG_STATE_HOME/ci/jobs.jsonl"
   STATE="$XDG_STATE_HOME/schedules/state.json"
@@ -442,7 +443,7 @@ pnow() { TZ=America/Los_Angeles date -d "$1" +%s; }
   run jq -sc 'map([.forge, .repo, .id, .attempt, .event, .status, .conclusion, .ended_at])' "$LEDGER"
   assert_output '[["github","o/game",31,1,"pull_request","in_progress",null,null],["github","o/game",30,1,"schedule","completed","failure","2025-11-06T10:01:00Z"]]'
   run jq -sc '.[1] | keys_unsorted' "$LEDGER"
-  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url"]'
+  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class"]'
   run jq -sc '.[1] | [.workflow, .path, .title, .branch, .sha, .created_at, .started_at, .queue_wait_s, .url]' "$LEDGER"
   assert_output '["T",".github/workflows/test.yml","t30","main","abc","2025-11-06T10:01:00Z","2025-11-06T10:01:00Z",0,"https://gh/r/30"]'
   run jq -c '.repos | map_values(.error)' "$XDG_STATE_HOME/ci/sync.json"
@@ -2076,4 +2077,159 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
   # line is dropped, and the watch's journalctl action shows only "status=1/FAILURE".
   run grep -c '^StandardError=journal$' "$REPO_ROOT/.config/systemd/user/schedules-sync.service"
   assert_output 1
+}
+
+# ---- run classes (ar-6126) ----
+
+# rules <toml>: the rule file a pass reads, in place of the repo's own
+rules() { printf '%s\n' "$1" > "$SANDBOX/classes.toml"; export SCHEDULES_RUN_CLASSES="$SANDBOX/classes.toml"; }
+RULES='classes = ["gate", "full", "maintenance", "checks"]
+[[rule]]
+class = "gate"
+event = "pull_request"
+file = "checks.yml"
+[[rule]]
+class = "maintenance"
+event = "schedule"
+[[rule]]
+class = "checks"
+repo = "o/fj"'
+# one pass over a PR run and a scheduled run of o/game, the scheduled one with a job record
+class_pass() {
+  game_files
+  feed 0 e1 1 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")" \
+    "$(gh_run 31 .github/workflows/checks.yml 2025-11-06T11:30:00Z in_progress null 1 pull_request 7)" \
+    "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)"
+}
+
+@test "class: every run row and job record carries its run's class, the first rule that matches" {
+  rules "$RULES"
+  class_pass
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.id, .class])' "$LEDGER"
+  assert_output '[[31,"gate"],[30,"maintenance"]]'
+  run jq -sc 'map([.run_id, .class])' "$JOBS"
+  assert_output '[[30,"maintenance"]]'
+}
+
+@test "class: a Forgejo run is classed by the same rules" {
+  rules "$RULES"
+  fj_list o/fj
+  fj_page "$(fj_task 9 5 success 2025-11-06T11:50:00Z)" | fj_serve 1
+  fj_run 5 2025-11-06T11:51:00Z
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.forge, .id, .class])' "$LEDGER"
+  assert_output '[["forgejo",5,"checks"]]'
+}
+
+@test "class: a run no rule names is unclassed, and removing the rule that named one unclasses it (negative control)" {
+  rules "$RULES"
+  class_pass
+  run "$SUBJECT"
+  assert_success
+  rules 'classes = ["gate"]
+[[rule]]
+class = "gate"
+event = "pull_request"
+file = "checks.yml"'
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.id, .class]) | sort' "$LEDGER"
+  assert_output '[[30,"unclassed"],[31,"gate"]]'
+  run jq -sc 'map([.run_id, .class])' "$JOBS"
+  assert_output '[[30,"unclassed"]]'
+}
+
+@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once" {
+  rules "$RULES"
+  class_pass
+  run "$SUBJECT"
+  assert_success
+  rules "${RULES//maintenance/full}"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.id, .class]) | sort' "$LEDGER"
+  assert_output '[[30,"full"],[31,"gate"]]'
+  run jq -sc 'map([.run_id, .class])' "$JOBS"
+  assert_output '[[30,"full"]]'
+  run jq -sc 'length' "$LEDGER"
+  assert_output 2
+}
+
+@test "class: a ledger written before class existed is backfilled by the next pass" {
+  rules "$RULES"
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"forge":"github","repo":"o/game","id":5,"attempt":1,"workflow":"T","path":".github/workflows/checks.yml","event":"pull_request","status":"completed","conclusion":"success","created_at":"2025-11-06T09:00:00Z"}' > "$LEDGER"
+  echo '{"forge":"github","repo":"o/game","run_id":5,"attempt":1,"created_at":"2025-11-06T09:00:00Z","source":"github","complete":true,"fetched_at":"2025-11-06T09:30:00Z","jobs":[]}' > "$JOBS"
+  game_files
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.id, .class])' "$LEDGER"
+  assert_output --partial '[5,"gate"]'
+  run jq -sc 'map([.run_id, .class])' "$JOBS"
+  assert_output --partial '[5,"gate"]'
+}
+
+@test "class: an unknown class, an unknown key or a rule with no match key is exit 2 naming the rule, and no row is written" {
+  for bad in 'classes = ["gate"]
+[[rule]]
+class = "gates"
+event = "push"' 'classes = ["gate"]
+[[rule]]
+class = "gate"
+evnt = "push"' 'classes = ["gate"]
+[[rule]]
+class = "gate"'; do
+    rules "$bad"
+    class_pass
+    run "$SUBJECT"
+    assert_failure 2
+    assert_output --partial 'class rules'
+    assert_output --partial 'rule 1'
+    [ ! -e "$LEDGER" ]
+  done
+  rm -f "$SANDBOX/classes.toml"
+  run "$SUBJECT"
+  assert_failure 2
+}
+
+@test "class: the repo's own rule file puts a PR gate run, a release, a schedule, a push and an unnamed dispatch each in its class" {
+  run python3 -I - "$SUBJECT" <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("ss", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("ss", l)); l.exec_module(m)
+row = lambda repo, path, event, name="x": {"repo": repo, "path": path, "event": event, "workflow": name}
+for want, r in [
+    ("gate", row("o/dot", ".github/workflows/tests.yml", "pull_request")),
+    ("gate", row("o/fj", "checks.yaml", "pull_request")),
+    ("gate", row("o/game", ".github/workflows/test.yml", "workflow_dispatch", "Tests (affected, frame 250 ms)")),
+    ("full", row("o/game", ".github/workflows/test.yml", "workflow_dispatch", "Tests (all)")),
+    ("release", row("o/game", ".github/workflows/release.yml", "workflow_dispatch", "Release builds of v0.5.4")),
+    ("maintenance", row("o/other", ".github/workflows/release-drift.yml", "schedule")),
+    ("checks", row("o/dot", ".github/workflows/tests.yml", "push")),
+    ("unclassed", row("o/dot", ".github/workflows/tests.yml", "workflow_dispatch")),
+]:
+    got = m.run_classes().of(r)
+    assert got == want, (r, got, want)
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "class: a job record whose run left the run ledger keeps the class the archive holds, else is unclassed" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+key = lambda r: (r["forge"], r["repo"].lower(), r["run_id"], r["attempt"])
+job = lambda i: {"forge": "github", "repo": "o/r", "run_id": i, "attempt": 1}
+kept = {key(job(1)): {"class": "release"}}
+got = m.RunClasses(sys.argv[2]).stamp_jobs([job(1), job(2), job(3)], [{**job(3), "id": 3, "class": "gate"}], key, kept)
+assert [r["class"] for r in got] == ["release", "unclassed", "gate"], got
+print("ok")
+PY
+  assert_success
+  assert_output ok
 }
