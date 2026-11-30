@@ -21,7 +21,8 @@ joins them. Who owns which number:
   agent-usage langfuse       tool latency, tool errors by class, gateway calls, cost and errors;
                              null when Langfuse cannot answer
   agent-usage burn           cost (fleet_cost), merged PRs and cost per merged PR, start context
-                             (first-turn median), compactions, tokens by model
+                             (first-turn median), compactions, hand prompts and responses to the
+                             first compaction (hand_to_compact), tokens by model
 A day is the local calendar day, the window both tools are given exactly.
 
 check with no flag runs --drift, --langfuse and --gateway-errors in that order, each printing its
@@ -176,6 +177,7 @@ def snapshot(day):
         "hot_targets": [{"path": g["key"], "sessions": g["calls"], "ctx": g["ctx"]}
                         for g in (calls.get("groups") or {}).get("hot_target") or []][:TOP_TARGETS] or None,
         "compactions": burn.get("compactions"),
+        "hand_to_compact": burn.get("hand_to_compact"),
         "context_split": proj.get("context_split"),
         "cache_write_by_cause": proj.get("cache_write_by_cause"),
         "responses_per_session": proj.get("sessions"),
