@@ -786,37 +786,49 @@ pending_load() {
 # (its probe's 1-min load, host_why) read it the same way.
 over_pace() { awk -v l="$1" -v c="$2" -v p="${3:-0}" -v m="$MAX_LOAD" 'BEGIN { exit !((l + p) / c > m) }'; }
 
-# cpu_jiffies -> "<busy> <total>" since boot over the CPUs this process may run on (DISPATCH_CPUS_ALLOWED,
-# its Cpus_allowed_list, the set nproc counts), summed from their cpuN lines of /proc/stat; a stat with
-# no cpuN line in the set reads its aggregate cpu line. The whole-machine line scaled by nproc read 20
-# busy CPUs of 32 as 12.5 of the 20 the agent cpuset holds (home-config agent-host-budget), so starts went
-# on while that cpuset queued and NodeLoadHigh fired (2026-11-30, ar-7003). Iowait counts busy: a CPU
-# waiting on a disk has no room a new session's git and installs would not fight for.
+# cpu_set -> the CPUs this process may run on, as a list ("2-11,18-27"): DISPATCH_CPUS_ALLOWED, else its
+# Cpus_allowed_list, the set nproc counts.
+cpu_set() { echo "${DISPATCH_CPUS_ALLOWED:-$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status 2>/dev/null)}"; }
+
+# pace_cores -> the cores the load pace judges, nproc over cpu_set's CPUs; the OMP_* limits a build
+# exports would shrink it below the set cpu_jiffies sums.
+pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || echo 1; }
+
+# cpu_jiffies -> "<busy> <total> <set>" since boot over the CPUs of cpu_set, summed from their cpuN lines
+# of /proc/stat; nothing when the stat has cpuN lines and none is in the set, and the aggregate cpu line
+# when it has none. The whole-machine line scaled by nproc read 20 busy CPUs of 32 as 12.5 of the 20 the
+# agent cpuset holds (home-config agent-host-budget), so starts went on while that cpuset queued and
+# NodeLoadHigh fired (2026-11-30, ar-7003). Iowait counts busy: a CPU waiting on a disk has no room a new
+# session's git and installs would not fight for.
 cpu_jiffies() {
-  awk -v allow="${DISPATCH_CPUS_ALLOWED:-$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status 2>/dev/null)}" '
+  awk -v allow="$(cpu_set)" '
     BEGIN { n = split(allow, r, ","); for (i = 1; i <= n; i++) if (split(r[i], e, "-") == 2) { for (k = e[1] + 0; k <= e[2] + 0; k++) ok[k] = 1 } else if (r[i] != "") ok[r[i] + 0] = 1 }
-    function add(pfx) { b[pfx] += $2 + $3 + $4 + $6 + $7 + $8 + $9; t[pfx] += $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }
+    function add(k) { b[k] += $2 + $3 + $4 + $6 + $7 + $8 + $9; t[k] += $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }
     $1 == "cpu" { add("all"); next }
-    $1 ~ /^cpu[0-9]+$/ && ((substr($1, 4) + 0) in ok) { add("set"); m++ }
-    END { k = m ? "set" : "all"; if (k in t) printf "%.0f %.0f\n", b[k], t[k] }' "$DISPATCH_PROC_STAT" 2>/dev/null
+    $1 ~ /^cpu[0-9]+$/ { per = 1; if ((substr($1, 4) + 0) in ok) add("set") }
+    END { k = per ? "set" : "all"; if (k in t) printf "%.0f %.0f %s\n", b[k], t[k], allow == "" ? "-" : allow }' "$DISPATCH_PROC_STAT" 2>/dev/null
 }
 
-# cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>"
-# a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record (cmd_record)
-# takes one, so the load pace reads CPU busy over the last minute or so without a sample of its own.
+# cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>
+# <set>" a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record
+# (cmd_record) takes one, so the load pace reads CPU busy over the last minute or so without a sample of
+# its own.
 cpu_sample() {
   local j f="$DISPATCH_CPU_SAMPLES"
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null
-  { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 3 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+  { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 4 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
 }
 
+# cpu_busy <cores> reads only the samples taken over its own CPU set: a delta between two sets (a pinned
+# timer's sample read from an unpinned shell, or a line from before the set was recorded) means nothing.
 cpu_busy() {
   local j
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   awk -v now="$(date +%s)" -v j="$j" -v c="$1" -v lo="$CPU_SPAN_MIN" -v hi="$CPU_SPAN_MAX" '
-    NF == 3 && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; got = 1 }
-    END { split(j, n, " "); if (got && n[2] > t) printf "%.1f\n", (n[1] - b) / (n[2] - t) * c }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
+    BEGIN { split(j, n, " ") }
+    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; got = 1 }
+    END { if (got && n[2] > t) printf "%.1f\n", (n[1] - b) / (n[2] - t) * c }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
 # pace_load <cores> -> "<load> <load1> <busy>": the load this machine's pace judges, the lower of the
@@ -837,7 +849,7 @@ pace_load() {
 
 load_why() {
   local load load1 busy cores starts pend
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   read -r starts pend < <(pending_load)
   [ "$1" = 0 ] && over_pace "$load" "$cores" "$pend" &&
