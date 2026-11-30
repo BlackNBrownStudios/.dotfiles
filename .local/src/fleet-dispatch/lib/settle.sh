@@ -74,7 +74,10 @@ claude_gone() {
   panel_lists "$agent" || return 1
   if [ -n "$sess" ]; then
     local ledger
-    if ledger=$(park_ledger "$sess" "$sids"); then park_lapsed "$ledger" || return 1; fi
+    if ledger=$(park_ledger "$sess" "$sids"); then
+      park_lapsed "$ledger" || return 1
+      logline "budget park $ledger lapsed (${DISPATCH_ORPHAN_HOURS}h): its Claude reads as gone; an unpark of it would resume a second Claude on the item"
+    fi
   else
     [ -n "$sids" ] || return 1
   fi
@@ -496,7 +499,7 @@ after_cleared_since() {
 # its PRs merged (partial_rest_merged: ar-4985's .dotfiles#3343 merged 11-24 03:02, 76 minutes after it parked,
 # and it sat a week, ar-7078). A run that ends without the landing again parks for good. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
-PARTIAL_REQUEUED='ended: its final landing' PARTIAL_PARKED='ended again without its final landing'
+PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
@@ -533,8 +536,8 @@ settle_partial() {
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   head=$(note_head "$it")
-  if [ -n "$cleared$merged" ] || [[ "$head" != *"$PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]]; then
-    set_end; requeue_blocked "$1" "$2" "its final landing, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+  if [ -n "$cleared$merged" ] || [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]]; then
+    set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -552,6 +555,7 @@ settle_partial() {
 # forge cannot be read (so_pr_view), or a ref names no repo.
 partial_rest_merged() {
   local refs ref line st at last=0 n project
+  [ -n "$2" ] || return 1   # date -d "" reads as today's midnight
   project=$(jq -r '.project // ""' <<<"$1")
   refs=$(jq -r '((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
     | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | unique
