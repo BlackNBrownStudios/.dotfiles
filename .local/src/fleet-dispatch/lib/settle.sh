@@ -476,11 +476,11 @@ after_cleared_since() {
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
-# review, where the human sees it, instead of looping. A parked one that waits after another item was held,
+# review instead of looping: with its last PR open, own_parked_pr owns that PR from there; else a row. A parked one that waits after another item was held,
 # not failed: once its last after: item closes after it parked, it goes back for one more start (ucp-2350 sat
 # in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), and a run that ends without
 # the landing again parks for good. Like the two below, it runs inside settle_item and reads its st and it,
-# and its set_end and requeue_blocked.
+# its set_end and requeue_blocked, and writes its PR state locals.
 settle_partial() {
   local cleared='' v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
@@ -518,6 +518,12 @@ settle_partial() {
     return 0
   fi
   [ "$st" = review ] || agent-queue move "$1" review --if "$st" >/dev/null || return 0
+  # Its last PR still open (agent-land --partial keeps the unmerged ones in pr:), it is a parked PR like any
+  # other: own_parked_pr gives it fix-ci on a red and a lander on a green or a conflict, then its own
+  # escalation row. Without this a parked partial's PR had no owner: tilecast#24 sat red behind ar-5454
+  # and held pr-blocked red (ar-6986). An unreadable forge, or a pr: that merged, files the row below.
+  info=$(item_pr_state "$1" "$it") && read -r state oid head ci mergeable reruns redjobs <<<"$info" || state=''
+  [ "$state" != OPEN ] || { own_parked_pr "$1" "$2" "$it" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }

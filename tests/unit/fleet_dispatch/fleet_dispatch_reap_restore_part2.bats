@@ -815,6 +815,31 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   assert_equal "$(grep -c 'ptask game --agent add chore(land)' "$NOTES_FIXTURE/calls.log")" 1
 }
 
+# ar-6986: ar-5454 landed nine repos as partials, its last PR (tilecast#24) went red, and the parked item
+# got no owner for 10h, so pr-blocked tripped.
+@test "reap: a parked partial whose last PR is open gets own_parked_pr's owner, not a stuck row" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  agent-queue set fix-crash partial=yes >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash'
+  # Its requeued run ends without the landing while the checks run: parked, no owner yet and no row.
+  printf 'OPEN - %s PENDING\n' "$h1" > "$NOTES_FIXTURE/pr.state"
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  # The checks go red: fix-ci owns it, as any parked PR.
+  printf 'OPEN - %s FAIL\n' "$h1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .partial] | join("|")')" "queued|1 $h1|yes"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+}
+
 # ar-5322: ucp-2350's partial parked in review on 2026-11-22 01:26 behind an after: item done at 09:12,
 # and nothing moved it again.
 @test "reap: a parked partial goes back once its after: item closes after it parked, and parks for good when that run ends without the landing" {
