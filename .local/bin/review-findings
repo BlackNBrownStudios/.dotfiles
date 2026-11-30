@@ -716,9 +716,6 @@ def label(now, cache=True):
             units[key] = {"commits": repos[root].after(p["merge_sha"], until), "fixed": {}, "missed": set()}
         return units[key]
 
-    def ukey(x):
-        return unit_key(x, pr_of)
-
     rids_of, p_of = reviews_by_unit(reviews, pr_of)
     version = script_hash() if cache else ""
     kept = read_cache(version) if cache else {}
@@ -728,7 +725,7 @@ def label(now, cache=True):
     rows_of, transient = {k: [] for k in rids_of if k not in reuse}, set()
 
     for f in (r for r in rows if r.get("kind") == "finding"):
-        k = ukey(f)
+        k = unit_key(f, pr_of)
         if k in reuse:
             continue
         p, root = pr_of.get(f.get("rid")), f.get("root") or ""
@@ -766,7 +763,7 @@ def label(now, cache=True):
     # Misses only for a review that left its review line, so a reviewer that never saw the PR has
     # none; a review with no findings has them too.
     for r in reviews:
-        p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", ukey(r)
+        p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", unit_key(r, pr_of)
         repo = repo_of(root) if k not in reuse else None
         if not merged(p) or repo is None:
             continue
