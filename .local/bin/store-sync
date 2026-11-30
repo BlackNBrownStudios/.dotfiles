@@ -9,6 +9,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
+#   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
 #   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
@@ -214,9 +215,9 @@ apply_merge_drivers() {
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
-  # The settings overrides merge=derived by row (settings-page P1): two hosts each setting a key between
-  # syncs must both land, and a row one side ended must stay ended (merge_overrides).
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=derived')
+  # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
+  # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
   # The notes store's board files merge=board and `.ids` merge=ids (ar-6829): two hosts each took ar-6819
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
@@ -254,6 +255,8 @@ apply_merge_drivers() {
     { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.ask.driver)" = "$me merge-ask %O %A %B %P" ] ||
     { g config merge.ask.driver "$me merge-ask %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+  [ "$(g config --get merge.overrides.driver)" = "$me merge-overrides %O %A %B %P" ] ||
+    { g config merge.overrides.driver "$me merge-overrides %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   if [ "$STORE_NAME" = notes ]; then
     [ "$(g config --get merge.board.driver)" = "$me --store notes merge-board %O %A %B %P" ] ||
       { g config merge.board.driver "$me --store notes merge-board %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
@@ -379,7 +382,7 @@ keep_ours() {
 # hand edits still conflict (exit 1). The next regen rewrites whatever the local side held.
 cmd_merge_derived() {
   [ $# -eq 4 ] || die "merge-derived needs <base> <ours> <theirs> <path>"
-  case "$4" in *.json) return 0 ;; settings/overrides) merge_overrides "$@"; return ;; esac
+  case "$4" in *.json) return 0 ;; esac
   local tmp f
   for f in "$2" "$3"; do
     awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
@@ -410,14 +413,16 @@ cmd_merge_derived() {
   return "$rc"
 }
 
-# merge_overrides <base> <ours> <theirs>: the settings overrides (key|value|from|until|by, lib/settings.sh)
+# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, lib/settings.sh)
 # merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
 # key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
 # is (the other side ended it); a row both sides hold differently is the side that changed it from the
 # base, else the newer start, else this side's. A line that is no row is kept as it is unless one side
 # removed it (settings end drops a malformed row). Sorted by key, then start, so two hosts' merges match.
 # Why: two hosts each setting a key between syncs added one line each at the end, a text conflict.
-merge_overrides() {
+# The row test is settings_row_ok's shape (lib/settings.sh), less the type, which needs the registry.
+cmd_merge_overrides() {
+  [ $# -eq 4 ] || die "merge-overrides needs <base> <ours> <theirs> <path>"
   local out
   out=$(awk -F'|' 'function id() { return $4 == "" ? $1 "|" : $1 "|" $3 }
     { row = NF == 5 && $1 ~ /^[a-z][a-z0-9_-]*\.[A-Za-z0-9_.-]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]*$/ }
@@ -1315,6 +1320,7 @@ case "${1:-}" in
   merge-note) shift; cmd_merge_note "$@" ;;
   merge-lesson) shift; cmd_merge_lesson "$@" ;;
   merge-ask) shift; cmd_merge_ask "$@" ;;
+  merge-overrides) shift; cmd_merge_overrides "$@" ;;
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;

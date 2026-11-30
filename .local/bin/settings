@@ -49,8 +49,15 @@ source_text() {
 # live_rows -> the overrides file's rows that are not ended, one key|value|from|until|by a line
 live_rows() {
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
-    awk -F'|' -v now="$NOW" 'NF && !($4 ~ /^[0-9]+$/ && $4 + 0 <= now)' "$SETTINGS_OVERRIDES"
+    settings_live_rows "$NOW" < "$SETTINGS_OVERRIDES"
 }
+
+# actor -> who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the
+# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand
+actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else echo hand; fi; }
+
+# record OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
+record() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
 # known KEY -> die unless the registry has KEY
 known() {
@@ -168,7 +175,8 @@ put_window() {
     local kept k v f u by
     kept=$(keep_rows "$1")
     while IFS='|' read -r k v f u by; do
-        [[ "$k" == "$1" && -n "$u" ]] && settings_row_ok "$k" "$v" "$f" "$u" || continue
+        # keep_rows has dropped a malformed row of KEY, so each one left is well formed
+        [[ "$k" == "$1" && -n "$u" ]] || continue
         ((u > NOW && f < $4 && $3 < u)) || continue
         die "it overlaps the $1 window $v from $(at "$f") until $(at "$u"); end that one first (settings end $1 @$f)"
     done <<< "$kept"
@@ -208,7 +216,7 @@ seconds_of() {
 
 cmd_set() {
     [[ $# -ge 2 ]] || usage
-    local key=$1 value=$2 from="" until="" for="" by=hand days span why
+    local key=$1 value=$2 from="" until="" for="" by days span why
     shift 2
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -221,13 +229,11 @@ cmd_set() {
     known "$key"
     why=$(settings_check "$key" "$value") || die "$why"
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
-    # a run by the hub's audited routes: AGENT_AUDITED is the runner's pid, this tool's parent
-    # (the same test as audit_append, lib/audit.sh); an inherited one is a hand run
-    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || by=agent-web
+    by=$(actor)
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
         settings_write put_standing "$key" "$value" "$by" || exit 1
-        settings_log set "$key" "$value" "$NOW" "" "$by" || echo "settings: the set is in force but $SETTINGS_HISTORY was not written" >&2
+        record set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"
         return
     fi
@@ -241,18 +247,18 @@ cmd_set() {
     span=$((until - from))
     ((span <= days * 86400)) || die "the window is longer than window_max_days ($days days, $SETTINGS_REGISTRY): a forgotten one must end by itself"
     settings_write put_window "$key" "$value" "$from" "$until" "$by" || exit 1
-    settings_log set "$key" "$value" "$from" "$until" "$by" || echo "settings: the set is in force but $SETTINGS_HISTORY was not written" >&2
+    record set "$key" "$value" "$from" "$until" "$by"
     echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(settings_get "$key") ($(source_text "$(settings_source "$key")"))"
 }
 
 cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
-    local key=$1 from="" by=hand
+    local key=$1 from="" by
     known "$key"
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
-    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || by=agent-web
+    by=$(actor)
     settings_write drop_row "$key" "$from" || exit 1
-    settings_log end "$key" "" "$from" "" "$by" || echo "settings: the end is in force but $SETTINGS_HISTORY was not written" >&2
+    record end "$key" "" "$from" "" "$by"
     echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
 }
 
@@ -287,6 +293,5 @@ case "${1:-}" in
     set) shift; cmd_set "$@" ;;
     end) shift; cmd_end "$@" ;;
     history) shift; cmd_history "$@" ;;
-    -h|--help) usage ;;
     *) usage ;;
 esac

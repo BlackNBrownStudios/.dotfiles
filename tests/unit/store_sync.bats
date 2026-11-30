@@ -1481,7 +1481,7 @@ ovr() { local m="$1"; shift; mkdir -p "$SANDBOX/$m/settings"; printf '%s\n' "$@"
 pace.B|7|400||agent-web
 pace.W|5|1000|1100|hand'
   run cat "$SANDBOX/b/.git/info/attributes"
-  assert_line 'settings/overrides merge=derived'
+  assert_line 'settings/overrides merge=overrides'
   run git -C "$SANDBOX/a" ls-files settings
   assert_output 'settings/overrides'
 }

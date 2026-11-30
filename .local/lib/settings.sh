@@ -21,27 +21,29 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_HASDEF=() _ST_DEF=() _SC_PATH=() _SC_ENV=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=()
 declare -ga _ST_KEYS=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
-    local US=$'\x1f' tag a b c d e f g out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_HASDEF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _ST_KEYS=()
+    local US=$'\x1f' tag a b c d e f out
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _ST_KEYS=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
         (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
-            (if has("default") then "1" else "0" end), (.default | s)] | join("\u001f"))
+            (if has("default") then "=\(.default | s)" else "" end)] | join("\u001f"))
         ' "$SETTINGS_REGISTRY" 2>/dev/null) || return 1
-    while IFS=$US read -r tag a b c d e f g; do
+    while IFS=$US read -r tag a b c d e f; do
         case "$tag" in
             @days) _ST_DAYS=$a ;;
             @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c ;;
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
-               _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e; _ST_HASDEF[$tag]=$f; _ST_DEF[$tag]=$g ;;
+               _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
+               # a row with a default is set here only, so [[ -v ]] tells it from a conf key's
+               [[ -z "$f" ]] || _ST_DEF[$tag]=${f#=} ;;
         esac
     done <<< "$out"
     _ST_FROM=$SETTINGS_REGISTRY
@@ -88,7 +90,7 @@ settings_conf_file() {
 # or the registry row's own default; empty when there is none
 settings_default() {
     settings_has "$1" || return 0
-    if [[ "${_ST_HASDEF[$1]}" == 1 ]]; then printf '%s' "${_ST_DEF[$1]}"; return 0; fi
+    if [[ -v _ST_DEF[$1] ]]; then printf '%s' "${_ST_DEF[$1]}"; return 0; fi
     local file name=${1#*.}
     file=$(settings_conf_file "$1")
     [[ -n "$file" ]] && sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null
@@ -181,7 +183,7 @@ settings_get() {
     if [[ -n "$row" ]]; then v=${row%%$'\t'*}; src=$SETTINGS_OVERRIDES
     else
         v=$(settings_default "$1")
-        if [[ "${_ST_HASDEF[$1]}" == 1 ]]; then src=$SETTINGS_REGISTRY; else src=$(settings_conf_file "$1"); fi
+        if [[ -v _ST_DEF[$1] ]]; then src=$SETTINGS_REGISTRY; else src=$(settings_conf_file "$1"); fi
     fi
     if ! settings_type_ok "$1" "$v"; then
         echo "${0##*/}: $1 is not set to $(settings_type_words "$1") in $src" >&2
@@ -200,6 +202,10 @@ settings_source() {
     if [[ -z "$row" ]]; then echo default; else echo "${row#*$'\t'}"; fi
 }
 
+# settings_live_rows [NOW] -> stdin's rows to stdout, less blank lines and windows ended by NOW
+# (default settings_now): what `settings` lists and what settings_write keeps
+settings_live_rows() { awk -F'|' -v now="${1:-$(settings_now)}" 'NF && !($4 ~ /^[0-9]+$/ && $4 + 0 <= now)'; }
+
 # settings_write FILTER [ARG...] -> under the lock, FILTER reads the overrides file's rows on stdin and
 # prints the new ones. Ended windows are dropped (a malformed row is kept, so it still stops its
 # readers until `settings end` drops it), and the file is replaced whole (tmp + mv, as machine-mode's
@@ -213,7 +219,7 @@ settings_write() {
         tmp=$(mktemp "$SETTINGS_OVERRIDES.XXXXXX") || exit 1
         trap 'rm -f "$tmp"' EXIT
         { [[ ! -r "$SETTINGS_OVERRIDES" ]] || cat "$SETTINGS_OVERRIDES"; } | "$@" \
-            | awk -F'|' -v now="$(settings_now)" '!($4 ~ /^[0-9]+$/ && $4 + 0 <= now)' > "$tmp" || exit 1
+            | settings_live_rows > "$tmp" || exit 1
         mv -f "$tmp" "$SETTINGS_OVERRIDES"
     ) 9>>"$SETTINGS_OVERRIDES.lock"
 }
