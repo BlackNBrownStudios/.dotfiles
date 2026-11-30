@@ -494,10 +494,10 @@ cmd_infra() {
 # so it raises none either until the quarantine ends (an `alert:` silence row names no watch, so it
 # owns none; the call is bounded, as it asks Alertmanager too); then it is a due line like any red (ar-4585).
 infra_sample() {
-  local owned
+  local owned t
   owned=$({ agent-queue list --json 2>/dev/null | jq -r 'select(((" " + (.tags // "") + " ") | contains(" red ")))
     | select(.state != "queued" or (.hold // "") == "") | .task' \
-    | sed -n 's/^check(watch): \([^ ]*\) tripped.*/\1/p'
+    | while IFS= read -r t; do key_watch "$t" || true; done
     timeout 20 watch-companion-loop quarantined 2>/dev/null | cut -f1; })
   {
     infra_now
