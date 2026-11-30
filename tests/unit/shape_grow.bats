@@ -402,7 +402,7 @@ stock_repo() {
 real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
 # fn <path> <name> <line>... -> a bash file of one function with those lines
 fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
-EDGE='no allow line in .config/shape-grow/coupling.conf'
+EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (dispatch-wake.sh) for the tool above'
 
 @test "coupling: a new fleet-bench -> fleet-dispatch call is listed (the P1 check); a call on an allow line is not" {
   real; fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json'; a=$(commit)
@@ -410,7 +410,6 @@ EDGE='no allow line in .config/shape-grow/coupling.conf'
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
-  [[ "$stderr" == *'dispatch-wake.sh'* ]]
   fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'agent-queue show "$s"'; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$c"
   assert_success
@@ -455,12 +454,15 @@ EDGE='no allow line in .config/shape-grow/coupling.conf'
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
 }
 
-@test "coupling: a Split: line naming the tool covers its edge" {
+@test "coupling: a Split: line naming the pair covers its edge; one naming the tool (its file cap's key) does not" {
   real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
   fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench->fleet-dispatch'
   assert_success
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE [Split: ar-7]"
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
 
 @test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
@@ -469,7 +471,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf'
     'read -r A B <<<"$x"'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
-  assert_output 'fleet-dispatch upper 0->3 un-local UPPER writes'
+  assert_output 'fleet-dispatch upper 0->3 un-local UPPER writes: make each local, or return the value'
   fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_success
@@ -493,7 +495,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf'
 }
 
 @test "coupling: a new .local/lib/*.sh needs two tools that source it" {
-  mkdir -p "$R/.local/lib"; fn .local/bin/a run 'true'; a=$(commit)
+  real; fn .local/bin/a run 'true'; a=$(commit)
   fn .local/lib/share.sh helper 'true'; fn .local/bin/a run '. "$HOME/.local/lib/share.sh"'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
@@ -505,7 +507,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf'
 }
 
 @test "coupling: a new .local/bin file named for a tool that has a folder is listed; in the folder, or for a tool with none, it is not" {
-  fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
+  real; fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
   fn .local/bin/foo-extra main 'true'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
