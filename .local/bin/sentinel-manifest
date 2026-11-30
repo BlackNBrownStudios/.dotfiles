@@ -66,6 +66,10 @@ Verbs
 its shape, for the same reason it never checks `flows:` names. `fleet-bench triage` reads it to name the
 skills of that system in a tripped watch's red item.
 
+`row: <type>(<area>)` is optional: `fleet-bench triage` then files the watch's red as a
+`<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
+`validate --strict` checks its shape; fleet-bench files a value of another shape as the plain row.
+
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
@@ -555,6 +559,25 @@ def legibility_errors(doc):
     return errors
 
 
+# `row:` names the row a trip files in place of `check(watch)`: a `<type>(<area>)` prefix, lowercase,
+# lib/board-keys.sh WATCH_ROW_ERE in Python; the two change together (ar-6249).
+ROW_SHAPE = re.compile(r"^[a-z]+\([a-z0-9-]+\)$")
+
+
+def row_errors(doc):
+    """--strict only: `row:`, when present, is one `<type>(<area>)` prefix.
+
+    fleet-bench files a row of another shape as a plain check(watch) row, so a typo
+    costs the fix row, never a key no reader parses; this lint says so when writing.
+    """
+    if "row" not in doc:
+        return []
+    row = scalar(doc.get("row")).strip()
+    if ROW_SHAPE.match(row):
+        return []
+    return [f"row {row!r} is not a <type>(<area>) prefix such as fix(tests)"]
+
+
 def expiry_errors(path, doc):
     """--strict only: expiry is the literal `null` (standing) or a value.
 
@@ -611,6 +634,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc))
+        errors.extend(row_errors(doc))
         errors.extend(pagination_errors(doc))
         errors.extend(prom_series_errors(doc))
         errors.extend(flows_name_errors(doc))

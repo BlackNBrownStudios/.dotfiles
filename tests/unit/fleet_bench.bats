@@ -2105,6 +2105,16 @@ key_of() {
   assert_equal "$(key_of 'check(red): watch voice-puck is red')" 'check(red): watch voice-puck is red'
   assert_equal "$(key_of 'check(red): voice-puck is red')" 'check(red): voice-puck is red'
 }
+@test "board keys: a flipped-red watch row's key carries its row prefix, name and trip day" {
+  assert_equal "$(key_of 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: flake.json is fresh. #high')" 'fix(tests): flake-json-stale flipped red 2026-11-30'
+}
+@test "board keys: key_watch names the watch in either watch row shape, and nothing in another row" {
+  . "$REPO_ROOT/.local/lib/board-keys.sh"
+  assert_equal "$(key_watch 'check(watch): spend tripped since 2026-11-01, expected: -')" spend
+  assert_equal "$(key_watch 'fix(tests): playground-false-red flipped red 2026-11-30, expected: -')" playground-false-red
+  run key_watch 'fix(hold): liveness-179 went red after cleanup merges nc-76'
+  assert_failure
+}
 @test "board keys: a lesson guard row's key ends at its hash's colon" {
   assert_equal "$(key_of 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps')" 'check(lesson): guard 0a1b2c3d:'
 }
@@ -2959,6 +2969,49 @@ fix_item() {
   [ ! -s "$PLOG" ]
   [ ! -s "$BOARD.agent-runtime" ]
   run grep -c 'check(watch): links tripped' "$BOARD"
+  assert_output 1
+}
+
+# ar-6249: a manifest's `row:` names the row a trip files, and the trip day in its key makes each trip its own row
+@test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
+  triage_setup
+  watch tests-x TRIP -25200 high
+  echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
+  local day old
+  day=$(date -d "@$((T0 - 25200))" +%F)
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c "fix(tests): tests-x flipped red $day, expected: tests-x is healthy" "$BOARD"
+  assert_output 1
+  run grep -c 'check(watch)' "$BOARD"
+  assert_output 0
+  # a second pass on the same trip adds no row
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 1
+  # a re-trip on another day files a new row; the earlier trip's row, no longer red, closes with a run proof
+  old=$day; printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/tests-x.since"
+  day=$(date -d "@$((T0 - 200000))" +%F)
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 2
+  run grep -c "fix(tests): tests-x flipped red $day" "$BOARD"
+  assert_output 1
+  run grep -c "flipped red $old" "$BOARD"
+  assert_output 0
+  run grep -c -- "--agent done fix(tests): tests-x flipped red $old --proof run:fleet-bench-triage-" "$NLOG"
+  assert_output 1
+}
+
+@test "triage: a watch whose row: is not a <type>(<area>) prefix files the check(watch) row" {
+  triage_setup
+  watch tests-y TRIP -25200 high
+  echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c 'check(watch): tests-y tripped since' "$BOARD"
   assert_output 1
 }
 
