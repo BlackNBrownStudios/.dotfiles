@@ -240,7 +240,7 @@ fn log_tab() -> &'static hub_core::layout::Tab {
 pub(crate) fn sessions_tab() -> &'static hub_core::layout::Tab {
     hub_core::layout::resolve("sessions").expect("sessions is a tab")
 }
-/// The tabs that draw the CI runs ledger: Infra's CI runs and Releases' Release runs.
+/// The tabs that read the CI runs ledger: Infra's Runs, and Releases for its Release runs count.
 fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
 }
@@ -263,7 +263,7 @@ pub struct BoardFiles {
     pub tokens: PathBuf,
     /// `release-state`'s directory: its snapshot is replaced by a rename when a refresh finishes.
     pub releases: PathBuf,
-    /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs.
+    /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
     /// The Queue tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
     pub candidates: PathBuf,
@@ -534,8 +534,7 @@ pub struct App {
     pub schedules: Option<Schedules>,
     pub rv: ReleasesView,
     pub releases: Option<Releases>,
-    /// Every CI run: Infra's CI runs table (`ci`), and Releases' Release runs (`rv.runs`, the
-    /// view in `Scope::Release`).
+    /// Every CI run: Infra's CI runs table (`ci`); Releases counts the ones tied to a release.
     pub builds: Option<Builds>,
     pub ci: bv::BuildsView,
     /// Infra's Pipelines table and its opened row (`pipetab`).
@@ -2557,9 +2556,8 @@ impl App {
                         .and_then(|b| v.selected(b))
                         .map(hub_core::builds::Run::key)
                 };
-                let (ci, rel) = (key(&self.ci), key(&self.rv.runs));
+                let ci = key(&self.ci);
                 self.ci.reselect(&b, ci);
-                self.rv.runs.reselect(&b, rel);
                 self.builds = Some(*b);
                 self.put_builds();
                 self.build_pipes();
@@ -2681,18 +2679,13 @@ impl App {
                 }
             }
             Msg::Log(gen, text) => {
-                let logs = [
-                    self.jv.log.as_mut(),
-                    self.ci.log.as_mut(),
-                    self.rv.runs.log.as_mut(),
-                ];
+                let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
                 if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
                     l.text = Some(text);
                 }
             }
             Msg::BuildDetail(gen, d) => {
-                let panes = [self.ci.detail.as_mut(), self.rv.runs.detail.as_mut()];
-                if let Some(p) = panes.into_iter().flatten().find(|p| p.gen == gen) {
+                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
                     p.read = Some(*d);
                 }
             }
@@ -3117,6 +3110,15 @@ impl App {
             // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {
                 self.open_runs(q.trim()["runs ".len()..].trim().to_string());
+            }
+            // `hub tab 'infra jobs source:unity result:fail'`: the jobs table under that query (the
+            // Local Unity count's list).
+            (Tab::Infra, Some(q)) if q.trim().starts_with("jobs ") => {
+                self.open_jobs();
+                self.jv.table.clear();
+                self.jv.table.view.q = q.trim()["jobs ".len()..].trim().to_string();
+                self.jv.history = None;
+                self.read_jobs();
             }
             (Tab::Alerts | Tab::Infra | Tab::Log, Some(q)) => {
                 let secs =
@@ -4354,26 +4356,8 @@ impl App {
         self.go(Tab::Alerts);
     }
 
-    /// The runs table this tab shows: Infra's CI runs (every run), or Releases' Release runs
-    /// (the runs tied to a release), both over `builds`.
-    fn runs(&self) -> &bv::BuildsView {
-        if self.tab == Tab::Infra {
-            &self.ci
-        } else {
-            &self.rv.runs
-        }
-    }
-
-    fn runs_mut(&mut self) -> &mut bv::BuildsView {
-        if self.tab == Tab::Infra {
-            &mut self.ci
-        } else {
-            &mut self.rv.runs
-        }
-    }
-
     fn selected_build(&self) -> Option<&hub_core::builds::Run> {
-        self.runs().selected(self.builds.as_ref()?)
+        self.ci.selected(self.builds.as_ref()?)
     }
 
     /// Enter on a run: its detail and failed-job log, read now and never before.
@@ -4384,7 +4368,7 @@ impl App {
         let (title, key, url) = (bv::log_title(r), r.key(), r.url.clone());
         self.log_gen += 1;
         let gen = self.log_gen;
-        let v = self.runs_mut();
+        let v = &mut self.ci;
         v.log = Some(LogPane {
             title,
             text: None,
@@ -4423,15 +4407,12 @@ impl App {
 
     /// A runs table's keys while it has them: Enter reads the run's log, `o` opens its page.
     fn builds_key(&mut self, k: KeyEvent) -> bool {
-        if self.runs_mut().table.key::<hub_core::builds::Run>(k.code) != Took::No {
+        if self.ci.table.key::<hub_core::builds::Run>(k.code) != Took::No {
             return true;
         }
-        let rows = self
-            .builds
-            .as_ref()
-            .map_or(0, |b| self.runs().shown(b).len());
+        let rows = self.builds.as_ref().map_or(0, |b| self.ci.shown(b).len());
         let n = self.page.max(1);
-        let bv = self.runs_mut();
+        let bv = &mut self.ci;
         match k.code {
             c @ (KeyCode::PageDown | KeyCode::PageUp | KeyCode::Char('J' | 'K'))
                 if bv.log.as_mut().is_some_and(|l| l.scroll(c, n)) => {}
@@ -4492,16 +4473,13 @@ impl App {
     /// Apps, Enter opens the app's pane, `F` folds its other envs (open at first), `[` and `]` read an older or
     /// newer tag's changelog in it.
     fn releases_key(&mut self, k: KeyEvent) -> bool {
-        let typing = self.rv.runs.table.typing.is_some() || self.rv.table.typing.is_some();
+        let typing = self.rv.table.typing.is_some();
         let on = self.rv.on();
-        // Left and Right switch the inner tabs (Apps, Release runs, Flow).
+        // Left and Right switch the inner tabs (Apps, Flow).
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
             let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
             self.rv.show(to);
             return true;
-        }
-        if on == "runs" {
-            return self.builds_key(k);
         }
         if on == "flow" {
             return self.flow_key(k);
@@ -4842,10 +4820,7 @@ impl App {
             Tab::Infra => format!(
                 "Enter log  / query  f state  s sort  S asc/desc  x clear  h history  o open url  Esc back  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Releases if self.rv.table.typing.is_some() || self.rv.runs.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Releases if self.rv.on() == "runs" && self.rv.runs.log.is_some() => {
-                "Esc close  [ ] scroll jobs  J/K PgUp/PgDn scroll log  j/k move  o open run  <-/-> view  q quit".into()
-            }
+            Tab::Releases if self.rv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Releases if self.rv.on() != "apps" => releases::hint(self.rv.on(), tabs),
             Tab::Releases if self.rv.open => {
                 "Esc close  F other envs  J/K scroll pane  [ ] older/newer tag  j/k move  <-/-> view  q quit".into()
@@ -5555,15 +5530,8 @@ impl App {
         };
         let on = self.rv.on();
         let w = area.width as usize;
-        let flagged = releases::flagged(s, self.builds.as_ref());
+        let flagged = releases::flagged(s);
         let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
-        if on == "runs" {
-            let [top, rest] =
-                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-            f.render_widget(Paragraph::new(strip), top);
-            self.draw_runs(f, rest, "Release runs");
-            return;
-        }
         if on == "flow" {
             let mut lines = vec![strip];
             match &self.builds {
@@ -5597,11 +5565,12 @@ impl App {
         let table = self.rv.table(s, self.p, w, true);
         // The rows under the table's header line.
         let h = (list.height as usize)
-            .saturating_sub(lines.len() + head.len() + 1)
+            .saturating_sub(lines.len() + head.len() + 2)
             .max(1);
         self.page = h.saturating_sub(1).max(1);
         lines.extend(head);
         lines.extend(self.rv.table.window(table, h));
+        lines.push(releases::footer(self.builds.as_ref(), self.p));
         f.render_widget(Paragraph::new(lines), list);
         let Some(area) = pane else { return };
         if let Some(r) = self.rv.shown(s).get(self.rv.table.sel).copied() {
@@ -5654,15 +5623,10 @@ impl App {
         }
     }
 
-    /// The tab's runs table (`runs`) under its `title`, with the opened run's detail and log in a
+    /// Infra's runs table (`runs`) under its `title`, with the opened run's detail and log in a
     /// pane under it.
     fn draw_runs(&mut self, f: &mut Frame, area: Rect, title: &str) {
-        let infra = self.tab == Tab::Infra;
-        let v = if infra {
-            &mut self.ci
-        } else {
-            &mut self.rv.runs
-        };
+        let v = &mut self.ci;
         let b = self.builds.as_ref();
         let Some(b) = b else {
             f.render_widget(
@@ -6125,16 +6089,21 @@ mod tests {
 
     /// A waybar chip's popup (`hub --popup --tab <req>`) on a screen shorter than its page:
     /// Ctrl-d moves the view half a page down and Ctrl-u brings it back, as nvim's do.
-    fn assert_popup_scrolls_half_a_page(req: &str, mut a: App) {
+    fn assert_popup_scrolls_half_a_page(req: &str, a: App) {
+        assert_popup_scrolls_half_a_page_in(req, a, 14);
+    }
+
+    /// The same on a screen of `rows` lines, for a page too short to scroll half a page on 14.
+    fn assert_popup_scrolls_half_a_page_in(req: &str, mut a: App, rows: u16) {
         let (t, q) = crate::tabreq::parse(req).unwrap();
         a.handle(Msg::Tab(t, q));
-        let top = screen(&mut a, 100, 14);
+        let top = screen(&mut a, 100, rows);
         // A section request (`infra machines`) opens scrolled to that section.
         let (page, start) = (a.page, a.scroll);
         let half = page / 2;
         assert!(half > 0, "{req}: the page is {page} lines");
         a.handle(ctrl('d'));
-        let down = screen(&mut a, 100, 14);
+        let down = screen(&mut a, 100, rows);
         assert_eq!(
             a.scroll,
             start + half,
@@ -6142,7 +6111,7 @@ mod tests {
         );
         assert_ne!(down, top, "{req}: the view moved");
         a.handle(ctrl('u'));
-        let back = screen(&mut a, 100, 14);
+        let back = screen(&mut a, 100, rows);
         assert_eq!(a.scroll, start, "{req}");
         assert_eq!(back, top, "{req}: Ctrl-u comes back");
         // NEGATIVE CONTROL: a plain d is no scroll.
@@ -6188,7 +6157,7 @@ mod tests {
 
     #[test]
     fn the_infra_ci_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
-        assert_popup_scrolls_half_a_page("infra ci", ci_app());
+        assert_popup_scrolls_half_a_page_in("infra ci", ci_app(), 8);
     }
 
     #[test]
@@ -6253,6 +6222,12 @@ mod tests {
         a.follow(&Link::to(Kind::PrRuns, "o/r#7"));
         assert_eq!(a.ci.table.view.q, "pr:=o/r#7", "a PR's CI runs");
         assert!(a.infra_open == Some(Opened::Runs) && a.run_want.is_none());
+        a.follow(&Link::to(Kind::JobsView, hub_core::jobs::UNITY_FAILED));
+        assert_eq!(a.jv.table.view.q, hub_core::jobs::UNITY_FAILED);
+        assert!(
+            a.infra_open == Some(Opened::Jobs) && a.jv.history.is_none(),
+            "a Jobs view link opens the jobs table under its query"
+        );
         a.follow(&Link::to(Kind::Job, "agentctl-dream"));
         assert_eq!(a.jv.history.as_deref(), Some("agentctl-dream"));
         assert!(
@@ -8163,54 +8138,37 @@ mod tests {
     }
 
     #[test]
-    fn release_runs_lists_the_runs_tied_to_a_release_and_counts_a_red_on_the_strip() {
+    fn the_apps_page_ends_in_a_release_runs_count_and_the_strip_has_no_release_runs_tab() {
         let mut a = builds_app();
         let s = screen(&mut a, 120, 30);
+        assert!(s.contains("Release runs: 2 in 30d, 1 failed"), "{s}");
         assert!(
-            s.contains("[Apps] Release runs 1"),
-            "a recent red release run counts: {s}"
+            s.contains("(hub --tab infra --q 'runs release:*')"),
+            "the count links to Infra's Runs under release:*: {s}"
         );
-        assert!(!s.contains("Builds") && !s.contains("Tests"), "{s}");
-        press(&mut a, KeyCode::Right);
+        assert!(
+            !s.contains("[Apps] Release runs") && s.contains("[Apps]"),
+            "no Release runs inner tab: {s}"
+        );
+        // Before the first runs read lands it says reading, never zero.
+        a.builds = None;
         let s = screen(&mut a, 120, 30);
-        assert!(s.contains("[Release runs 1]"), "{s}");
-        assert!(s.contains("Release runs  2 runs in 30 days"), "{s}");
-        let red = s
-            .lines()
-            .find(|l| l.contains("red") && l.contains("binks"))
-            .unwrap();
-        assert!(red.contains("agent-3") && red.contains("v1.2.0"), "{red}");
-        assert!(
-            !s.contains("dotfiles"),
-            "a run of no release is Infra's: {s}"
-        );
-        let mut b = app(Tab::Releases);
-        b.releases = Some(Releases::default());
-        b.rv.show("runs");
-        assert!(screen(&mut b, 110, 30).contains("Reading runs..."));
+        assert!(s.contains("Release runs: reading..."), "{s}");
+        assert!(!s.contains("Release runs: 0"), "{s}");
     }
 
     #[test]
-    fn right_hands_the_keys_to_release_runs_and_enter_reads_that_runs_log_then() {
-        let mut a = builds_app();
-        press(&mut a, KeyCode::Right);
-        assert_eq!(a.rv.on(), "runs");
-        press(&mut a, KeyCode::Char('j'));
-        assert_eq!(a.rv.runs.table.sel, 1, "j moves the runs, not the apps");
-        assert_eq!(a.rv.table.sel, 0);
-        press(&mut a, KeyCode::Char('k'));
-        assert!(a.rv.runs.log.is_none(), "selecting reads no log");
+    fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
+        let mut a = ci_app();
+        // Enter opens the runs table, a second Enter its selected run's log.
         press(&mut a, KeyCode::Enter);
-        let gen = a.rv.runs.log.as_ref().unwrap().gen;
-        let s = screen(&mut a, 110, 30);
-        assert!(
-            s.contains("--- log: github.com binks Tests #3 agent-3/work owner agent-3"),
-            "{s}"
-        );
+        press(&mut a, KeyCode::Enter);
+        let gen = a.ci.log.as_ref().unwrap().gen;
         a.handle(Msg::Log(gen, Ok("step 3 failed\nexit 1\n".into())));
-        assert!(screen(&mut a, 110, 30).contains("step 3 failed"));
+        let sc = screen(&mut a, 110, 40);
+        assert!(sc.contains("step 3 failed"), "{sc}");
         a.handle(Msg::Log(gen + 9, Ok("stale".into())));
-        assert!(!screen(&mut a, 110, 30).contains("stale"));
+        assert!(!screen(&mut a, 110, 40).contains("stale"));
         let opened = |title: &str| hub_core::run_detail::RunDetail {
             title: title.into(),
             header: "end to end 46m | complete".into(),
@@ -8222,7 +8180,7 @@ mod tests {
             gen,
             Box::new(Ok(opened("#3 Tests  red  2m  $0.20"))),
         ));
-        let s = screen(&mut a, 80, 30);
+        let s = screen(&mut a, 80, 40);
         assert!(
             s.contains("#3 Tests  red  2m  $0.20") && !s.contains("#9 stale"),
             "{s}"
@@ -8231,10 +8189,6 @@ mod tests {
             s.contains("step 3 failed"),
             "the log stays under the detail: {s}"
         );
-        press(&mut a, KeyCode::Esc);
-        assert!(a.rv.runs.log.is_none() && a.rv.runs.detail.is_none() && a.rv.on() == "runs");
-        press(&mut a, KeyCode::Left);
-        assert_eq!(a.rv.on(), "apps");
     }
 
     #[test]
@@ -8249,16 +8203,15 @@ mod tests {
         a.rv.open = true;
         press(&mut a, KeyCode::Right);
         assert!(!a.rv.open);
-        // `hub --tab 'releases runs'` and the section words land on the inner tab holding them;
-        // any other word is the apps' query, on Apps.
+        // The section words land on the inner tab holding them; any other word is the apps'
+        // query, on Apps (`releases runs` is Infra's Runs: `tabreq::parse`).
         for (word, on, q) in [
-            ("runs", "runs", ""),
             ("detail", "apps", ""),
             ("swimlanes", "flow", ""),
             ("project:binks", "apps", "project:binks"),
         ] {
             let mut a = builds_app();
-            a.rv.show("runs");
+            a.rv.show("flow");
             a.open_query(Some(word.to_string()));
             assert_eq!((a.rv.on(), a.rv.table.view.q.as_str()), (on, q), "{word}");
         }
@@ -8324,7 +8277,6 @@ mod tests {
         );
         press(&mut a, KeyCode::Char('j'));
         assert_eq!(a.ci.table.sel, 1);
-        assert_eq!(a.rv.runs.table.sel, 0, "Infra's table is its own");
         press(&mut a, KeyCode::Esc);
         assert_eq!(a.infra_open, None, "Esc with nothing open goes back");
         // Run times retired to Pipelines: `t` on Runs opens nothing.
@@ -8762,7 +8714,7 @@ mod tests {
             "w changes the table, so the page shows it"
         );
         a.handle(k('t'));
-        assert_eq!((a.cv.inner, a.seek), ("models", Some("sections")));
+        assert_eq!((a.cv.inner, a.seek), ("spend", Some("sections")));
         // the control: a fold key seeks its own section, not the table
         a.handle(k('y'));
         assert_ne!(a.seek, Some("table"));
@@ -9489,7 +9441,7 @@ mod tests {
             "CI MACHINES  all",
             "RUNNERS  3 jobs running",
             "WAITING  all",
-            "LOCAL UNITY",
+            "Local Unity: ",
             "PIPELINES",
             "Enter opens",
         ]

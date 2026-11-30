@@ -34,7 +34,7 @@ pub const TABS: [Tab; 13] = [
         group: "Today",
         title: "Home",
         question: "What needs me, and is everything OK?",
-        sections: &["needs", "proposals", "spend", "vitals", "health"],
+        sections: &["needs", "proposals", "vitals"],
         inner: &[],
     },
     // The daily note behind its nav (the places, Daily first, then the note's parts); the outbox
@@ -216,27 +216,22 @@ pub const TABS: [Tab; 13] = [
             },
         ],
     },
-    // The channels (`hub_core::releases`) and each opened row, then Release runs: the CI runs the
-    // graph tied to a release (`builds::Scope::Release`), then Flow: one project's CI and release
-    // runs as swimlanes over a window (`hub_core::lanes`). Every other CI run is Infra's.
+    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
+    // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
+    // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
     Tab {
         id: "releases",
         group: "Projects",
         title: "Releases",
         question: "What is deployed where, and which builds made it?",
-        sections: &["table", "detail", "runs", "swimlanes"],
-        // Three questions: what is deployed where (the apps and an opened one), the runs that
-        // built and shipped a release, and how a project's CI and releases moved over a window.
+        sections: &["table", "detail", "swimlanes"],
+        // Two questions: what is deployed where (the apps and an opened one), and how a project's
+        // CI and releases moved over a window.
         inner: &[
             Inner {
                 id: "apps",
                 title: "Apps",
                 sections: &["table", "detail"],
-            },
-            Inner {
-                id: "runs",
-                title: "Release runs",
-                sections: &["runs"],
             },
             Inner {
                 id: "flow",
@@ -352,13 +347,13 @@ pub const TABS: [Tab; 13] = [
             "sessions",
             "spend",
             "table",
+            "sections",
             "burn",
             "allowance",
             "pace",
             "consumers",
             "tokens",
             "langfuse",
-            "sections",
             "budget",
         ],
         // The strip splits the four questions; Spend opens first: its tiles (the 24h fleet figure
@@ -369,7 +364,7 @@ pub const TABS: [Tab; 13] = [
             Inner {
                 id: "spend",
                 title: "Spend",
-                sections: &["totals", "sessions", "spend", "table"],
+                sections: &["totals", "sessions", "spend", "table", "sections"],
             },
             Inner {
                 id: "limits",
@@ -379,7 +374,7 @@ pub const TABS: [Tab; 13] = [
             Inner {
                 id: "models",
                 title: "Models",
-                sections: &["tokens", "langfuse", "sections"],
+                sections: &["tokens", "langfuse"],
             },
             Inner {
                 id: "budget",
@@ -546,6 +541,13 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // better-release-data-need-polished-dragonfly.md).
     ("releases", "builds", "infra", "runs"),
     ("releases", "tests", "infra", "tests"),
+    // Releases' Release runs inner tab: the runs have one full home, Infra's Runs, here under the
+    // `release:*` search (`MOVED_QUERIES`); Releases keeps a linked count (2026-11-29, P6 of
+    // quiet-hopping-hammock.md).
+    ("releases", "runs", "infra", "runs"),
+    // Costs' Sections table moved from Models to Spend, beside the spend it cuts; the old two-part
+    // address (`#costs/models/sections`) still opens it there.
+    ("costs", "models/sections", "costs", "sections"),
     // Home's Running list: the Queue tab's Running section holds every running item, with its
     // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
     // abundant-diffie, 2026-11-24).
@@ -562,6 +564,35 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
 /// section, table, chip). agent-web's app.js MOVED carries the same chips as a query.
 pub const MOVED_CHIPS: &[(&str, &str, &str, &str)] = &[("infra", "cloud", "machines", "cloud")];
+
+/// A moved name that opens its new table filtered by a search, on both surfaces: (tab, old
+/// section, table, query). The query is the table's own search words, the ones `Link` carries
+/// (`Kind::ReleaseRuns`), so the old address and the new link open the same rows.
+pub const MOVED_QUERIES: &[(&str, &str, &str, &str)] = &[(
+    "releases",
+    "runs",
+    "runs",
+    // `table::ANY` spelled out: a const cannot concatenate it, and a test holds them equal.
+    "release:*",
+)];
+
+/// The search a moved name opens its new table under (`MOVED_QUERIES`), any case.
+pub fn moved_query(tab: &str, sec: &str) -> Option<&'static str> {
+    let id = resolve(&tab.trim().to_ascii_lowercase())?.id;
+    let sec = sec.trim().to_ascii_lowercase();
+    MOVED_QUERIES
+        .iter()
+        .find(|m| m.0 == id && m.1 == sec)
+        .map(|m| m.3)
+}
+
+/// Every old address that still opens a new home, as `(old, new)` in agent-web's hash: the
+/// contract `every_old_hash_opens_its_new_home` holds. Keep a row here for good.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("#releases/runs", "#infra/runs?bq=release:*"),
+    ("#releases/builds", "#infra/runs"),
+    ("#costs/models/sections", "#costs/sections"),
+];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.
 pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> {
@@ -1063,10 +1094,40 @@ mod tests {
             assert_eq!(inner_tab(infra, Some(s)).map(|i| i.id), Some(new));
         }
         assert_eq!(
-            moved("releases", "runs"),
-            None,
-            "Release runs is Releases' own"
+            moved("releases", "runs").map(|(t, s)| (t.id, s)),
+            Some(("infra", "runs")),
+            "Release runs is Infra's Runs under release:*"
         );
+        assert_eq!(moved_query("Releases", " Runs "), Some("release:*"));
+        assert_eq!(moved_query("releases", "builds"), None);
+        // The search is the one the Releases footer links to, not a second spelling of it.
+        for (tab, old, _, q) in MOVED_QUERIES {
+            assert!(MOVED.iter().any(|m| m.0 == *tab && m.1 == *old), "{old}");
+            assert!(q.ends_with(crate::table::ANY), "{q}");
+        }
+        assert_eq!(
+            crate::links::Link::to(crate::links::Kind::ReleaseRuns, "").href(),
+            "#infra/runs?bq=release:*"
+        );
+    }
+
+    #[test]
+    fn every_old_hash_opens_its_new_home() {
+        for (old, new) in ALIASES {
+            let (tab, sec) = old.trim_start_matches('#').split_once('/').unwrap();
+            let (to, section) = moved(tab, sec).unwrap_or_else(|| panic!("{old} is no alias"));
+            let (path, query) = new
+                .split_once('?')
+                .map_or((*new, None), |(p, q)| (p, Some(q)));
+            assert_eq!(path, format!("#{}/{section}", to.id), "{old}");
+            assert_eq!(
+                query.map(|q| q.split_once('=').unwrap().1),
+                moved_query(tab, sec),
+                "{old}'s search"
+            );
+            // The new home is a real section, on an inner tab that opens it.
+            assert!(to.sections.contains(&section), "{old}");
+        }
     }
 
     #[test]
@@ -1425,12 +1486,12 @@ mod tests {
             Inner {
                 id: "spend",
                 title: "Spend",
-                sections: &["totals", "sessions", "spend", "table"],
+                sections: &["totals", "sessions", "spend", "table", "sections"],
             },
             Inner {
                 id: "models",
                 title: "Models",
-                sections: &["tokens", "langfuse", "sections"],
+                sections: &["tokens", "langfuse"],
             },
             Inner {
                 id: "budget",
@@ -1481,16 +1542,29 @@ mod tests {
                 "{old}"
             );
         }
-        // Releases: the apps and an opened one, then Release runs, then Flow.
+        // Releases: the apps and an opened one, then Flow; its old Release runs tab is Infra's.
         let rel = resolve("releases").unwrap();
         let at = |w: Option<&str>| inner_tab(rel, w).map(|i| i.id);
         assert_eq!(at(None), Some("apps"));
         assert_eq!(at(Some("detail")), Some("apps"));
-        assert_eq!(at(Some("runs")), Some("runs"));
+        assert_eq!(
+            at(Some("runs")),
+            Some("apps"),
+            "no Release runs tab: falls to the first"
+        );
         assert_eq!(at(Some("swimlanes")), Some("flow"));
         assert_eq!(at(Some("project:binks")), Some("apps"));
         let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
-        assert_eq!(titles, ["Apps", "Release runs", "Flow"]);
+        assert_eq!(titles, ["Apps", "Flow"]);
+        // Costs' Sections is on Spend, beside the spend it cuts, and Home has no spend or health.
+        assert_eq!(
+            inner_tab(costs, Some("sections")).map(|i| i.id),
+            Some("spend")
+        );
+        let home = resolve("home").unwrap();
+        for gone in ["spend", "health"] {
+            assert!(!home.sections.contains(&gone), "{gone}");
+        }
     }
 
     #[test]
