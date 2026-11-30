@@ -74,7 +74,7 @@ dim()    { printf '\033[2m%s\033[0m' "$1"; }
 bold()   { printf '\033[1m%s\033[0m' "$1"; }
 
 info()  { echo "  $(green "✓") $1"; }
-warn()  { echo "  $(yellow "⚠") $1"; }
+caution()  { echo "  $(yellow "⚠") $1"; }
 err()   { echo "  $(red "✗") $1" >&2; }
 dry()   { echo "  $(dim "dry") $1"; }
 
@@ -193,7 +193,7 @@ apply_kitty() {
     local dst="$PUB/.config/kitty/current-theme.conf"
 
     if [[ ! -f "$src" ]]; then
-        warn "kitty: template not found: $src"
+        caution "kitty: template not found: $src"
         return
     fi
 
@@ -236,7 +236,7 @@ apply_termux() {
     local dst="$PUB/.termux/colors.properties"
 
     if [[ ! -d "$(dirname "$dst")" ]]; then
-        warn "termux: $(dirname "$dst") not found"
+        caution "termux: $(dirname "$dst") not found"
         return
     fi
 
@@ -309,7 +309,7 @@ return {
 EOF
     info "nvim: colorscheme $THEME_NVIM_COLORSCHEME, lualine branch $THEME_BRANCH_LUALINE, NeoTreeModified $THEME_NEOTREE_MODIFIED"
     link_generated .config/nvim/lua/kennethblack/theme.lua .config/nvim
-    warn "nvim: run $(bold ":colorscheme $THEME_NVIM_COLORSCHEME") in open nvim instances"
+    caution "nvim: run $(bold ":colorscheme $THEME_NVIM_COLORSCHEME") in open nvim instances"
 }
 
 apply_starship() {
@@ -318,7 +318,7 @@ apply_starship() {
     local file="$PUB/.config/starship.toml"
 
     if [[ ! -f "$src" ]]; then
-        warn "starship: template not found: $src"
+        caution "starship: template not found: $src"
         return
     fi
 
@@ -357,7 +357,7 @@ apply_lazygit() {
     local file="$PUB/.config/jesseduffield/lazygit/config.yml"
 
     if [[ ! -f "$src" ]]; then
-        warn "lazygit: template not found: $src"
+        caution "lazygit: template not found: $src"
         return
     fi
 
@@ -387,7 +387,7 @@ apply_lazygit() {
 
     info "lazygit: rendered 11 color values"
     if command -v lazygit &>/dev/null; then link_generated .config/jesseduffield/lazygit/config.yml .config; fi
-    warn "lazygit: restart lazygit to see changes"
+    caution "lazygit: restart lazygit to see changes"
 }
 
 apply_waybar() {
@@ -396,7 +396,7 @@ apply_waybar() {
     local palette="$PUB/.config/waybar/palette.css"
 
     if [[ ! -f "$src" ]]; then
-        warn "waybar: template not found: $src"
+        caution "waybar: template not found: $src"
         return
     fi
 
@@ -429,7 +429,7 @@ apply_sketchybar() {
     local dst="$PUB/.config/sketchybar/colors.sh"
 
     if [[ ! -f "$dst" ]]; then
-        warn "sketchybar: colors.sh not found: $dst"
+        caution "sketchybar: colors.sh not found: $dst"
         return
     fi
 
@@ -700,7 +700,7 @@ apply_wallpaper() {
     done
 
     if [[ ${#candidates[@]} -eq 0 ]]; then
-        warn "wallpaper: no images found matching '${prefix}-*' in $WALLPAPER_DIR"
+        caution "wallpaper: no images found matching '${prefix}-*' in $WALLPAPER_DIR"
         return
     fi
 
@@ -743,8 +743,8 @@ apply_wallpaper() {
         info "wallpaper: $(basename "$pick") via swaybg (${#candidates[@]} available)"
 
     else
-        warn "wallpaper: no backend found (install hyprpaper, swww, or swaybg)"
-        warn "wallpaper: selected $(basename "$pick") — install a backend to apply"
+        caution "wallpaper: no backend found (install hyprpaper, swww, or swaybg)"
+        caution "wallpaper: selected $(basename "$pick") — install a backend to apply"
         return
     fi
 
@@ -814,7 +814,7 @@ apply_here() {
     fi
 
     if [[ -z "${KITTY_WINDOW_ID:-}" && -z "${TMUX:-}" ]]; then
-        warn "here: not running inside kitty (KITTY_WINDOW_ID unset) — sending OSC anyway"
+        caution "here: not running inside kitty (KITTY_WINDOW_ID unset) — sending OSC anyway"
     fi
 
     local key val n count=0
@@ -1018,7 +1018,7 @@ main() {
             # Not this machine's OS (e.g. sketchybar on Linux, waybar on macOS).
             # Stay silent on a full run so the other platform's tools never show
             # up; only speak up when the tool was explicitly named via --only.
-            [[ ${#ONLY_TOOLS[@]} -gt 0 ]] && warn "$tool: skipped — $(uname) is not its platform"
+            [[ ${#ONLY_TOOLS[@]} -gt 0 ]] && caution "$tool: skipped — $(uname) is not its platform"
             continue
         fi
         case "$tool" in

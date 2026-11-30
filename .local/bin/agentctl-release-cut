@@ -51,7 +51,8 @@ log() {
   printf '%s\n' "$*"
 }
 # say: a steady-state line (waiting, not ready), printed but kept out of activity.log.
-say() { printf '%s\n' "$*"; }
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/say.sh"
 fail() { failed=$((failed + 1)); log "FAILED $*"; }
 # notify KEY TITLE MSG: a high page keyed by KEY, so agent-notify's dedupe sends a held or
 # broken cut once per window and not every pass.

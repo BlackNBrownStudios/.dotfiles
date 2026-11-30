@@ -67,7 +67,9 @@ APPDATA="$USERPROFILE/AppData/Roaming"
 
 cyan() { printf '\033[36m==> %s\033[0m\n' "$*"; }
 dim()  { printf '    \033[2m%s\033[0m\n' "$*"; }
-warn() { printf '\033[33m!! %s\033[0m\n' "$*" >&2; }
+SAY_COLOR=1
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"
 
 copy_file() {
     local src="$1" dst="$2"
