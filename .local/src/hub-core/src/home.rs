@@ -120,8 +120,6 @@ pub enum Kind {
     Night,
     /// A NEEDS YOU line of the home-k3s janitor (`signals::janitor`).
     Janitor,
-    /// Critical mail, one row per sender and subject (`signals::mail`).
-    Mail,
     /// A repo whose nightly on main is red.
     Nightly,
     /// An item of `cc:red_now`.
@@ -228,9 +226,9 @@ impl Kind {
         match self {
             // The human's alone: a wait on them, or a call only they make.
             Kind::Ask | Kind::Session | Kind::Queue | Kind::Sheet => Owner::Human,
-            // A raise is their call; the janitor and critical mail are addressed to them (mail
-            // expires by `signals::MAIL_TTL_DAYS`).
-            Kind::Budget | Kind::Janitor | Kind::Mail => Owner::Human,
+            // A raise is their call; the janitor is addressed to them. A critical mail is its
+            // human-sheet row (`Kind::Sheet`), not a kind of its own.
+            Kind::Budget | Kind::Janitor => Owner::Human,
             // A hold the human set: only their word releases it.
             Kind::Hold => Owner::Human,
             // A failed tier-3 task: the Queue tab, its board row open for dispatch.
@@ -256,7 +254,6 @@ impl Kind {
             Kind::Hold => "hold",
             Kind::Night => "night task",
             Kind::Janitor => "home cluster",
-            Kind::Mail => "critical mail",
             Kind::Nightly => "nightly failed",
             Kind::Red => "red now",
         }
@@ -973,7 +970,7 @@ fn decided(state: &Value, items: &[&Item]) -> HashSet<String> {
 /// infra (None until read), ranked: the asks, sessions and queue items only the human can act on
 /// by what their wait costs (`Score::value`), then the `#urgent` sheet to-dos, then the `#high`
 /// ones, each by the same value, then those the judge said a machine could answer, then the conditions:
-/// budget stops, failed night items, janitor lines, critical mail, nightly reds and red-now items. A Stopped row, when dispatch is stopped, comes before all of them.
+/// budget stops, failed night items, janitor lines, nightly reds and red-now items. A Stopped row, when dispatch is stopped, comes before all of them.
 /// This is every kind, unsplit; `build` partitions it by `Kind::owner`. Ages are by the state's own clock, so the order is pure.
 pub fn needs(
     state: &Value,
@@ -1222,24 +1219,6 @@ pub fn needs(
             None,
         ));
     }
-    for m in state["mail"].as_array().into_iter().flatten() {
-        let (from, subject) = (str_of(m, "from"), str_of(m, "subject"));
-        let copies = m["copies"].as_u64().unwrap_or(1);
-        let more = if copies > 1 {
-            format!(", {copies} copies")
-        } else {
-            String::new()
-        };
-        out.push(condition(
-            Kind::Mail,
-            format!("mail:{from}:{subject}"),
-            format!(
-                "Critical mail from {from}: {subject} ({}){more}.",
-                str_of(m, "acct")
-            ),
-            None,
-        ));
-    }
     for m in state["main"].as_array().into_iter().flatten() {
         out.push(Need {
             kind: Kind::Nightly,
@@ -1403,7 +1382,6 @@ pub fn build(
     {
         let what = match u {
             "agent-ask" => "no asks are shown",
-            "comms" => "no critical mail is shown",
             "notes" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
