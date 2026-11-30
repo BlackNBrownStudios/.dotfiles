@@ -4560,6 +4560,27 @@ echo "$2: room"; exit 0
   assert_equal "$(tr '\n' '|' < "$SANDBOX/room.log")" '--source ocfree --model beam-free|--source go --model glm-go|'
 }
 
+@test "canary lanes: a lane whose source a provider hold holds queues nothing, though it has room, so a canary sent back to its lane is not queued again while the hold stands (ar-4554)" {
+  kpi_setup; kpi_fixture; canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_LANES="$SANDBOX/canary-lanes" BENCH_HARNESSES="$SANDBOX/harnesses.json" BENCH_ROOM_CMD=true
+  printf 'agy-claude sonnet\ncodex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"agy-claude":{"source":"agy-3p"},"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho '"'"'{"agy-3p":"a run on agy-3p ended on a provider refusal"}'"'"'\n' "$SANDBOX/holds.log" > "$SANDBOX/bin/holds-stub"
+  chmod +x "$SANDBOX/bin/holds-stub"
+  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: agy-claude/sonnet not queued, agy-3p: a run on agy-3p ended on a provider refusal"
+  [ ! -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
+  [ -f "$CQ/canary-greet-$week-codex-sol.json" ]
+  assert_equal "$(wc -l < "$SANDBOX/holds.log")" 1   # read once a top-up, not once a lane
+  # negative control: no hold stands (an unreadable holds read counts as none), so the lane queues
+  rm "$CQ"/*.json
+  BENCH_HOLDS_CMD=false run "$SUBJECT" canary queue --max 9
+  assert_success
+  [ -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
+}
+
 @test "canary top-up: --max N queues at most N, one task a lane a round, so lanes run together; a rerun queues the rest and a full week queues nothing" {
   kpi_setup; kpi_fixture; canary_fixture
   week=$(date -d "@$T0" +%Gw%V)

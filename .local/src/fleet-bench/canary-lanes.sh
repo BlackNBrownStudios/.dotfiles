@@ -1,7 +1,24 @@
 # shellcheck shell=bash
-# canary-cancel.sh - the two ways a queued canary leaves the queue unrun: canary_retire (an earlier week's) and
-# canary_release (back to its lane). Sourced by fleet-bench, whose say, canary_week, BENCH_CANARY_QUEUE_CMD and
-# CANARY_RELEASE_CANCEL it uses; split out because fleet-bench is at its file cap (shape-grow).
+# canary-lanes.sh - what canary_top_up asks of a lane and its queue: canary_source_why (does the lane's source
+# take a canary now), and the two ways a queued canary leaves the queue unrun, canary_retire (an earlier week's)
+# and canary_release (back to its lane). Sourced by fleet-bench, whose say, canary_week, BENCH_CANARY_QUEUE_CMD,
+# BENCH_HARNESSES, BENCH_HOLDS_CMD, BENCH_ROOM_CMD and CANARY_RELEASE_CANCEL it uses; split out because
+# fleet-bench is at its file cap (shape-grow).
+
+# canary_source_why <harness> <model> -> why the harness's source takes no canary of <model> now, rc 0, or rc 1
+# when it does: no source in BENCH_HARNESSES, a provider hold (CANARY_HOLDS, BENCH_HOLDS_CMD's object that
+# canary_top_up reads once; none when unread), or no room for the source or the model's gateway route (BENCH_ROOM_CMD; a source with room
+# still refuses a route whose daily quota is spent, ar-4601). The same three fleet-dispatch's source_held_why
+# asks, so a canary its canary_return sent back is not queued again while the hold that held it stands (ar-4554).
+canary_source_why() {
+  local h="$1" m="$2" src route why
+  IFS=$'\x1f' read -r src route < <(jq -r --arg h "$h" --arg m "$m" '.harnesses[$h] as $x
+    | [$x.source // "", (($x.models // {})[$m] // "" | if ($x.launcher // $h) == "opencode" then sub("^[^/]*/"; "") else . end)] | join("\u001f")' "$BENCH_HARNESSES" 2>/dev/null)
+  if [ -z "$src" ]; then echo "$h has no source in $BENCH_HARNESSES"; return 0; fi
+  if why=$(jq -er --arg s "$src" '.[$s]? // empty' <<<"${CANARY_HOLDS:-null}" 2>/dev/null); then echo "$src: $why"; return 0; fi
+  if ! why=$($BENCH_ROOM_CMD --source "$src" ${route:+--model "$route"} 2>&1); then echo "${why:-$src has no room}"; return 0; fi
+  return 1
+}
 
 # canary_retire -- cancel the queued canary items of an earlier week than canary_week: a week's set
 # replays the same tasks, so a leftover only spends a slot on last week's lane beside this week's

@@ -41,6 +41,7 @@ canary_return() {
         { say "canaries stay queued: claude-acct room --json gave no sources, so no source's hold can be read"; return 0; }
     fi
     why=$(source_held_why "$h" "$m" "$src") || continue
+    why=${why//$'\n'/; }   # one line: agent-queue cancel takes a one-line --why
     if ! err=$(fleet-bench canary release "$slug" --why "queued ${DISPATCH_STARVED_MIN}m or more and held by its source: $h: $why" 2>&1 >/dev/null); then
       say "canary $slug stays queued, held by its source ($h: $why): fleet-bench canary release refused it${err:+: ${err//$'\n'/; }}"; continue
     fi
