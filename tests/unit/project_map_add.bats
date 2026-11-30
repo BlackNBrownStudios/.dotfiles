@@ -51,7 +51,13 @@ EOF
 #!/usr/bin/env bash
 echo "regen $*" >> "$LOG"
 EOF
-  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR"
+  cat > "$SANDBOX/bin/project-stage-check" <<'EOF'
+#!/usr/bin/env bash
+echo "stage-check $*" >> "$LOG"
+echo "FAIL a brief"
+exit "${STAGE_RC:-0}"
+EOF
+  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR" "$SANDBOX/bin/project-stage-check"
   export REGEN_ANCHOR
 }
 
@@ -219,7 +225,28 @@ EOF
   assert_output "gen zeta in $REPO
 notes --profile beta projects --new zeta
 regen zeta
-doctor"
+doctor
+stage-check zeta"
+}
+
+@test "scaffold: a blocking stage gap is named, not an error; the entry stays" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  STAGE_RC=1 run "$PM" add zeta --type app --scaffold
+  assert_success
+  assert_output --partial "FAIL a brief"
+  assert_output --partial "zeta does not meet its stage yet; meet the FAIL rows above before its first commit"
+  [ -n "$(entry zeta)" ]
+}
+
+@test "scaffold: a stage check that cannot run fails the add and the entry stays" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  STAGE_RC=2 run "$PM" add zeta --type app --scaffold
+  assert_failure
+  assert_output --partial "project-stage-check could not run for zeta (exit 2; the entry stays)"
+  [ -d "$REPO/apps/zeta" ]
+  [ -n "$(entry zeta)" ]
 }
 
 @test "scaffold, run template: a failing generator leaves no folder and the registry alone" {

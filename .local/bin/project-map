@@ -14,7 +14,9 @@
 # is cloned into --repo-dir (or its `dest`/<name>) with history dropped and a fresh `git init`,
 # nothing committed; a `run` template runs its generator in the registered `repo` and registers
 # the `path` it made. Templates are data in .config/project-map/scaffold.json (PROJECT_MAP_SCAFFOLD
-# overrides); a type with no entry there is refused. A failure removes what was cut.
+# overrides); a type with no entry there is refused. A failure removes what was cut. Last it
+# runs `project-stage-check <name>` and prints its rows, so the gaps show before the first commit
+# (a blocking FAIL is named, not an error; a check that cannot run fails the add).
 #
 # forges: one row per checkout in `paths`: the forge its PRs land on (so_forge_remote, the rule
 # agent-land uses), that repo, whether it commits the GitHub mirror workflow, and every remote.
@@ -235,6 +237,18 @@ cmd_add() {
   echo "registry changed in $(realpath "$map"); land it with dotfiles-land"
   if command -v project-map-doctor >/dev/null 2>&1; then
     project-map-doctor || { echo "project-map: the doctor failed (the entry stays); fix what it names" >&2; exit 1; }
+  fi
+
+  # A scaffold commits nothing, so the first commit is still ahead: show what the stage asks
+  # of it. A blocking gap (exit 1) is the to-do list of a new project, not a failed add.
+  if [ "$scaffold" = 1 ] && command -v project-stage-check >/dev/null 2>&1; then
+    local rc=0
+    project-stage-check "$name" || rc=$?
+    case "$rc" in
+      0) ;;
+      1) echo "project-map: $name does not meet its stage yet; meet the FAIL rows above before its first commit" ;;
+      *) echo "project-map: project-stage-check could not run for $name (exit $rc; the entry stays)" >&2; exit 1 ;;
+    esac
   fi
 }
 
