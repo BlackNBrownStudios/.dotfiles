@@ -709,6 +709,7 @@ pub(crate) mod tests {
                     profile: "bnb".into(),
                     project: "demo".into(),
                     agent_open: 1,
+                    tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
                     ..Default::default()
                 },
                 tasks::Project {
@@ -741,6 +742,7 @@ pub(crate) mod tests {
                 playtest: 1,
                 ..Default::default()
             }),
+            tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
             ..Default::default()
         }
     }
@@ -791,7 +793,7 @@ pub(crate) mod tests {
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  5 rows on all; Today 1 | Epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  5 rows on all; Today 1 | Release epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
@@ -1167,7 +1169,10 @@ pub(crate) mod tests {
         v.table.view.state = "all".into();
         assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
-        assert!(s.contains("ROWS  4 rows on all; Today 1 | Epics 0"), "{s}");
+        assert!(
+            s.contains("ROWS  4 rows on all; Today 1 | Release epics 0"),
+            "{s}"
+        );
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),
