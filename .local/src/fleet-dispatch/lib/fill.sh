@@ -521,7 +521,7 @@ promote() {
 # cmd_promote --project P [--profile X] [--agent] [--dispatch] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
 # human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. No load
 # gate: the item starts like any board item (a row gate not yet clear refuses it, promote). --dispatch is a
-# machine caller's pull, capped like dispatch's own (fleet-bench triage's reds, which as a hand start went
+# machine caller's pull, capped like dispatch's own (fleet-triage triage's reds, which as a hand start went
 # past the cap with no make_room); without it a caller with no queue item is the human's hand start.
 # --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's

@@ -1538,12 +1538,12 @@ printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 echo "TRIP: spend still over limit"
 exit 1
 EOF
-  cat >"$SANDBOX/bin/fleet-bench" <<'EOF'
+  cat >"$SANDBOX/bin/fleet-triage" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2" = "triage --route" ] || exit 2
 printf '%s\towned:ar-1\t-\t\n' "$3"
 EOF
-  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-bench"
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
 
   cat >"$AGENT_QUEUE_DIR/running/20261103-100000-red-spend.md" <<'EOF'
 slug: red-spend

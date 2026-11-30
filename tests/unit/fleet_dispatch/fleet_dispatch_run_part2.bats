@@ -268,15 +268,15 @@ load 'run'
 }
 
 @test "triage: a run pass triages before it counts its room, and a dry run does not" {
-  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  stub fleet-triage 'echo "fleet-triage $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_not_called 'fleet-bench triage'
+  assert_not_called 'fleet-triage triage'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_called 'fleet-bench triage'
+  assert_called 'fleet-triage triage'
 }
 
 @test "triage: a failed triage is named in the pass and turns a quiet pass FAILED, and the pass still runs" {
-  stub fleet-bench '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
+  stub fleet-triage '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
   TRIAGE_FAILED='board unreadable' DRY=1
   run settle NOOP 'nothing to do'
   assert_output --partial 'triage failed (board unreadable); nothing to do'
@@ -513,7 +513,7 @@ load 'run'
       exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
   done
-  # The line is on stderr, which fleet-bench triage greps with TRIAGE_ERR_RE: a step name that matches it
+  # The line is on stderr, which fleet-triage triage greps with TRIAGE_ERR_RE: a step name that matches it
   # files a false red (K0u6wr, "reap failed rows"). Step labels differ from their function names for this.
   err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/bin/fleet-bench")
   [[ -n "$err_re" ]] || fail "could not read TRIAGE_ERR_RE's default from fleet-bench"
