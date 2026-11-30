@@ -393,7 +393,7 @@ async function appsCheck(browser, page0) {
       const name = `${width} ${script ? "with" : "without"} script`;
       const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
       try {
-        if (!script) await page.route("**/static/kb-shell.js", (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
+        if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
         await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
         await page.waitForLoadState("networkidle");
         await page.evaluate(async () => { await document.fonts.ready; });
@@ -424,6 +424,16 @@ async function appsCheck(browser, page0) {
             expect(!shut.attr && shut.expanded === "false", `${name}: Escape did not close the menu with aria-expanded false (open ${shut.attr}, expanded ${shut.expanded})`);
             expect(shut.focused, `${name}: Escape did not return focus to the Apps button`);
             expect((await visibleLinks(page)) === 0, `${name}: the app links still show after Escape`);
+            await page.locator(APPS.btn).first().click();
+            expect((await state(page)).attr, `${name}: a click on the button did not open the menu`);
+            await page.mouse.click(viewport.width / 2, viewport.height - 20);
+            const away = await state(page);
+            expect(!away.attr && away.expanded === "false", `${name}: a click outside did not close the menu (open ${away.attr}, expanded ${away.expanded})`);
+            await page.locator(APPS.btn).first().click();
+            await page.locator(APPS.links).first().evaluate((a) => a.addEventListener("click", (e) => e.preventDefault(), { once: true }));
+            await page.locator(APPS.links).first().click();
+            const pick = await state(page);
+            expect(!pick.attr && pick.focused, `${name}: picking an app did not close the menu with focus on the button (open ${pick.attr}, focused ${pick.focused})`);
           }
         }
         const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);

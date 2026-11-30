@@ -12,7 +12,7 @@ class KbShell extends HTMLElement {
   #cur = null;
   #nav = null;
   #watch = null;
-  #onDoc = (e) => { if (!this.contains(e.target)) this.toggle(false); };
+  #onDoc = (e) => { if (!this.contains(e.target)) { this.toggle(false); this.toggleApps(false); } };
   #onKey = (e) => {
     if (e.key !== "Escape") return;
     const apps = this.hasAttribute("apps-open");
@@ -42,7 +42,10 @@ class KbShell extends HTMLElement {
     btn.setAttribute("aria-controls", apps.id);
     btn.addEventListener("click", (e) => { e.stopPropagation(); this.toggleApps(); });
     apps.before(btn);
-    apps.addEventListener("click", (e) => { if (e.target.closest("a")) this.toggleApps(false); });
+    // A pick closes the list and leaves focus on the button, not on a link that just went hidden;
+    // tabbing out of the bar closes it too.
+    apps.addEventListener("click", (e) => { if (e.target.closest("a")) { this.toggleApps(false); btn.focus(); } });
+    this.addEventListener("focusout", (e) => { if (e.relatedTarget && !this.contains(e.relatedTarget)) this.toggleApps(false); });
     this.#appsBtn = btn;
   }
 
