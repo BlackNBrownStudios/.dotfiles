@@ -3447,8 +3447,7 @@ final_item() {
   assert_output --partial "$BOARD:0"
   run grep -c 'check(watch): spend tripped since .*; agent work: the spend watch pages on its own; file the human.s call in it as one agent-ask' "$BOARD"
   assert_output 1
-  run grep -c 'the human decides' "$BOARD"
-  assert_output 0
+  [ "$(grep -c 'the human decides' "$BOARD")" = 0 ]
   run grep -c 'check(watch): nightly tripped since .*; owned by ar-9: its plan owns it; get that work running' "$BOARD"
   assert_output 1
   run grep -c 'tripped since .*; script: dotfiles-deploy' "$BOARD"
@@ -3651,8 +3650,7 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'held by pid'
-  refute_output --partial 'agent work'
-  refute_output --partial 'owned by'
+  refute_output --regexp 'agent work|owned by'
 }
 
 @test "triage: a route the table does not know is unrouted, never a silent sink" {
