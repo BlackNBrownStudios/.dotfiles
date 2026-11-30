@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
+use crate::reading::State;
 use crate::session_actions::{argv as argv_of, Runner};
 
 /// The CLI the page runs.
@@ -50,7 +51,8 @@ pub struct Link {
     pub app: String,
     pub label: String,
     pub url: String,
-    pub note: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
 }
 
 /// `app-flags --json`.
@@ -147,7 +149,7 @@ pub struct App {
     pub path: String,
     /// `applied`, `pending` or `unread`.
     pub rollout: String,
-    pub rollout_text: &'static str,
+    pub rollout_text: Shown,
     /// `ok`, `warn` or `muted`, for the pill.
     pub level: &'static str,
     /// The commit that last changed the file: `cbfce520c, kblack0610, 2026-11-30`.
@@ -166,12 +168,16 @@ pub struct Page {
     pub links: Vec<Link>,
 }
 
-fn rollout(r: &str) -> (&'static str, &'static str) {
-    match r {
-        "applied" => ("the cluster holds these values", "ok"),
-        "pending" => ("committed, not yet in the cluster", "warn"),
-        _ => ("not read: no answer, or no flags ConfigMap", "muted"),
-    }
+fn rollout(r: &str) -> (Shown, &'static str) {
+    let (text, level) = match r {
+        "applied" => ("the cluster holds these values".to_string(), "ok"),
+        "pending" => ("committed, not yet in the cluster".to_string(), "warn"),
+        _ => (
+            State::NotRead("no answer, or no flags ConfigMap".into()).words("flags"),
+            "muted",
+        ),
+    };
+    (Shown::note(&text), level)
 }
 
 pub fn page(raw: Result<Raw, String>) -> Page {

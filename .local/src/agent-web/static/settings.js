@@ -116,7 +116,7 @@ function appsFlag(a, f) {
 }
 
 function appsApp(a) {
-  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(a.rollout_text, APPS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
+  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), APPS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
   const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
     `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">flag</th><th>value</th><th>gates</th><th></th></tr>${a.items.map((f) => appsFlag(a, f)).join("")}</table></div>`;
   return cfold("app:" + a.app, sum, `<div class="sdet">${inner}</div>`, sset.open);
@@ -126,7 +126,7 @@ function appsBody(d) {
   if (!d) return sapps.err ? errPanel(sapps.err, { card: true }) : "";
   const stale = sapps.err ? errPanel(`The last read failed, these are from an earlier one: ${sapps.err}`, { card: true }) : "";
   if (d.error) return secHead("settings-apps", "Apps", 0) + errPanel(d.error, { card: true });
-  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(l.note)}</span></div>`).join("");
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
   return secHead("settings-apps", "Apps", d.apps.length) + stale +
     `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
     `${d.apps.map(appsApp).join("")}${links}</div>`;

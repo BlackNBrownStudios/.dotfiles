@@ -220,8 +220,8 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shown("Tool calls in chat."), confirm: false, ...o });
 const apps = (flags, o = {}) => ({
   error: null, repo: "o/home-config", git_ref: "master",
-  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: "committed, not yet in the cluster", level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
-  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: "In its own admin screen." }], ...o,
+  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shown("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
+  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shown("In its own admin screen.") }], ...o,
 });
 const showApps = (a) => { appsNow = a; show(page([item()])); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
 

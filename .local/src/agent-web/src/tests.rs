@@ -32,7 +32,7 @@ const WARMED: [&str; 23] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 13] = [
+const ON_OPEN: [(&str, &str); 14] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -56,6 +56,10 @@ const ON_OPEN: [(&str, &str); 13] = [
         (
             "project-checks",
             "a project page's checks line, one app's groups; the same two calls, kept 30 s",
+        ),
+        (
+            "settings-apps",
+            "Settings' Apps section, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; the registry groups draw without it",
         ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),
