@@ -213,7 +213,7 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 : "${FLEET_SHEPHERD_TAKEOVER_MIN:=60}" "${FLEET_SHEPHERD_TAKEOVER_TRIES:=2}"
 TAKEOVERS="$LEDGER/.takeover" # close\t<branch>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
 BUDGETS="$LEDGER/.budget"     # <item>\t<budgets reached>\t<extended|parked|pending|left>: each checkpoint, once
-PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change
+PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change; a park that takes clears it
 SHARED_ITEMS="$LEDGER/.shared"  # <fact>\t<item slug | row:<board row>>: what owns each shared red episode
 # The project a shared red's item is filed on: the test failures fleet-sessions reads are the
 # playground's gates, local (UNITY_TEST_FAILURES) and on the runner pool (UNITY_POOL_FAILURES,
@@ -957,7 +957,8 @@ budget_page() { agent-notify -p high -t "$1" -r "file:$LEDGER/log.md" "$2" >/dev
 # store again before it parks, so a PR that closed meanwhile is refused there. The park is why=pr, which no
 # pace line resumes (the owned list in cmd_due skips every why but park) and unpark --all leaves to the PR event
 # (ar-5872). A park refused because the turn is running is pending, as in budget_sample, and tried again every
-# sample: it never falls through to an idle close, which an open PR holds off anyway (close.verdict keep).
+# sample (a live gate shell, agent-land waiting its landing turn, refuses it the same way and is never stopped: the
+# landing would be lost): it never falls through to an idle close, which an open PR holds off anyway (close.verdict keep).
 # A refusal that is not a busy turn is logged once per PR and tried again next sample.
 PR_PARK_JQ='(.sessions // [])[]
   | select(kept | not)
@@ -967,7 +968,7 @@ PR_PARK_JQ='(.sessions // [])[]
       and (.own_asks // 0) == 0 and ((.in_plan_mode // false) | not) and ((.attached // false) | not)
       and (.idle_min // 0) >= $idle
       and all(.session_id, .target, .item.slug; type == "string" and . != "" and (test("[\t\n]") | not)))
-  | [.session_id, .target, .item.slug, (.wait_pr // .pr // "-"), (.wait_repo // "-")] | @tsv'
+  | [.session_id, .target, .item.slug, (.wait_pr // .pr // "-"), (if .wait_pr != null then .wait_repo // "-" else "-" end)] | @tsv'
 pr_park_sample() {
   local sid target slug num repo item ref out st
   touch "$PRPARKS" 2>/dev/null || return 0
@@ -980,9 +981,9 @@ pr_park_sample() {
     [[ "$ref" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$ ]] || continue
     st="$(awk -F'\t' -v s="$sid" -v r="$ref" '$1 == s && $2 == r { print $3 }' "$PRPARKS")"
     if out="$(claude-acct park "$target" --why pr --for "$slug" --pr "$ref" 2>&1)"; then
-      pr_park_mark "$sid" "$ref" parked "pr park: parked $target on $ref, waiting on its checks or its landing turn ($slug)"
+      pr_park_mark "$sid" "$ref" - "pr park: parked $target on $ref, waiting on its checks or its landing turn ($slug)"
     elif [[ "$out" == *"busy mid-turn"* || "$out" == *"background shells"* ]]; then
-      [ "$st" = pending ] || pr_park_mark "$sid" "$ref" pending "pr park: $target waits on $ref ($slug) and parks once its turn ends"
+      [ "$st" = pending ] || pr_park_mark "$sid" "$ref" pending "pr park: $target waits on $ref ($slug) and parks once its turn and background shells end"
     else
       [ "$st" = left ] || pr_park_mark "$sid" "$ref" left "pr park: could not park $target on $ref ($slug): ${out##*: }"
     fi
@@ -991,7 +992,7 @@ pr_park_sample() {
 
 # pr_park_mark <session id> <pr ref> <state> <log line>: one outcome in the ledger and log.md
 pr_park_mark() {
-  { grep -v "^$1"$'\t'"$2"$'\t' "$PRPARKS"; printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } > "$PRPARKS.tmp" && mv "$PRPARKS.tmp" "$PRPARKS"
+  { awk -F'\t' -v s="$1" -v r="$2" '!($1 == s && $2 == r)' "$PRPARKS"; [ "$3" = - ] || printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } > "$PRPARKS.tmp" && mv "$PRPARKS.tmp" "$PRPARKS"
   cmd_log "$4" >/dev/null
 }
 

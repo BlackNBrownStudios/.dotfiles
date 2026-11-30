@@ -3413,6 +3413,13 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   refute_output --partial 'nudge'
 }
 
+@test "pr park: a gate in another repo with no PR named is not joined to the session's own PR number" {
+  pr_setup
+  doc "[$(prrow '{"ci":"PASS","wait_min":25,"wait_repo":"kblack0610/home-config"}')]"
+  run "$SH" check
+  assert_equal "$(cat "$HOME/park.calls")" 'lab/1:1 --why pr --for q1 --pr o/r#12'
+}
+
 @test "pr park: a quiet session with no open PR, a red PR, a short quiet, an ask or green checks outside the lane is not parked" {
   pr_setup
   doc "[$(prrow '{"pr_state":null,"ci":null}')]";                         run "$SH" check
@@ -3444,7 +3451,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   STUB_PANE="$IDLE" run "$SH" check
   STUB_PANE="$IDLE" run "$SH" check
   assert_equal "$(grep -c . "$HOME/park.calls")" 2
-  assert_equal "$(grep -c 'pr park: lab/1:1 waits on o/r#12 (q1) and parks once its turn ends' "$FLEET_SHEPHERD_DIR/log.md")" 1
+  assert_equal "$(grep -c 'pr park: lab/1:1 waits on o/r#12 (q1) and parks once its turn and background shells end' "$FLEET_SHEPHERD_DIR/log.md")" 1
   [ ! -s "$HOME/panel.calls" ]
   unset STUB_PARK_BUSY
   STUB_PANE="$IDLE" run "$SH" check
