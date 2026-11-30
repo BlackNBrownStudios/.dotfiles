@@ -467,6 +467,20 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = d-red-low ]
 }
 
+@test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {
+  "$AQ" add --project game --slug a-high --priority high "a"
+  "$AQ" add --project game --slug b-req-low --priority low --tags "requested" "b"
+  "$AQ" add --project game --slug c-urgent --priority urgent "c"
+  "$AQ" add --project game --slug d-req-normal --priority normal --tags "#requested" "d"
+  "$AQ" add --project game --slug e-agent-req --priority high --tags "requested" "e"
+  sed -i '/^priority:/a asker: agent' "$(item queued e-agent-req)"
+  run bash -c "'$AQ' list --json | jq -r 'select(.state == \"queued\") | .slug'"
+  # urgent first; then the two asks, normal before low as the tier orders them inside the asks; the agent's own #requested follow-up is no ask and
+  # ranks as the high it is, behind a-high by queued time.
+  assert_output $'c-urgent\nd-req-normal\nb-req-low\na-high\ne-agent-req'
+  [ "$("$AQ" next --json | jq -r .slug)" = c-urgent ]
+}
+
 @test "list orders by priority, then queued time, and next is the head" {
   "$AQ" add --project game --slug b-bare "b"
   "$AQ" add --project game --slug c-low --priority low "c"
