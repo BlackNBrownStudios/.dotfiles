@@ -62,7 +62,7 @@ function spgRows(d) {
   };
   return d.rows.length
     ? `<div class="panel scroll"><table class="tbl">${tblHead(t, SPG_COLS)}${d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`).join("")}</table></div>`
-    : `<div class="card muted">${t.total ? "No row matches." : "No row in this window."}</div>`;
+    : tblEmpty(t, "No row in this window.");
 }
 
 // The page shows in place of the list; the way back drops the version from the URL.

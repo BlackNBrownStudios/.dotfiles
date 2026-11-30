@@ -84,7 +84,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert!(a.tv.prompt.is_none(), "row keys do nothing off Rows");
     a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Rows");
+    assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Board");
     let s = screen(&mut a, 140, 30);
     assert!(
         at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 row on mine"),
