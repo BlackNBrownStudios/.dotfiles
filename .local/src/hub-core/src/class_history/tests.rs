@@ -71,8 +71,9 @@ fn a_class_green_every_night_is_clean_with_a_zero_rate() {
 }
 
 #[test]
-fn a_class_failing_one_night_has_a_quarter_rate_and_is_fixed() {
+fn a_class_failing_one_night_has_a_quarter_rate() {
     let mk = |i, res: &str| night(i, vec![suite("A", &[res]), suite("B", &["passed"])]);
+    // a fail that is not the newest night and is followed by a pass, after a pass, is two flips
     let r = fold(
         WF,
         vec![
@@ -86,9 +87,24 @@ fn a_class_failing_one_night_has_a_quarter_rate_and_is_fixed() {
     assert_eq!((a.runs, a.passes, a.fails), (4, 3, 1));
     assert_eq!(
         (a.rate, a.kind, a.clean, a.strip.as_str()),
-        (0.25, Kind::Fixed, 2, ".F..")
+        (0.25, Kind::Flaky, 2, ".F..")
     );
     assert_eq!(a.history, ["passed", "failed", "passed", "passed"]);
+    // a fail at the start that stayed fixed is one flip
+    let r = fold(
+        WF,
+        vec![
+            mk(1, "failed"),
+            mk(2, "passed"),
+            mk(3, "passed"),
+            mk(4, "passed"),
+        ],
+    );
+    let a = row(&r, "A");
+    assert_eq!(
+        (a.rate, a.kind, a.clean, a.strip.as_str()),
+        (0.25, Kind::Fixed, 3, "F...")
+    );
     // the worst class lists first
     assert_eq!(r.rows[0].class, "A");
 }
