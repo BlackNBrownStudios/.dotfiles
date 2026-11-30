@@ -1479,6 +1479,37 @@ esac'
   grep -q '^- \[ \] feat(game): waits on the old drop .*#after/gm-22 <!-- id:gm-23 -->' <<<"$agent"
 }
 
+@test "reap follows a dead #after/ gate to every open row a 'moved:' drop names, and leaves one moved to a file (ar-5747)" {
+  project game beta "$SANDBOX/repos/game"
+  # a human row split into agent rows (the 2026-11-30 playground review): one open, one in progress, one closed
+  row game human hm-30 "- [x] feat(game): netcode marks <!-- id:hm-30 carried:2 dropped: moved: agent rows gm-31, gm-32, gm-33 -->"
+  row game agent gm-31 "- [ ] feat(game): registry stores lag marks $T <!-- id:gm-31 -->"
+  row game agent gm-32 "- [/] feat(game): matches page shows them $T <!-- id:gm-32 -->"
+  row game agent gm-33 "- [x] feat(game): marks schema $T <!-- id:gm-33 -->"
+  row game agent gm-34 "- [ ] feat(game): session pull $T #after/hm-30 <!-- id:gm-34 -->"
+  # moved to a file, no row: nowhere to follow, so it stays for dead_holds and a person
+  row game human hm-35 "- [x] feat(game): ingest a clip <!-- id:hm-35 dropped: moved: improvements.md -->"
+  row game agent gm-36 "- [ ] feat(game): pin bump for the clip $T #after/hm-35 <!-- id:gm-36 -->"
+  # NEGATIVE CONTROL: a drop that names only the gated row itself, or only closed rows, moves nothing
+  row game human hm-37 "- [x] feat(game): folded <!-- id:hm-37 dropped: moved: agent rows gm-38 -->"
+  row game agent gm-38 "- [ ] feat(game): waits on its own move $T #after/hm-37 <!-- id:gm-38 -->"
+  row game human hm-39 "- [x] feat(game): finished elsewhere <!-- id:hm-39 dropped: moved: agent rows gm-33 -->"
+  row game agent gm-40 "- [ ] feat(game): waits on closed work $T #after/hm-39 <!-- id:gm-40 -->"
+  run follow_moved_gates
+  assert_success
+  local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] feat(game): session pull .*#after/gm-31 #after/gm-32 <!-- id:gm-34 -->' <<<"$agent"
+  [[ $agent != *'#after/hm-30'* && $agent != *'#after/gm-33'* ]]
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/hm-30 --add after/gm-31 --add after/gm-32 gm-34' "$NOTES_FIXTURE/calls.log"
+  grep -q 'moved game row gm-34 from #after/hm-30 to #after/gm-31 #after/gm-32: row hm-30 went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q '^- \[ \] feat(game): pin bump for the clip .*#after/hm-35 <!-- id:gm-36 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on its own move .*#after/hm-37 <!-- id:gm-38 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on closed work .*#after/hm-39 <!-- id:gm-40 -->' <<<"$agent"
+  run cmd_starved
+  refute_output --partial 'gm-34 ('
+  assert_output --partial 'gm-36 (game, #after/hm-35: '
+}
+
 @test "file_row says the new row's id, which skip_exits writes into the drop that follow_moved_gates reads (ar-4825)" {
   np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20) <!-- id:hm-20 -->\n'; }
   run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
