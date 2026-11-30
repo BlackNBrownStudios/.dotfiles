@@ -508,6 +508,12 @@ J
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json failed or has no rows'
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  # A candidates read that fails is unreadable, not "dispatch does not list it" for every row.
+  cmd_candidates() { return 1; }
+  run cmd_requested_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: fleet-dispatch candidates failed'
+  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
   stub agent-queue 'exit 1'
   run cmd_requested_stalled
   assert_failure 2
