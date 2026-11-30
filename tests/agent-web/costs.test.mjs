@@ -134,11 +134,11 @@ test("Burn points at Consumers for the keys inside a pool, and lists the pool on
   const paced = acct("alt", { used: 80, gone: 64 });
   const page = (level) => show(board({ burn: burn({ accounts: [paced, pool, key], keys: { head: "1 in lazer, 0 live, tightest reserve 96%", level } }) }));
   const quiet = page("ok");
-  assert.match(quiet, /<span class="muted">KEYS<\/span> <span class="muted">1 in lazer, 0 live, tightest reserve 96%<\/span> <a href="#costs\/consumers">rows in Consumers<\/a>/);
+  assert.match(quiet, /<span class="muted">Keys<\/span> <span class="muted">1 in lazer, 0 live, tightest reserve 96%<\/span> <a href="#costs\/consumers">rows in Consumers<\/a>/);
   assert.ok(quiet.includes("<td>lazer</td>"), "the pool is a Burn row");
   assert.doesNotMatch(quiet, /<td>reserve<\/td>/, "the key is a Consumers row, not a Burn one");
   assert.match(quiet, /<td>alt<\/td>.*?width:80\.0%[^>]*><\/span><i style="left:min\(64\.0%,calc\(100% - 2px\)\)"><\/i>/, "a paced row has its tick, held inside the box");
-  assert.match(page("warn"), /KEYS<\/span> <span class="warn">/, "a key refusing on its own is amber");
+  assert.match(page("warn"), /Keys<\/span> <span class="warn">/, "a key refusing on its own is amber");
   assert.equal(ctx.route("#costs/consumers").arg, "limits", "the pointer opens the inner tab holding Consumers");
 });
 
@@ -666,7 +666,7 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const h = show(board({ day: liveDay() }));
   const t = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-table"'));
   assert.match(t, /<h2 class="sec">Spend table <span class="n">2<\/span><\/h2>/, "a count of the groups");
-  assert.match(t, /<span class="muted">DAY<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
+  assert.match(t, /<span class="muted">Day<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
   assert.match(t, /<div class="seg fseg"><span class="muted">group<\/span><button class="on" data-cv="g" data-cval="who">who<\/button><button class="" data-cv="g" data-cval="project">project<\/button>/);
   assert.match(t, /<button class="on" data-cv="day" data-cval="">last 24h<\/button>/, "the live day is the one on");
   assert.ok(t.indexOf("<td>total</td>") < t.indexOf("<td>queue items</td>"), "the total row is on top");
@@ -732,14 +732,14 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const h = show(board({ history, day }));
   assert.ok(h.indexOf("sec-totals") < h.indexOf("sec-sessions") && h.indexOf("sec-sessions") < h.indexOf("sec-spend") && h.indexOf("sec-spend") < h.indexOf('id="sec-table"'), "the tiles, the spend table, the chart, then the outcomes table");
   assert.match(h, /<details class="csec" data-k="spend" id="sec-spend" open><summary><h2 class="sec">Spend<\/h2><\/summary>/, "open until the reader folds it");
-  assert.match(h, /<div><span class="muted">MONTH<\/span> Nov \$1,579\/day vs Oct \$1,102\/day \(\+43%\)<\/div><div><span class="muted">LAST DAY<\/span> 11-09 \$1,312 vs 7d median \$1,120 \(\+17%\)<\/div>/, "the headline is two facts in the chart's box");
+  assert.match(h, /<div><span class="muted">Month<\/span> Nov \$1,579\/day vs Oct \$1,102\/day \(\+43%\)<\/div><div><span class="muted">Last day<\/span> 11-09 \$1,312 vs 7d median \$1,120 \(\+17%\)<\/div>/, "the headline is two facts in the chart's box");
   const days = h.slice(h.indexOf('id="spend-days"'), h.indexOf("By month"));
   assert.match(days, /class="cc sel" data-key="2026-11-09"/, "the picked day is marked");
   assert.match(days, /data-key="2026-11-08" data-tip="2026-11-08: no figure"><div class="cs"><\/div>/, "a day with no figure is an empty column, never a $0 bar");
   assert.match(days, /height:60%;background:var\(--c1\)"><\/i><i style="height:40%;background:var\(--c-other\)/, "billed under estimated");
   assert.match(h, /By month<\/h3>.*data-key="2026-11"/s);
   assert.match(h, /id="sec-sessions" open><summary><h2 class="sec">Spend table <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /<div><span class="muted">DAY<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
+  assert.match(h, /<div><span class="muted">Day<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
   const sess = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-spend"'));
   assert.doesNotMatch(sess, /spend-dq|data-dq|tfacet|<select/, "no search box, no dropdowns over the sessions");
   assert.match(sess, /<th[^>]*data-label="who"/, "who is a column of the sessions");

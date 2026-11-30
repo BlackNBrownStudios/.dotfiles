@@ -644,7 +644,7 @@ pub const PROJECT_PAGE: [Inner; 9] = [
     },
     Inner {
         id: "rows",
-        title: "Rows",
+        title: "Board",
         sections: &["p-rows"],
     },
     // Build until 2026-11-15: the same table as Projects > Deliverables, so the same name.
