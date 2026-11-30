@@ -45,11 +45,10 @@ dispatch_conf_load() {
 # <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
 # list: the off projects would then all dispatch.
 dispatch_switches() {
-  local out
-  # shellcheck disable=SC2086 # the command is a word list on purpose
-  out=$(${DISPATCH_SWITCHES_CMD:-notes projects --switches}) || {
-    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' \
-      "${DISPATCH_SWITCHES_CMD:-notes projects --switches}" >&2
+  local out cmd="${DISPATCH_SWITCHES_CMD:-notes projects --switches}"
+  # The test seam is one command (a path may hold a space); the default is the word list.
+  if [ -n "${DISPATCH_SWITCHES_CMD:-}" ]; then out=$("$DISPATCH_SWITCHES_CMD"); else out=$(notes projects --switches); fi || {
+    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' "$cmd" >&2
     return 1
   }
   sort -u <<<"$out"
