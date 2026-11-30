@@ -1,13 +1,13 @@
 # Run-type inventory
 
-Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3982 did the same for the models table (fleet-bench reads a record's run type through `run_type_jq` in `.local/lib/run-types.sh`), the rows marked `open` are its follow-up, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`; `fleet-dispatch profiles` prints the profiles.
+Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3937 did the same for the reap witness and the worker ready probe, ar-3982 for the models table (fleet-bench reads a record's run type through `run_type_jq` in `.local/lib/run-types.sh`), the rows marked `open` are its follow-up, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`; `fleet-dispatch profiles` prints the profiles.
 
 ## Reading a row
 
 - Function is the function that holds the branch, `*` for every function of the file, `canary_*` for the functions of that name family, and `(top)` for lines outside any function.
 - Kind: `branch` is an `if` or `case` on a run type, `name` is a list or constant that names run types and decides nothing, `owner` is a function that exists for one run type, `default` is a fallback to one run type.
 - Field is the profile field the branch reads, or the harness-map fact it reads: `host_tool` and `holds_claude_room` come from the map's `launcher`, and `end_classifier` and `outside_ends` are profile fields (ar-3981). The map keeps `launcher` (one source of truth, a profile never copies it); the map's per-harness `end_classifier` stays too, and `fleet_dispatch_run_types.bats` holds it equal to its run type's.
-- Phase is who ticks the row off: `ar-3981` (dispatch, the end and the requeue; still open), `done` (ar-3981 or ar-3982 moved it onto the profiles), `open` (a fleet-bench or rollup reader still to move: ar-3982 moved the models table, its KPIs and the chain's canary test, and filed the rest as a follow-up row) or `keep`.
+- Phase is who ticks the row off: `ar-3981` (dispatch, the end and the requeue; still open), `done` (ar-3981, ar-3982 or ar-3937, which moved the watch and ready-probe branches, moved it onto the profiles), `open` (a fleet-bench or rollup reader still to move: ar-3982 moved the models table, its KPIs and the chain's canary test, and filed the rest as a follow-up row) or `keep`.
 
 ## Completeness
 
@@ -31,12 +31,13 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `cmd_adopt_prs` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/core.sh` | `harness_profiled` | branch | a harness no profile lists takes the profile of its launcher | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `is_canary` | branch | the one test that an item is a canary item | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_pinned` | branch | an item is pinned when its agent is neither claude nor claude-cloud nor its routed one | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verbs trainee-pool, trainee-review, trainee-reject, trainee-patch, canary-close | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `cmd_kit` | branch | a worker's kit is claude, codex, opencode, agy and srt | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | per launcher readiness: codex login, agy usage, an opencode harness with a config_dir | host_tool | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
@@ -92,11 +93,11 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/restore.sh` | `restore_world` | branch | restores only a running claude item | liveness | keep |
 | `.local/src/fleet-dispatch/lib/restore.sh` | `world_lost` | name | merges the saved panes by their claude session id; no run type is chosen | liveness | keep |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `claude_rows` | branch | reap reads the panel rows whose harness is claude | liveness | ar-3981 |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `codex_gone` | branch | the reap witness for a Codex launcher: past the grace, no agent-codex process | liveness | ar-3981 |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `codex_run_live` | owner | reads /proc for the agent-codex process of one item | liveness | ar-3981 |
+| `.local/src/fleet-dispatch/lib/settle.sh` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
+| `.local/src/fleet-dispatch/lib/settle.sh` | `process_run_live` | owner | reads /proc for the run type's process_match process of one item | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `item_sessions` | default | reads an item's .agent with claude as the default run type | default | ar-3981 |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `panel_lists` | branch | a run holds a unit of Claude's pace target only when it is claude or launched by claude-lazer | holds_claude_room | ar-3981 |
-| `.local/src/fleet-dispatch/lib/settle.sh` | `reap_once` | branch | closes a gone run by the claude witness, then the codex one | liveness | ar-3981 |
+| `.local/src/fleet-dispatch/lib/settle.sh` | `panel_lists` | branch | a run holds a unit of Claude's pace target only when its run type's liveness is panel (run_liveness) | liveness | done |
+| `.local/src/fleet-dispatch/lib/settle.sh` | `reap_once` | branch | closes a gone run by the panel witness, then the process one (process_gone): no case on a harness name | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `restoring` | name | reads the claude session ids of the saved pane rows; no run type is chosen | liveness | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `cmd_start` | branch | chooses the harness (claude by default), resume and plan refusals | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `item_brief` | branch | a canary, trainee-review or validate item gets its own brief | item_match | keep |
