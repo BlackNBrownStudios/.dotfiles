@@ -597,28 +597,40 @@ print(s.get("if", ""), s.get("continue-on-error", ""), s.get("run", ""), sep="\n
   assert_output --partial "exit 1"
 }
 
-# notes_faults <wf>: what breaks the notes job's budget (ar-5836), one fault a line: its guard is
-# not 10 minutes, a step after the pick runs whatever the pick says, the shared restore or the
-# build runs on a binary cache hit, or the binary key misses a crate the binary is built from (its
-# path dependencies in Cargo.toml, at any depth).
+# notes_faults <wf>: what breaks the notes job's budget (ar-5836, ar-7074), one fault a line: its
+# guard is not 10 minutes, it does not wait for weights or skip on weights' pick, the weights job
+# does not run the pick or name the job idle when it picks nothing (the gate would read the skip as
+# red), a pick step or a gate on one is left in the job, the shared restore or the build runs on a
+# binary cache hit, or the binary key misses a crate the binary is built from (its path dependencies
+# in Cargo.toml, at any depth).
 notes_faults() {
   python3 -I - "$1" "$BATS_TEST_DIRNAME/../.." <<'PY'
 import os, re, sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["notes"]
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+job, weights = jobs["notes"], jobs["weights"]
 root = sys.argv[2]
 if job.get("timeout-minutes") != 10:
     print(f"timeout-minutes is {job.get('timeout-minutes')}, not 10")
+needs = job.get("needs", [])
+if "weights" not in ([needs] if isinstance(needs, str) else needs):
+    print("does not need weights")
+if "needs.weights.outputs.notes == 'true'" not in str(job.get("if", "")):
+    print("does not skip on the weights pick")
+pick = next((s for s in weights["steps"] if "tests/pick.sh notes" in s.get("run", "")), None)
+if pick is None:
+    print("weights does not run tests/pick.sh notes")
+elif "idle+=(notes)" not in pick["run"]:
+    print("weights does not name notes idle when it picks nothing")
+if "notes" not in weights.get("outputs", {}):
+    print("weights has no notes output")
 steps = job["steps"]
-ids = [s.get("id") for s in steps]
-if "pick" not in ids or "tests/pick.sh notes" not in steps[ids.index("pick")].get("run", ""):
-    print("no pick step running tests/pick.sh notes")
-    sys.exit()
 name = lambda s: s.get("name") or s.get("uses")
-for s in steps[ids.index("pick") + 1:]:
-    cond = s.get("if", "")
-    if "steps.pick.outputs.run == 'true'" not in cond:
-        print(f"{name(s)}: not gated on the pick")
-    if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in cond:
+for s in steps:
+    if "tests/pick.sh notes" in s.get("run", ""):
+        print(f"{name(s)}: picks in the job, which weights does")
+    if "steps.pick" in s.get("if", ""):
+        print(f"{name(s)}: gated on a pick step the job no longer has")
+    if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
         print(f"{name(s)}: runs on a binary cache hit")
 key = next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
 crates, todo = [], [".local/src/notes-cli"]
@@ -637,16 +649,23 @@ for c in crates:
 PY
 }
 
-@test "the notes job runs only what tests/pick.sh notes picks, and the binary cache skips the shared restore" {
+@test "the notes job runs only what weights picks for it, and the binary cache skips the shared restore" {
   run notes_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: one bats step ungated, the build run on a hit, a path dependency left out of
-  # the key, and a raised guard.
-  sed '/^      - name: Inbox triager and planner/{n;d}' "$WF" >"$BATS_TEST_TMPDIR/ungated.yml"
-  run notes_faults "$BATS_TEST_TMPDIR/ungated.yml"
-  assert_output 'Inbox triager and planner, on the real notes: not gated on the pick'
-  sed "/^      - name: Build notes\$/{n;s/ && steps.bin.outputs.cache-hit != 'true'//}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
+  # Negative controls: no skip on the weights pick, a weights job that does not name the job idle,
+  # a step gated on the old in-job pick, the build run on a hit, a path dependency left out of the
+  # key, and a raised guard.
+  sed "/^  notes:\$/,/^  [a-z]/ s/ && needs.weights.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/noskip.yml"
+  assert_output 'does not skip on the weights pick'
+  sed 's/idle+=(notes)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/noidle.yml"
+  assert_output 'weights does not name notes idle when it picks nothing'
+  sed "/^      - name: Credit propose, on the real notes\$/a\\        if: steps.pick.outputs.run == 'true'" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml"
+  assert_output 'Credit propose, on the real notes: gated on a pick step the job no longer has'
+  sed "/^      - name: Build notes\$/{n;s/steps.bin.outputs.cache-hit != 'true'/always()/}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
   run notes_faults "$BATS_TEST_TMPDIR/hit.yml"
   assert_output 'Build notes: runs on a binary cache hit'
   sed "s#, '.local/src/project-map/\*\*'##" "$WF" >"$BATS_TEST_TMPDIR/key.yml"
