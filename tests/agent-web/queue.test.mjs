@@ -125,7 +125,7 @@ const sections = (list, over = {}) => SECS.map(([id, title, pre]) => {
 });
 const items = [
   item("w1", { state: "waiting", type: "feat", size: "m", account: "k1", waits_for: "ask OBAJTo", timing: { in_state: 130, wait: 5, run: 70 } }),
-  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
+  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
   item("q1", { timing: { in_state: 10 } }),
 ];
 const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, done_today: 9, cancelled_today: 2, finished_at: "#log/work", sel: null };

@@ -14,16 +14,18 @@ use hub_core::flow::Rail;
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
-use hub_core::table::Row;
 use hub_core::tasks::Write;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
-use crate::fit::{cell, clip_line, Cell, Table};
+use crate::fit::{cell, clip_line, Table};
 use crate::flowline::{self, LineView};
 use crate::fmt::{clock, heading, Palette};
 use hub_core::display::fmt::{counted, dur_min, usd};
+
+mod cells;
+use cells::{row, HEADER};
 
 /// What a key on the Queue tab asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -314,89 +316,6 @@ fn done_row(i: &Item) -> Result<String, String> {
     Err(format!("{} is done", i.slug))
 }
 
-/// The STATE column: what the item needs, or how it finished.
-fn state(r: &QueueRow, p: Palette) -> Cell {
-    let i = r.item;
-    match i.state {
-        State::Waiting => cell("needs you", p.warn()),
-        State::Running | State::Review if r.stuck() => cell(r.state_word(), p.warn()),
-        State::Running => cell("running", p.good()),
-        State::Review => r.state_word().into(),
-        State::Queued => "ready".into(),
-        State::Done => {
-            let st = i.status.clone().unwrap_or_else(|| "done".into());
-            let style = if st == "ok" || st == "done" {
-                p.good()
-            } else {
-                p.bad()
-            };
-            cell(st, style)
-        }
-    }
-}
-
-/// hub-core `QueueRow::COLUMNS` in capitals, the web table's columns: the sort mark is an index
-/// into that list. The title leads; `#` is the start order of the ready items.
-const HEADER: [&str; 20] = [
-    "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN", "PR", "ROW",
-    "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI",
-];
-
-fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
-    let i = r.item;
-    let pr = match i.pr_link() {
-        Some((label, _)) => label.into(),
-        None if i.unproven() => cell("! none", p.warn()),
-        None => "-".into(),
-    };
-    let or_dash = |v: Option<&str>| match v.map(str::trim) {
-        Some(s) if !s.is_empty() => s.to_string(),
-        _ => "-".into(),
-    };
-    let mut title = i.title();
-    if let Some(n) = &i.note {
-        title = format!("{title}  ({n})");
-    }
-    let prio = or_dash(Some(&i.priority));
-    vec![
-        r.start.map_or(String::new(), |n| n.to_string()).into(),
-        title.into(),
-        or_dash(Some(&i.project)).into(),
-        if prio == "urgent" {
-            cell(prio, p.warn())
-        } else {
-            prio.into()
-        },
-        state(r, p),
-        or_dash(r.val("hold").shown().as_deref()).into(),
-        or_dash(r.val("from").shown().as_deref()).into(),
-        dur_min(r.timing.in_state).into(),
-        dur_min(r.timing.wait).into(),
-        dur_min(r.timing.run).into(),
-        pr,
-        or_dash(r.val("row").shown().as_deref()).into(),
-        or_dash(i.kind.as_deref()).into(),
-        or_dash(i.size.as_deref()).into(),
-        i.points.map_or("-".into(), |n| n.to_string()).into(),
-        or_dash(i.account.as_deref()).into(),
-        or_dash(Some(&i.mode)).into(),
-        or_dash(i.plan_label.as_deref()).into(),
-        or_dash(r.val("session").shown().as_deref()).into(),
-        ci(r.val("ci").shown(), p),
-    ]
-}
-
-/// The CI cell: fleet-sessions' word for the row's own session's PR, as the web's Q_CI_HUE draws
-/// it: red on a failure, amber on jobs that never started.
-fn ci(word: Option<String>, p: Palette) -> Cell {
-    match word.as_deref() {
-        None => "-".into(),
-        Some("fail") => cell("fail", p.bad()),
-        Some("nostart") => cell("nostart", p.warn()),
-        Some(w) => w.to_string().into(),
-    }
-}
-
 /// One `label  value` line of the detail.
 fn kv(k: &str, v: String, p: Palette, w: usize) -> Line<'static> {
     clip_line(
@@ -573,8 +492,7 @@ fn detail(
 }
 
 /// The table's lines (header first), one per drawn row, columns dropped by priority to fit `w`:
-/// PLAN, MODE, ACCT, PTS, SIZE and KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, PR and IN;
-/// STATE, TITLE,
+/// PLAN, MODE, ACCT, PTS, SIZE, KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, PR, IN; STATE, TITLE,
 /// `#`, PROJECT, PRIORITY and HOLD stay longest.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
     Table {
@@ -1071,7 +989,6 @@ pub(crate) mod tests {
                 .map(String::from)
                 .collect()
         };
-        // Every column fits at 190; at 160 MODE and PLAN, last to keep, give way to SESSION and CI.
         assert_eq!(
             heads(190),
             [
