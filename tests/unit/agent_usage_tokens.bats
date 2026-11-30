@@ -29,6 +29,7 @@ snap() { jq -c "$1" "$TOKENS_DIR/2026-01-01.json"; }
   assert_line --index 0 "$TOKENS_DIR/2026-01-01.json"
   assert_equal "$(snap '[.totals.responses, .totals.context, .totals.tool_chars, .context_per_response, .carried_x]')" '[6,179025,4,29837,2]'
   assert_equal "$(snap '[.start_context_median, .merged_prs, .cost_per_merged_pr, .totals.cost_usd, .compactions, .context_per_merged_pr]')" '[27008,2,2.5,5.0,1,89512]'
+  assert_equal "$(snap '.hand_to_compact | [.sessions, .compacted, .prompts_median, .responses_median]')" '[1,1,1,3]'
   assert_equal "$(snap '[.window.start, .window.end, .errors]')" '["2026-01-01T00:00:00+00:00","2026-01-02T00:00:00+00:00",[]]'
   assert_equal "$(snap '[.fleet_cost.total.usd + 0, (.fleet_cost.by_session | length)]')" '[5,2]'
 }

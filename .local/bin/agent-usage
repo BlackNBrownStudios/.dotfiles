@@ -606,8 +606,8 @@ cmd_wakes() {
 # --- burn ------------------------------------------------------------------
 
 # Where a window's tokens went: by account, project, kind and model, per merged PR, first-turn
-# context, waits, cache writes by cause, idle wakes and dream runs. The usage-cleanup skill's
-# numbers; the logic lives in ../lib/agent-usage-burn.py.
+# context, waits, cache writes by cause, idle wakes, hand prompts to the first compaction and dream
+# runs. The usage-cleanup skill's numbers; the logic lives in ../lib/agent-usage-burn.py.
 #
 #   burn [--days 7] [--before YYYY-MM-DD] [--top N] [--sort cost|turns|context] [--json]
 cmd_burn() {
