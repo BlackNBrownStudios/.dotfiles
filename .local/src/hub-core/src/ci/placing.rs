@@ -132,7 +132,7 @@ pub(super) fn starts(
 pub(super) fn fits(all: &[Runner], pools: &[&Pool], need: &[String]) -> Vec<Fit> {
     let mut by: BTreeMap<&str, &str> = BTreeMap::new();
     let rank = |s: &str| {
-        ["idle", "pool", "busy"]
+        ["idle", POOL_FIT, "busy"]
             .iter()
             .position(|x| *x == s)
             .unwrap_or(9)
@@ -148,7 +148,7 @@ pub(super) fn fits(all: &[Runner], pools: &[&Pool], need: &[String]) -> Vec<Fit>
         }
     }
     for p in pools.iter().filter(|p| holds(&p.labels, need)) {
-        by.entry(p.name).or_insert("pool");
+        by.entry(p.name).or_insert(POOL_FIT);
     }
     let mut out: Vec<Fit> = by
         .into_iter()
