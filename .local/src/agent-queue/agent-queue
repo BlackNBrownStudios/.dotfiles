@@ -186,6 +186,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/watch-item.sh"
 # shellcheck source=../src/agent-queue/lib/front.sh
 . "$AQ_BIN/../src/agent-queue/lib/front.sh"   # front_sync, front_label: the ci-front PR label
+# shellcheck source=../src/agent-queue/lib/flow.sh
+. "$AQ_BIN/../src/agent-queue/lib/flow.sh"   # flow_steps: stats --flow from the chain record
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
