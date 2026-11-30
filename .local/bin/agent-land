@@ -291,44 +291,6 @@ checks_by_conclusion() {
   *) fail checks "reading the checks after the watch timed out: the rollup gave no verdict" ;;
   esac
 }
-# gate_label_ask <failed names>: a PR whose only red is gate guard waits on the human's gate-change
-# label, and agent-land, not the session, asks for it: one blocker ask the whole fleet joins, each
-# held PR a line of its context (agent-ask add_context). It asks only when the label is the last
-# thing in the way: the --fail-fast watch stops on gate guard, a one-minute job, while the tests
-# still run, so it watches the rest out first; any other red, or a head behind its base (whose
-# merge-up would push a new head), files nothing. Asks filed early, one per PR per session, drew 28
-# gate-change asks by 2026-11-29, most for a head that moved before it merged (ar-6743). Exits
-# through fail with the ask's id when it files; returns otherwise, and the caller fails as before.
-GATE_ASK_BLOCKER=kblack0610/fleet:gate-change
-gate_label_ask() {
-  local names held labelled id
-  names=$(tr ',' '\n' <<<"$1" | sed 's/^ *//; s/ *$//' | grep -v '^$')
-  if [ -z "$names" ] || grep -qv 'gate guard$' <<<"$names"; then return 0; fi
-  echo "checks: only gate guard is red; watching the other checks out before asking for its label"
-  # Within the checks budget wait_checks set (its deadline), so a slow suite costs no extra wait.
-  local left=$((deadline - SECONDS))
-  [ "$left" -le 0 ] || timeout "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" gh pr checks "$pr" "${R[@]}" --watch -i "$CHECKS_WATCH_INTERVAL" >/dev/null 2>&1 || true
-  # gh exits non-zero while a check fails, and gate guard fails here, so the answer is judged by its
-  # shape: a JSON list of the other checks not yet green. Anything else is a failed read, and files nothing.
-  gh_read held pr checks "$pr" "${R[@]}" --json name,bucket -q '[.[] | select(.bucket != "pass" and .bucket != "skipping" and (.name | endswith("gate guard") | not)) | .name]' || true
-  held=$(jq -er 'if type == "array" then join(", ") else error end' <<<"$held" 2>/dev/null) || {
-    echo "checks: not asking for the gate-change label: the checks read failed: $(lastline "${gh_err:-$held}")"
-    return 0
-  }
-  [ -z "$held" ] || { echo "checks: not asking for the gate-change label yet: $held still red or pending"; return 0; }
-  if ! { git fetch -q "$remote" "$base" 2>/dev/null && git merge-base --is-ancestor "$remote/$base" HEAD; }; then
-    echo "checks: not asking for the gate-change label: the head is behind $remote/$base, and its merge-up pushes a new head"
-    return 0
-  fi
-  gh_read labelled pr view "$pr" "${R[@]}" --json labels -q 'any(.labels[]; .name == "gate-change")' || labelled=false
-  local how="label it"; [ "$labelled" != true ] || how="remove and re-add the label (its head moved)"
-  id=$(agent-ask post --project "${project:-dotfiles}" --blocker "$GATE_ASK_BLOCKER" \
-    --options 'done=you applied gate-change to every PR listed|not-now=leave them held' --recommend 'done' \
-    --why "every other check on each listed PR is green and its branch is current, so the label is the last step" \
-    --context "${pr_ref:-#$pr}: $how" \
-    "Apply the gate-change label to the held PRs listed?" | tail -n 1) || id=''
-  fail checks "gate guard holds ${pr_ref:-#$pr} for the human's gate-change label; ${id:+ask $id lists it, }every other check is green and nothing here needs fixing. Do not file another ask for it"
-}
 had_checks=''
 wait_checks() {
   [ -z "$fj" ] || { fj_wait_checks; return; }
@@ -457,7 +419,6 @@ wait_checks() {
             continue
           fi
         fi
-        gate_label_ask "$failed"
         fail checks "$failed"
       fi
       ;;

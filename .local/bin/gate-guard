@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gate-guard - a pull request that loosens a gate waits for the human's label.
 
-  gate-guard check [--list FILE] [--labels A,B] BASE HEAD    run in the repo's checkout
+  gate-guard check [--hold] [--list FILE] [--labels A,B] BASE HEAD    run in the repo's checkout
   gate-guard label                                          the label's name
 
 `check` diffs HEAD against its merge base with BASE and holds the PR when it:
@@ -14,8 +14,10 @@
   workflow, or adds `continue-on-error: true` to one;
 - edits the list itself or the repo's gate-guard caller (gate-guard.yml in either workflow dir).
 
-A held PR fails unless it carries LABEL, which only the human applies: skip-guard denies an agent
-session adding it. The list is read at the merge base, so a PR cannot unlist a file and edit it in
+By default it only reports: each change is a ::warning:: and the check passes, so no PR waits on a
+label (the human turned the hold off on 2026-11-29, after about 15 relabel asks in a week). With
+--hold, a held PR fails unless it carries LABEL, which only the human applies: skip-guard denies an
+agent session adding it. The list is read at the merge base, so a PR cannot unlist a file and edit it in
 one step. Its format: one `[edit|down|up|max] <glob>` a line, edit when no mode is given, `#` starts a
 comment; the first matching line decides, and `*` matches across `/`. A down, up or max file pairs each
 added line with a removed line of the same text once its numbers and a trailing comma are masked, and compares their
@@ -193,9 +195,11 @@ def event_labels():
 
 
 def check_cmd(argv):
-    list_file, labels, pos, it = None, None, [], iter(argv)
+    list_file, labels, pos, it, hold = None, None, [], iter(argv), False
     for a in it:
-        if a == "--list":
+        if a == "--hold":
+            hold = True
+        elif a == "--list":
             list_file = next(it, None)
         elif a == "--labels":
             labels = [l.strip() for l in (next(it, "") or "").split(",") if l.strip()]
@@ -218,6 +222,11 @@ def check_cmd(argv):
         return 2
     if not found:
         print("gate-guard: no gate loosened (%d listed patterns, base %s)" % (len(rules), mb[:9]))
+        return 0
+    if not hold:
+        for r in found:
+            print("::warning::gate-guard: %s" % r)
+        print("gate-guard: %d gate change(s), reported only: the hold is off (--hold turns it on)" % len(found))
         return 0
     labelled = LABEL in (event_labels() if labels is None else labels)
     tag = "::notice::" if labelled else "::error::"
