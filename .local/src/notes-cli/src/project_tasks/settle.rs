@@ -427,8 +427,9 @@ pub fn rebrief(
 /// text in place: replace it, or add `append` to the end of it. Its place on the sheet, its
 /// checkbox state and its tags stay as they were ([`md::retext_task`]); the one exception is
 /// text-borne tags such as `#plan`, which `--text` drops when it leaves them out, while the
-/// sizing (`#size/x`, `#pts/N`) is kept unless `--text` types its own, and a gate tag
-/// (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept ([`carry_sizing`]).
+/// sizing (`#size/x`, `#pts/N`) is kept unless `--text` types its own, the reason (`#why/`)
+/// unless `--text` types a reason or a priority, and a gate tag (`#ask/<id>`, `#after/<row>`,
+/// `#hold/<res>`) is always kept ([`carry_sizing`]).
 /// A `#c` stamp or `#of/` link typed in `--text` is dropped when the row has one; a typed `#of/`
 /// naming another parent is refused (re-parent with `ptask tag`).
 ///
