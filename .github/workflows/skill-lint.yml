@@ -58,7 +58,8 @@ jobs:
       # so a PR is tested with the linter it changes, and main for everyone else. .claude/hooks
       # holds hand_methods.py, which owns what a valid metadata.replaces row is (BADMETA), and
       # .local/src/docs the systems.md registry metadata.system is checked against (SYSTEM), and
-      # .local/lib the dotfiles-repos.sh that skill-drift sources for PUB and PRIV.
+      # .local/lib the dotfiles-repos.sh that skill-drift sources for PUB and PRIV, and
+      # .local/src/skill-drift its own function libs.
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       - uses: actions/checkout@v4
         with:
@@ -70,6 +71,7 @@ jobs:
             .claude/hooks
             .local/src/docs
             .local/lib
+            .local/src/skill-drift
       # Exits 2 if it finds nothing at all, so a path change that silently empties the
       # input list fails the job instead of reporting success. allow-empty is the one exception.
       - name: Lint skills, commands and agents
