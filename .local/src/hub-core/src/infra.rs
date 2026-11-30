@@ -77,7 +77,7 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         ("ci_alloc", crate::jobpods::alloc_query()),
         // What the pods of other namespaces request on each CI node: taken units too.
         ("ci_other", crate::jobpods::other_query()),
-        // Each node NotReady, quarantined (the degraded taint) or cordoned, for the machine rows'
+        // Each node NotReady, quarantined (the degraded taint), off for CI (the ci-off taint) or cordoned, for the machine rows'
         // state.
         ("node_state", crate::jobpods::node_state_query()),
         // Done today's hours, and the local Unity gate failures (Runners' Local Unity table). An
