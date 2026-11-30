@@ -29,18 +29,6 @@ async fn bounded<T>(max: Duration, read: impl std::future::Future<Output = T>) -
     done
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn the_warm_gives_up_at_its_bound_and_not_before() {
-        let never = std::future::pending::<()>();
-        assert!(!bounded(Duration::from_secs(8), never).await);
-        assert!(bounded(Duration::from_secs(8), async {}).await);
-    }
-}
-
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
 /// visitor after a restart is answered from memory. Which caches it fills, and why each other
@@ -65,4 +53,16 @@ pub(crate) async fn rest(s: Shared) {
         built,
         tests,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_warm_gives_up_at_its_bound_and_not_before() {
+        let never = std::future::pending::<()>();
+        assert!(!bounded(Duration::from_secs(8), never).await);
+        assert!(bounded(Duration::from_secs(8), async {}).await);
+    }
 }
