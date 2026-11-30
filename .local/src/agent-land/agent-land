@@ -41,7 +41,7 @@
 # taken from the session, not named by --item, takes only a PR in its project's repo, and only one it
 # records or whose body names it on an "Item: <slug>" line (own_item).
 # Exit 0 landed, 1 a step failed, 2 usage, 3 a catch-up merge of origin/<base> that conflicts
-# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down. A head pushed after the checks waits on its own
+# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down; 6 a dispatched session waited on its PR's checks past HANDOFF_AFTER and handed the item off to review awaiting that PR (wait_handoff): end the session now with /wind-down, not auto, since dispatch starts a lander or a fix-ci session when the checks finish. A head pushed after the checks waits on its own
 # checks before it merges; the local gate script runs again on a merge of <base> only when the repo's CI
 # doc says it needs one.
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
@@ -126,6 +126,11 @@ CHECKS_QUEUED_POLL="${AGENT_LAND_CHECKS_QUEUED_POLL:-60}"
 CHECKS_WATCH_INTERVAL=30 # gh's default is 10s; a check takes minutes
 CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # bound one gh pr checks --watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
+# A dispatched session waiting on checks past the prompt cache TTL (1h) pays a full cache rewrite on its next call
+# (telemetry lever 1, ar-6496). So once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff
+# hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
+HANDOFF_AFTER="${AGENT_LAND_HANDOFF_AFTER:-2400}"
+case $HANDOFF_AFTER in '' | *[!0-9]*) HANDOFF_AFTER=2400 ;; esac
 CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}"
 # GitHub opens a PR's pull_request run only once it has built the merge ref: seconds on most PRs,
 # minutes on some (80 dotfiles PRs to 2026-11-21: p90 5s, then 111s, 192s, 949s). #1710's came 213s
@@ -214,6 +219,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
 # safe side of a busy base: a re-run starts the count again, and master stays green.
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0 FJ_CATCHUP_MAX=${AGENT_LAND_FJ_CATCHUP_MAX:-3}
 
+LAND_ARGV=("$@") LAND_T0=$SECONDS
 stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" dry=0 partial=0 method=--squash admin=() ran_checks='' verdict='' vnote=''
 implied=${item:+'$AGENT_QUEUE_ITEM'}
 while [ $# -gt 0 ]; do

@@ -633,6 +633,10 @@ pub struct Home {
     /// Main red card and the Queue and Alerts tabs can name what they own.
     #[serde(skip)]
     pub routed: Vec<Need>,
+    /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
+    /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
+    #[serde(serialize_with = "need_rows")]
+    pub decisions: Vec<Need>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
     pub proposals_head: String,
@@ -1290,6 +1294,19 @@ fn by_owner(all: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
     (human, agent)
 }
 
+/// The human's rows split into what needs them now and the day's decisions
+/// (`Need::is_decision`), each ranked from 1 like `by_owner`'s lists.
+fn by_decision(human: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
+    let (mut now, mut day): (Vec<Need>, Vec<Need>) =
+        human.into_iter().partition(|n| !n.is_decision());
+    for list in [&mut now, &mut day] {
+        for (i, n) in list.iter_mut().enumerate() {
+            n.rank = i + 1;
+        }
+    }
+    (now, day)
+}
+
 impl Home {
     /// The proposals agent-propose holds open; a failed read says so among the errors.
     pub fn set_proposals(&mut self, open: &Result<Vec<Proposal>, String>) {
@@ -1393,12 +1410,14 @@ pub fn build(
         h.errors
             .push(format!("{e}, so no human-sheet rows are shown"));
     }
-    (h.needs, h.routed) = by_owner(needs(
+    let (human, routed) = by_owner(needs(
         state,
         queue,
         board.and_then(|b| b.as_ref().ok()),
         infra,
     ));
+    (h.needs, h.decisions) = by_decision(human);
+    h.routed = routed;
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

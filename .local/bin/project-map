@@ -2,13 +2,19 @@
 # project-map - add a project to the registry in one step.
 #
 #   project-map add <name> --type game|app|infra [--lab <profile>]
-#                   [--repo <key> [--path <rel>] | --repo-dir <abs>] [--branch <b>]
+#                   [--repo <key> [--path <rel>] | --repo-dir <abs>] [--branch <b>] [--scaffold]
 #   project-map forges
 #
 # --repo: part of a registered repo; --repo-dir: the project IS that checkout; neither: a
 # key `paths` already holds gains its type and lab, or a project with no code. With --lab it
 # scaffolds the lab project; then it regenerates the anchor and runs project-map-doctor.
 # The edit is left uncommitted in the private checkout; a failed scaffold reverts it.
+#
+# --scaffold cuts the code from the type's template first, then registers it: a `git` template
+# is cloned into --repo-dir (or its `dest`/<name>) with history dropped and a fresh `git init`,
+# nothing committed; a `run` template runs its generator in the registered `repo` and registers
+# the `path` it made. Templates are data in .config/project-map/scaffold.json (PROJECT_MAP_SCAFFOLD
+# overrides); a type with no entry there is refused. A failure removes what was cut.
 #
 # forges: one row per checkout in `paths`: the forge its PRs land on (so_forge_remote, the rule
 # agent-land uses), that repo, whether it commits the GitHub mirror workflow, and every remote.
@@ -26,6 +32,9 @@ usage() {
 
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
+
+# shellcheck source=../src/project-map/lib/scaffold.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/project-map/lib/scaffold.sh"
 
 # splice_members <orig> <want> <name> [<dir>] -- print <orig> with trackers.<name> (and
 # paths.<dir>) taken from <want> inserted as text after each object's last member, in the
@@ -106,7 +115,7 @@ PY
 }
 
 cmd_add() {
-  local name="" type="" lab="" repo="" path="" repo_dir="" branch=""
+  local name="" type="" lab="" repo="" path="" repo_dir="" branch="" scaffold=0
   [ $# -gt 0 ] || usage
   name="$1"; shift
   while [ $# -gt 0 ]; do
@@ -117,6 +126,7 @@ cmd_add() {
       --path) path="${2:-}"; shift 2 ;;
       --repo-dir) repo_dir="${2:-}"; shift 2 ;;
       --branch) branch="${2:-}"; shift 2 ;;
+      --scaffold) scaffold=1; shift ;;
       -h|--help) usage 0 ;;
       *) die "unknown option: $1" ;;
     esac
@@ -143,6 +153,8 @@ cmd_add() {
     die "\"$name\" already names $owner in the registry; pick another"
   fi
 
+  [ "$scaffold" = 0 ] || scaffold_plan "$type" "$name" "$in_paths"
+
   [ -z "$path" ] || [ -n "$repo" ] || die "--path needs --repo"
   [ -z "$repo" ] || [ -z "$repo_dir" ] || die "--repo and --repo-dir are exclusive: part of a repo, or a repo"
   [ "$in_paths" = 0 ] || [ -z "$repo_dir" ] || die "\"$name\" already has a checkout in paths"
@@ -156,21 +168,15 @@ cmd_add() {
       path="${path%/}"
       local checkout; checkout="$(project_repo_path "$repo")"
       # A checkout not on this machine cannot be looked at; the path is taken as given.
-      if [ -n "$checkout" ] && [ -d "$checkout" ] && [ ! -d "$checkout/$path" ]; then
+      if [ "$scaffold" = 0 ] && [ -n "$checkout" ] && [ -d "$checkout" ] && [ ! -d "$checkout/$path" ]; then
         die "--path: $checkout/$path is not a directory"
       fi
     fi
   fi
 
-  if [ -n "$repo_dir" ]; then
-    [ -d "$repo_dir" ] || die "--repo-dir $repo_dir is not a directory"
-    repo_dir="$(realpath "$repo_dir")"
-    local top; top="$(git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)" \
-      || die "--repo-dir $repo_dir is not a git checkout"
-    [ "$(realpath "$top")" = "$repo_dir" ] || die "--repo-dir $repo_dir is inside $top; give the checkout root"
-    if jq -e --arg p "$repo_dir" '.paths // {} | has($p)' "$map" >/dev/null; then
-      die "--repo-dir $repo_dir is already registered as \"$(jq -r --arg p "$repo_dir" '.paths[$p]' "$map")\""
-    fi
+  # A scaffolded repo-dir does not exist yet; it is checked once it has been cut.
+  if [ -n "$repo_dir" ] && [ "$scaffold" = 0 ]; then
+    repo_dir="$(check_repo_dir "$repo_dir")" || exit $?
   fi
 
   if [ -n "$lab" ]; then
@@ -182,10 +188,12 @@ cmd_add() {
       || die "--lab \"$lab\" is not a notes profile ($(tr '\n' ' ' <<<"$profiles"))"
   fi
 
+  [ "$scaffold" = 0 ] || scaffold_cut "$name"
+
   # -- write: jq decides the content, a splice keeps the layout -------------------------
   # Globals, not locals: the EXIT trap runs after this function has returned.
   BACKUP="$(mktemp)"; TMP="$(mktemp)"; WANT="$(mktemp)"
-  trap 'rm -f "$BACKUP" "$TMP" "$WANT"' EXIT
+  trap 'rm -f "$BACKUP" "$TMP" "$WANT"; undo_scaffold' EXIT
   local backup="$BACKUP" tmp="$TMP" want="$WANT"
   cat "$map" > "$backup"
   jq --arg n "$name" --arg type "$type" --arg lab "$lab" --arg repo "$repo" \
@@ -216,6 +224,7 @@ cmd_add() {
     fi
   fi
 
+  SCAFFOLD_CREATED=""   # registered: from here the entry and its code stay
   local regen="${REGEN_ANCHOR:-$HOME/.claude/skills/project-index/regen-anchor.sh}"
   if [ -x "$regen" ]; then
     "$regen" "$name" >/dev/null || echo "project-map: anchor regen failed for $name (the entry stays)" >&2

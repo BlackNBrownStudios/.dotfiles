@@ -41,11 +41,10 @@ every_writer_typed() {
 
 @test "the shell reader and claude-recall agree with the shared golden" {
   local want p t got
-  run python3 -I - "$REPO_ROOT/.local/bin/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("claude_recall", sys.argv[1])
-mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_recall", loader))
-loader.exec_module(mod)
+  run python3 -I - "$REPO_ROOT/.local/src/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+from claude_recall import classify as mod
 for ln in open(sys.argv[2], encoding="utf-8"):
     ln = ln.rstrip("\n")
     if ln and not ln.startswith("#"):

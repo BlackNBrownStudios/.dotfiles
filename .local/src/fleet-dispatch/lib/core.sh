@@ -8,7 +8,7 @@ dispatch_conf_load() {
   local k v missing=()
   while IFS='=' read -r k v; do
     [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
-  done < <(sed -n "s/^\(DISPATCH_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1=\2/p" "$DISPATCH_CONF" 2>/dev/null)
+  done < <(dispatch_conf_pairs "$DISPATCH_CONF")
   for k in "${DISPATCH_CONF_KEYS[@]}"; do [ -n "${!k+x}" ] || missing+=("$k"); done
   if [ "${#missing[@]}" -gt 0 ]; then
     printf 'fleet-dispatch: %s does not set %s (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default\n' \
@@ -32,6 +32,8 @@ dispatch_conf_load() {
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
+# shellcheck source=../../../lib/dispatch-conf.sh
+. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, the conf's one reading (dispatch_conf_load)
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 

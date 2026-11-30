@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""claude-recall - search / list / show raw Claude Code transcripts.
+
+On-demand pull-recall over the verbatim session record that Claude Code writes
+to <account dir>/projects/**/*.jsonl, for every account in claude-acct's accounts
+file (and Claude Cowork's local-agent-mode-sessions on macOS, when present). No index, no daemon, no cloud: it reads the .jsonl on
+each call. ripgrep is used as a fast prefilter when available.
+
+This is the local, skill-friendly equivalent of local-claude-chat-history-mcp:
+same three capabilities (search / list / show), reached via Bash instead of a
+standing MCP server, so it costs zero session context until invoked.
+
+Usage:
+  claude-recall search TERM [--project P] [--branch B] [--since YYYY-MM-DD]
+                           [--role user|assistant] [--regex] [--thinking]
+                           [--context N] [--limit N] [--all-files] [--ignore-case/-i]
+  claude-recall list [--project P] [--limit N]
+  claude-recall show SESSION_ID_OR_PREFIX [--thinking]
+  claude-recall stats [--days N | --since DATE|ISO] [--kind slash,skill,agent,intent,prompt,
+                                                           body,read,script,mention]
+                      [--origin interactive|auto|all] [--by week|project] [--top K]
+                      [--min N] [--min-words N] [--project P] [--json]
+  claude-recall roots     # the dirs read, one per account, with session counts
+  claude-recall answer-lag [--days N | --since DATE|ISO] [--over N] [--project P] [--json]
+  claude-recall tool-output [--days N | --since DATE|ISO]
+                            [--by tool|command|filetype|kind|day|week|project]...
+                            [--top K] [--json]
+
+Examples:
+  claude-recall search "privacy overlay" --project dotfiles --since 2026-07-01
+  claude-recall search "TODO|FIXME" --regex --role assistant
+  claude-recall list --project brightsign
+  claude-recall show 15eeee34
+  claude-recall stats --kind prompt --origin interactive --min 3   # skill candidates
+  claude-recall stats --kind agent --by week
+  claude-recall tool-output --by command          # which Bash commands fill the context, and their wall time
+  claude-recall tool-output --by filetype         # which kinds of file reads fill it
+  claude-recall tool-output --by skill            # the tokens each skill's spans spent
+
+Code: the commands sit in the package `claude_recall` beside this file, in .local/src/claude-recall, a part importing only the ones
+before it in this list; this entry keeps `main` and the argument parser (.local/bin/claude-recall is a link to it):
+  base         account roots, transcript line parsing, ANSI colour, the --since/--until window, shared session and text helpers
+  commands     reading a Bash call: command heads, shell structure, the file a read names
+  classify     who typed a prompt (fleet or human), a session's kind, the hook and panel-conf tables those read
+  search       search
+  sessions     list, show, cards, roots
+  stats        stats
+  tool_output  tool-output
+  tool_calls   tool-calls and the read discipline
+  answer_lag   answer-lag
+"""
+import argparse
+import os
+import sys
+
+# the package lives in .local/src/claude-recall, beside the other tools' folders (shape-grow keeps `.local/lib` for what several tools share)
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from claude_recall.answer_lag import cmd_answer_lag
+from claude_recall.base import bound_arg
+from claude_recall.search import cmd_search
+from claude_recall.sessions import cmd_cards, cmd_list, cmd_roots, cmd_show
+from claude_recall.stats import DEFAULT_KINDS, STATS_KINDS, cmd_stats
+from claude_recall.tool_calls import cmd_tool_calls
+from claude_recall.tool_output import LONG_TURNS, cmd_tool_output, tool_output_by
+
+
+def main():
+    p = argparse.ArgumentParser(prog="claude-recall", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("search", help="full-text/regex search across transcripts")
+    s.add_argument("term")
+    s.add_argument("--project", "-p", help="substring match on project (cwd basename)")
+    s.add_argument("--branch", "-b", help="exact gitBranch match")
+    s.add_argument("--since", help="only messages on/after YYYY-MM-DD")
+    s.add_argument("--role", choices=["user", "assistant"])
+    s.add_argument("--regex", action="store_true", help="treat TERM as a regex")
+    s.add_argument("--thinking", action="store_true", help="include thinking blocks")
+    s.add_argument("--ignore-case", "-i", action="store_true")
+    s.add_argument("--context", type=int, default=120, help="chars of snippet context")
+    s.add_argument("--limit", type=int, default=20, help="max matches, newest first; the scan stops "
+                   "once older files cannot beat them (0 = all)")
+    s.add_argument("--all-files", action="store_true",
+                   help="read every candidate file: no mtime skip for --since, no early stop at --limit")
+    s.set_defaults(func=cmd_search)
+
+    ls = sub.add_parser("list", help="recent sessions with titles")
+    ls.add_argument("--project", "-p")
+    ls.add_argument("--limit", type=int, default=30, help="max sessions (0 = all)")
+    ls.set_defaults(func=cmd_list)
+
+    sh = sub.add_parser("show", help="print a full session by id/prefix")
+    sh.add_argument("session")
+    sh.add_argument("--thinking", action="store_true")
+    sh.set_defaults(func=cmd_show)
+
+    cd = sub.add_parser("cards", help="one TSV summary row per session (index feed)")
+    cd.add_argument("--since-mtime", type=float, default=0,
+                    help="only sessions whose transcript changed after this epoch")
+    cd.add_argument("--verbose", "-v", action="store_true", help="count to stderr")
+    cd.set_defaults(func=cmd_cards)
+
+    st = sub.add_parser("stats", help="count slash commands, skills, subagents, repeated prompts")
+    st.add_argument("--days", type=int, default=30, help="window in days (default 30)")
+    st.add_argument("--since", type=bound_arg, help="window start, as tool-output (overrides --days)")
+    st.add_argument("--kind", help="comma list of " + ",".join(STATS_KINDS) + " (default "
+                    + ",".join(DEFAULT_KINDS) + "; body, read, script and mention are the skill-use "
+                    "signals skill-drift adds to skill and slash; bypass counts calls matching a skill's "
+                    "metadata.replaces that ran, denied the ones a hook refused)")
+    st.add_argument("--origin", choices=["interactive", "auto", "all"], default="all",
+                    help="interactive = a turn in a CLI session (typed, or a dispatched task); "
+                         "auto = headless, /loop fires, peer messages")
+    st.add_argument("--by", choices=["week", "project"], help="split counts by ISO week or repo")
+    st.add_argument("--top", type=int, default=20, help="rows per kind and bucket (0 = all)")
+    st.add_argument("--min", type=int, default=1, help="drop rows seen in fewer sessions")
+    st.add_argument("--min-words", type=int, default=3,
+                    help="prompts shorter than this after masking are not counted")
+    st.add_argument("--project", "-p", help="substring match on repo")
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=cmd_stats)
+
+    to = sub.add_parser("tool-output", help="token use and the tool output behind it")
+    to.add_argument("--days", type=int, default=7, help="window in days (default 7)")
+    to.add_argument("--since", type=bound_arg, help="window start: YYYY-MM-DD (a local day) or an ISO time "
+                                     "(overrides --days)")
+    to.add_argument("--until", type=bound_arg, help="window end, exclusive, in the same forms (default now)")
+    to.add_argument("--long-turns", type=int, default=LONG_TURNS,
+                    help=f"responses without a compaction that make a long run (default {LONG_TURNS})")
+    to.add_argument("--by", type=tool_output_by, action="append",
+                    help="tool, command, filetype, kind, session, day, week or project; command = Bash "
+                         "calls by command head; filetype = Read and sed/cat/head/tail by the file's "
+                         "class and extension; kind = main session or subagent; session = the session "
+                         "that pays (a subagent's parent). Two of the first five, comma-joined "
+                         "(session,tool), give a row per pair. skill (or session,skill) = responses by "
+                         "the skill span they ran in, a subagent's in the span that started it. "
+                         "Repeat --by for several cuts from one "
+                         "scan (default tool); --json then maps each cut to its rows")
+    to.add_argument("--top", type=int, default=25, help="rows for tool/command/project (0 = all)")
+    to.add_argument("--project", "-p", help="substring match on repo")
+    to.add_argument("--json", action="store_true")
+    to.set_defaults(func=cmd_tool_output)
+
+    tc = sub.add_parser("tool-calls", help="what tool calls cost in responses, by session kind")
+    tc.add_argument("--days", type=int, default=7, help="window in days (default 7)")
+    tc.add_argument("--since", type=bound_arg, help="window start, as tool-output (overrides --days)")
+    tc.add_argument("--until", type=bound_arg, help="window end, exclusive, as tool-output")
+    tc.add_argument("--top", type=int, default=15, help="rows per group (0 = all)")
+    tc.add_argument("--project", "-p", help="substring match on repo")
+    tc.add_argument("--json", action="store_true")
+    tc.set_defaults(func=cmd_tool_calls)
+
+    al = sub.add_parser("answer-lag", help="tool calls before the first answer to a question the human typed")
+    al.add_argument("--days", type=int, default=3, help="window in days (default 3)")
+    al.add_argument("--since", type=bound_arg, help="window start, as tool-output (overrides --days)")
+    al.add_argument("--until", type=bound_arg, help="window end, exclusive, as tool-output")
+    al.add_argument("--over", type=int, default=5, help="count questions with more calls than this before the answer")
+    al.add_argument("--top", type=int, default=15, help="slowest questions listed (0 = all)")
+    al.add_argument("--project", "-p", help="substring match on repo")
+    al.add_argument("--json", action="store_true")
+    al.set_defaults(func=cmd_answer_lag)
+
+    rt = sub.add_parser("roots", help="the transcript dirs read here (every Claude account's), with session counts")
+    rt.set_defaults(func=cmd_roots)
+
+    a = p.parse_args()
+    sys.exit(a.func(a) or 0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
