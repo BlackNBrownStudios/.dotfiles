@@ -161,9 +161,8 @@ fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
     clip_line(Line::styled(why.to_string(), p.bad()), w)
 }
 
-/// The live switches: the pause, the machine mode, the holds and the watches. Read-only here.
-fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![heading("FLEET PAUSE".into(), p, w)];
+/// The fleet pause: since when and why, or running.
+fn pause_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.pause.error {
         out.push(failed(e, p, w));
     } else if l.pause.paused {
@@ -186,8 +185,10 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     } else {
         out.push(clip_line(Line::raw("running"), w));
     }
-    out.push(Line::raw(""));
-    out.push(heading("MACHINE MODE".into(), p, w));
+}
+
+/// The machine mode, and what the clock wants when it was set by hand.
+fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.mode.error {
         out.push(failed(e, p, w));
     } else {
@@ -230,8 +231,10 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
             ));
         }
     }
-    out.push(Line::raw(""));
-    out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
+}
+
+/// The holds: one row each, or none held.
+fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.holds.error {
         out.push(failed(e, p, w));
     } else if l.holds.rows.is_empty() {
@@ -261,13 +264,11 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
             .fit(w, p.head()),
         );
     }
-    out.push(Line::raw(""));
+}
+
+/// The watches: state and whether each is paused.
+fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     let ws = &l.watches;
-    out.push(heading(
-        format!("WATCHES  {} tripped, {} paused", ws.tripped, ws.paused),
-        p,
-        w,
-    ));
     if let Some(e) = &ws.error {
         out.push(failed(e, p, w));
     } else {
@@ -297,6 +298,26 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
             .fit(w, p.head()),
         );
     }
+}
+
+/// The live switches: the pause, the machine mode, the holds and the watches. Read-only here.
+fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![heading("FLEET PAUSE".into(), p, w)];
+    pause_lines(l, p, w, &mut out);
+    out.push(Line::raw(""));
+    out.push(heading("MACHINE MODE".into(), p, w));
+    mode_lines(l, p, w, &mut out);
+    out.push(Line::raw(""));
+    out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
+    holds_lines(l, p, w, &mut out);
+    out.push(Line::raw(""));
+    let ws = &l.watches;
+    out.push(heading(
+        format!("WATCHES  {} tripped, {} paused", ws.tripped, ws.paused),
+        p,
+        w,
+    ));
+    watches_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
     out.push(clip_line(
         Line::styled(
