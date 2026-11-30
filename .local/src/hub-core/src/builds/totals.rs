@@ -15,9 +15,6 @@ use serde::Serialize;
 use super::{Run, RECENT_SECS};
 use crate::run_detail::money_text;
 
-/// The class of a row the ledger has not classified yet.
-const UNCLASSED: &str = "unclassed";
-
 /// One class's totals over one span of time.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Window {
@@ -29,6 +26,8 @@ pub struct Window {
     pub cost_usd: Option<f64>,
     /// Minutes of the fetched runs that have no price.
     pub unpriced_min: f64,
+    /// `12 runs, 4.2h, $3.10` (`says`), so no surface words the totals again.
+    pub says: String,
 }
 
 impl Window {
@@ -39,6 +38,8 @@ impl Window {
         self.runner_min += min;
         match r.cost_usd {
             Some(c) => self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + c),
+            // No minutes cost nothing at any rate: a run that never started is $0, not unknown.
+            None if min == 0.0 => self.cost_usd = Some(self.cost_usd.unwrap_or(0.0)),
             None => self.unpriced_min += min,
         }
     }
@@ -76,11 +77,7 @@ pub struct ClassTotal {
 pub fn class_totals(rows: &[Run], now: i64) -> Vec<ClassTotal> {
     let mut by: BTreeMap<&str, ClassTotal> = BTreeMap::new();
     for r in rows {
-        let class = if r.class.is_empty() {
-            UNCLASSED
-        } else {
-            &r.class
-        };
+        let class = r.class_label();
         let t = by.entry(class).or_insert_with(|| ClassTotal {
             class: class.to_string(),
             ..Default::default()
@@ -91,6 +88,10 @@ pub fn class_totals(rows: &[Run], now: i64) -> Vec<ClassTotal> {
         }
     }
     let mut out: Vec<ClassTotal> = by.into_values().collect();
+    for t in &mut out {
+        t.day.says = t.day.says();
+        t.month.says = t.month.says();
+    }
     out.sort_by(|a, b| {
         b.month
             .runner_min
@@ -161,6 +162,12 @@ mod tests {
         assert_eq!(t[0].month.says(), "2 runs, 0.2h, $0.08 (1 not fetched)");
         let none = class_totals(&[run("gate", 600, None)], NOW);
         assert_eq!(none[0].month.says(), "1 run, 0.0h, - (1 not fetched)");
+    }
+
+    #[test]
+    fn a_run_that_never_started_cost_nothing_and_says_so() {
+        let t = class_totals(&[run("gate", 600, Some((0.0, None)))], NOW);
+        assert_eq!(t[0].month.says, "1 run, 0.0h, $0.00");
     }
 
     #[test]

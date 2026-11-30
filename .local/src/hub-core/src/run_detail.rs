@@ -171,8 +171,7 @@ pub struct RunDetail {
     pub before_first_job: Option<i64>,
     /// Every job's run time added up.
     pub runner_time: i64,
-    /// The run's class from its ledger row (`gate`, `full`, `unclassed`, ...); `-` for a row
-    /// written before classes.
+    /// The run's class from its ledger row (`gate`, `full`, `unclassed`, ...).
     pub class: String,
     /// Billed minutes added up over the jobs that have them.
     pub billed_min: f64,
@@ -325,11 +324,7 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         .filter_map(|r| r.billed_min)
         .sum();
     let cost_line = money_text(cost_usd, unpriced_min);
-    let class = if run.class.is_empty() {
-        "-".to_string()
-    } else {
-        run.class.clone()
-    };
+    let class = run.class_label().to_string();
     let ended = run.ended_at.as_deref().and_then(crate::fleet::ts);
     let (coverage, coverage_text) = match rec {
         Some(r) if r.source == crate::run_page::LIVE_SOURCE => (

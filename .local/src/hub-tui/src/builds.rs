@@ -182,7 +182,7 @@ fn class_totals_line(t: &[builds::ClassTotal]) -> Option<String> {
     let parts: Vec<String> = t
         .iter()
         .filter(|c| c.month.fetched > 0)
-        .map(|c| format!("{}: {}", c.class, c.month.says()))
+        .map(|c| format!("{}: {}", c.class, c.month.says))
         .collect();
     (!parts.is_empty()).then(|| format!("{KEEP_DAYS} days by class: {}", parts.join("; ")))
 }
@@ -610,11 +610,7 @@ fn run_row(r: &Run, p: Palette, now: i64) -> Vec<Cell> {
         state,
         r.repo.clone().into(),
         r.workflow.clone().into(),
-        if r.class.is_empty() {
-            "-".into()
-        } else {
-            r.class.clone().into()
-        },
+        r.class_label().to_string().into(),
         r.branch.clone().into(),
         took.into(),
         r.usual
@@ -710,12 +706,16 @@ pub mod tests {
             !head(&b).iter().any(|l| l.contains("by class")),
             "no minutes, no line"
         );
-        let w = |runs, min, usd| builds::Window {
-            runs,
-            fetched: runs,
-            runner_min: min,
-            cost_usd: usd,
-            ..Default::default()
+        let w = |runs, min, usd| {
+            let mut w = builds::Window {
+                runs,
+                fetched: runs,
+                runner_min: min,
+                cost_usd: usd,
+                ..Default::default()
+            };
+            w.says = w.says();
+            w
         };
         b.class_totals = vec![builds::ClassTotal {
             class: "gate".into(),

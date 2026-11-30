@@ -26,17 +26,10 @@ const runEta = (t) => (!t ? "-" : t * 1e3 < Date.now() ? `+${secs(Date.now() / 1
 const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
 
 // What each class of run cost: runs, runner hours and dollars over 24 hours and the window, one fold
-// above the runs. A priced total is dollars, an unpriced one its minutes: never $0 for a run no rate priced.
-const moneyText = (w) => {
-  const unpriced = w.unpriced_min > 0 ? `${Math.round(w.unpriced_min)}m no rate` : "";
-  const usd = w.cost_usd == null ? "" : `$${w.cost_usd.toFixed(2)}`;
-  const text = [usd, unpriced].filter(Boolean).join(" + ") || "-";
-  return w.fetched < w.runs ? `${text} (${w.runs - w.fetched} not fetched)` : text;
-};
+// above the runs, each cell worded by hub-core (`Window::says`).
 function classTotals(rows, folds) {
   if (!(rows || []).length) return "";
-  const cell = (w) => `${w.runs} runs, ${(w.runner_min / 60).toFixed(1)}h, ${moneyText(w)}`;
-  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(cell(c.day))}</td><td class="n">${esc(cell(c.month))}</td></tr>`;
+  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(c.day.says)}</td><td class="n">${esc(c.month.says)}</td></tr>`;
   const t = `<table class="tbl"><tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>${rows.map(tr).join("")}</table>`;
   return cfold("bld-classes", "<b>Cost by class</b>", t, folds);
 }

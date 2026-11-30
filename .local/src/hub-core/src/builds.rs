@@ -187,6 +187,15 @@ impl RunTime {
 }
 
 impl Run {
+    /// Its class as every surface words it: `unclassed` for a row the ledger has not classified.
+    pub fn class_label(&self) -> &str {
+        if self.class.is_empty() {
+            "unclassed"
+        } else {
+            &self.class
+        }
+    }
+
     /// Each PR the run built as `owner/repo#N`, the id a queue item's PR carries.
     pub fn pr_refs(&self) -> Vec<String> {
         self.prs
@@ -251,7 +260,7 @@ impl Row for Run {
             "repo" => text(&self.project()),
             "forge" => text(&self.forge),
             "workflow" => text(&self.workflow),
-            "class" => text(&self.class),
+            "class" => Val::Text(self.class_label().to_string()),
             "branch" => text(&self.branch),
             "event" => text(&self.event),
             "state" => text(&self.state),

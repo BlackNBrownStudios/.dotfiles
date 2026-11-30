@@ -876,8 +876,8 @@ fn a_run_row_carries_its_class_and_cost_as_a_filterable_column() {
     );
     assert_eq!(
         (by(2).val("class"), by(2).val("cost")),
-        (Val::None, Val::None),
-        "no class and no cost are unknown, not $0"
+        (Val::Text("unclassed".into()), Val::None),
+        "no class is unclassed and no cost is unknown, not $0"
     );
     assert_eq!(
         (by(1).val("class"), by(1).val("cost")),

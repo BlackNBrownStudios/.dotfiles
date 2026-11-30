@@ -287,18 +287,18 @@ test("the runs carry no Run times fold, and their counts are Runners' failed 24h
   assert.equal(run("failed24h()"), "", "none failed draws nothing");
 });
 
-test("the runs total each class over 24 hours and the window, an unpriced run as minutes", () => {
-  const w = (o) => ({ runs: 2, fetched: 2, runner_min: 120, cost_usd: 0.96, unpriced_min: 0, ...o });
+test("the runs total each class over 24 hours and the window, worded by the server", () => {
+  const w = (says) => ({ runs: 2, says });
   showBuilds(bdata({ class_totals: [
-    { class: "gate", day: w({ runs: 1, runner_min: 30, cost_usd: 0.24 }), month: w() },
-    { class: "release", day: w({ runs: 0, fetched: 0, runner_min: 0, cost_usd: null }), month: w({ cost_usd: null, unpriced_min: 45, fetched: 1 }) },
+    { class: "gate", day: w("1 run, 0.5h, $0.24"), month: w("2 runs, 2.0h, $0.96") },
+    { class: "release", day: w("0 runs, 0.0h, -"), month: w("2 runs, 2.0h, 45m no rate (1 not fetched)") },
   ] }));
   const h = runs.innerHTML;
   assert.match(h, /<b>Cost by class<\/b>/);
-  assert.match(h, /<td>gate<\/td><td class="n">1 runs, 0.5h, \$0.24<\/td><td class="n">2 runs, 2.0h, \$0.96<\/td>/);
-  assert.match(h, /<td>release<\/td><td class="n">0 runs, 0.0h, -<\/td><td class="n">2 runs, 2.0h, 45m no rate \(1 not fetched\)<\/td>/, "no price is minutes, not $0");
+  assert.match(h, /<td>gate<\/td><td class="n">1 run, 0.5h, \$0.24<\/td><td class="n">2 runs, 2.0h, \$0.96<\/td>/);
+  assert.match(h, /<td>release<\/td><td class="n">0 runs, 0.0h, -<\/td><td class="n">2 runs, 2.0h, 45m no rate \(1 not fetched\)<\/td>/);
   showBuilds();
-  assert.doesNotMatch(runs.innerHTML, /Cost by class/, "no minutes yet, no fold");
+  assert.doesNotMatch(runs.innerHTML, /Cost by class/, "no totals, no fold");
 });
 
 test("the runs carry no Quarantine fold: the quarantine is Tests' table", () => {
