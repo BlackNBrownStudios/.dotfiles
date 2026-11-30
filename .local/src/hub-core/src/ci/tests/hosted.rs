@@ -146,9 +146,13 @@ fn github_hosted_is_a_machine_row_counted_once() {
     // Its jobs by repo are its work, so the dropdown's row says what runs there.
     let work: Vec<(&str, u32)> = row.work.iter().map(|w| (w.repo.as_str(), w.n)).collect();
     assert_eq!(work, [(".dotfiles", 32), ("web", 8)]);
-    // Negative control: no machine of ours gets hosted work.
+    // Negative control: every machine of ours keeps its own runners' work, each with its set.
     let ours = i.ci.glance.machines.iter().filter(|h| h.host != HOSTED);
-    assert!(ours.flat_map(|h| &h.work).all(|w| w.set != HOSTED));
+    assert!(
+        ours.clone().any(|h| !h.work.is_empty()),
+        "the fixture runs work of ours"
+    );
+    assert!(ours.flat_map(|h| &h.work).all(|w| !w.set.is_empty()));
     // With a kind unread the head is the machine rows' count: the hosted row once, not twice.
     let mut u = crate::machines::tests::fleet();
     hosted(&mut u);

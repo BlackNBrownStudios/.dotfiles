@@ -36,7 +36,7 @@ pub fn hosted_running(infra: &Infra) -> Option<u32> {
 }
 
 /// What runs on machine `host`, taken from `work` (`work_by_host`); for `HOSTED`, GitHub's own
-/// runners' jobs by repo, the most first (`hosted`), so its row says what runs there.
+/// runners' jobs by repo, the most first (`hosted`), with no set, since the machine is the place.
 pub(super) fn work_of(
     work: &mut BTreeMap<String, Vec<Work>>,
     infra: &Infra,
@@ -47,7 +47,6 @@ pub(super) fn work_of(
         None if host == HOSTED => hosted(infra)
             .into_iter()
             .map(|h| Work {
-                set: HOSTED.into(),
                 repo: h.repo,
                 n: h.n,
                 ..Default::default()
