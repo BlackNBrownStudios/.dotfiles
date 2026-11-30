@@ -89,10 +89,11 @@ setup() {
   # Control: the lib itself reads it, so the pattern below can match and does not pass by matching nothing.
   run grep -cE '\.projects|has\("projects"\)' "$REPO_ROOT/.local/lib/harness-projects.sh"
   assert_success
-  # A harness's reads are `.harnesses[$h].projects` or a `has("projects")` on a harness; the stacks and classes
-  # carry their own `projects` and do not match.
-  run grep -rnE --exclude=harness-projects.sh -e '\.harnesses\[[^]]*\]\.projects' -e '\.harnesses\[[^]]*\] *\| *has\("projects"\)' \
-    "$REPO_ROOT/.local"
+  # A harness's read names `.harnesses[...]` and `projects` on one line (`.projects`, `| has("projects")`, `| type == ... has("projects")`);
+  # the stacks and classes carry their own `projects` on lines that do not name a harness. Covers the code roots; the
+  # private overlay is its own repo.
+  run grep -rnE --exclude=harness-projects.sh -e '\.harnesses\[[^]]*\].*projects' \
+    "$REPO_ROOT/.local" "$REPO_ROOT/.config" "$REPO_ROOT/.claude"
   assert_failure 1
   assert_output ''
 }
