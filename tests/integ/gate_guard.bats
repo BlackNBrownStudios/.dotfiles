@@ -393,7 +393,10 @@ report() { run "$GG" report "$@"; }
   assert_success
   run jq -c '[.changes[].pr]' <<<"$output"
   assert_output '[11,13]'
-  # a lazy fetch is a child `git fetch` of the process that needed the blob; the one prefetch is a direct run
+  # the two prefetch requests are direct `git fetch --stdin` runs; a lazy fetch is a child `git fetch` of the process that needed the blob
+  [ -s "$BATS_TEST_TMPDIR/trace" ]
+  run bash -c "grep '\"event\":\"start\"' '$BATS_TEST_TMPDIR/trace' | grep -c -F 'origin\",\"--stdin'"
+  assert_output '2'
   run bash -c "grep '\"event\":\"child_start\"' '$BATS_TEST_TMPDIR/trace' | grep -c '\"fetch\"'"
   assert_output '0'
 }
