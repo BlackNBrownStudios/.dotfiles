@@ -37,6 +37,16 @@ pub enum Kind {
     Job,
     /// A PR's CI runs, by `owner/repo#N`: Infra's runs table filtered to that PR.
     PrRuns,
+    /// Every CI run tied to a release (its id is unused): Infra's runs table filtered to
+    /// `release:*`. Releases' footer count links here, so the runs have one full home.
+    ReleaseRuns,
+    /// Infra's Jobs filtered by a query, as its search box takes it (`jobs::UNITY_FAILED`).
+    JobsView,
+    /// One project's queue: the Queue tab filtered to `project:<name>`.
+    ProjectQueue,
+    /// One session's row in Costs' Spend table, by its session id: the per-session cost has its
+    /// one full home there, so a session's page links to it instead of drawing a column.
+    SessionCost,
     /// A Schedules row, by its name: the Schedules tab filtered to exactly that name.
     Schedule,
     /// An app on the Releases tab, by its project name: its channels, releases, builds, changelog.
@@ -200,6 +210,11 @@ impl Link {
             Kind::Alert => format!("#alerts/{seg}"),
             // ci.js's runs table keys its view with `b` (`bq`); `pr:=` is exact, so #1 is not #10.
             Kind::PrRuns => format!("#infra/runs?bq=pr:={seg}"),
+            Kind::ReleaseRuns => format!("#infra/runs?bq=release:{}", crate::table::ANY),
+            // The query is a table's, so `q=` carries it whole: its spaces and colons escaped.
+            Kind::JobsView => format!("#infra/jobs?q={seg}"),
+            Kind::ProjectQueue => format!("#queue?q=project:{seg}"),
+            Kind::SessionCost => format!("#costs/spend?sid={seg}"),
             // A cron row's name (`repo / Tests (all)`) holds spaces: quoted, it stays one term.
             Kind::Schedule if id.chars().any(char::is_whitespace) => {
                 format!("#schedules?q=name:={}", component(&format!("\"{id}\"")))
@@ -248,6 +263,10 @@ impl Link {
             Kind::Children => ("projects", format!("all tag:=of/{id}")),
             Kind::Alert => ("alerts", String::new()),
             Kind::PrRuns => ("infra", format!("runs pr:={id}")),
+            Kind::ReleaseRuns => ("infra", format!("runs release:{}", crate::table::ANY)),
+            Kind::JobsView => ("infra", format!("jobs {id}")),
+            Kind::ProjectQueue => ("queue", format!("project:{id}")),
+            Kind::SessionCost => ("costs", format!("spend sid={id}")),
             // The hub's Schedules tab takes no word (hub-tui main.rs), so it opens unfiltered.
             Kind::Schedule => ("schedules", String::new()),
             Kind::Skill => ("stack", format!("skills skill:={id}")),
@@ -327,6 +346,45 @@ mod tests {
             None,
             "a page is on its own tab"
         );
+    }
+
+    #[test]
+    fn the_counts_kinds_have_one_address_on_each_surface() {
+        let rows = [
+            (
+                Kind::ReleaseRuns,
+                "",
+                "#infra/runs?bq=release:*",
+                "infra",
+                "runs release:*",
+            ),
+            (
+                Kind::JobsView,
+                "source:unity result:fail",
+                "#infra/jobs?q=source%3Aunity%20result%3Afail",
+                "infra",
+                "jobs source:unity result:fail",
+            ),
+            (
+                Kind::SessionCost,
+                "ab12cd",
+                "#costs/spend?sid=ab12cd",
+                "costs",
+                "spend sid=ab12cd",
+            ),
+            (
+                Kind::ProjectQueue,
+                "dotfiles",
+                "#queue?q=project:dotfiles",
+                "queue",
+                "project:dotfiles",
+            ),
+        ];
+        for (kind, id, href, tab, args) in rows {
+            let l = Link::to(kind, id);
+            assert_eq!(l.href(), href);
+            assert_eq!(l.tab_args(), Some((tab, args.to_string())));
+        }
     }
 
     #[test]

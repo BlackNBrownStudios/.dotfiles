@@ -41,6 +41,8 @@
 #              lines). The session's skill listing has one shared budget of
 #              about 30 KB for every skill and command; past it the rest arrive
 #              as a bare name, so a long description costs other skills theirs.
+#   LONGSKILL  a SKILL.md over SKILL_MAX (500) lines: once loaded its body stays in
+#              context for the rest of the session (skills.md).
 #   NONASCII   the house plain-ASCII rule (em/en dash, arrows, >=, ellipsis...).
 #   NOHEADING  no `## Scope and triggers` heading, so a reader cannot find what the
 #              skill covers in the same place in every skill.
@@ -224,12 +226,15 @@ FLEET_BENCH="${SKILL_FLEET_BENCH:-$(dirname "$(readlink -f "$0")")/fleet-bench}"
 # totalling 72 KB, 88 of them arrived as a bare name. 300 B each keeps the
 # whole corpus inside the listing.
 DESC_MAX=300
+SKILL_MAX=500
 
 # What this tree may spend of that shared listing: about 30 KB, less about 6 KB of
 # built-in and plugin entries the harness adds that no deployed tree can show (measured
 # from a session's listing 2026-11-06). Counting the tree against the full 30 KB would
 # stay green past the point where entries really go bare.
 LISTING_MAX="${SKILL_LISTING_MAX:-24576}"
+# The fix for each finding type, printed after the report.
+FIXES="$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/fixes.txt"
 
 # The one heading every skill carries (the majority form when the standard was written).
 HEADING='## Scope and triggers'
@@ -498,6 +503,12 @@ check_desc_len() {
   [ -n "$n" ] || return 0
   [ "$n" -gt "$DESC_MAX" ] \
     && add LONGDESC "$skill" "${n}B" "description over ${DESC_MAX} bytes - it spends the listing budget other skills need"
+  return 0
+}
+
+check_skill_len() {
+  local n; n=$(wc -l <"$2")
+  [ "$n" -le "$SKILL_MAX" ] || add LONGSKILL "$1" "$n lines" "SKILL.md over $SKILL_MAX lines - move what is read on demand to references/"
   return 0
 }
 
@@ -1023,6 +1034,7 @@ run_static() {
       check_name        "$s" "$m"
       [ "$contract" = full ] && check_meta "$s" "$m" "$parent" && check_system "$s" "$m"
       check_desc_len "$s" "$m"
+      check_skill_len "$s" "$m"
       check_ascii    "$s" "$m"
       check_heading  "$s" "$m"
       check_argsub   "$s" "$m"
@@ -1522,45 +1534,5 @@ for f in "${FINDINGS[@]}"; do
   IFS='|' read -r t s p d <<< "$f"
   printf '  %-13s %-24s %-46s %s\n' "$t" "$s" "$p" "$d"
 done
-cat <<'EOF'
-
-  DEADPATH   -> the path moved. Find it (`fd`/`find` both repos) and fix the SKILL.md
-  NOCMD      -> the tool is not on PATH. Name its real location, or drop the step
-  UNDEPLOYED -> link them all:  skill-deploy    (--dry-run to preview)
-  GHOST      -> the skill is retired; remove the bullet from CLAUDE.md
-  BADNAME    -> rename the directory or the frontmatter so the two agree
-  DUPNAME    -> one flat namespace across both repos; rename one of them
-  BADMETA    -> fix the metadata block (see ~/.local/src/docs/skills.md)
-  SYSTEM     -> name the systems the skill works on (`project-stage-check <project> --list`
-                prints a project's ids), or [any] for a skill every system uses
-  BADYAML    -> use a `description: >-` block; a bare `: ` in the value breaks the parse
-  CATCOLLIDE -> rename the category; it cannot share a name with a skill
-  LONGDESC   -> cut the description to a trigger line (what it is, the main
-                "use when" phrases, one "not this, use X"); detail goes in the body
-  NONASCII   -> plain ASCII (see the Writing Style rules)
-  ARGSUB     -> write `${1}` in shell and `$(1)` in awk; money in words ("5 dollars")
-  ADMIT      -> show the form that queues (--running, AGENT_QUEUE_PULL), or say it files a
-                board row and exits 5 (QUEUE.md "Admission")
-  KNOB       -> state the number the conf or default holds, or name the knob with no number
-  LINEREF    -> point at the line the code moved to, or drop the line number
-  NOHEADING  -> say what the skill covers and when under `## Scope and triggers`
-                (`--write-lint-baseline` freezes debt in these two, it does not make
-                the rule optional, and `--ratchet` refuses a line added to it)
-  STALE      -> re-verify the skill against reality, THEN bump metadata.reviewed.
-                Bumping the date without checking is worse than leaving it stale.
-  UNUSED     -> a signal, not a verdict. A release runbook is meant to look idle;
-                a skill the router never picks is the one to look at
-  RETIRE     -> no use and no hand-typed form of its work: propose retiring it with
-                `/docs-cleanup`; the human says yes before anything is deleted
-  PROMOTE    -> a draft earned its place: remove `status: draft` and `disable-model-invocation`
-                after a read of its description (skills.md, the listing rule)
-  BYPASSED   -> sessions did the skill's work by hand (`claude-recall stats --kind bypass`
-                shows one). A deny row: widen its match. A report row: script the form
-                and make the row deny, or fix the step that sends sessions around it
-  LISTBUDGET -> shorten descriptions, or give a domain skill `paths:` so it is listed
-                only where it applies
-
-  Reason about these with `/docs-cleanup` (Skills, audit) - it adds the lessons/mem0 layer
-  and writes proposed diffs. Do NOT silence a finding by deleting the check.
-EOF
+grep -v '^#' "$FIXES"
 exit 1

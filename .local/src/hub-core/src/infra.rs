@@ -85,7 +85,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // the exporters publish them.
         ("hourly", format!("sum by (hour, conclusion, scope) ({W} (github_runs_by_hour))")),
         ("local_hourly", format!("sum by (hour, result) (fleet_local_gate_by_hour {LOCAL_FRESH})")),
-        ("local_failed", format!("sum by (hour, repo, branch, platform, result) (fleet_local_gate_failed {LOCAL_FRESH})")),
         // What is red right now, one row per item: the home-config `cc:red_now` recording rule,
         // which the dashboard's "What is red" table and the waybar day chip also read.
         ("red", "cc:red_now".into()),
@@ -210,6 +209,11 @@ pub fn gather() -> Infra {
         (am.join().unwrap_or_else(|_| Err("panicked".into())), out)
     });
     out.alertmanager = Some(am);
+    // The local gates never reach Prometheus or GitHub: the jobs ledger is their one home.
+    out.ci.local = Some(crate::jobs::unity_failed_line(
+        &crate::jobs::Paths::from_env(),
+        crate::jobs::now(),
+    ));
     out
 }
 
@@ -281,7 +285,10 @@ impl Infra {
     pub fn derive(&mut self) {
         self.pods = jobpods::read(self);
         self.down = self.runners_down().into_iter().cloned().collect();
+        // The jobs ledger's count is read beside the answers, not built from them: keep it.
+        let local = self.ci.local.take();
         self.ci = ci::build(self);
+        self.ci.local = local;
         (self.machines, self.pools) = machines::build(self);
         self.space = workload::build(self, &self.machines);
         for m in &mut self.machines {
