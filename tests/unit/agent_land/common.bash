@@ -207,9 +207,9 @@ diff) case "$*" in *' -U0 '*)
   esac ;;
 # no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
 ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
-# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it); a
-# workflows directory in it must be one the grep reads
-grep) [ -f "$NOTES_FIXTURE/ci.shape" ] && { [ ! -s "$NOTES_FIXTURE/ci.shape" ] || [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape") "* ]]; } ;;
+# ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
+# ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
+grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
 esac
 EOF
   # comms-lint: keeps what it was given in linted.txt, prints lint.out and exits lint.rc (0 by default)

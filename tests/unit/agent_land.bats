@@ -1297,7 +1297,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
 }
 
 @test "shape: a Forgejo repo whose checks run shape-grow (home-config) leaves it to the checks too" {
-  echo .forgejo/workflows >"$NOTES_FIXTURE/ci.shape"
+  echo .forgejo/workflows >"$NOTES_FIXTURE/ci.shape.dir"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
