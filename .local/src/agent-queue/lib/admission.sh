@@ -103,8 +103,8 @@ running_from() {
 }
 
 # dispatch_after -> this add is dispatch's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after, fleet-dispatch
-# pull-after): a mode of the board's own pull, so it is honoured for kind dispatch only and a flag set by anyone else is ignored.
-dispatch_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && caller_is dispatch; }
+# pull-after): a mode of the board's own pull, so it is honoured for the board's own pull (dispatch, or a hand start) only and a flag set by anyone else is ignored.
+dispatch_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && { caller_is dispatch || caller_start; }; }
 
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
 # gate: aq-pull-ok

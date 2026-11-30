@@ -282,11 +282,14 @@ cmd_start() {
       lane_sandbox "$cwd" || return 1
       cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
     fi
+    local scope=(); [ -z "${INVOCATION_ID:-}" ] || scope=(systemd-run --user --scope --quiet --collect)
     if [ -n "$joined" ]; then
       target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
         { say "could not open window $window in $session on $server"; return 1; }
     else
-      START_PANE=$(tmux -L "$server" new-session -d -P -F '#{pane_id}' -s "$session" ${window:+-n "$window"} -c "$cwd" "$cmd") ||
+      # Under systemd the tmux server this may create starts in a scope of its own: a server left in the
+      # dispatch unit's cgroup would make every human shell in it a machine caller (agent-panel caller).
+      START_PANE=$("${scope[@]}" tmux -L "$server" new-session -d -P -F '#{pane_id}' -s "$session" ${window:+-n "$window"} -c "$cwd" "$cmd") ||
         { say "could not create session $session on $server"; return 1; }
     fi
     # A window joined into a live session is one Claude among others there, so the item does not

@@ -98,3 +98,10 @@ is() {
   assert_output --partial '"kind":"human"'
   assert_output --partial '"claude":false'
 }
+
+@test "caller: an exported CALLER_KIND is a claim and never skips the derivation" {
+  CALLER_KIND=human CALLER_ITEM=x AGENT_CALLER_FAKE='{"kind":"machine"}' run bash -c '. "$0"; caller_kind' "$LIB"
+  assert_output machine
+  CALLER_KIND=human AGENT_CALLER_FAKE='{"kind":"machine"}' run bash -c '. "$0"; caller_is human && echo yes || echo no' "$LIB"
+  assert_output no
+}

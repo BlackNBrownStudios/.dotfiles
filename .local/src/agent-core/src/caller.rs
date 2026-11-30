@@ -1,7 +1,9 @@
 //! Who is calling: the one derivation of a caller's kind, from what the caller cannot rewrite.
 //!
 //! A process cannot choose its cgroup, its ancestors, or the environment its claude ancestor was
-//! started with, so those three decide; the caller's own environment and flags never do. Every
+//! started with, so those three decide; the caller's own environment and flags never do. This stops
+//! an accident (a stray export, an inherited flag), not malice: the nearest claude decides, so a
+//! hostile session can still start a claude of its own. Every
 //! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
 //! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
 //! calls [`derive`]. Epic ar-6688 P2 deleted the ten copies of this test that read
@@ -142,14 +144,14 @@ fn session_record(proc_root: &Path, pid: u32, home: &Path) -> serde_json::Value 
         .unwrap_or(serde_json::Value::Null)
 }
 
-/// An item's `origin:` front-matter value, from the queue's running and queued dirs only (a
-/// finished or unknown item is an agent's).
+/// An item's `origin:` front-matter value, from the queue's live dirs (queued, running, waiting,
+/// review); a finished or unknown item is an agent's.
 fn item_origin(queue_dir: &Path, slug: &str) -> String {
     if slug.is_empty() || slug.contains('/') {
         return String::new();
     }
     let suffix = format!("-{slug}.md");
-    for state in ["running", "queued"] {
+    for state in ["queued", "running", "waiting", "review"] {
         let Ok(rd) = fs::read_dir(queue_dir.join(state)) else {
             continue;
         };
@@ -396,6 +398,17 @@ mod tests {
         g.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
         g.item("running", "h-1", "hand");
         assert_eq!(g.run(7).kind, Kind::Session);
+    }
+
+    #[test]
+    fn a_waiting_or_review_item_still_has_its_origin() {
+        for state in ["waiting", "review"] {
+            let f = Fx::new(state);
+            f.add(5, "claude", 1, &["claude"], SCOPE, &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=cli"]);
+            f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+            f.item(state, "h-1", "hand");
+            assert_eq!(f.run(7).kind, Kind::Human, "{state}");
+        }
     }
 
     #[test]

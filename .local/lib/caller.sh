@@ -16,8 +16,13 @@
 #   CALLER_TOOL     the fleet tool between the caller and its claude (fleet-dispatch, agent-land) or empty
 # The tests (tests/helpers/stubs/agent-panel, notes-cli's fixtures build) set AGENT_CALLER_FAKE to a JSON line.
 
+# An exported CALLER_* is a claim like any other env var: sourcing clears them, so only this process's own
+# derivation sets them.
+CALLER_KIND='' CALLER_ITEM='' CALLER_SESSION='' CALLER_CLAUDE='' CALLER_HEADLESS='' CALLER_TOOL='' _CALLER_LOADED=''
+
 caller_load() {
-  [ -z "${CALLER_KIND:-}" ] || return 0
+  [ -z "$_CALLER_LOADED" ] || return 0
+  _CALLER_LOADED=1
   local json sep=$'\x1f'
   json="$(agent-panel caller --json 2>/dev/null)" || true
   [ -n "$json" ] || json='{"kind":"unknown"}'
