@@ -15,7 +15,7 @@ use super::{is_machine, runs_on, silent_hosts};
 pub struct Count {
     /// Live sessions on every host that answered, the fleet's own left out.
     pub total: usize,
-    /// `total` by fleet-sessions bucket.
+    /// `total` by fleet-sessions bucket (a session with none is in `total` only).
     pub by_bucket: BTreeMap<String, usize>,
     /// `total` by host: `local` for this machine, else the worker's name.
     pub by_host: BTreeMap<String, usize>,
@@ -60,8 +60,10 @@ pub fn count(doc: &Value) -> Count {
             continue;
         }
         out.total += 1;
-        let bucket = s["bucket"].as_str().unwrap_or("unknown").to_string();
-        *out.by_bucket.entry(bucket).or_default() += 1;
+        // A session with no bucket is in `total` and in no bucket: no word is made up for it.
+        if let Some(bucket) = s["bucket"].as_str() {
+            *out.by_bucket.entry(bucket.to_string()).or_default() += 1;
+        }
         let host = runs_on(s["host"].as_str().unwrap_or(""));
         *out.by_host.entry(host).or_default() += 1;
     }
