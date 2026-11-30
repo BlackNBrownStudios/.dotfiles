@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Runs before the stow, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 
 # macOS Installation Functions
 # Overrides base functions with macOS-specific implementations
@@ -79,7 +80,7 @@ install_brew_package() {
     if brew install "$package" &>/dev/null; then
         log_info "✓ $package installed"
     else
-        log_warning "✗ Failed to install $package"
+        log_warn "✗ Failed to install $package"
     fi
 }
 
@@ -114,7 +115,7 @@ update_system() {
 # Override: Install from Brewfile
 install_from_brewfile() {
     if [[ ! -f "$BREWFILE_PATH" ]]; then
-        log_warning "Brewfile not found at $BREWFILE_PATH"
+        log_warn "Brewfile not found at $BREWFILE_PATH"
         return 1
     fi
     
@@ -123,7 +124,7 @@ install_from_brewfile() {
         log_info "✓ Brewfile packages installed"
         return 0
     else
-        log_warning "Some Brewfile packages failed"
+        log_warn "Some Brewfile packages failed"
         return 1
     fi
 }
@@ -137,7 +138,7 @@ install_basics() {
     if [[ -f "$BREWFILE_PATH" ]]; then
         install_from_brewfile
     else
-        log_warning "Brewfile not found — falling back to catalog PACKAGES_BASIC"
+        log_warn "Brewfile not found — falling back to catalog PACKAGES_BASIC"
         # Mac-specific augmentation: a modern bash (the system one is 3.2, with no
         # associative arrays) plus the GNU userland, for shell-script portability.
         # Keep this list in sync with the "GNU userland" block in the Brewfile, which
@@ -165,7 +166,7 @@ install_gui() {
     for app in "${casks[@]}"; do
         if ! brew list --cask 2>/dev/null | grep -q "^${app}$"; then
             log_info "Installing $app..."
-            brew install --cask "$app" &>/dev/null || log_warning "Failed to install $app"
+            brew install --cask "$app" &>/dev/null || log_warn "Failed to install $app"
         fi
     done
 }
@@ -346,7 +347,7 @@ install_moonlight() {
         log_info "Open Moonlight.app from Applications"
         log_info "Pair with Sunshine host by adding your host IP in the app"
     else
-        log_warning "Moonlight installation failed"
+        log_warn "Moonlight installation failed"
     fi
 }
 
@@ -358,7 +359,7 @@ configure_macos_defaults() {
     if [[ -x "$defaults_script" ]]; then
         "$defaults_script"
     else
-        log_warning "macos_defaults.sh not found or not executable"
+        log_warn "macos_defaults.sh not found or not executable"
     fi
 }
 
@@ -369,7 +370,7 @@ setup_firefox() {
     log_section "Setting up Firefox"
 
     local installer="$HOME/.dotfiles/.config/firefox/install.sh"
-    "$installer" || log_warning "Firefox not set up yet: fix the error above (a new Mac: open Firefox once, quit it), then run $installer"
+    "$installer" || log_warn "Firefox not set up yet: fix the error above (a new Mac: open Firefox once, quit it), then run $installer"
 }
 
 # Override main installation for macOS

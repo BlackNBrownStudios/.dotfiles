@@ -32,7 +32,9 @@ set -uo pipefail
 DRY=0
 PICKS="$RESEARCH_DIR/picks.jsonl"
 
-say() { printf 'research-pick: %s\n' "$*" >&2; }
+SAY_PREFIX='research-pick'
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 expand() { local p="$1"; printf '%s' "${p/#\~/$HOME}"; }
 
 # in_flight: "<slug> <from>" for each research item still queued, running or waiting, and for each

@@ -9,11 +9,15 @@
 day-log runs this: it owns the record, and every env var read here is set and exported there.
 No counter of its own: each number comes from the tool that owns it, so this file only joins
 them, and a source it cannot read keeps the previous value and is named in .unreadable.
-  agent-queue stats --json   queue flow per local day
+  agent-queue stats --flow   queue flow per local day, which it reads from the chain record
+                             (`notes log --steps --from D --to D+1 --json`): arrivals per step,
+                             done as ok, failed and cancelled, lead, wait and run
   fleet-bench flow --json    plan phases
   fleet-sessions stages      time per delivery stage and reason, from the shepherd's watch.log
   ~/.notes history           board rows and points opened, done, dropped, by project
-                             (`notes board --weigh` weighs each commit's rows)
+                             (`notes board --weigh` weighs each commit's rows); the chain record
+                             has no project, weight or done/dropped split yet, nor rows from
+                             before it began (2026-11-25), so open_end could not come from it
   agent-usage tokens json    tokens, cost, sessions by kind and account (the nightly snapshot)
   outcomes/*.jsonl           sessions with no PR, time use (the nightly session-outcomes)
   agentctl runs.jsonl        last night's runner passes, priced from calls.jsonl, scored by
@@ -106,8 +110,7 @@ def day_bounds(day):
 # --- the day ---------------------------------------------------------------
 
 def queue_flow(day):
-    since = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()  # done/ is dated in UTC
-    stats, err = run_json(cmd("DAYLOG_QUEUE_CMD") + ["stats", "--json", "--flow", "--since", since])
+    stats, err = run_json(cmd("DAYLOG_QUEUE_CMD") + ["stats", "--json", "--flow", "--since", day])
     return (stats.get("flow", {}).get(day) or {}, None) if stats else (None, err)
 
 

@@ -37,6 +37,7 @@ case "$1" in
   headline) echo "bench 24h: 2 sessions, 3 phases ticked" ;;
   sessions) echo '{"session_id":"a","target":"lab/game-agent-3:1","plan":"glad-otter","phase":"2/4","working_h":1.5,"waiting_h":0.2,"prs_merged":2,"ci_reds":0,"cost_usd":4.5}' ;;
   flow) echo '{"ticked":5,"added":2,"removed":1,"started":3,"hours":24}' ;;
+  gates) echo "$*" >> "${GATES_ARGS:-/dev/null}"; exit "${GATES_RC:-0}" ;;
 esac
 EOF
   # usage-stub: `fleet-cost` logs its args to $SANDBOX/fleet-cost-args and serves $SANDBOX/fleet-cost,
@@ -59,10 +60,10 @@ EOF
   # sessions_<part> and done_<part> serve $SANDBOX/sessions.<part> and $SANDBOX/done.<part>, "?" and exit 1 when
   # the file is absent
   printf '#!/usr/bin/env bash\ncase "$1" in\n  needs_question) n=$(cat "%s" 2>/dev/null || echo 0); echo "$n"; [ "$n" = "?" ] && exit 1; exit 0 ;;\n  sessions_*|done_*) n=$(cat "%s/${1%%%%_*}.${1#*_}" 2>/dev/null) || { echo "?"; exit 1; }; echo "$n"; exit 0 ;;\n  *) exit 2 ;;\nesac\n' "$SANDBOX/needq" "$SANDBOX" > "$SANDBOX/bin/needs-stub"
-  # queue-stub: agent-queue list serves $SANDBOX/items (the work ledger), stats serves $SANDBOX/queue;
+  # queue-stub: agent-queue list serves $SANDBOX/items (the work ledger), stats serves $SANDBOX/queue and logs its args;
   # each fails while its file is missing
   export DAYLOG_QUEUE_CMD=queue-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = list ] && exec cat "%s"\nexec cat "%s"\n' "$SANDBOX/items" "$SANDBOX/queue" > "$SANDBOX/bin/queue-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = list ] && exec cat "%s"\necho "$*" >> "%s"\nexec cat "%s"\n' "$SANDBOX/items" "$SANDBOX/queue-args" "$SANDBOX/queue" > "$SANDBOX/bin/queue-stub"
   : > "$SANDBOX/items"
   echo '{"flow":{"2026-10-28":{"queued":4,"started":3,"waiting":1,"done":2,"failed":1,"lead_minutes":{"n":2,"p50":30,"p90":50},"wait_minutes":{"n":1,"p50":10,"p90":10},"run_minutes":{"n":2,"p50":20,"p90":40}}}}' > "$SANDBOX/queue"
   # fleet-stub: fleet-sessions stages --json serves $SANDBOX/stages and logs its args
@@ -642,6 +643,9 @@ EOF
   assert_output '[4,2,30,{"game":1,"web":1},{"Games":1,"web":1},5]'
   run rec -c '.work.stages | [.stages["NEEDS:ask"].minutes, .ended_no_pr]' 2026-10-28
   assert_output '[60,3]'
+  # the day itself, local: stats --flow windows each local day, so no day before it is read (ar-5886)
+  run cat "$SANDBOX/queue-args"
+  assert_output "stats --json --flow --since 2026-10-28"
   run cat "$SANDBOX/fleet-args"
   assert_output "stages --from $(date -d 2026-10-28 +%s) --to $(date -d 2026-10-29 +%s) --json"
   run "$SUBJECT" show --date 2026-10-28
@@ -794,6 +798,23 @@ ci pass --since $since --until $until --branch trunk"
   assert_output '10'
   run "$SUBJECT" show --date 2026-10-27
   assert_output --partial '- CI game: 2 red of 10 runs, 1 on main, gate wall p50 40 min, 3.5 runner-hours, 1 branches re-gated'
+}
+
+@test "nightly: a Sunday also files the week's gate changes, any other day does not" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  export GATES_ARGS="$SANDBOX/gates-args"
+  run "$SUBJECT" nightly --date 2026-10-26   # a Monday
+  [ ! -e "$GATES_ARGS" ]
+  run "$SUBJECT" nightly --date 2026-10-25   # a Sunday
+  assert_equal "$(cat "$GATES_ARGS")" "gates --file --until 2026-10-25"
+}
+
+@test "negative control: a failed gates report on a Sunday is named, and the nightly fails" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  GATES_RC=1 run "$SUBJECT" nightly --date 2026-10-25
+  assert_failure 1
+  assert_output --partial 'failed:'
+  assert_output --partial 'gates'
 }
 
 @test "negative control: a failed hub ci hosts is named unreadable and records no hosts" {

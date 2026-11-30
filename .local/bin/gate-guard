@@ -3,6 +3,7 @@
 
   gate-guard check [--hold] [--list FILE] [--labels A,B] BASE HEAD    run in the repo's checkout
   gate-guard label                                          the label's name
+  gate-guard report [--days N] [--until DATE] [--repos FILE] [--json|--line|--file]   the gate changes merged lately (.local/lib/gate-report.py)
 
 `check` diffs HEAD against its merge base with BASE and holds the PR when it:
 - edits a file its `.github/gate-files` list names (mode `edit`: any change, a deletion too);
@@ -28,11 +29,12 @@ added line with a removed line of the same text once its numbers and a trailing 
 numbers in order; a line with no such pair is an added or dropped line. --list reads the list from
 FILE instead (a test, or a count over past merges); --labels replaces the PR's labels, which come
 from $GITHUB_EVENT_PATH otherwise. Exit 0 pass (held but labelled passes too, with a notice), 1
-held, 2 usage or a git failure. The workflow is .github/workflows/gate-guard.yml; the plan is
+held, 2 usage or a git failure. `report` is the weekly read of what merged (.local/lib/gate-report.py). The workflow is .github/workflows/gate-guard.yml; the plan is
 everything-should-wondrous-snail P3. Why: an agent could raise a baseline or drop a CI job in the
 same PR that needed it, and every merge gate trusted the PR it judged.
 """
 import fnmatch
+import importlib.util
 import json
 from collections import Counter, namedtuple
 import os
@@ -332,6 +334,12 @@ def main(argv):
         return 0
     if argv[:1] == ["check"]:
         return check_cmd(argv[1:])
+    if argv[:1] == ["report"]:
+        spec = importlib.util.spec_from_file_location(
+            "gate_report", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "gate-report.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.report_main(sys.modules[__name__], argv[1:])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2
 

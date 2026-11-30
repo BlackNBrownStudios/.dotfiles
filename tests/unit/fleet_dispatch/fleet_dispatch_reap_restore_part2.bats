@@ -1211,7 +1211,9 @@ paced_restore() {
   git -C "$pub" remote add origin git@github.com:Me/.dotfiles.git
   git -C "$priv" remote add origin https://github.com/Me/.dotfiles-private
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/down" ]'
-  export DOTFILES_DIR=$pub DOTFILES_PRIVATE=$priv DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
+  # fleet-dispatch resolved PUB and PRIV from the lib when the harness sourced it, before this test ran.
+  PUB=$pub PRIV=$priv
+  export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
   local done_priv='{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}'
   local set_pub='{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}'

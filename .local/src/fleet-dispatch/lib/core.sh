@@ -31,8 +31,6 @@ dispatch_conf_load() {
   done
 }
 
-say() { printf 'fleet-dispatch: %s\n' "$*" >&2; }
-
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
 stage_of() {

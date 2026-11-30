@@ -21,6 +21,7 @@ pub mod capacity;
 pub mod cards;
 pub mod cases;
 pub mod ci;
+pub mod class_history;
 pub mod costs;
 pub mod count_line;
 pub mod deliverables;

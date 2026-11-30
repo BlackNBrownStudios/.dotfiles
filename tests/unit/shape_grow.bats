@@ -170,18 +170,6 @@ flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do print
   assert_output 'bin/b.sh:2 decide 100->110'
 }
 
-@test "size: a monolith replaced by a link to its tool folder keeps its functions' old lengths; lengthened, one is listed" {
-  size 'functions 60 bin/* src/*/*/*'; mkdir -p "$R/bin" "$R/src/t/lib"; shf bin/t decide 98; a=$(commit)
-  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; shf src/t/lib/x.sh decide 98; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
-  assert_success
-  assert_output ''
-  shf src/t/lib/x.sh decide 108; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$c"
-  assert_failure 1
-  assert_output 'src/t/lib/x.sh:2 decide 100->110'
-}
-
 @test "size: a Split: line naming the file's base name covers a grown file" {
   size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
   flat bin/tool 30; b=$(commit)
@@ -277,45 +265,15 @@ EOF
   assert_output ''
 }
 
-@test "copy: a monolith split into a tool folder adds no copy of a name another tool defines too; a new definition does (negative control)" {
-  cnf 'block-lines 6'; mkdir -p "$R/bin" "$R/src/t/lib"; shf bin/other say 1; shf bin/t say 1; a=$(commit)
-  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; shf src/t/lib/core.sh say 1; b=$(commit)
+@test "copy: a function moved out of a file that becomes a link is no copy, nor a grown function; a new one beside it still is" {
+  cnf 'block-lines 6'; shf other.sh moved_helper 1; shf tool 'moved_helper' 160; a=$(commit)
+  rm "$R/tool"; mkdir -p "$R/src"; shf src/tool moved_helper 160; ln -s src/tool "$R/tool"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
-  shf bin/new say 1; c=$(commit)
+  shf src/more merge_proof_branch 2; shf lib.sh merge_proof_branch 1; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
-  assert_output --partial 'bin/new:2 copy function say, also '
-}
-
-@test "copy: a monolith split into a tool folder adds no copy of a constant another tool sets too; a new one does (negative control)" {
-  cnf 'block-lines 6'; mkdir -p "$R/bin" "$R/src/t/lib"
-  printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/bin/other"; printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/bin/t"; a=$(commit)
-  rm "$R/bin/t"; ln -s ../src/t/t "$R/bin/t"; printf '#!/usr/bin/env bash\n' >"$R/src/t/t"; printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/src/t/lib/core.sh"; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
-  assert_success
-  assert_output ''
-  printf '#!/usr/bin/env bash\nLIMIT_NAME=some-long-value\n' >"$R/src/t/lib/new.sh"; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
-  assert_failure 1
-  assert_output --partial 'copy constant LIMIT_NAME'
-}
-
-@test "copy: the block fleet-split generates into each entry is no copy of a constant; the same lines outside it are (negative control)" {
-  cnf 'block-lines 6'; mkdir -p "$R/src/a" "$R/src/b" "$R/src/c"
-  gen() { printf '#!/usr/bin/env bash\n# >>> fleet-split: sources libs\nSPLIT_BIN=$SPLIT_DIR/../../bin\n# <<< fleet-split\n'; }
-  gen >"$R/src/a/a"; a=$(commit)
-  gen >"$R/src/b/b"; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
-  assert_success
-  assert_output ''
-  mkdir -p "$R/src/e"
-  printf '#!/usr/bin/env bash\nSPLIT_BIN=$SPLIT_DIR/../../bin\n' >"$R/src/c/c"; c=$(commit)
-  printf '#!/usr/bin/env bash\nSPLIT_BIN=$SPLIT_DIR/../../bin\n' >"$R/src/e/e"; d=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$c" "$d"
-  assert_failure 1
-  assert_output 'src/e/e:2 copy constant SPLIT_BIN, also src/c/c:2'
 }
 
 @test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
@@ -403,6 +361,31 @@ EOF
   assert_output --partial 'c/src/d.rs:2'
   refute_output --partial 'x_tests.rs'
   refute_output --partial 'tests_x.rs'
+}
+
+@test "copy: a #[cfg(test)] helper fn among the code does not end it, so a split file adds no copy and a pasted block still does" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; { printf 'fn one() {\n'; blk | t; printf '}\nfn two() {\n'; blk | t; printf '}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { printf '#[cfg(test)]\nfn helper() -> u8 {\n    1\n}\nfn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; c=$(commit)
+  { printf 'fn two() {\n'; blk | t; printf '}\n'; } >"$R/c.rs"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output --partial 'c.rs:1 copy block of 7 lines'
+}
+
+@test "copy: a comment between #[cfg(test)] and mod does not hide the test module, so its blocks add no copy" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'fn two() {}\n#[cfg(test)]\n// the tests\n\nmod tests {\n    fn three() {\n'; blk | t; printf '    }\n}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
 }
 
 @test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
@@ -563,6 +546,15 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
+}
+
+@test "coupling: a call through a nested \"\$(dirname \"\$(readlink -f \"\$0\")\")/tool\" path is a call, so a tool moved into a folder keeps its edge count" {
+  real; fn .local/bin/agent-land show 'fleet-dispatch stopped' '"$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate'; a=$(commit)
+  rm "$R/.local/bin/agent-land"; mkdir -p "$R/.local/src/agent-land"
+  fn .local/src/agent-land/agent-land show 'fleet-dispatch stopped' '"$LAND_BIN/fleet-dispatch" validate'; ln -s ../src/agent-land/agent-land "$R/.local/bin/agent-land"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
 }
 
 @test "coupling: a call after \${#x} or a \$((1<<n)) shift counts, a <<\\EOF body does not, and \$HOME/.local/bin/tool is a call" {

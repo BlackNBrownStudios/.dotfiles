@@ -155,7 +155,8 @@ esac
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
-: "${DISPATCH_TRAINEE_REPOS:=$HOME/.dotfiles}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
+. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/dotfiles-repos.sh"
+: "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
 # item), so it carries on without a nudge: on 2026-11-16 restored sessions sat idle until the human
@@ -264,6 +265,8 @@ AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #af
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day
 unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
 NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could take; NO_ROOM, the account reason
+
+SAY_PREFIX='fleet-dispatch'; . "$HERE/../lib/say.sh"   # say
 
 # --- facts ---------------------------------------------------------------------------
 
@@ -471,9 +474,8 @@ declare -gA REAP_HOST=()
 #   bounds them), or a `requeued` stamp (agent-queue move running -> queued). Held, held_return sent hc-857
 #   back to its row and left home-config#1406 green and unmerged (2026-11-23), and sent a handed-off
 #   ar-5776, ar-5813 and ar-5605 back too (2026-11-25, ar-5880).
-# - `chain`, an urgent or high chain successor: an item with an `after:` key that is a plan phase or a
-#   validate item, agent-queue's stack_dependent test (a `plan:` line or a phase brief, PHASE_BRIEF_RE; the
-#   `validate` tag). The cap already let its chain start, and chain-lag bounds its handoff
+# - `chain`, an urgent or high chain successor (chain_high, CHAIN_JQ in lib/plan-phases.sh, which agent-queue's
+#   order also reads to rank it first in its tier). The cap already let its chain start, and chain-lag bounds its handoff
 #   (chain_handoff_p90_max); held, validate-ar-5194 waited 113m and tripped it (ar-4436, 2026-11-24). A phase
 #   whose `after:` is the previous phase of its own plan (`<plan>-pN` behind `<plan>-pM`) passes at any
 #   priority and from whoever queued the plan: a human ask deduped into a chain left its phases without
@@ -498,10 +500,7 @@ declare -gA REAP_HOST=()
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck disable=SC2016
-SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ"'def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
-  and ((.plan // "") != "" or ((" " + (.tags // "") + " ") | contains(" validate "))
-    or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));
-def share_exempt:
+SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ$CHAIN_JQ"'def share_exempt:
   if (.pr // "") != "" or (.handoff // "") != "" or (.requeued // "") != "" then "continuation"
   elif chain_high
     or (((.slug // "") | sub("-p[0-9]+$"; "")) as $pl | (.plan // "") != ""

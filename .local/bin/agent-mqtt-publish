@@ -92,7 +92,9 @@ poke_widget_push() {
 
 [ "$mode" = dry ] || [ -n "$MQTT_HOST" ] || exit 0
 
-say() { [ "$quiet" = 1 ] || printf 'agent-mqtt-publish: %s\n' "$*" >&2; }
+SAY_PREFIX='agent-mqtt-publish' SAY_QUIET=$quiet
+# shellcheck source=../lib/say.sh
+. "$(dirname "$(realpath "$0")")/../lib/say.sh"
 
 # Topic-safe id: lowercase, [a-z0-9_] only.
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_'; }
