@@ -20,8 +20,9 @@ has_progress() { [ -s "$PROGRESS" ] || compgen -G "$PROGRESS_SEALED/*.jsonl" >/d
 # progress_cat [since]: every sample row in epoch order. With <since>, a segment whose successor
 # starts before it holds no row from <since> on and is skipped; the caller still filters rows.
 progress_cat() {
+  local LC_COLLATE=C
   has_progress || return 0
-  ( LC_COLLATE=C
+  (
     flock -s 7 || true
     since="${1:-0}" prev=""
     for f in "$PROGRESS_SEALED"/*.jsonl; do
