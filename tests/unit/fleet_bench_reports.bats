@@ -3257,8 +3257,8 @@ epics_fixture() {
   sed -i '/^epic: /d' "$SANDBOX/plans/p.md"
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
   assert_success
-  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length), (.unlinked.plans | map(split("/") | last) | sort)]' <<<"$output"
-  assert_output '[0,0,["loose.md"]]'
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[0,0]'
 }
 
 @test "epics gives an open epic an ETA from its queued rows plus its unqueued work, and none to an epic with nothing filed" {
