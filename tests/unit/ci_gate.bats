@@ -234,6 +234,43 @@ hosted_faults() {
   assert_output --partial "weights: no fork test"
 }
 
+# front_faults <wf>: what a PR labeled ci-front (agent-queue's projection of an urgent item) still gets wrong: a runs-on
+# that ignores the label, a weights job that does not send every shard hosted, a label event that would cancel
+# another run's group (or a non-front label that would cancel this PR's own run), or no `labeled` trigger
+front_faults() {
+  local lbl="contains(github.event.pull_request.labels.*.name, 'ci-front')" n
+  grep -E 'runs-on: .*LINUX_RUNNER_LIGHT' "$1" | grep -vF -- "!$lbl" | sed -E 's/^ +//; s/^(.{40}).*/\1/; s/^/runs-on ignores the label: /'
+  n=$(grep -cE 'runs-on: .*LINUX_RUNNER_LIGHT' "$1") || true
+  [ "$n" -ge 3 ] || echo "runs-on: only $n expressions read the pool variable"
+  grep "^      SHARD_FORK:" "$1" | grep -qF -- "$lbl" || echo "weights: SHARD_FORK ignores the label"
+  grep -qF -- "group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}" "$1" ||
+    echo "concurrency: the group is not scoped by the label"
+  grep -qE '^    types: \[[a-z, _]*labeled' "$1" || echo "on: pull_request has no labeled type"
+}
+
+@test "a PR labeled ci-front runs every job and shard on GitHub-hosted runners, and only its own label event shares the PR's concurrency group" {
+  run front_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: a job that ignores the label, a weights job that keeps shards on the pool, a group with no
+  # label scope, and a workflow that never sees the label event are each named.
+  sed "0,/^    runs-on: \*pool\$/{s//    runs-on: \${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}/}" "$WF" >"$BATS_TEST_TMPDIR/job.yml"
+  run front_faults "$BATS_TEST_TMPDIR/job.yml"
+  assert_output --partial "runs-on ignores the label"
+  sed "/^  skills:\$/,/^  [a-z]/s/!contains(github.event.pull_request.labels.\*.name, 'ci-front') && //" "$WF" >"$BATS_TEST_TMPDIR/skills.yml"
+  run front_faults "$BATS_TEST_TMPDIR/skills.yml"
+  assert_output --partial "runs-on ignores the label"
+  sed "/^      SHARD_FORK:/s/ || contains(github.event.pull_request.labels.\*.name, 'ci-front')//" "$WF" >"$BATS_TEST_TMPDIR/shards.yml"
+  run front_faults "$BATS_TEST_TMPDIR/shards.yml"
+  assert_output --partial "weights: SHARD_FORK ignores the label"
+  sed "s/\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}//" "$WF" >"$BATS_TEST_TMPDIR/group.yml"
+  run front_faults "$BATS_TEST_TMPDIR/group.yml"
+  assert_output --partial "concurrency: the group is not scoped"
+  sed "s/^    types: \[opened, synchronize, reopened, labeled\]/    types: [opened, synchronize, reopened]/" "$WF" >"$BATS_TEST_TMPDIR/types.yml"
+  run front_faults "$BATS_TEST_TMPDIR/types.yml"
+  assert_output --partial "no labeled type"
+}
+
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
   local pool fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
   pool=$(sed -nE 's/^    runs-on: &pool (\$\{\{ fromJSON\(.*\) \}\})$/\1/p' "$WF")
@@ -724,7 +761,7 @@ EOF
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
   assert_output --partial '${{ github.event_name }}'
   # Negative control: a group without the event, as before, is caught.
-  sed 's/^  group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}$/  group: shell-tests-${{ github.ref }}/' "$WF" >"$BATS_TEST_TMPDIR/group.yml"
+  sed 's/^  group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}/  group: shell-tests-${{ github.ref }}/' "$WF" >"$BATS_TEST_TMPDIR/group.yml"
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$BATS_TEST_TMPDIR/group.yml"
   refute_output --partial 'event_name'
 }
