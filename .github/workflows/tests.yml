@@ -149,7 +149,7 @@ jobs:
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest full main run's
   # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
-  # share of a picked run: unit/fleet_dispatch*.bats, 40% of unit, is ten files for that. With
+  # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
   # one file of 450-750 s (run_floors, run_harness, reap: about 300 s of wall each), so those
   # three were split in half (ar-3036). The shard counts are sized so a full run fits the budget
@@ -816,7 +816,7 @@ jobs:
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
         if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"

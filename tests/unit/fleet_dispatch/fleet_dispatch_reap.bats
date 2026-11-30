@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-dispatch, reap: settling finished, lost and parked sessions by their PRs, plans, verify items and takeovers.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 @test "reap: a gone session with no PR but its report recorded closes its item ok, not failed" {
   project game beta "$SANDBOX/repos/game"

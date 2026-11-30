@@ -17,7 +17,7 @@ setup() {
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
   AQ="$PUB/.local/bin/agent-queue"
-  FD="$PUB/.local/bin/fleet-dispatch"
+  FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"
 }
@@ -66,8 +66,8 @@ doc_states() {
 @test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch and agent-land set" {
   local code
   code=$({
-    grep -ohE 'AGENT_QUEUE_PULL="?\$?\{?(PULL:-)?[a-z]+' "$FD" "$LAND" "$PUB"/.local/src/agent-land/lib/*.sh | grep -oE '[a-z]+$'
-    sed -nE 's/^start_pull\(\) \{.*&& echo ([a-z]+) \|\| echo ([a-z]+);.*/\1\n\2/p' "$FD"
+    grep -ohE 'AGENT_QUEUE_PULL="?\$?\{?(PULL:-)?[a-z]+' "${FDS[@]}" "$LAND" "$PUB"/.local/src/agent-land/lib/*.sh | grep -oE '[a-z]+$'
+    sed -nE 's/^start_pull\(\) \{.*&& echo ([a-z]+) \|\| echo ([a-z]+);.*/\1\n\2/p' "${FDS[@]}"
   } | sort -u)
   [ -n "$code" ]
   run diff <(section Admission | grep -oE 'AGENT_QUEUE_PULL=[a-z]+' | sed 's/.*=//' | sort -u) <(echo "$code")
@@ -81,15 +81,15 @@ doc_states() {
   [ "$(grep -oE '`AGENT_QUEUE_CAP` \(default [0-9]+\)' <<<"$body" | grep -oE '[0-9]+')" = "$(default_of "$AQ" AQ_CAP)" ]
 }
 
-@test "Dispatch: the low water fleet-dispatch.md names is the agentctl conf's" {
+@test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {
   local body
-  body=$(cat "$PUB/.local/src/docs/fleet-dispatch.md")
+  body=$(cat "$PUB/.local/src/fleet-dispatch/docs/contract.md")
   [ "$(grep -oE 'DISPATCH_LOW_WATER` \([0-9]+\)' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -n 's/^DISPATCH_LOW_WATER=\([0-9]*\).*/\1/p' "$PRIV/.config/agentctl/agents/fleet-dispatch.conf")" ]
 }
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard covers" {
   local code doc
-  code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "$FD" |
+  code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
     sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n' | sort)
   [ -n "$code" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' |

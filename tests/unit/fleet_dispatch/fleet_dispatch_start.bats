@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-dispatch, `start` and `fill`: launching one session by hand and topping the queue up.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 @test "fill promotes picks into the queue with no gate and starts nothing; --dry-run lists them" {
   game_ready

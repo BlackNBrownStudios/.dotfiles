@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011).
-# One of the tests/unit/fleet_dispatch*.bats files; the fixtures and setup they share are in
+# One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in
 # fleet_dispatch/common.bash.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 # stranded <ref> <checks> <mergeable> [url] -- one PR fleet-bench prs lists as stranded with no owner
 stranded() {

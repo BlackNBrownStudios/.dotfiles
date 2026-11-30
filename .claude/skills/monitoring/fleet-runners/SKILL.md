@@ -8,6 +8,7 @@ paths:
   - ".local/src/agent-run/**"
   - ".local/bin/claude-acct"
   - ".local/bin/fleet-dispatch"
+  - ".local/src/fleet-dispatch/**"
 metadata:
   category: monitoring
   tags: [agentctl, runners, verdicts, budgets, systemd, claude-acct, accounts, pace]

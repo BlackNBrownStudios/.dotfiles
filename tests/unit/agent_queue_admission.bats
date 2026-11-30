@@ -38,13 +38,15 @@ KNOWN=(
   'agent-propose|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
 )
 
-# calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin that runs an add: the
+# calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
+# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink), that runs an add: the
 # command at the start of a line, after $( or |, after env assignments, or as a JSON argv. Prose
 # naming it (a die message, a brief) and agent-queue itself are not callers.
 calls() {
-  local d="$1/.local/bin"
+  local d="$1/.local/bin" ds=("$1/.local/bin") l
   [ -d "$d" ] || return 0
-  grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "$d" 2>/dev/null \
+  for l in "$1"/.local/src/*/lib; do [ -d "$l" ] && ds+=("$l" "${l%/lib}/$(basename "${l%/lib}")"); done
+  grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "${ds[@]}" 2>/dev/null \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
     | sed -E 's/^([^:]+):([0-9]+):/\1\t\2\t/' \
     | awk -F'\t' '$1 !~ /\/agent-queue$/'
@@ -61,7 +63,7 @@ classify() {
     IFS='|' read -r kf ks kc kp _ <<<"$e"
     [ "$kf" = "$base" ] && [[ "$text" == *"$ks"* ]] || continue
     case "$kc" in
-      pull) grep -qF -- "${kp#*:}" "$root/.local/bin/${kp%%:*}" 2>/dev/null && echo pull ;;
+      pull) cat "$root/.local/bin/${kp%%:*}" "$root/.local/src/${kp%%:*}"/lib/*.sh 2>/dev/null | grep -qF -- "${kp#*:}" && echo pull ;;
       human) [[ "$text" != *"$kp"* ]] && echo human ;;
     esac
     return
@@ -115,9 +117,12 @@ check_callers() { # <root>...
 
 @test "negative control: a pull caller whose AGENT_QUEUE_PULL is gone fails" {
   local root="$BATS_TEST_TMPDIR/root"
-  mkdir -p "$root/.local/bin"
+  mkdir -p "$root/.local/bin" "$root/.local/src/fleet-dispatch/lib"
   cp "$REPO_ROOT/.local/bin/fleet-bench" "$root/.local/bin/"
-  sed 's/AGENT_QUEUE_PULL=dispatch fleet-bench canary queue/fleet-bench canary queue/' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$root/.local/bin/fleet-dispatch"
+  cp "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$root/.local/src/fleet-dispatch/"
+  for f in "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh; do
+    sed 's/AGENT_QUEUE_PULL=dispatch fleet-bench canary queue/fleet-bench canary queue/' "$f" > "$root/.local/src/fleet-dispatch/lib/${f##*/}"
+  done
   run check_callers "$root"
   assert_failure
   assert_output --partial '.local/bin/fleet-bench:'

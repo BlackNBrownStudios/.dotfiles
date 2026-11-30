@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The second half of fleet_dispatch.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch/main.bash.
+# The setup and fixtures both use are in main.bash beside it.
 # shard-seconds: 162 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'fleet_dispatch/main'
+load 'main'
 
 @test "item_tier: an untiered item on a harness project is tier 3, whoever queued it; a tier tag, the text, or another project says otherwise" {
   t() { jq -cn --arg p "$1" --arg tags "$2" --arg title "$3" '{slug: "s", mode: "oneshot", project: $p, tags: $tags, title: $title, task: $title}'; }

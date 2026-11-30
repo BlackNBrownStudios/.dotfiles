@@ -43,7 +43,7 @@
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch.bats",
       "test": "item_brief: an item held on an ask is told the human's answer, in the cloud brief too"
      }
     ]
@@ -54,14 +54,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap settles an item whose claude exited though its tmux session lives; a parked pane, a live Codex run and a fresh start are kept",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap settles a claude-lazer item whose claude exited, like claude's; an opencode one waits for its session to end",
       "launchers": [
        "opencode"
@@ -70,7 +70,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap leaves a live session's item running while it neither waits nor asks",
       "launchers": [
        "claude",
@@ -86,13 +86,13 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap never moves a headless harness's item to waiting on a stale ask from its lane, and puts a stuck one back in review"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap moves an item to waiting while its session waits on the human or stopped on a pending ask, and back after",
       "launchers": [
        "claude",
@@ -108,19 +108,19 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_part2.bats",
       "test": "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it"
      }
     ]
@@ -132,14 +132,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
       "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
       "test": "reap: an opencode run's last assistant row is classified: a quota end is provider, unrated and requeued behind its source's hold, DISPATCH_FIX_TRIES times; a key refusal is refused",
       "launchers": [
        "opencode"
@@ -164,14 +164,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
       "test": "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
       "test": "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)",
       "launchers": [
        "opencode"
@@ -180,7 +180,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
       "test": "reap fails a board item whose session ended without closing it, un-starts its row, records failed",
       "launchers": [
        "claude",
@@ -190,7 +190,7 @@
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_part2.bats",
       "test": "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running"
      }
     ]
@@ -202,7 +202,7 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch_run_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_run_part2.bats",
       "test": "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may"
      }
     ],

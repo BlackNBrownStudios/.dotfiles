@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 # One of two files, split so CI shards can spread them (the other is fleet_dispatch_run_trainee_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch/fleet_dispatch_run_trainee.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in fleet_dispatch_run_trainee.bash beside it.
 
-load 'fleet_dispatch/fleet_dispatch_run_trainee'
+load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a trainee harness that does not spend the gateway starts on a red cluster (ar-4889)" {
   trainee_ready

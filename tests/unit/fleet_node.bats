@@ -293,7 +293,7 @@ dot_origin() {
 }
 
 @test "fleet-dispatch's kit runs fleet-node ready claude from its own checkout, so no restow is needed" {
-  run grep -c '"\$HERE/fleet-node" ready claude' "$REPO_ROOT/.local/bin/fleet-dispatch"
+  run grep -c '"\$HERE/fleet-node" ready claude' "$REPO_ROOT/.local/src/fleet-dispatch/lib/hosts.sh"
   assert_output 1
 }
 

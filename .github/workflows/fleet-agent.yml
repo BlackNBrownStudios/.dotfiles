@@ -12,6 +12,7 @@ on:
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
       - .local/bin/fleet-dispatch
+      - .local/src/fleet-dispatch/**
       - .local/bin/claude-acct
       - .local/bin/skill-deploy
       - .local/bin/wt
@@ -29,6 +30,7 @@ on:
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
       - .local/bin/fleet-dispatch
+      - .local/src/fleet-dispatch/**
       - .local/bin/claude-acct
       - .local/bin/skill-deploy
       - .local/bin/wt
