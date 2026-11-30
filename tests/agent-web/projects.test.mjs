@@ -484,6 +484,15 @@ test("Board's head is its title and New row, and no add form is drawn above the 
   assert.match(box("b-new-body").innerHTML, /<label>Row<input id="b-text"[^>]*autofocus><\/label>.*<label>Project<select id="b-proj">/s, "the dialog holds the fields");
 });
 
+test("New row opens before the board is read, or when the read fails: its fields are drawn with no projects yet", async () => {
+  await onBoard();
+  box("b-new").open = false;
+  box("b-new-body").innerHTML = "";
+  vm.runInContext(`bst.feed = null; bst.controlsKey = "x"; renderBoard();`, ctx);
+  assert.match(box("b-new-body").innerHTML, /<input id="b-text"[^>]*>.*<select id="b-proj"><option value="">Pick one<\/option><\/select>/s,
+    "a head button with no dialog behind it does nothing when clicked");
+});
+
 test("a Board answer that lands after the inner tab changed is dropped", async () => {
   await onBoard();
   vm.runInContext(`bst.feed = null; refreshBoard(); st.arg = "";`, ctx);

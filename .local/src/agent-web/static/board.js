@@ -79,10 +79,14 @@ function bHead() {
   return pageHead(bOnBoard() ? "board" : "p-rows", bOnBoard() ? "Board" : "Rows", c ? c.progress.open : null, dialogButton(B_DLG, "New row"));
 }
 
+// The projects a row can go to: none until the board is read, so New row opens before the read
+// lands (or when it fails) and fills its Project list once it does.
+const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
+
 // The add dialog's fields: the row, then where it goes. A playtest row names its game, any other
 // its release.
 function bFields() {
-  const d = bst.draft, keys = bst.feed.projects.map(bProjKey);
+  const d = bst.draft, keys = bProjKeys();
   const playtest = d.lane === "playtest";
   return `<label>Row<input id="b-text" placeholder="One line" value="${esc(d.text)}" autocomplete="off" enterkeyhint="done" autofocus></label>` +
     `<div class="kb-dlg-row">` +
@@ -95,15 +99,17 @@ function bFields() {
 }
 
 // Mount the dialog once, and draw its fields again when the projects or the default project
-// change, never while it is open (that would eat what is being typed).
+// change, never while it is open (that would eat what is being typed); a change that came while
+// it was open is drawn when it closes.
 function bDialog() {
   const dlg = dialogMount(B_DLG, "New row", "", { submit: "Add row" });
   if (!dlg.dataset.wired) {
     dlg.dataset.wired = "1";
     $(B_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); bAdd(); });
     for (const ev of ["input", "change"]) dlg.addEventListener(ev, bSaveDraft);
+    dlg.addEventListener("close", bDialog);
   }
-  const key = bst.draft.key + "|" + bst.feed.projects.map(bProjKey).join(",");
+  const key = bst.draft.key + "|" + bProjKeys().join(",");
   if (key === bst.controlsKey || dlg.open) return;
   bst.controlsKey = key;
   $(B_DLG + "-body").innerHTML = bFields();
@@ -253,7 +259,7 @@ function bBody() {
 
 function renderBoard() {
   if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
-  if (bst.feed) bDialog();
+  bDialog();
   bst.render();
 }
 

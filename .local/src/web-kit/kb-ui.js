@@ -89,7 +89,8 @@ const kbUi = (() => {
     const f = d.querySelector("[autofocus], .kb-dlg-b input, .kb-dlg-b textarea, .kb-dlg-b select");
     if (f) f.focus();
   };
-  const dialogClose = (id) => { const d = document.getElementById(id); if (d && d.open) d.close(); };
+  // Close it with its submit button idle again, so a busy one never waits for the next open.
+  const dialogClose = (id) => { const d = document.getElementById(id); dialogSay(id, "", false); if (d && d.open) d.close(); };
 
   // Say msg (text) on the dialog's message line, and set its submit button busy (busyLabel shown).
   const dialogSay = (id, msg, busy, busyLabel) => {
@@ -102,14 +103,18 @@ const kbUi = (() => {
   };
 
   // One listener for every page: a data-dlgopen button opens its dialog, a data-dlgclose one or a
-  // click on the backdrop (the <dialog> itself, outside its form) closes the one it is in.
+  // click on the backdrop (the <dialog> itself, outside its form) closes the one it is in. A click
+  // closes from the backdrop only when the press began there too: a drag that selects a field's
+  // text and lets go outside the panel lands its click on the <dialog>, and must not close it.
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    let downOn = null;
+    document.addEventListener("pointerdown", (e) => { downOn = e.target; });
     document.addEventListener("click", (e) => {
       const t = e.target;
       const open = t.closest && t.closest("[data-dlgopen]");
       if (open) { dialogOpen(open.dataset.dlgopen); return; }
       const d = t.closest && t.closest("dialog.kb-dlg");
-      if (d && (t === d || t.closest("[data-dlgclose]"))) d.close();
+      if (d && ((t === d && downOn === d) || t.closest("[data-dlgclose]"))) dialogClose(d.id);
     });
   }
 
