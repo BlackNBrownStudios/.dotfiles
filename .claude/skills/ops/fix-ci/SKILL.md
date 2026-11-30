@@ -8,7 +8,7 @@ metadata:
   category: ops
   tags: [ci, github, pr]
   system: [ci]
-  reviewed: "2026-11-24"
+  reviewed: "2026-11-30"
 ---
 
 # fix-ci
@@ -30,6 +30,15 @@ Not for reds that recur across many runs or a whole CI cleanup pass - that is `c
 4. Reproduce locally with the repo's own scripts (read `package.json`, `Makefile`, `scripts/`), fix the root cause, and rerun only what the change can affect.
 5. Push, then wait on the event: `gh pr checks <pr> --watch --fail-fast` in the background. Never a sleep loop.
 6. Two fix attempts at most. Still red: file a board row with the run URL and what you tried, and stop.
+
+## A Forgejo repo (home-config, bnb-game-servers)
+
+`gh` cannot see these repos (`gh pr checks` and `gh run view` fail), so steps 1, 2 and 5 use the Forgejo API; the token, `$API` (the repo-scoped form from its "Pull requests" block) and the PR routes are in `forgejo-ops`. Steps 3, 4 and 6 are unchanged.
+
+- Checks: `curl -s -H "Authorization: token $(forgejo-token)" "$API/commits/<head sha>/statuses" | jq '.[] | {context, status, target_url}'` (one row per check; take the newest per `context`). The PR's head sha is `.head.sha` from `$API/pulls/<N>`.
+- Runs: `$API/actions/runs` gives `.workflow_runs[] | {index_in_repo, status, conclusion}`; `$API/actions/tasks` lists recent jobs (status, head sha) and its ids are task ids, not run indexes. There is no `gh run list`.
+- Step logs: `schedules-sync job-log <owner/repo> --run N --job K` (N is `index_in_repo`, K the 0-based job index) reads a public repo's. It cannot read a private repo's: it prints one sentence and exits 0, so read the text before parsing it. For a private repo use the server's log store, recipe in `forgejo-ops` "Actions / Workflows".
+- Wait on the event: there is no `--watch`. Poll the statuses route above in one bounded loop until none is `pending`. `agent-land <N> --item <slug>` is the landing, not a watcher: it merges on green, so never run it mid-fix.
 
 ## A red on main
 

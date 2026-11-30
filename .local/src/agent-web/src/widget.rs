@@ -78,7 +78,7 @@ fn listed(list: Option<&str>) -> Option<Vec<&str>> {
 
 /// The key as `?t=`, or as `Authorization: Bearer <key>`: the Tilecast app's way, which keeps
 /// it out of URLs the tunnel or a proxy may log.
-fn given_key<'a>(t: Option<&'a str>, headers: &'a HeaderMap) -> Option<&'a str> {
+pub(crate) fn given_key<'a>(t: Option<&'a str>, headers: &'a HeaderMap) -> Option<&'a str> {
     t.or_else(|| {
         headers
             .get(header::AUTHORIZATION)?
