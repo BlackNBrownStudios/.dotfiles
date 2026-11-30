@@ -111,10 +111,10 @@ fetch_sources() {
   done
 }
 
-# source_text <source>: the file a `<repo-key>:<path>` row names, as merged on the repo's default
+# catalogue_source <source>: the file a `<repo-key>:<path>` row names, as merged on the repo's default
 # branch, never the working tree: a checkout can sit on any branch or an old commit (ar-2940).
 # Fails, saying why, when the repo has no checkout or default branch, or the branch has no such file.
-source_text() {
+catalogue_source() {
   local key="${1%%:*}" path="${1#*:}" dir ref
   [ "$key" != "$1" ] || { echo "event-catalogue: $1 is not <repo-key>:<path>" >&2; return 1; }
   IFS=$'\t' read -r dir ref < <(source_ref "$key") && [ -n "$ref" ] || return 1
@@ -127,7 +127,7 @@ build_one() {
   local proj="$1" src text lines="" got bad=0 srcs=()
   shift
   for src in "$@"; do
-    text="$(source_text "$src")" || { echo "event-catalogue: $proj: cannot read $src" >&2; bad=1; continue; }
+    text="$(catalogue_source "$src")" || { echo "event-catalogue: $proj: cannot read $src" >&2; bad=1; continue; }
     case "$src" in
       *.ts) got="$(parse_ts "$proj" <<<"$text")" ;;
       *.md) got="$(parse_md <<<"$text")" ;;
