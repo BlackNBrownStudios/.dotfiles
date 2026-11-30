@@ -235,8 +235,7 @@ pub fn infra(
 }
 
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
-/// table is Jobs' `source:unity result:fail` view (`hub --tab infra --q 'jobs source:unity
-/// result:fail'`). A read that has not landed says so, never zero.
+/// table is Jobs' `hub_core::jobs::UNITY_FAILED` view (`hub --tab infra --q 'jobs <that>'`). A read that has not landed says so, never zero.
 fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
     let line = infra.ci.local.clone().unwrap_or_else(|| {
         hub_core::count_line::CountLine::unread(
@@ -1010,7 +1009,9 @@ pub(crate) mod tests {
         let out = tab(&i, "local", 160);
         assert!(out.starts_with("Local Unity: 0 failed in 24h"), "{out}");
         assert!(
-            out.contains("hub --tab infra --q 'jobs source:unity result:fail'"),
+            out.contains(
+                "hub --tab infra --q 'jobs source:unity result:fail result:timeout result:error'"
+            ),
             "{out}"
         );
         assert_eq!(out.lines().count(), 1, "{out}");

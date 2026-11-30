@@ -247,7 +247,7 @@ function runnersSection(ci) {
 }
 const waitingSection = () => secHead("waiting", "Waiting for a runner", infraN("queued"), "", "h3") + INFRA_T.queued.html();
 // Local Unity: the jobs ledger holds its failures, so the section is hub_core's linked count to Jobs
-// (`source:unity result:fail`); a ledger that could not be read says so, never 0.
+// (`hub_core::jobs::UNITY_FAILED`); a ledger that could not be read says so, never 0.
 function localSection(ci) {
   const l = ci.local;
   return secHead("local", "Local Unity", l && l.n, l && l.n ? "bad" : "", "h3") +

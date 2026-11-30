@@ -3111,6 +3111,15 @@ impl App {
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {
                 self.open_runs(q.trim()["runs ".len()..].trim().to_string());
             }
+            // `hub tab 'infra jobs source:unity result:fail'`: the jobs table under that query (the
+            // Local Unity count's list).
+            (Tab::Infra, Some(q)) if q.trim().starts_with("jobs ") => {
+                self.open_jobs();
+                self.jv.table.clear();
+                self.jv.table.view.q = q.trim()["jobs ".len()..].trim().to_string();
+                self.jv.history = None;
+                self.read_jobs();
+            }
             (Tab::Alerts | Tab::Infra | Tab::Log, Some(q)) => {
                 let secs =
                     hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
@@ -6213,6 +6222,12 @@ mod tests {
         a.follow(&Link::to(Kind::PrRuns, "o/r#7"));
         assert_eq!(a.ci.table.view.q, "pr:=o/r#7", "a PR's CI runs");
         assert!(a.infra_open == Some(Opened::Runs) && a.run_want.is_none());
+        a.follow(&Link::to(Kind::JobsView, hub_core::jobs::UNITY_FAILED));
+        assert_eq!(a.jv.table.view.q, hub_core::jobs::UNITY_FAILED);
+        assert!(
+            a.infra_open == Some(Opened::Jobs) && a.jv.history.is_none(),
+            "a Jobs view link opens the jobs table under its query"
+        );
         a.follow(&Link::to(Kind::Job, "agentctl-dream"));
         assert_eq!(a.jv.history.as_deref(), Some("agentctl-dream"));
         assert!(

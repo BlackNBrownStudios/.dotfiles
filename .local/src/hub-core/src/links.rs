@@ -40,7 +40,7 @@ pub enum Kind {
     /// Every CI run tied to a release (its id is unused): Infra's runs table filtered to
     /// `release:*`. Releases' footer count links here, so the runs have one full home.
     ReleaseRuns,
-    /// Infra's Jobs filtered by a query, as its search box takes it (`source:unity result:fail`).
+    /// Infra's Jobs filtered by a query, as its search box takes it (`jobs::UNITY_FAILED`).
     JobsView,
     /// One project's queue: the Queue tab filtered to `project:<name>`.
     ProjectQueue,

@@ -374,7 +374,7 @@ pub fn timer_starts() -> Result<std::collections::HashMap<String, i64>, String> 
 
 /// The Jobs search that lists the local Unity gates that failed: the one query Runners' Local Unity
 /// line counts and links to, so its count is this view's count.
-pub const UNITY_FAILED: &str = "source:unity result:fail";
+pub const UNITY_FAILED: &str = "source:unity result:fail result:timeout result:error";
 
 /// Runners' Local Unity line: the failed local gates of `DEFAULT_WINDOW_SECS`, counted from the
 /// run ledger, the one home of a gate that ran on a workstation (it never reaches GitHub), and
@@ -518,7 +518,7 @@ mod tests {
         j
     }
 
-    /// A unity ledger over `NOW`: a failed gate, a pass, a timeout (failed, but not `fail`) and an
+    /// A unity ledger over `NOW`: a failed gate, a pass, a timeout (a failure, whatever its word) and an
     /// old failure outside the window.
     fn unity_ledger(now: i64) -> String {
         [
@@ -564,12 +564,12 @@ mod tests {
             .len();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
-            listed, 1,
-            "the pass, the timeout and the old failure are not listed"
+            listed, 2,
+            "the fail and the timeout list; the pass and the old failure do not"
         );
         assert_eq!(line.n, Some(listed));
-        assert_eq!(line.says, "Local Unity: 1 failed in 24h");
-        assert_eq!(line.href, "#infra/jobs?q=source%3Aunity%20result%3Afail");
+        assert_eq!(line.says, "Local Unity: 2 failed in 24h");
+        assert_eq!(line.href, "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror");
         assert_eq!(line.level, crate::vocab::Level::Bad);
     }
 

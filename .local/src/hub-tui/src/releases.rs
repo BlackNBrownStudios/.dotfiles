@@ -146,17 +146,13 @@ pub fn flagged(s: &Releases) -> Vec<&'static str> {
 }
 
 /// The Apps page's last line: Release runs as a linked count to Infra's Runs under `release:*`
-/// (`hub_core::builds::Builds::release_line`). A runs read that has not landed says so, never zero.
+/// (`hub_core::builds::Builds::release_line`). Before the first ledger read lands it says it is
+/// reading; a read that failed is the line's own `not read`, never zero.
 pub fn footer(b: Option<&Builds>, p: Palette) -> Line<'static> {
-    let line = b.map_or_else(
-        || {
-            hub_core::count_line::CountLine::unread(
-                "Release runs",
-                hub_core::links::Link::to(hub_core::links::Kind::ReleaseRuns, ""),
-            )
-        },
-        Builds::release_line,
-    );
+    let Some(b) = b else {
+        return Line::styled("Release runs: reading...", p.dim());
+    };
+    let line = b.release_line();
     let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
         format!("  (hub --tab {t} --q '{a}')")
     });
