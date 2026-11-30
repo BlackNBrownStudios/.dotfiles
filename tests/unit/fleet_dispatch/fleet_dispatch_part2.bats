@@ -430,7 +430,9 @@ J
   assert_output --partial 'unreadable: agent-queue gate --all failed'
   unset GATES_LOADED
   stub_list='case "$1" in list) exit 1 ;; *) exec "'"$SANDBOX"'/bin/aq-real" "$@" ;; esac'
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/aq-real"
+  sandbox_split_tool agent-queue
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/aq-real"
+  ln -sfn "../src/agent-queue/agent-queue" "$SANDBOX/bin/aq-real"
   stub agent-queue "$stub_list"
   run cmd_sprint_stalled
   assert_failure 2

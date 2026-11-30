@@ -4,7 +4,7 @@
 # One of two files, split so CI shards can spread them (the other is agent_queue_part2.bats): as one file it was
 # a shard by itself (ar-5740). The setup and fixtures both use are in agent_queue/common.bash.
 
-load 'agent_queue/common'
+load 'common'
 
 @test "add writes one queued item with the defaults and the task as typed" {
   run "$AQ" add --project game "Menu: pick sides" "and add people"
@@ -3231,7 +3231,7 @@ EOF2
   assert_line 'held labelled-p8 -> level:lv-3 (#after/lv-2)'
   assert_line 'held labelled-p10 -> level:lv-4 (#after/lv-3)'
   # The ticked box and the open phase are read by the same number: p9 landed, p8 did not.
-  source "$BATS_TEST_DIRNAME/../../.local/lib/plan-phases.sh"
+  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   [ "$(plan_phase_list "$SANDBOX/labelled.md" | jq -c 'map(.n)')" = "[1,7,9,8,10]" ]
   printf '## Phases\n\n- [ ] P2 Two\n- [ ] P2 Again\n' > "$SANDBOX/dup.md"
   run "$AQ" add --plan "$SANDBOX/dup.md" --project level --slug dup --dry-run
