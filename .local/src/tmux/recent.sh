@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # recent.sh - `tmx recent`: reopen a tmux session closed in the last 7 days. Sourced by servers.sh
 # (it uses die, _enter, world_hidden and world_of_session); `tmx mark` calls _seen on every arrival.
 
