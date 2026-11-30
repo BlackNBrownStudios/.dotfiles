@@ -2683,3 +2683,20 @@ EOF
   assert_equal "$(pr_lane_keys)" 'add the timer panel'
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 1
 }
+
+@test "tier3 gate: a row whose own tier is 3 goes to the gate when the judge dispatches it at a lower tier; an untagged one does not (ar-6987)" {
+  pr_lane_ready
+  echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  row agent-runtime agent 'record the finding' '- [ ] docs(docs): record the drive-wear finding #tier/3'
+  row agent-runtime agent 'close the plan' '- [ ] chore(ci): finish the plan, 2 phases left #tier/2'
+  row agent-runtime agent 'untagged row' '- [ ] docs(docs): note the untagged thing'
+  verdict agent-runtime agent 'record the finding' dispatch S 1 docs
+  verdict agent-runtime agent 'close the plan' dispatch S 2 ci
+  verdict agent-runtime agent 'untagged row' dispatch S 1 docs
+
+  run picks "$(all_open)" 5
+  refute_output --partial 'record the finding'
+  refute_output --partial 'close the plan'
+  run t3_ready "$(t3_rows '')"
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding'
+}
