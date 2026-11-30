@@ -293,17 +293,12 @@ load_extras() {
   local -a ds=()
   for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
   sigs_load "${ds[@]+"${ds[@]}"}"
-  # A feed with no open_of (a notes built before it) knows no parent: PAR[-] (no row id) holds every
-  # row off in row_off_set, since a parent read as a leaf runs empty.
-  local pars
-  if pars=$(jq -r 'if has("open_of") then .open_of | keys[] else error("no open_of") end' <<<"$board" 2>/dev/null); then
-    while read -r i; do
-      [ -n "$i" ] && PAR[$i]=1
-    done <<<"$pars"
-  else
-    PAR[-]=1
-    say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
-  fi
+  # A feed with no open_of (a notes built before it) knows no parent: its key `-` (no row id) holds
+  # every row off in row_off_set, since a parent read as a leaf runs empty.
+  while read -r i; do
+    [ -n "$i" ] && PAR[$i]=1
+  done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
+  [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -406,8 +401,9 @@ load_focus() {
 row_off_set() {
   row_kind_set "$3"; kind_off_set "$KIND"
   OFF=$KIND_OFF
-  [ -n "$OFF" ] || [ -z "${PAR[$2]:-}" ] || OFF="a parent: open rows name it in #of/"
-  [ -n "$OFF" ] || [ -z "${PAR[-]:-}" ] || OFF="no parent is known: the board feed has no open_of"
+  local why='a parent: open rows name it in #of/'
+  [ -z "${PAR[-]:-}" ] || why='no parent is known: the board feed has no open_of'
+  [ -n "$OFF" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || OFF=$why
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 
