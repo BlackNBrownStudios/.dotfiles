@@ -148,25 +148,14 @@ on_host() {
 }
 
 # claude_pid_live <session ids> -- exit 0 when a Claude process recorded for one of those ids is
-# running: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a zombie, and,
-# when the file records procStart, started when the file says, so a reused pid is not a session.
+# running (live_session_alive: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
+# zombie, and a recorded procStart matches, so a reused pid is not a session).
 # agent-panel is a view of those files and can leave a live Claude out; the process is what makes a
-# session gone. Each file is parsed alone, so one half-written file hides no other.
+# session gone.
 claude_pid_live() {
-  local f pid start st
-  for f in "$HOME"/.claude*/sessions/*.json; do
-    [ -e "$f" ] || continue
-    IFS=$'\t' read -r pid start < <(jq -r --arg ids "$1" '
-      ($ids | split(" ") | map(select(. != ""))) as $ids
-      | select((.sessionId // "") as $s | .pid != null and $s != "" and ($ids | index($s)) != null)
-      | [.pid, (.procStart // "")] | @tsv' "$f" 2>/dev/null) && [ -n "$pid" ] || continue
-    st=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null) || continue
-    [ -n "$st" ] || continue
-    [ "${st%% *}" != Z ] || continue
-    [ -z "$start" ] || [ "$(cut -d' ' -f20 <<<"$st")" = "$start" ] || continue
-    return 0
-  done
-  return 1
+  local -a ids
+  read -ra ids <<<"$1"
+  live_session_alive "${ids[@]}"
 }
 
 # parked <tmux session> -- a claude-acct park ledger names the session, or one of its windows: its
