@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # fleet-dispatch, PR waits: a session parked on its PR (claude-acct park --why pr, ledger why=pr) is
 # resumed on that PR's merge, close or red head (pr_event, unpark_pr_waits), and at no other time.
-# One of the tests/unit/fleet_dispatch*.bats files, split so CI shards can spread them;
-# the fixtures and setup they share are in fleet_dispatch/common.bash.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
+# the fixtures and setup they share are in common.bash beside it.
 
-load 'fleet_dispatch/common'
+load 'common'
 
 # pr_ledger <session> <why> [pr] -- a park ledger as claude-acct writes it, parked at epoch 1.
 pr_ledger() {

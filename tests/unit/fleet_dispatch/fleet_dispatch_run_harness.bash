@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch_run_harness.bats and fleet_dispatch_run_harness_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_harness.bats and fleet_dispatch_run_harness_part2.bats both load, so CI shards can spread the two halves.
 
-load 'fleet_dispatch/common'
+load 'common'
 bats_require_minimum_version 1.5.0
 
 # The lease guard: fleet-lease is the sandbox stub, which holds the lease unless FLEET_LEASE_STUB_RC
