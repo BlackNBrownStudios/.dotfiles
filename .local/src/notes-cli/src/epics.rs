@@ -212,6 +212,9 @@ pub(crate) struct EpicProgress {
     pub unsized_open: usize,
     /// No story yet: the epic is its own one leaf, weighed at its own size.
     pub childless: bool,
+    /// Its system's standing epic (`<system> to standard`): upkeep that stays open with every
+    /// leaf done, so no reader takes it for a feature landed and waiting on proof.
+    pub standing: bool,
     /// What closed it, empty on an open epic.
     pub proof: String,
     /// Closed on proof of the outcome ([`proves_outcome`]), not on landed work alone.
@@ -547,6 +550,10 @@ impl Index {
             system: e.system.clone(),
             version: e.target.map(fmt_version).unwrap_or_default(),
             childless: !e.id.as_deref().is_some_and(|id| self.is_parent(id)),
+            standing: e
+                .title
+                .as_deref()
+                .is_some_and(|t| crate::standing::is_standing(&e.system, t)),
             proof: if e.open {
                 String::new()
             } else {
@@ -832,6 +839,17 @@ Version: v1.4.0 #alpha
             ],
         );
         let ix = Index::of(&dir, V14);
+        let standing: Vec<String> = ix
+            .epics()
+            .into_iter()
+            .filter(|e| e.standing)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            standing,
+            ["dm-8"],
+            "only `<system> to standard` stands (fleet-bench landed_unverified)"
+        );
         let planned = |add_weight, moves: &[&str], agent_moves: &[&str]| BacklogEpic {
             id: "dm-2".into(),
             title: "planned".into(),

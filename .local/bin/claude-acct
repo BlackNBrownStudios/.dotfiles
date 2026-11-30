@@ -60,7 +60,7 @@
 #                        # exit that target's claude and resume it on the account pick
 #                        # returns (or the one --to names), in the same pane: park, then unpark.
 #                        # A claude on the Lazer gateway moves onto that account too; park refuses one
-#   claude-acct park <target> [--server S] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--dry-run]
+#   claude-acct park <target> [--server S] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--cancel-ci] [--dry-run]
 #                        # exit that target's claude so it costs nothing while it waits,
 #                        # keeping the pane; the resume goes to ~/.agent/parked/<key>, with
 #                        # why=<reason>, the park's owner (default park, which takes only a
@@ -68,11 +68,15 @@
 #                        # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
 #                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
 #                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
-#                        # pr=<ref> goes in the ledger, and the PR event resumes it, never unpark --all
-#   claude-acct unpark <target>|--all
+#                        # pr=<ref> goes in the ledger, and fleet-dispatch resumes it on that PR's merge,
+#                        # close or red (unpark_pr_waits), never unpark --all
+#                        # --cancel-ci cancels its branch's unstarted CI runs (.local/src/claude-acct/park-ci.sh)
+#   claude-acct cancel-ci <key>|--all   # that cancel for a parked session; --all takes why=human only
+#   claude-acct unpark <target> [--event merged|closed|red]|--all
 #                        # resume a parked session in its pane, on the account pick returns now;
-#                        # --all leaves preempt parks to fleet-dispatch and budget parks to an
-#                        # unpark by name
+#                        # --all leaves preempt and pr parks to fleet-dispatch (unpark_preempted,
+#                        # unpark_pr_waits) and budget parks to an unpark by name. --event names what
+#                        # woke a pr park, so its resume prompt says the next step
 #                        # <target> is [server/]session[:window] or a pane id (%N). A session
 #                        # holds one claude; a window or pane picks one claude in a shared
 #                        # session (hub/dotfiles:2). The ledger <key> is the session, or
@@ -114,6 +118,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh"   # tmux_servers_all
 # shellcheck source=../lib/wake-pace.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/wake-pace.sh"   # wake_take: unpark --all is a bulk wake
+# shellcheck source=../src/claude-acct/park-ci.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/claude-acct/park-ci.sh"   # pr_park_ok, park_cancel_ci, cmd_cancel_ci
 
 CONF="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
 SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$CONF")/sources}"
@@ -2283,7 +2289,11 @@ resume_prompt() {
         [[ "$1" == human ]] && cause="by the human (the hub's Park)"
         [[ "$1" == pr ]] && cause="waiting on ${5:-its PR}: its claude exited while that PR's checks or merge were pending"
         p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree."
-        if [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
+        # The event that woke it (unpark --event, fleet-dispatch unpark_pr_waits) is its next step.
+        if [[ "$1" == pr && "${6:-}" == merged ]]; then p+=" Your PR${5:+ $5} merged: settle what the landing leaves (its record, the plan's Results) and wind down."
+        elif [[ "$1" == pr && "${6:-}" == red ]]; then p+=" Your PR${5:+ $5} is red: fix-ci on it."
+        elif [[ "$1" == pr && "${6:-}" == closed ]]; then p+=" Your PR${5:+ $5} was closed without a merge: find out why before you carry on."
+        elif [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
         else p+=" Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."; fi
         [[ "$4" == shell ]] && p+=" Parking stopped your background waits: check what they watched directly instead of restarting them."
     fi
@@ -2356,33 +2366,9 @@ park_arg_ok() {
     [[ "$3" =~ $re ]] || { echo "claude-acct: $1: $2 needs $need" >&2; return 1; }
 }
 
-# pr_park_ok <verb> <why> <pr> -- a pr park names the PR it waits on, and only a pr park does; that PR
-# must be open now, read from the PR store like every other PR reader (never a live gh call). rc 2 for a
-# bad call, 1 for a PR that is not open.
-pr_park_ok() {
-    if [[ "$2" == pr && -z "$3" ]]; then echo "claude-acct: $1: --why pr needs --pr <owner>/<repo>#<N>" >&2; return 2; fi
-    if [[ -n "$3" && "$2" != pr ]]; then echo "claude-acct: $1: --pr goes with --why pr" >&2; return 2; fi
-    [[ -z "$3" ]] || verb="$1" pr_open "$3"
-}
-
-# pr_open <owner/repo#N> -- succeeds when the PR store (`schedules-sync prs`, the one reader of it) holds
-# that PR open. Else says why on stderr and fails: closed or merged, not in the store, or the store
-# cannot answer (stale). A repo the store lists under a Forgejo host is found through `prs all`.
-pr_open() {
-    local repo="${1%#*}" n="${1##*#}" rows rc=0
-    rows=$(schedules-sync prs "$repo" --state open 2>/dev/null) || rc=$?
-    # prs all prints the rest when one repo is stale (exit 1), so its rows count whatever it exits with
-    if ((rc == 3)); then rows=$(schedules-sync prs all --state open 2>/dev/null) || :; rc=0; fi
-    if ((rc != 0)) || [[ -z "$rows" ]]; then
-        echo "claude-acct: $verb: cannot tell whether $1 is open: the PR store has no answer for $repo (schedules-sync prs)" >&2; return 1
-    fi
-    jq -e --argjson n "$n" --arg r "${repo,,}" 'any(.[]; .number == $n and ((.repo // "" | ascii_downcase) | (. == $r or endswith("/" + $r))))' <<< "$rows" > /dev/null ||
-        { echo "claude-acct: $verb: $1 is not open in the PR store (closed, merged, absent, or its repo stale): there is nothing to wait on" >&2; return 1; }
-}
-
-# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--dry-run]
+# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--cancel-ci] [--dry-run]
 park_flow() {
-    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" srv reason="" for_item="" pr=""
+    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" srv reason="" for_item="" pr="" cancel_ci=""
     shift
     while (($#)); do
         case "$1" in
@@ -2395,15 +2381,14 @@ park_flow() {
                 park_arg_ok "$verb" "$1" "${2:-}" || return 2
                 case "$1" in --why) reason="$2" ;; --for) for_item="$2" ;; *) pr="$2" ;; esac
                 shift 2 ;;
-            --dry-run) dry=1; shift ;;
-            --stop-shells) stop=1; shift ;;
+            --dry-run|--stop-shells|--cancel-ci) case "$1" in --dry-run) dry=1 ;; --stop-shells) stop=1 ;; *) cancel_ci=1 ;; esac; shift ;;
             -*) echo "claude-acct: $verb: unknown flag '$1'" >&2; return 2 ;;
             *) [[ -z "$what" ]] || { echo "claude-acct: $verb: one session at a time" >&2; return 2; }
                what="$1"; shift ;;
         esac
     done
     [[ -n "$what" ]] || { echo "claude-acct: $verb: name the tmux session, window or pane to $verb" >&2; return 2; }
-    pr_park_ok "$verb" "$reason" "$pr" || return
+    pr_park_ok "$verb" "$reason" "$pr" "$cancel_ci" || return
     srv=$(split_target "$what") ||
         { echo "claude-acct: $verb: '$what' is not [server/]session[:window] or a pane id" >&2; return 2; }
     IFS=$'\037' read -r srv session window pane_t <<< "$srv"
@@ -2536,7 +2521,7 @@ park_flow() {
     if [[ "$verb" == move ]]; then
         echo "  then: $(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt move "$(name_of "$from")" "$name" "$status")" "$item")"
     else
-        echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}; claude-acct unpark $key resumes it with $base, on the account with room then"
+        echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}${cancel_ci:+, cancel the CI runs of its branch no job has started}; claude-acct unpark $key resumes it with $base, on the account with room then"
     fi
     ((dry)) && return 0
     leave_mode "$server" "$pane" || { refuse "pane $pane is in a tmux mode that did not close, or its mode cannot be read; typed nothing"; return; }
@@ -2566,6 +2551,7 @@ park_flow() {
         park_unlock
         echo "claude-acct: parked $key: $PARKED/$key; claude-acct unpark $key resumes it"
         record "$key" "parked on $(name_of "$from") ($status)${reason:+, $reason}${for_item:+ for $for_item}${pr:+ $pr}" parked "$sid"
+        [[ -z "$cancel_ci" ]] || park_cancel_ci "$PARKED/$key" || :   # it names any run left and the retry
         return 0
     fi
     unpark_ledger move "$PARKED/$key" "$to" "$name" "$note"
@@ -2623,7 +2609,7 @@ unpark_ledger() {
     scope=""; [[ "$what" == *:* ]] && scope="$pane"
     [[ -z "$(find_claude "$server" "$session" "" "$scope")" ]] ||
         { refuse "a claude is already live in ${scope:-its panes}; delete $file if it is this session"; return; }
-    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr")" "$item")
+    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr" "${UNPARK_EVENT:-}")" "$item")
 
     cmd_link
     if [[ "$direct" == 1 ]]; then
@@ -2676,6 +2662,7 @@ window_ledgers() {
 # pane is in now), or a pane id, which matches the ledger that holds that pane
 cmd_unpark() {
     local verb=unpark session="" what="" f rc=0 n=0 srv win pane_t
+    UNPARK_EVENT=""   # only --event sets it, never the caller's environment
     case "${1:-}" in
         "") echo "claude-acct: unpark: name the tmux session, or --all" >&2; return 2 ;;
         --all)
@@ -2683,8 +2670,9 @@ cmd_unpark() {
             drop_legacy_ledgers
             # A bulk wake, so it takes each from the shared budget (wake-pace.sh); the rest stay parked.
             # A park's why is its owner, and --all owns only why=park: fleet-dispatch resumes its
-            # preempts once their run units fit (unpark_preempted), and any other owner (budget: a choice
-            # to spend more) waits for an unpark by name.
+            # preempts once their run units fit (unpark_preempted) and its PR waits on the PR's merge,
+            # close or red (unpark_pr_waits), and any other owner (budget: a choice to spend more) waits
+            # for an unpark by name.
             local left=0 owned=() k why
             for f in "$PARKED"/*; do
                 [[ -f "$f" ]] || continue
@@ -2692,7 +2680,7 @@ cmd_unpark() {
                 case "${why:-park}" in
                     park) ;;
                     preempt) owned+=("$k (preempt: fleet-dispatch resumes it)"); continue ;;
-                    pr) owned+=("$k (pr $(ledger_get "$f" pr): resumes on its merge or red)"); continue ;;
+                    pr) owned+=("$k (pr $(ledger_get "$f" pr): fleet-dispatch resumes it on its merge or red)"); continue ;;
                     *) owned+=("$k ($why: claude-acct unpark $k)"); continue ;;
                 esac
                 # wake_take refuses every later call once it refuses one: skip the lock wait for those.
@@ -2709,6 +2697,12 @@ cmd_unpark() {
             return "$rc" ;;
         -*) echo "claude-acct: unpark: unknown flag '$1'" >&2; return 2 ;;
     esac
+    # --event is fleet-dispatch's (unpark_pr_waits): what woke a why=pr park, which its resume prompt names.
+    if [[ "${2:-}" == --event ]]; then
+        case "${3:-}" in merged|closed|red) UNPARK_EVENT=$3 ;;
+            *) echo "claude-acct: unpark: --event is merged, closed or red" >&2; return 2 ;; esac
+        set -- "$1"
+    fi
     (($# == 1)) || { echo "claude-acct: unpark: one session at a time" >&2; return 2; }
     drop_legacy_ledgers
     srv=$(split_target "$1") ||
@@ -2761,6 +2755,7 @@ case "${1:-}" in
     move)   shift; cmd_move "$@" ;;
     park)   shift; cmd_park "$@" ;;
     unpark) shift; cmd_unpark "$@" ;;
+    cancel-ci) shift; cmd_cancel_ci "$@" ;;
     trust)  shift; cmd_trust "$@" ;;
     -h|--help|"") usage ;;
     *) echo "claude-acct: unknown verb '$1'" >&2; usage >&2; exit 1 ;;
