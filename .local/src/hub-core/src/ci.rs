@@ -811,7 +811,7 @@ pub fn glance(infra: &Infra) -> Glance {
             busy: m.busy,
             booked: m.booked,
             cpu: m.cpu,
-            work: hosted::work_of(&mut work, infra, &m.host),
+            work: github_hosted::work_of(&mut work, infra, &m.host),
             next: m.next.clone(),
             load: m
                 .load
@@ -1907,8 +1907,9 @@ impl Row for Queued {
     }
 }
 
-mod hosted;
-pub use hosted::{hosted_running, hosted_unread, Hosted};
+mod github_hosted;
+use github_hosted::hosted;
+pub use github_hosted::{hosted_running, hosted_unread, Hosted};
 
 #[cfg(test)]
 mod tests {
