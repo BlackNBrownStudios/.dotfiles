@@ -72,7 +72,7 @@ pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
 /// behind (fleet-state.timer: a minute after the last pass, and a pass takes most of a minute under
 /// load), and an ask's one home is agent-ask's store, so a board shows what the questions panel
 /// shows. A failed read leaves no asks and names agent-ask in `unreadable`, as fleet-sessions does. The sources only
-/// NEEDS YOU reads (critical mail, janitor lines, budget stops) join here too (`signals::join`).
+/// NEEDS YOU reads (janitor lines, budget stops, standing holds) join here too (`signals::join`).
 pub fn state(path: &Path, r: &dyn Runner) -> Value {
     state_with(
         path,

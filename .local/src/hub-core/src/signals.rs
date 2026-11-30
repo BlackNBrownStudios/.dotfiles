@@ -1,11 +1,12 @@
-//! What NEEDS YOU reads beyond fleet-sessions' state: critical mail (comms' surfaced mail), the
+//! What NEEDS YOU reads beyond fleet-sessions' state: the
 //! janitor's NEEDS YOU lines (today's `infra-cleanup.md`), the runners stopped at their budget
 //! today (each runner's activity.log) and the standing holds the human set (`holds`). `join` adds
 //! them to the state document beside the live asks (`boards::state`), so Home, `hub needs`, the
 //! pager and the briefing read one list. A source that cannot be read is named in the document's
-//! `unreadable`, never an empty list.
+//! `unreadable`, never an empty list. A critical mail is not read here: comms files one human-sheet
+//! row for it, and that row is its Needs-you row (`home::needs_the_human`), so closing the row
+//! clears the need.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use crate::session_actions::Runner;
 
 /// Where the sources live, by the variables `agentctl-briefing` resolves.
 pub struct Paths {
-    /// comms' state dir: `surface/*.tsv` and `stats-summary.txt` (`BRIEFING_COMMS_DIR`).
+    /// comms' state dir: `stats-summary.txt` (`BRIEFING_COMMS_DIR`).
     pub comms: PathBuf,
     /// agentctl's runner confs (`AGENTCTL_CONF_DIR`).
     pub confs: PathBuf,
@@ -39,52 +40,6 @@ impl Paths {
             holds: crate::holds::dir(),
         }
     }
-}
-
-/// How many days back a CRITICAL mail still needs the human: today's and yesterday's. A one-time
-/// code or login link is stale the day after, and comms never ages a CRITICAL row out itself
-/// (it stays until opened), so a code sat on Needs you for days (ar-4018). Dates are whole days.
-pub const MAIL_TTL_DAYS: i64 = 1;
-
-/// The CRITICAL rows of comms' surfaced mail (`class acct date from subject summary`), one per
-/// sender and subject with its count, so an alarm that fires every few minutes is one row.
-/// First seen first. A row dated before `MAIL_TTL_DAYS` ago has expired; one whose date does not
-/// parse stays, since a read fault is not a verdict.
-pub fn mail(tsv: &str, now: i64) -> Vec<Value> {
-    use chrono::{Local, TimeZone};
-    let oldest = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map(|t| t.date_naive() - chrono::Duration::days(MAIL_TTL_DAYS));
-    let mut order: Vec<(String, String, String)> = vec![];
-    let mut copies: HashMap<(String, String, String), u64> = HashMap::new();
-    for l in tsv.lines() {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.first() != Some(&"CRITICAL") {
-            continue;
-        }
-        let dated = f
-            .get(2)
-            .and_then(|d| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
-        if dated.zip(oldest).is_some_and(|(d, o)| d < o) {
-            continue;
-        }
-        let col = |i: usize| f.get(i).map_or("", |s| s.trim()).to_string();
-        let key = (col(3), col(4), col(1));
-        let n = copies.entry(key.clone()).or_insert(0);
-        if *n == 0 {
-            order.push(key);
-        }
-        *n += 1;
-    }
-    order
-        .into_iter()
-        .map(|k| {
-            let n = copies[&k];
-            let (from, subject, acct) = k;
-            json!({"from": from, "subject": subject, "acct": acct, "copies": n})
-        })
-        .collect()
 }
 
 /// The janitor's NEEDS YOU items in `infra-cleanup.md`: `- <when> [<who>] NEEDS YOU: <what>`.
@@ -187,33 +142,11 @@ fn unreadable(state: &mut Value, what: &str) {
     }
 }
 
-/// Adds `mail`, `janitor`, `budget` and `holds` to the state document; a source that cannot be
-/// read is named in `unreadable` (`comms`, `notes`, `agentctl`, `holds`). `holds` is the standing
+/// Adds `janitor`, `budget` and `holds` to the state document; a source that cannot be
+/// read is named in `unreadable` (`notes`, `agentctl`, `holds`). `holds` is the standing
 /// holds `by: human`, oldest first: only the human ends one, so it waits on them (ar-4645). A
 /// standing hold an agent set is red on Alerts, where its fix is routed.
 pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
-    let surface = p.comms.join("surface");
-    match std::fs::read_dir(&surface) {
-        Ok(rd) => {
-            let mut files: Vec<PathBuf> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|f| f.extension().is_some_and(|e| e == "tsv"))
-                .collect();
-            files.sort();
-            let tsv: String = files
-                .iter()
-                .filter_map(|f| std::fs::read_to_string(f).ok())
-                .collect::<Vec<_>>()
-                .join("\n");
-            state["mail"] = Value::Array(mail(&tsv, now));
-        }
-        Err(_) => {
-            state["mail"] = json!([]);
-            unreadable(state, "comms");
-        }
-    }
-
     let refs = r.run(&["notes", "path", "refs-today"].map(String::from));
     match refs {
         Ok(dir) => {
@@ -265,42 +198,6 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn critical_mail_is_one_row_per_sender_and_subject_with_its_copies() {
-        let tsv = "CRITICAL\tgigantic\t2026-11-06\talarm@aws\tALARM: 5xx\tCheck it.\t\n\
-                   ACTION\tlazer\t2026-11-04\tjan@lazer\tInvite\tJoin.\t\n\
-                   CRITICAL\tgigantic\t2026-11-06\talarm@aws\tALARM: 5xx\tCheck it again.\t\n\
-                   CRITICAL\tpersonal\t2026-11-06\tgoogle\tSecurity alert\tRemove it.\tdev\n";
-        let now = crate::fleet::ts("2026-11-06T06:45:00-0800").unwrap();
-        let m = mail(tsv, now);
-        assert_eq!(m.len(), 2);
-        assert_eq!(
-            m[0],
-            json!({"from": "alarm@aws", "subject": "ALARM: 5xx", "acct": "gigantic", "copies": 2})
-        );
-        assert_eq!(m[1]["from"], "google");
-        assert_eq!(m[1]["copies"], 1);
-        // Negative control: no CRITICAL row is no mail.
-        assert!(mail("ACTION\ta\tb\tc\td\te\n", now).is_empty());
-    }
-
-    #[test]
-    fn a_critical_mail_past_its_ttl_expires_and_an_undated_one_stays() {
-        let now = crate::fleet::ts("2026-11-20T09:00:00-0800").unwrap();
-        let tsv = "CRITICAL\tpersonal\t2026-11-16\tnotifications@openrouter.ai\t394472 is your verification code\tCode.\t\n\
-                   CRITICAL\tpersonal\t2026-11-19\talarm@aws\tALARM yesterday\tCheck.\t\n\
-                   CRITICAL\tpersonal\t2026-11-20\talarm@aws\tALARM today\tCheck.\t\n\
-                   CRITICAL\tpersonal\tunknown\tgoogle\tSecurity alert\tRemove it.\t\n";
-        let subjects: Vec<String> = mail(tsv, now)
-            .iter()
-            .map(|m| m["subject"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(
-            subjects,
-            ["ALARM yesterday", "ALARM today", "Security alert"]
-        );
-    }
 
     #[test]
     fn janitor_items_are_its_needs_you_lines_and_not_the_header() {
@@ -407,13 +304,15 @@ mod tests {
             dir.join("refs"),
         );
         for d in [
-            comms.join("surface"),
+            comms.clone(),
             confs.clone(),
             agentctl.join("dream"),
             refs.clone(),
         ] {
             std::fs::create_dir_all(d).unwrap();
         }
+        // A surfaced critical mail is no source here: its human-sheet row is its need.
+        std::fs::create_dir_all(comms.join("surface")).unwrap();
         std::fs::write(
             comms.join("surface/personal.tsv"),
             "CRITICAL\tpersonal\t2026-11-06\tgoogle\tSecurity alert\tRemove it.\t\n",
@@ -459,7 +358,7 @@ mod tests {
         };
         let mut s = json!({"unreadable": []});
         join(&mut s, &p, &Notes(Ok(format!("{}\n", refs.display()))), now);
-        assert_eq!(s["mail"].as_array().unwrap().len(), 1);
+        assert!(s.get("mail").is_none(), "{s}");
         assert_eq!(s["janitor"][0]["what"], "pvc stuck");
         assert_eq!(s["budget"].as_array().unwrap().len(), 1);
         assert_eq!(s["budget"][0]["runner"], "dream");
@@ -468,12 +367,10 @@ mod tests {
         assert_eq!(s["holds"][0]["held"], "held 2d by human");
         assert_eq!(s["unreadable"], json!([]));
 
-        std::fs::remove_dir_all(comms.join("surface")).unwrap();
         let mut s = json!({"unreadable": []});
         join(&mut s, &p, &Notes(Err("notes: not found".into())), now);
-        assert_eq!(s["mail"], json!([]));
         assert_eq!(s["janitor"], json!([]));
-        assert_eq!(s["unreadable"], json!(["comms", "notes"]));
+        assert_eq!(s["unreadable"], json!(["notes"]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
