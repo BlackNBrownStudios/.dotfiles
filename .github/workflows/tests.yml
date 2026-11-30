@@ -363,7 +363,10 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -n "$crates" ] || idle+=(rust)
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            title=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') ||
+            # Two steps, not a pipe: without pipefail a failed curl gave jq no input, an empty title
+            # and no fallback, and the fix went unchecked with the gate green.
+            pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
+              title=$(jq -er '.title' <<<"$pr") ||
               { echo "::warning::could not read the PR title, so the event's is used"; title=$EVENT_TITLE; }
             if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then
               fix=$(tests/fail-before.sh --files HEAD^1)
