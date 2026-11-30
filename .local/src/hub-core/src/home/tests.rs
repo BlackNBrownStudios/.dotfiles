@@ -1262,7 +1262,9 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     for id in ["a1", "a3", "hub/dotfiles:2"] {
         assert!(needs.contains(&id.to_string()), "{id}: {needs:?}");
     }
-    assert_eq!(h.waiting().count, h.needs.len());
+    // The count is the unsplit human list less the one decision.
+    let (human, _) = by_owner(super::needs(&st, None, None, None));
+    assert_eq!(h.waiting().count, human.len() - 1);
     assert!(h.decisions.iter().all(|n| n.rank >= 1));
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
