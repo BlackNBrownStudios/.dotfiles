@@ -128,7 +128,7 @@ fi
 # "epic(<system>): <system> to standard" one.
 # epic_new_gaps <proposal> -> one gap a line for an `epic: new` (plan_epic_new): the read-only part of
 # the self-check `notes ptask add` runs on it at approval (plan-approved.sh). The shortlist is the CLI's
-# own (`similar --epic`, project_tasks.rs shortlist): the rows of both lanes, and the open epics and live
+# own (`similar --epic`, project_tasks/similar.rs shortlist): the rows of both lanes, and the open epics and live
 # plans most like it, every id of which the plan names on Overlap:, its review of them.
 epic_new_gaps() {
   local t="$1" board sys ids sim short missing rows

@@ -914,7 +914,6 @@ fleet-dispatch	cmd_reap	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	waiting_sessions	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh
-fleet-dispatch	validate_task	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	infra_rerun	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	regate_wait	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	pr_twin_owner	.local/src/fleet-dispatch/lib/adopt.sh

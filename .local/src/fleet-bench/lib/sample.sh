@@ -2,14 +2,14 @@
 # fleet-bench lib/sample.sh: One sampler pass and the live ETA readers: the sample, eta, report and accuracy subcommands, new estimates and scores, and the fleet_bench.prom and fleet_projects.prom window publish.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
+# sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h).
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
-  $BENCH_SESSIONS_CMD | jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
@@ -81,23 +81,21 @@ new_scores() {
 }
 
 cmd_sample() {
-  local t rows est sc
+  local t rows est sc rows_ok=1
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
-  if ! rows=$(sample_rows "$t"); then
-    say "fleet-sessions failed; nothing written"
-    report_outcome FAILED "fleet-sessions failed"
-    return 1
-  fi
+  # Unreadable rows (a stale state document) write no progress line; the steps that need none still run.
+  rows=$(sample_rows "$t") || { rows_ok=0; rows=""; say "the session rows are unreadable; no progress line written"; }
   if [ -z "$rows" ]; then
-    say "no live session"
+    [ "$rows_ok" = 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
     budget_step
+    [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
     report_outcome NOOP "no live session"
     return 0
   fi

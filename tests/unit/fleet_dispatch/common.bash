@@ -194,7 +194,7 @@ case "${args[0]}" in
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
       *" --stats "*) [ -f "$F/stats.json" ] && cat "$F/stats.json" || echo '[]' ;;
-      # `--front-page <dir>`: the sheet cases of projects.rs::sheet_path, else summary.md, as the shared stub answers
+      # `--front-page <dir>`: the sheet cases of projects/versions.rs::sheet_path, else summary.md, as the shared stub answers
       *" --front-page "*) d="${args[2]%/}"
         if grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
         elif [ -f "$d/tasks.md" ]; then echo "$d/tasks.md"
@@ -390,8 +390,8 @@ c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "gam
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
   local types keys
-  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
-  [ -n "$types" ] || { echo "no ROW_TYPES read from projects.rs"; return 1; }
+  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects/shape.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
+  [ -n "$types" ] || { echo "no ROW_TYPES read from projects/shape.rs"; return 1; }
   keys=$(jq -r 'keys[]' "$1" | sort)
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"

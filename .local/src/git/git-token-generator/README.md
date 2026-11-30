@@ -91,7 +91,7 @@ chmod +x git_token_generator.py view_tokens.py delete_tokens.py
 
 ## Token Storage
 
-Tokens are stored securely in `~/.config/git-token-generator/tokens.json` and encrypted with a key stored in `~/.config/git-token-generator/key.key`.
+Tokens are stored securely in `~/.config/git-token-generator/tokens.json` and encrypted with a key stored in `~/.config/git-token-generator/key.key`. Both files are readable by their owner only. `token_store.py` owns these paths and the encryption; the three scripts read and write tokens only through it.
 
 ## Authentication
 
