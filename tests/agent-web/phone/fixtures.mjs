@@ -485,6 +485,9 @@ const settings = {
   ],
 };
 
+// Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
+const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
 const settingsLive = {
   holds: {
@@ -652,7 +655,7 @@ export const FIXTURES = {
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/history": logHistory, "/api/actions": actions,
-  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
+  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };
