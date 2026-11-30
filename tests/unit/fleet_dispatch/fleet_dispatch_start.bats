@@ -2408,6 +2408,25 @@ EOF
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
+# validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
+@test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
+  started_item fix-crash lab:game-agent-9 run
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game
+  assert_output --partial 'This PR is on Forgejo (git.example/o/game), not GitHub'
+  assert_output --partial 'git fetch <remote> pull/12/head && git checkout --detach FETCH_HEAD'
+  assert_output --partial 'https://git.example/api/v1/repos/o/game/pulls/12'
+  # The token reaches curl on its stdin, never its argv, where ps shows it.
+  assert_output --partial '| curl -s -K - https://git.example/'
+  refute_output --partial 'curl -s -H'
+  assert_output --partial 'base: .base.ref'
+  refute_output --partial 'gh pr '
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
+  # NEGATIVE CONTROL: a GitHub PR keeps the gh steps.
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial 'gh pr checkout 12 -R o/game --detach'
+  refute_output --partial 'Forgejo'
+}
+
 @test "start never runs a validate item as its author: no author item, itself, the author's conversation or session (ar-1689)" {
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-9 run

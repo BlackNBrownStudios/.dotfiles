@@ -572,6 +572,9 @@ IN_FORCE_JQ='def in_force($tries):
 GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
 SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
 
+# shellcheck source=../src/fleet-dispatch/validate.sh
+. "$HERE/../src/fleet-dispatch/validate.sh"   # validate_task: a validate item's brief
+
 # The rollup reads three inputs, each a TSV line per cause: the cause (its stamp key), the row title, the
 # count of its new events, the per-pair counts, the harnesses, one reason as written, and its kind
 # (trainee, runs or lane, which picks the row's title family and wording). <since> is UTC,
