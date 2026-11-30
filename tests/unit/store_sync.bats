@@ -1444,6 +1444,51 @@ close_run() {
   done
 }
 
+# ask <machine> <status> [key: value lines]: rewrite the ask asks/p/A1.md on that machine.
+ask() {
+  local m="$1" st="$2"; shift 2
+  mkdir -p "$SANDBOX/$m/asks/p"
+  { printf 'id: A1\nproject: p\nstatus: %s\nquestion: ship it?\n' "$st"; printf '%s\n' "$@"; } > "$SANDBOX/$m/asks/p/A1.md"
+}
+
+@test "an ask one host settled wins whole over a judge pass on its pending copy, from either side (ar-6756)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "s$1$2"; peer "j$1$2"
+    ask "s$1$2" pending 'delivery: none' 'judge: human'
+    on "s$1$2" >/dev/null; on "j$1$2" >/dev/null
+    # Both sides rewrite delivery:, so the text merge cannot take them apart.
+    ask "s$1$2" answered 'answer: close' 'delivery: done' 'judge: human'
+    ask "j$1$2" pending 'delivery: tried' 'judge: take-recommend' 'judge_rule: ship_deploy'
+    if [ "$1" = a ]; then on "s$1$2" >/dev/null; run on "j$1$2"; else on "j$1$2" >/dev/null; run on "s$1$2"; fi
+    assert_success
+    [ ! -f "$SANDBOX/j$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/s$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'status: answered'
+    assert_line 'answer: close'
+    assert_line 'delivery: done'
+    refute_line 'judge: take-recommend'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/sab/.git/info/attributes"
+  assert_line 'asks/*/*.md merge=ask'
+}
+
+@test "two settles of one ask that clash keep this side, file the other as lost, and the store goes on syncing (ar-6756)" {
+  peer a; peer b
+  ask a pending; on a >/dev/null; on b >/dev/null
+  ask a answered 'answer: close'
+  ask b answered 'answer: ship'
+  on a >/dev/null
+  run on b
+  assert_success
+  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
+  run show "$ORIGIN" asks/p/A1.md
+  assert_line 'answer: ship'
+  run ls "$SANDBOX/b/.sync/lost"
+  assert_output --partial 'asks__p__A1.md.lost-'
+}
+
 @test "a clone set up with the old close driver moves to the item driver" {
   peer a
   printf 'queue/done/*/*.md merge=close\n' > "$SANDBOX/a/.git/info/attributes"

@@ -17,5 +17,7 @@ fleet	This session was parked to save Claude usage, and it is now resumed on the
 fleet	This session was moved from the Lazer gateway to max, because the gateway refused it on budget.
 fleet	You were signed out and are signed in again. Carry on with what you were doing.
 fleet	Moved to the alt Claude account
+fleet	Shepherd nudge: Your ask 9xDzVn has waited 27h; carry on with what does not need it.
+human	the Shepherd nudge: line is noise
 human	yes, arm it
 human	the session was parked yesterday, why?
