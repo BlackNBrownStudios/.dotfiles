@@ -41,18 +41,13 @@ pub(crate) struct Ctx {
     /// The project's systems in their list's order (`project-stage-check --list`), which
     /// `### Epics` follows ([`epic_order`]); empty when the project has none.
     pub systems: Vec<crate::standing::System>,
-    /// The agent board, which lays every open row no item is behind under `### Board` and strips
-    /// the retired [`BACKLOG`] token. `false` on the human sheet.
+    /// The agent board, which lays every open row no item is behind under `### Board`. `false`
+    /// on the human sheet.
     pub tiered: bool,
     /// The project's targeted version and the rows aimed at it ([`rank::Aim`]): such a row sorts
     /// as if due on the target day. It only orders; [`pinned`] reads the row's own rank.
     pub aim: Option<rank::Aim>,
 }
-
-/// The retired marker token of the agent board's old Backlog tier. No row takes it: the agent
-/// board is all planned work, and a nice-to-have goes to the project's `improvements.md`, never
-/// onto a board (the human, 2026-11-23). Every agent-board sweep strips it ([`sections`]).
-pub(crate) const BACKLOG: &str = "tier:backlog";
 
 /// Is the row a plan-chain phase whose gate is open: it carries a `#after/<id>` (read before its
 /// marker comment) and no such `<id>` is in `waiting`, this sheet's open rows not yet started.
@@ -415,12 +410,6 @@ pub(crate) fn section_of(line: &str, tiered: bool) -> Section {
 fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     let tb = sweep::task_body(body, ctx.rewrite);
     let (mut open, mut done) = (tb.open, tb.done);
-    // The retired Backlog tier: an agent-board row carries no token.
-    if ctx.tiered {
-        for b in open.iter_mut().chain(done.iter_mut()) {
-            b[0] = md::remove_marker_token(&b[0], BACKLOG);
-        }
-    }
     // Rows aimed past the open version sort last whatever their rank.
     open.sort_by_key(|b| {
         (
@@ -919,17 +908,16 @@ Version: v0.12.1
     }
 
     // The agent board is all the work planned: every open row no item is behind sits under
-    // `### Board`, `#low`, size L, tier 3, parents, asks and rows aimed later alike, and the
-    // retired `tier:backlog` token goes from open and closed rows. Why: a one-day weight budget
+    // `### Board`, `#low`, size L, tier 3, parents, asks and rows aimed later alike. Why: a one-day weight budget
     // parked 586 of 976 playground rows behind rows nobody starts (2026-11-23), and `#low` is
     // planned work too (909 of 973 playground rows): a nice-to-have goes to `improvements.md`.
     #[test]
     fn an_agent_board_lays_every_open_row_on_the_board() {
         let s = "# d\nVersion: v0.12.1\n\n## Tasks\n\
-- [ ] c #low #c1003 <!-- tier:backlog -->\n- [/] busy #low\n- [ ] a #high #c1001\n\
+- [ ] c #low #c1003\n- [/] busy #low\n- [ ] a #high #c1001\n\
 - [/] run #low <!-- run:1109 -->\n- [ ] later #high #v0.13.0 #c1009\n\
-- [ ] b #size/l #c1002 <!-- id:d-2 tier:backlog -->\n\
-- [x] gone <!-- tier:backlog done:2026-11-08 -->\n";
+- [ ] b #size/l #c1002 <!-- id:d-2 -->\n\
+- [x] gone <!-- done:2026-11-08 -->\n";
         let out = sweep_sheet(s, &agent()).unwrap().0;
         assert_eq!(
             out,
@@ -942,13 +930,9 @@ Version: v0.12.1
         );
         assert_eq!(ids(&out), ids(s), "no row leaves the sheet");
         assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        let bare = "# d\n\n## Tasks\n- [ ] b <!-- tier:backlog -->\n";
-        let out = sweep_sheet(bare, &agent()).unwrap().0;
-        assert!(out.contains("- [ ] b\n"), "the empty marker goes:\n{out}");
-        // NEGATIVE CONTROL: the human sheet has no Board and keeps a token it was given.
+        // NEGATIVE CONTROL: the human sheet has no Board.
         let human = sweep(s);
         assert!(!human.contains("### Board"), "{human}");
-        assert!(human.contains(BACKLOG), "{human}");
         assert!(
             pos(&human, "### Backlog") < pos(&human, "- [ ] a "),
             "{human}"
@@ -956,12 +940,12 @@ Version: v0.12.1
     }
 
     // The migration case: a sheet laid out under the old tier, a `### Backlog` heading of
-    // tokened rows, is re-laid on its first sweep and settles.
+    // rows, is re-laid on its first sweep and settles.
     #[test]
     fn an_old_backlog_heading_is_re_laid_on_the_board() {
         let old = "# d\n\n## Tasks\n### Next up\n- [/] busy #low\n\n\
 ### Board\n- [ ] a #high #c1001\n\n\
-### Backlog\n- [ ] b #c1002\n- [ ] c #low #c1003 <!-- tier:backlog -->\n\
+### Backlog\n- [ ] b #c1002\n- [ ] c #low #c1003\n\
 - [ ] \n\n---\n### Done\n";
         let out = sweep_sheet(old, &agent()).unwrap().0;
         assert_eq!(
