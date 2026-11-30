@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# fleet-sessions - where is each live Claude session in its delivery, and does it need anyone?
+#
+#   fleet-sessions                    one row per session, grouped by bucket, from the state document
+#                                     (under a second); its age is the first line, and one older than
+#                                     FLEET_STATE_STALE_SECS exits 1 naming --fresh. On a fleet worker
+#                                     it reads the lease holder's pushed rows: this host's sessions only
+#   fleet-sessions --fresh            the same table from a full pass (about a minute)
+#   fleet-sessions --json             the same, one JSON object per line (for the shepherd)
+#   fleet-sessions --write            --json, and the fleet state document every view renders
+#                                     ($FLEET_STATE_FILE; schema and vocabulary in
+#                                     .local/src/docs/fleet-states.md), each session with its
+#                                     eta from `fleet-bench eta`, and fleet_sessions.prom (lease holder only)
+#   fleet-sessions mark <sid> <fact>  record that <fact> was nudged, so it is nudged once
+#   fleet-sessions mark --close <sid>  record that the session was typed its close, once for good
+#   fleet-sessions mark --release <sid>  give back a close claim nothing was typed into
+#                                     (each claim or release is also appended to nudges.jsonl)
+#   fleet-sessions nudged <sid> <fact>  exit 0 when <fact> is already marked for <sid> (the check
+#                                     mark makes), for fleet-shepherd say, which marks after it sends
+#   fleet-sessions escalate <sid> <fact>  record that <fact> went to the human, so it pages once
+#                                     (both refuse, exit 3, outside the pass holding the
+#                                     shepherd lease: fleet-shepherd holds)
+#   fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
+#                                     session's labels; each change also lands on its tmux window
+#   fleet-sessions tick               --write after a fetch, plus the stage changes since the
+#                                     last tick appended to watch.log (fleet-state.service, every
+#                                     minute and on each ask change); the hub Sessions tab. Only
+#                                     the fleet lease holder ticks; elsewhere it skips, exit 0.
+#                                     A write that lowers the live count wakes a fleet-dispatch kick
+#   fleet-sessions explain <who>      one session from the state document: its task, plan, PRs,
+#                                     where its time went, and what it is doing
+#   fleet-sessions close [--json]     the close analysis from the state document: each session's
+#                                     verdict (now, after <step>, keep), progress, eta and why,
+#                                     close-now first (CLOSE_JQ; the shepherd skill's triage verb)
+#   fleet-sessions close --self [<sid>]  this session's verdict from a fresh pass, as at the end of
+#                                     its turn, then its blockers; exit 0 on now (/wind-down auto). On a
+#                                     fleet worker it reads the lease holder's pushed row, not a pass,
+#                                     with an open PR read again from this worker's refreshed PR store
+#   fleet-sessions stages [--from EPOCH] [--to EPOCH] [--json]  watch.log replayed over a window
+#                                     (default the last 24h): minutes and episodes per stage and
+#                                     reason, CI runs and reruns, PR open to merged, conflicts,
+#                                     phase ticks, per project (.local/lib/fleet-stages.py)
+#
+# Buckets: PARKED, NEEDS, STALLED, WORKING, LANDED, DONE and CHAT, one per session, plus one NIGHTLY
+# row per repo whose default branch is red, one SHARED row per test red on several branches at once
+# and one CHECKOUT row per deployed checkout off its default branch. Each is defined once, with its entry facts, exit,
+# actor, action and pinning test, in the bucket table of .local/src/docs/fleet-states.md, and
+# tests/unit/fleet_states_doc.bats fails when the words emitted here differ from that table.
+# The --json `finished` field is DONE without the idle and status checks, so a session can check
+# its own row mid-turn, and `blockers` lists every reason it is false.
+# Facts come from agent-panel, git, gh and the ask queue; no model. The shepherd skill's
+# `status` and `nudge` verbs read this. Thresholds are the FLEET_* block below.
+
+# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+SPLIT_BIN=$SPLIT_DIR/../../bin
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/bucket.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/state.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/facts.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/core.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/prs.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/collect.sh"
+# <<< fleet-split
+
+set -uo pipefail
+
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+
+# --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/prom-textfile.sh"
+# The board counts a session's PRs the way the nightly outcomes do (so_transcript_metrics).
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/session-outcomes.sh"
+# session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
+EDIT_TOOLS_RE="$(edit_tools_re)"
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/plan-phases.sh"
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/dispatch-wake.sh"   # dispatch_wake
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/main-state.sh"
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/origin-repo.sh"
+# shellcheck source=../lib/tmux-servers.sh
+. "$SESSIONS_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
+# A PR's check rollup as NONE, PENDING, FAIL or PASS (ci), and its red job ids (red): CI_JQ.
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/pr-ci.sh"
+# FLEET_MAIN_TTL: seconds a gh answer (sibling_pr's PR view) is reused across passes: every caller
+# (the ask watcher, fleet-bench, the shepherd, the board) runs a pass, and on 2026-10-29 the fleet
+# spent GitHub's 5,000/hr REST limit; a PR's state is no less true five minutes later.
+: "${FLEET_MAIN_TTL:=300}"
+# FLEET_BASE_TTL: seconds a repo's default branch is reused across passes. It was one `gh repo view` per
+# repo per pass (287 of the 4,651 calls in the hour the budget ran out, 2026-11-13 05:35Z) for a name
+# that changes about never; the canonical remote's HEAD symref is the offline fallback either way.
+: "${FLEET_BASE_TTL:=3600}"
+# Each fleet worker's sessions are rows too (remote_panel_lines).
+# shellcheck source=../lib/fleet-hosts.sh
+. "${FLEET_HOSTS_LIB:-$SESSIONS_BIN/../lib/fleet-hosts.sh}"
+# merge_proof_branch and merge_proof_ref: the one reader of a repo's default branch (default_base, off_default_checkouts, wp_base).
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$SESSIONS_BIN/../lib/agent-merge-proof.sh"
+# ahead_files, unlanded_files and dirty_paths: one definition, which the worker panel read runs on each worker too.
+# shellcheck source=../lib/fleet-worker-panel.sh
+. "$SESSIONS_BIN/../lib/fleet-worker-panel.sh"
+
+# --- thresholds (env overrides) --------------------------------------------------------
+: "${FLEET_IDLE_MIN:=20}"   # idle fewer minutes than this -> still WORKING (just ended a turn)
+# The close verdict (CLOSE_JQ): a session with nothing left to land or answer in its pane closes
+# once quiet this long, quiet being the smaller of idle and age (provisional, 2026-11-17: the human
+# asked for one static timer in place of the human and coordinator keeps; revisit if a window closes
+# while the human is mid-way through it).
+: "${FLEET_IDLE_CLOSE_MIN:=60}"
+# A session the human labelled `chat` (fleet-sessions label <who> +chat) is their conversation and
+# stays until quiet this many hours, then closes like any other (provisional, 2026-11-18: the human
+# asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
+# chat closes while the human still means to come back to it, or chats pile up overnight).
+: "${FLEET_CHAT_CLOSE_H:=24}"
+: "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
+: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)
+: "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
+                                  # a real gate wait is under an hour, a forgotten ugrep is not
+: "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}" # files under a session's worktree a running local gate writes to: a write
+                                  # within the transcript's idle minutes is activity (gate_log_idle, ar-42)
+: "${FLEET_QUEUE_GATES:=gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land}" # processes that are a gate waiting for its landing turn
+                                  # behind another PR or on its checks (a gate polls every 120s, gives up after 280m; agent-land
+                                  # waits on a queued run with no limit, and ends itself): live, never idle, whatever the output age
+: "${HUNG_REASON:=background shell is waiting on itself (tail --pid of its own parent)}"
+: "${ENDED_REASON:=background shell is a pgrep loop on a gate that has ended, and pgrep -f matches the loop's own shell, so it never exits: stop it and read the gate's output}"
+: "${FLEET_DIRTY_NAMES:=3}" # a dirty-file reason names this many paths, then "+N more"
+: "${FLEET_ITEM_DAYS:=7}" # days of done queue items read to see that a session's item moved on
+: "${FLEET_SUSPECTS_MAX:=3}" # a red workflow names its PRs as suspects only up to this many; past
+                             # it (a nightly suite after a busy day) nobody can be told it was theirs
+# One test failing on this many branches within this many minutes is a SHARED row: a shared cause
+# (the base, a runner, a flaky test), not any one branch's work. 3 in 2h hit about 4 tests a day in
+# the week to 2026-11-06.
+: "${FLEET_SHARED_RED_BRANCHES:=3}"
+: "${FLEET_SHARED_RED_MIN:=120}"
+# Run names (ERE) of the dispatched workflows that gate a PR (gate_ci). Tests is unity-core-playground's
+# pool gate, `Tests (affected)` from ci-gate.sh; a dispatched Multi, Shots or tour is not a merge gate,
+# and counting one held ready PRs at CI red.
+: "${FLEET_GATE_WORKFLOWS:=^Tests( |$)}"
+# Job step names (ERE) that stay red until that gate finishes: unity-core-playground's Checks ends
+# with its Merge gate line step (gate-line.py), red while the Tests run is still going, and stays a
+# red check because it is the merge block. A PR whose red jobs failed only in such steps reads CI
+# running while a gate on its head runs (gate_ci, ar-82).
+: "${FLEET_GATE_LINE_STEPS=^Merge gate line$}" # empty: off
+# Branch prefix of a landing train's PR: unity-core-playground scripts/test/train.py merges the queue's PRs
+# onto train/<utc>, gates that once and titles it "chore(train): land #a, #b", the members it names. A member's
+# own Checks stays red meanwhile (the landing slot turns it away, or "re-gate: main changed"), and that is the
+# train's wait, not the session's (ar-2160: agent-7 #2415, agent-28 #2417 and agent-31 #2444 on train #2467,
+# 2026-11-13, each read STALLED CI red and was nudged while its PlayMode shard sat queued). Empty: off.
+: "${FLEET_TRAIN_BRANCH=train/}"
+# Directory where train.py land records its lander's pid, driver-<sha1 of the clone's origin URL, 10 chars>-<train
+# number> (unity-core-playground train.py drive, under gate-line.py's CACHE_DIR). A train wait is the session's only
+# while something lands the train (train_landing): its own gate, the train's own CI, or that live lander. Train #3222
+# sat green with no lander 02:21Z-04:47Z on 2026-11-24 while every member's gate-and-land had exited, and agent-8
+# (#3214) read WORKING idle 120m (ar-5089).
+: "${FLEET_TRAIN_DRIVERS:=${GATE_LINE_CACHE:-$HOME/.cache/gate-line}}"
+# Label of a PR waiting its landing turn: unity-core-playground gate-line.py labels each PR queued for the landing
+# slot, and its Checks stays red (the slot refuses it) or green-not-merged until its turn; a claim whose waiter is
+# gone rides a train or loses its label, so the label alone is the wait (ar-1285: 2026-11-10 agent-2 #2149, 4th of 9
+# in the queue, read STALLED CI red while its turn had not come). Empty: off.
+: "${FLEET_QUEUE_LABEL=landing-queue}"
+# Labels of the slot holder and of a waiter seated ahead of claim order (gate-line.py SLOT and URGENT), read for
+# a held PR's place in the queue (queue_place). Empty: off.
+: "${FLEET_SLOT_LABEL=landing-slot}"
+: "${FLEET_URGENT_LABEL=landing-urgent}"
+# Run names (Oniguruma) of runs on a default branch that test only part of a workflow's suite, so they say
+# nothing about main's health (main_state): unity-core-playground titles its scope in run-name, and
+# a hand `Multi (named)` passing a few classes does not clear the nightly `Multi (all)` red before it.
+: "${FLEET_PARTIAL_RUNS:=\((named|affected)\)$}"
+# Workflow titles (ERE) of default-branch runs that probe a deployment, not the branch's code: the platform's
+# hourly `Binks Production Smoke` runs on develop but tests live binks.chat from binks-v* tags, so a red one
+# names no PR in its range as suspect (main_health; ar-3072: platform #1602 was nudged for a red that
+# predated it). The red still reads as the repo's NIGHTLY row. Empty: off.
+: "${FLEET_DEPLOY_PROBES=Production Smoke}"
+# Minutes past a GitHub REST reset the run ledger row waits before it is the shepherd's (wait_until):
+# schedules-sync.timer syncs every 10 minutes, so the first pass after the reset needs up to that
+# long to make the ledger fresh again, and a limit that clears itself must not page (ar-230).
+: "${FLEET_LEDGER_GRACE_MIN:=15}"
+# The gates' per-test failures, one line each: epoch, worktree, branch (- when detached), test. The
+# local gate writes the first; pool-test-failures sync writes the runner pool's from its artifacts.
+TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
+POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/pool-failures.tsv}"
+LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
+STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+# shellcheck source=../lib/ask-store.sh
+. "$SESSIONS_BIN/../lib/ask-store.sh"
+ASK_ROOT="$(ask_root)"
+# The agent store: store-sync commits and pushes it every 15 minutes, so a file a session wrote
+# there (a lesson, a plan, its wind-down note) is never unlanded work. Counting it held finished
+# sessions STALLED and kept them on the pace target (2026-11-19).
+AGENT_STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
+# The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
+NOTES_STORE="${NOTES_DIR:-$HOME/.notes}"
+# The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an
+# ask, not a PR (handoff_of).
+KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
+# A session working a queue item is named by that item's `session:` (<server>:<tmux session>, a
+# bare name on this server); its "<project>: <slug>" is shown so the shepherd knows what it works.
+# claude-acct park writes one ledger per tmux session whose claude it exited to save usage.
+# Such a session has no claude, so agent-panel cannot list it; the pass lists it from here.
+PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
+# Labels say what git, gh and the transcript cannot: a human's `manual` (the shepherd
+# leaves that session alone and never closes it; `label self` cannot set it), a session's own
+# `stay` on the human's order to stay open (wind-down step 0, coordinate; it keeps until quiet
+# FLEET_CHAT_CLOSE_H), a session's own `quality:<step>` while a cleanup pass runs, or
+# `shepherd` on the fleet-shepherd pass itself, which is listed but left out of every count.
+# One file per session id, one label per line. Stages are derived every pass, never stored.
+LABELS="$LEDGER/labels"
+# The bucket vocabulary, written once: state.json `vocab` and the agent_session_bucket gauge carry it
+# to every reader (agent-web, hub, waybar, agent-panel, the phone), so none keeps its own list.
+# BUCKET_ORDER is what needs the human first; BUCKET_FINISHED is a session whose work is done, so it
+# is ready to wind down; BUCKET_IN_PROGRESS is a session an agent or the human still has to move.
+BUCKET_ORDER="NEEDS STALLED DONE LANDED CHAT WORKING PARKED"
+BUCKET_FINISHED="DONE LANDED"
+BUCKET_IN_PROGRESS="WORKING NEEDS STALLED"
+
+# git_checkout <command line>: a live Git checkout, clone, submodule update or LFS transfer, which can
+# run past FLEET_IDLE_MIN on a large repo and is work, not a sleep (ar-1065: sessions read STALLED and
+# were nudged mid-checkout). `git -C <dir>` and `git -c <key=value>` prefixes are allowed.
+GIT_CMD_RE='^([^ ]*/)?git ((-C|-c) [^ ]+ )*'
+
+# mark <sid> <fact>: the claim on a nudge, taken before the message goes out. Exit 1 when the fact
+# is already nudged, whichever pass nudged it, and the ledger is left as it is (a second mark would
+# clear the escalation the first one earned).
+# mark --close <sid>: the claim on the close, which only fleet-shepherd's close_sample sends (it
+# types /wind-down auto). A session is sent one for good: a coordinator that worked again after
+# /wind-down and went DONE again was typed the same close every half hour (2026-11-17:
+# hub/dotfiles:1, four times in 90 minutes). $CLOSED/<sid> is the claim, apart from the fact
+# ledger: a LANDED or STALLED message held unseen for a session in another permission mode
+# (2026-11-18: hub/dotfiles:4 and :8) marked that fact, and a close keyed on it was never typed.
+# The row's `close_sent` reads the claim, and a DONE or CHAT row with one reads nudged (collect),
+# so it is escalated once if it stays.
+CLOSED="$LEDGER/.closed"
+# Every claim mark takes, one JSON line each, never rewritten: the ledger keeps only a session's
+# last fact and watch.log is keyed by tmux window, so whether a nudge moved its session (judge-eval,
+# judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
+NUDGES="$LEDGER/nudges.jsonl"
+
+# --- tmux projection ----------------------------------------------------------------------
+# The state document's stage and labels, copied onto each session's tmux window as @fleet_stage
+# and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
+# projection, never read back as a fact. Targets are <server>/<session>:<window>.
+
+# store_landed <toplevel> -> exit 0 when <toplevel> is the agent store (AGENT_STORE) or the notes vault
+# (NOTES_STORE). store-sync commits and pushes both on its own and many writers share them, so nothing in
+# either is a session's to land by PR: as a repo it edited (#2719) or as its own cwd (ar-3883). A store
+# is only a repo root: one inside a bigger checkout must not make that whole checkout unlandable. Their
+# roots are read once per process (STORE_TOPS), as this runs per session and per edited repo.
+STORE_TOPS=""
+
+# park_pane_gone <ledger> -> 0 when the ledger's tmux server answers and its pane is gone, or sits in a
+# session created after the park. A park keeps its pane (held dead, or a shell), so neither can be the
+# parked pane: the server restarted, and pane ids restart with it, so the same id may be a live claude's
+# window, the row would read PARKED and the pace line would send an unpark into it. Not the session's
+# name: a renamed session keeps its pane. A server that cannot be read, or a ledger with no pane, decides
+# nothing (a running server lists a pane, so an empty answer is no answer): the ledger stays. The server's
+# panes are read once per pass, in PARK_PANES.
+declare -A PARK_PANES=()
+
+# remote_panel_lines -> each fleet worker's agent-panel lines (fleet-hosts.sh, the home-config
+# roster), each with the worker in `host` and its target as <host>@<server>/<session>:<window>. That
+# names no tmux server here, so a nudge or a set-option aimed at the row can never land on a local
+# session that shares its name, and item_of joins it to its queue item by session id alone. A worker
+# that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
+# {host, why} line in $CACHE/silent, which state.json carries as `silent` so the Sessions table says its rows are missing (dashboards.md
+# rule 6). It is not $CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It
+# runs beside collect's row loop, so a gap goes straight to $CACHE/blind as "+" (keep_blind), never
+# through blind_row, which names the row the loop is on.
+# The rows are also published (fleet_panel_publish) as worker-panel.json for FLEET_PANEL_TTL seconds:
+# the one read of the workers' sessions each minute, which agent-ask and agent-web read instead of
+# each asking every worker over ssh, with the workers that did not answer (or read with a gap) named
+# in `silent`, which a reader asks itself. The ttl covers a pass's own timeout (fleet-state.service,
+# 120s) and the next minute's start.
+: "${FLEET_PANEL_TTL:=180}"
+
+# CLOSE_JQ: a row -> its `pct` (phases ticked, of the checklist) and `close` {verdict, why}:
+# whether the session may close now, after one named step, or must stay (keep). The one
+# definition of when a session closes, one chain for every session, first match wins, as the
+# close flow of .local/src/docs/fleet-states.md, each branch tagged `# step:<id>` with the Step
+# of its table row (tests/unit/fleet_states_doc.bats keeps the two in order): a session stays
+# only while closing it would lose something (its claude is elsewhere, the human labelled it
+# manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H, a prompt in its pane, a turn under way, unlanded
+# work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
+# The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
+# nudges a DONE or LANDED row on. Open plan phases hold nothing: once the window is gone,
+# fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
+# keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
+# row asked by `--self` reads quiet 0 mid-turn and keeps, so past the timer the shepherd's typed close
+# is declined and its window is closed by close_sample an hour later, never by the session itself.
+# Unlanded work reads from `blockers` (work_blockers), not raw git counts: a squash-merged branch
+# stays `ahead` of main with nothing left to land. A null age_min reads 0. A row fleet-dispatch restore
+# reopened adds quiet_before_min, the quiet it had when its server was last seen, to its age: its claude
+# is new, its conversation is not, and the bare age would hold a finished window open another hour while
+# the outage itself is no quiet (ar-4141). The row of the session
+# named by `--arg self` (close --self, run mid-turn by /wind-down auto) skips the turn and the
+# quiet steps: the shepherd's nudge came after the quiet time, and the session is always mid-turn.
+CLOSE_JQ='
+  def close_verdict($idle_close; $chat_close_h):
+    ((($ARGS.named.self // "") != "") and .session_id == $ARGS.named.self) as $me
+    | ([.idle_min // 0, (.age_min // 0) + (.quiet_before_min // 0)] | min) as $quiet
+    | ((.blockers // []) | map(select(test("^(open ask |[0-9]+ open ask)") | not))) as $other
+    | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
+      as $unlanded
+    | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
+    | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $open_items
+    | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
+    | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
+    | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
+      elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
+      elif ((.labels // []) | index("manual")) then {verdict: "keep", why: "manual: the human keeps it"} # step:manual
+      elif ((.labels // []) | index("stay")) and $quiet < $chat_close_h * 60 # step:stay
+        then {verdict: "keep", why: "stay: kept open as the human asked, quiet \($quiet)m of \($chat_close_h)h"}
+      elif ((.labels // []) | index("chat")) and ($me | not) and $quiet < $chat_close_h * 60 # step:chat
+        then {verdict: "keep", why: "chat: quiet \($quiet)m of \($chat_close_h)h"}
+      elif .in_plan_mode then {verdict: "keep", why: "plan mode: the human approves or ends it"} # step:plan-mode
+      elif .bucket == "NEEDS" and ((.reason // "") | test("pending ask") | not) then {verdict: "keep", why: "a dialog waits on the human"} # step:dialog
+      elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
+        and ($me | not) then {verdict: "keep", why: "working"}
+      elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
+      elif $only_item then {verdict: "after", why: "close its item \($open_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued", left: $other[0], items: $open_items} # step:only-item
+      elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
+      elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled
+      elif ($me | not) and $quiet < $idle_close then {verdict: "after", why: "quiet \($quiet)m of \($idle_close)m"} # step:quiet
+      else {verdict: "now", why: (if (.own_asks // 0) > 0 then "quiet \($quiet)m, its ask reopens it on an answer" else "quiet \($quiet)m, nothing to land" end)} end; # step:now
+  .pct = (if (.phases_total // 0) > 0 then (100 * (.phases_done // 0) / .phases_total | floor) else null end)
+  | .close = (if .bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") then null
+              else close_verdict($idle_close; $chat_close_h) end)'
+
+# Sourceable for tests (session_bucket, main_state, nudged, mark, escalate); runs main only when executed.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

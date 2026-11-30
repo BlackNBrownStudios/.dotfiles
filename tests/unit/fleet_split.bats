@@ -97,6 +97,17 @@ DEMO
   grep -q '^added() ' "$R/.local/src/demo/lib/util.sh"
 }
 
+@test "a column-0 } inside a multi-line string does not end the function" {
+  # agent-ask's judge prompt holds `}${older:+` and a lone `}` line; ending the function at either cut it in two.
+  printf 'quoted() {\n  echo "a${X:+\nb\n}${Y:+\nc\n}\nd"\n}\n' >> "$R/.local/bin/demo"
+  printf 'demo\tquoted\t.local/src/demo/lib/util.sh\n' >> "$R/docs/fleet-code.tsv"
+  run "$SUBJECT" demo --root "$R"
+  assert_success
+  run "$R/.local/bin/demo" other
+  assert_success
+  bash -n "$R/.local/src/demo/lib/util.sh"
+}
+
 @test "a tool already split is refused as a source" {
   "$SUBJECT" demo --root "$R" >/dev/null
   run --separate-stderr "$SUBJECT" demo --root "$R"

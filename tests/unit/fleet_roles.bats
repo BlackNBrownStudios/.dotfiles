@@ -8,9 +8,10 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   TABLE="$REPO_ROOT/.config/fleet-lead/functions.tsv"
-  SH="$REPO_ROOT/.local/bin/fleet-shepherd"
+  SH="$(tool_file fleet-shepherd)"
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
   # One sample of every due-line shape fleet-shepherd emits, and the skill it must reach.
   EMITTED=$'shepherd\tnudge DONE: s/a:1 f

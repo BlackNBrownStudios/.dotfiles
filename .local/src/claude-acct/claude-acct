@@ -1,0 +1,327 @@
+#!/usr/bin/env bash
+#
+# claude-acct - start each `cl` session on the Claude account whose week is cheapest to spend from
+#
+# Usage:
+#   claude-acct pick [name]   # print the CLAUDE_CONFIG_DIR to use (empty = main account);
+#                             # with a name, that account's dir (`cl --acct <name>`)
+#   claude-acct run [--acct <name>] [claude args]
+#                             # exec claude on the account pick returns: the one launcher for a
+#                             # human start (`cl`, `sessions` resume, the fzf picker, the hub)
+#   claude-acct scope <command...>
+#                             # exec the command in its own systemd user scope, agent-<project>-<item>-<pid>.scope;
+#                             # run and every pane launch line (claude-telemetry.sh) start claude through it
+#   claude-acct setup-token [--renew] [name]
+#                        # walk each account (or the one named): say which email to sign in as, run
+#                        # `claude setup-token`, verify the printed token with one tiny call, and store
+#                        # it in rbw as claude-oauth-<name>. Never echoes the token. An account that
+#                        # already has a token is skipped without --renew
+#   claude-acct token [name|dir]     # print that account's token (empty arg = main); exit 1 when it has none
+#   claude-acct token push <host...> # copy every token from this rbw to each host (0600, over ssh stdin),
+#                        # for a machine with no unlocked rbw; it reads that copy
+#   claude-acct token-prefix [dir]   # the launch-line prefix that hands a pane its account's token, or
+#                        # nothing; the token is read when the pane's shell runs it, never typed into it
+#   claude-acct status [--json]   # every source: window used, window gone, run-out, live sessions,
+#                                 # 24h dollars, burn and sustainable points an hour, when it is back
+#                                 # on pace, and one fleet line: live, burn against what the windows carry
+#   claude-acct textfile [dir]    # write <dir>/claude_acct.prom for node_exporter (default: the collector's dir,
+#                                 # on the fleet-lease holder only; fleet-lease renew removes another's copy)
+#   claude-acct gateway [--out FILE]
+#                        # snapshot the gateway's teams, keys (never a key's secret or hash), the
+#                        # sources and the config's aliases and fallbacks into FILE (default
+#                        # $CACHE/gateway.json) for the Costs tab's Consumers; a gateway that cannot
+#                        # be read keeps the old file and exits 1
+#   claude-acct room [--json]
+#                        # for automatic starts: the account with room, as pick prints it; --json
+#                        # prints every account's verdict (ok, reason, every refusal, why, points
+#                        # past the line, capped)
+#                        # exit 1 when none has room, 2 when none has room and one cannot be read
+#   claude-acct room --source <name> [--model <gateway model>] [--json]
+#                        # the verdict of one source (a Claude account or a row of the sources file)
+#                        # as one sentence (--json: its row); exit 0 room, 1 refused, 2 unread, 3 no such source;
+#                        # --model also asks the gateway whether that model's route is past its deployment budget
+#   claude-acct models <source>
+#                        # the model ids a litellm-key source's key may call (the gateway's /v1/models), one a line;
+#                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
+#   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
+#   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
+#   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one marked alert=off only when unread)
+#   claude-acct check underuse [source...]
+#                        # one line, exit 1 when a paced source resets within UNDERUSE_HOURS with
+#                        # its use UNDERUSE_GAP_PCT points or more under its week gone (pace.conf)
+#   claude-acct cost     # {"<session id>": dollars} over CLAUDE_ACCT_COST_WINDOW (7d), from
+#                        # Prometheus; exit 2 when it cannot be read. fleet-shepherd's budgets read it
+#   claude-acct link     # share the main ~/.claude setup into every other account dir, and mark
+#                        # first-run done in each account (hasCompletedOnboarding)
+#   claude-acct plans-store [--init]
+#                        # link ~/.claude/plans to ~/.agent/plans/_live, the one plan store, once
+#                        # git has brought _live (--init on the first machine creates it); link runs it
+#   claude-acct move <target> [--server S] [--to <account>] [--stop-shells] [--dry-run]
+#                        # exit that target's claude and resume it on the account pick
+#                        # returns (or the one --to names), in the same pane: park, then unpark.
+#                        # A claude on the Lazer gateway moves onto that account too; park refuses one
+#   claude-acct park <target> [--server S] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--cancel-ci] [--dry-run]
+#                        # exit that target's claude so it costs nothing while it waits,
+#                        # keeping the pane; the resume goes to ~/.agent/parked/<key>, with
+#                        # why=<reason>, the park's owner (default park, which takes only a
+#                        # dispatched session; human, the hub's Park of any session; fleet-dispatch's
+#                        # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
+#                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
+#                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
+#                        # pr=<ref> goes in the ledger, and fleet-dispatch resumes it on that PR's merge,
+#                        # close or red (unpark_pr_waits), never unpark --all
+#                        # --cancel-ci cancels its branch's unstarted CI runs (.local/src/claude-acct/park-ci.sh)
+#   claude-acct cancel-ci <key>|--all   # that cancel for a parked session; --all takes why=human only
+#   claude-acct unpark <target> [--event merged|closed|red]|--all
+#                        # resume a parked session in its pane, on the account pick returns now;
+#                        # --all leaves preempt and pr parks to fleet-dispatch (unpark_preempted,
+#                        # unpark_pr_waits) and budget parks to an unpark by name. --event names what
+#                        # woke a pr park, so its resume prompt says the next step
+#                        # <target> is [server/]session[:window] or a pane id (%N). A session
+#                        # holds one claude; a window or pane picks one claude in a shared
+#                        # session (hub/dotfiles:2). The ledger <key> is the session, or
+#                        # session:%pane for a window or pane target (its pane id, which a closed window does not renumber).
+#   claude-acct trust <server> <pane> <ready text>
+#                        # wait for a claude just started in that pane to show <ready text>
+#                        # (its mode footer), answering the folder trust prompt on the way
+#
+# Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
+# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]`
+# per line (host: the row exists only on those hosts, by hostname; CLAUDE_ACCT_HOST overrides it), for every source that is not a Claude account (read by this script only; cl and
+# agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
+# from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
+# `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
+# (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
+# max_live caps the running queue items on the source; rpm (the provider's request limit) over run_rpm
+# (what one run draws) caps them too, the lower of the two winning; run_usd (what one run costs) paces
+# a route with a deployment budget to the runs that budget carries a window (route_paced); rpd (requests a UTC day) refuses a
+# --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
+# a source has room only when its parent does. A harness is tied to its source by `source` in
+# harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
+# treat all sources alike. Each source is in exactly one of the two files.
+# One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
+# rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
+# /login and no .credentials.json read: nothing here signs an account in any other way.
+# Only setup-token writes a credential, and only into rbw. docs/operations/claude-acct-tokens.md.
+# Usage comes from the rate-limit headers of one 1-token call on the account's setup token (fetch),
+# so each answer is cached for CLAUDE_ACCT_TTL seconds.
+
+# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+SPLIT_BIN=$SPLIT_DIR/../../bin
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/usage.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/core.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/launch.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/report.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/park.sh"
+# <<< fleet-split
+
+set -uo pipefail
+
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+
+# shellcheck source=../lib/chain-event.sh
+. "${CHAIN_EVENT_LIB:-$ACCT_BIN/../lib/chain-event.sh}"
+# shellcheck source=../lib/audit.sh
+. "$ACCT_BIN/../lib/audit.sh"
+# shellcheck source=../lib/tmux-pane.sh
+. "$ACCT_BIN/../lib/tmux-pane.sh"   # leave_mode
+# shellcheck source=../lib/tmux-servers.sh
+. "$ACCT_BIN/../lib/tmux-servers.sh"   # tmux_servers_all
+# shellcheck source=../lib/wake-pace.sh
+. "$ACCT_BIN/../lib/wake-pace.sh"   # wake_take: unpark --all is a bulk wake
+# shellcheck source=../src/claude-acct/park-ci.sh
+. "$ACCT_BIN/../src/claude-acct/park-ci.sh"   # pr_park_ok, park_cancel_ci, cmd_cancel_ci
+
+CONF="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
+SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$CONF")/sources}"
+# The gateway's url and the harness -> source map (harnesses.json `source`).
+HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
+CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
+TTL="${CLAUDE_ACCT_TTL:-300}"
+NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd, and a route's max_budget
+MAIN_DIR="$HOME/.claude"
+USAGE_URL="https://api.anthropic.com/api/oauth/usage"   # refuses a setup token; setup-token records that
+MESSAGES_URL="https://api.anthropic.com/v1/messages"
+# rbw entry per account: the token is the password, the notes carry email, minted, expires.
+TOKEN_ENTRY="claude-oauth-"
+# A machine with no unlocked rbw (a fleet worker: headless, rebooted with nobody to unlock it) reads
+# a 0600 copy here, written only by `claude-acct token push` from a machine whose rbw is unlocked.
+TOKEN_DIR="${CLAUDE_ACCT_TOKEN_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/tokens}"
+TOKEN_LEN=108   # sk-ant-oat01- and 95 more; a shorter scrape is a wrapped line, so setup-token asks for a paste
+
+# What every account shares with the main one. Everything else (.credentials.json,
+# .claude.json, stats, other runtime dirs) stays per account. sessions/ is the machine's
+# live-session registry (<pid>.json, read by agent-panel, ListAgents and the fleet tools),
+# so a split copy hides every session on the other account.
+SHARED=(settings.json settings.local.json CLAUDE.md PERSONAS.md commands hooks skills
+        agents plugins output-styles themes docs mcp-profiles projects plans
+        sessions)
+# Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since
+# its files belong to sessions running right now and pids cannot collide.
+MERGE=(sessions)
+
+# --- source readers -------------------------------------------------------------------
+# Each kind prints the usage endpoint's shape, `seven_day` being the source's one window and
+# `five_hour` its short one, plus window (seconds), paced (false for a dollar budget, which is a
+# ceiling and not a weekly allowance), reached, usd_used and usd_max when the kind has them. That is
+# the only per-kind code; usage_json treats every row alike. Exit 1 when the source cannot be read.
+
+# --- long-lived tokens ------------------------------------------------------------------
+# `claude setup-token` mints a token that lasts about a year; rbw holds one per account, and the
+# one reader is acct_token. A machine without an unlocked rbw reads the 0600 copy `token push` wrote in TOKEN_DIR; none is ever put on a command line: a pane's
+# launch line carries `$(claude-acct token ...)`, which its shell runs at the moment of launch.
+
+# --- usage -----------------------------------------------------------------------------
+# The weekly percent is what stops work, so pace is read against it: under the line the account
+# can keep this use up until it resets. Dollars are the OTel list-price estimate, for scale only.
+WEEK=604800
+# The numbers live in .config/claude-acct/pace.conf and nowhere else (pace_get, pace-conf.sh), so every
+# reader of the verdict sees the same line (the machine-mode level scales them, by column name). A dispatch floor lifts the pace reason from the
+# published verdict (room.reasons), never by moving the slack.
+# shellcheck source=../lib/pace-conf.sh
+. "$ACCT_BIN/../lib/pace-conf.sh"
+PACE_SLACK_PCT="$(pace_get PACE_SLACK_PCT)"
+RESERVE_PCT="$(pace_get RESERVE_PCT)"
+# shellcheck source=../lib/machine-mode.sh
+. "$ACCT_BIN/../lib/machine-mode.sh"   # level_scale, for room
+SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(pace_get SESSION_RATE)}"
+MODEL_WEIGHT_SONNET="$(pace_get MODEL_WEIGHT_SONNET)"
+MODEL_WEIGHT_HAIKU="$(pace_get MODEL_WEIGHT_HAIKU)"
+CLAUDE_SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(pace_get CLAUDE_SESSION_RATE)}"
+ACTIVE_MIN="$(pace_get ACTIVE_MIN)"
+# The allowance in force: a window or standing override set by pace-conf, else the line in pace.conf
+# (pace_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.
+export CLAUDE_ACCT_BURN_OVER_PCT="$(pace_get BURN_OVER_PCT)"
+BURN_OVER_SRC="$(pace_source BURN_OVER_PCT)"
+# BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
+# before room calls an account committed, and the allowance dispatch's spare reads. The one jq
+# prefix room and FLEET_JQ share.
+OVER_JQ='def over: 1 + ($ENV.CLAUDE_ACCT_BURN_OVER_PCT // "0" | tonumber) / 100;'
+[[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
+RATE_TTL="${CLAUDE_ACCT_RATE_TTL:-3600}"
+# The one bash Prometheus reader (prom_q, PROM_URL from the hub's own env file). A dead endpoint
+# costs a start 5s at most, and only the spend paths ask.
+# shellcheck source=../lib/prom.sh
+. "$ACCT_BIN/../lib/prom.sh"
+PROM_TIMEOUT="${PROM_TIMEOUT:-5}"
+# shellcheck source=../lib/prom-textfile.sh
+. "$ACCT_BIN/../lib/prom-textfile.sh"
+
+# The Claude fleet sum, one definition for the fleet line, check pace and the textfile's
+# claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows). Claude accounts
+# only: the session rate is theirs, and a codex or Lazer point is a different budget. Burn sums the
+# readable paced rows; null when there is none, so an unread fleet publishes no figure rather than a
+# quiet one. `rows` is those rows, for the back-on-pace times; `rate` is the points one working Opus
+# session burns an hour, and `working_cost` the working sessions in Opus-equivalents (weight_of).
+# `unread` is each Claude account that could not be read, with its live sessions and when it was last
+# read: those sessions are in no burn figure, so the fleet line names it instead of reading low (bnb
+# was unread five hours on 2026-11-18, and the sum counted 3 of 4 weeks without a word).
+# The accounts are one pool, since a session moves to any of them (claude-acct move), and each one's
+# reset refills it. A step is the moment just before an account's reset: what the pool holds then is
+# every account's points left above its reserve (scaled by the machine-mode level, as in its room),
+# plus a full week (less the reserve) for each account that reset before it. `keeps` is the steadiest
+# burn the pool carries without going into the reserve: the lowest of each step's points over its
+# hours from now, and of what the weeks give an hour for good, the reserve kept. `runs_out` is when this burn empties the pool into the reserve, null when it
+# lasts to the last account's reset (the horizon: past it every week is fresh, and keeps says whether
+# the burn fits). `spare` is how many more working Opus sessions the pool carries on top of this
+# burn at the allowance ((keeps x over - burn) / rate, below 0 when the burn is past it):
+# fleet-dispatch's pace target, so a Sonnet or Haiku session, burning less, leaves room for more
+# (ar-3230). 2026-11-10: keeps was each account's points left over its own reset, which read 1.9/h
+# with no reset counted, while the four weeks carried 2.1/h (ar-1529).
+FLEET_JQ="$OVER_JQ"'
+def fleet($now): [.[] | select(.kind == "claude")] as $c
+    | [$c[] | select(.state == "ok" and .week_used != null and .paced)] as $a
+    | ([$a[] | select(.resets != null)
+        | ((.resets - $now) / 3600) as $at | (.window / 3600) as $h | (100 - .reserve) as $w
+        # a cached read from before its reset: the week is fresh, and the next reset a window on
+        | if $at > 0 then {left: ([$w - .week_used, 0] | max), week: $w, at: $at, hours: $h}
+          else {left: $w, week: $w, at: ($at + $h), hours: $h} end] | sort_by(.at)) as $p
+    | (if $a == [] then null else [$a[].burn] | add end) as $burn
+    | ([$p[].left] | add // 0) as $left
+    | [range(0; $p | length) as $k | {at: $p[$k].at, has: ($left + ([$p[0:$k][].week] | add // 0))}] as $steps
+    | (if $p == [] then null
+       else ([[$p[] | .week / .hours] | add] + [$steps[] | select(.at > 0) | .has / .at]) | min end) as $keeps
+    | ($c[0].rate // null) as $rate
+    | {live: ([$c[].live] | add // 0), working: ([$c[].working] | add // 0), working_cost: ([$c[].working_cost] | add // 0),
+       rows: $a, rate: $rate, burn: $burn, keeps: $keeps,
+       unread: [$c[] | select(.state == "unread") | {name, working, since: .read_at}],
+       allowed: (if $keeps == null then null else $keeps * over end),
+       spare: (if $keeps == null or $burn == null or ($rate // 0) <= 0 then null else ($keeps * over - $burn) / $rate | floor end),
+       runs_out: (if $p == [] or $burn == null or $burn <= 0 then null
+                  else first($steps[] | select(.has / $burn < .at) | $now + .has / $burn * 3600 | floor) // null end)};'
+
+# --- move ------------------------------------------------------------------------------
+# A session stopped on one account's limit carries on from the other: the accounts share
+# projects/ (the transcripts) and sessions/ (the live registry), so `claude --resume <id>`
+# continues the same conversation from either one.
+
+PROC="${CLAUDE_ACCT_PROC:-/proc}"
+REGISTRY="$MAIN_DIR/sessions"
+# A TUI dialog and a new registry entry have no event to await, so move looks at the pane and
+# the registry on this one cadence, for at most MOVE_TIMEOUT seconds each.
+MOVE_POLL="${CLAUDE_ACCT_POLL:-0.5}"
+MOVE_TIMEOUT="${CLAUDE_ACCT_MOVE_TIMEOUT:-60}"
+# Flags a resumed claude keeps from the one it replaces; the rest (a brief, --resume) are spent.
+CARRY_VALUE=(--model --permission-mode --disallowedTools)
+CARRY_BARE=(--dangerously-skip-permissions --allow-dangerously-skip-permissions)
+# The from= of a session that ran on the gateway, the name agent-panel gives it: never an account dir.
+GATEWAY_FROM=gateway
+
+# exited <server> <pane> <pid> <stop shells 0|1> -- the claude is gone; with --stop-shells
+# it answers the background-shell dialog on the way with "Exit and stop tasks", once per claude:
+# the dialog stays on screen until claude is gone, and a second answer would be typed into the
+# pane's shell ahead of the resume (ar-5592). A dialog that closes and comes back is answered
+# again; an answer lost while it stays drawn is not resent, and the move times out on it.
+# EXIT_ANSWERED lives across polls only because await runs exited in this shell, never a subshell.
+EXIT_ANSWERED=""
+
+# trust_step <server> <pane> -- one step through Claude's folder trust prompt, taken from what
+# the pane shows: the cursor on "No, exit" (the default) gets Down, on "Yes, I trust this folder"
+# gets Enter. One key a call, each sent only once the redraw of the last one shows: two keys
+# sent back to back can lose the first. An account that never opened a folder (or, for a
+# worktree, its main checkout) asks; Claude keeps that trust per account in .claude.json, whose
+# trust keys claude-acct never writes. Fails when the pane shows no trust prompt.
+TRUST_CURSOR=$'\xe2\x9d\xaf'
+
+# --- park and unpark -------------------------------------------------------------------
+# A parked session costs nothing: its claude has exited, so no background task finishing and
+# no peer's message can wake it to re-read its context (on 2026-11-02, 48% of the fleet's
+# tokens were such wakes on sessions waiting on CI). park exits it and writes a ledger with
+# what unpark needs; unpark resumes it in the same pane on the account best() names then.
+# move is park and unpark back to back, so there is one exit path and one resume path.
+PARKED="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
+
+# Sourceable for tests; the dispatch runs only when executed.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
+case "${1:-}" in
+    pick)   shift; cmd_pick "$@" ;;
+    run)    shift; cmd_run "$@" ;;
+    scope)  shift; cmd_scope "$@" ;;
+    status) shift; cmd_status "$@" ;;
+    textfile) shift; cmd_textfile "$@" ;;
+    gateway) shift; cmd_gateway "$@" ;;
+    room)   shift; cmd_room "$@" ;;
+    check)  shift; cmd_check "$@" ;;
+    models) shift; cmd_models "$@" ;;
+    setup-token) shift; cmd_setup_token "$@" ;;
+    token)  shift; if [[ "${1:-}" == push ]]; then shift; cmd_token_push "$@"; else cmd_token "$@"; fi ;;
+    token-prefix) shift; cmd_token_prefix "$@" ;;
+    cost)   cmd_cost ;;
+    link)   cmd_link ;;
+    plans-store) shift; plans_store "$@" ;;
+    move)   shift; cmd_move "$@" ;;
+    park)   shift; cmd_park "$@" ;;
+    unpark) shift; cmd_unpark "$@" ;;
+    cancel-ci) shift; cmd_cancel_ci "$@" ;;
+    trust)  shift; cmd_trust "$@" ;;
+    -h|--help|"") usage ;;
+    *) echo "claude-acct: unknown verb '$1'" >&2; usage >&2; exit 1 ;;
+esac

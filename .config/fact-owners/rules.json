@@ -41,12 +41,12 @@
       "name": "session-bucket",
       "source": {
         "shell_var": [
-          ".local/bin/fleet-sessions",
+          ".local/src/fleet-sessions/fleet-sessions",
           "BUCKET_ORDER"
         ]
       },
       "home": [
-        ".local/bin/fleet-sessions",
+        ".local/src/fleet-sessions/fleet-sessions",
         ".local/src/agent-core/src/vocab.rs"
       ]
     },
@@ -61,7 +61,7 @@
         ]
       },
       "home": [
-        ".local/bin/claude-acct",
+        ".local/src/claude-acct/lib/park.sh",
         ".local/src/agent-core/src/account.rs"
       ]
     }

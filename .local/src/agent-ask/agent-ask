@@ -1,0 +1,459 @@
+#!/usr/bin/env bash
+# agent-ask - the human<->agent ask queue: the two-way bridge a headless agent uses
+# to ASK the human a question and later READ the answer.
+#
+#   agent-ask post [opts] "question?"   create a pending ask; print its id
+#     --options a=..|b=..  the fixed answer vocabulary, each option with its meaning (required)
+#     --recommend b     which of them YOU recommend; shown marked on the card
+#     --why "reason"    why you recommend it, one sentence; shown under that option
+#     --context "why"   the background the human needs; the question itself stays one line.
+#                       It opens with one plain-words line defining every session term the
+#                       question, options and --why use; post refuses a term it never names
+#     --session s       the asking session; default the caller's tmux session
+#     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
+#                       outage, auth): a pending ask on the same blocker takes this session instead
+#                       of a new ask, and post prints its id (see "A BLOCKER IS ONE ASK")
+#     --audit-of <id>   the live judge answer this ask audits (audits posted before ar-4765); its
+#                       answer is that answer's review, not a decision of its own
+#     --preview <file>  an image the card shows above the answers, repeatable; agent-web serves
+#                       one only from under the outbound ledger dir, where `mkt draft` puts them
+#     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
+#     a credential we hold is refused (exit 2, the mint path on stderr), and a physical action
+#     becomes a hold plus a human-sheet row, with no ask (exit 2, the hold on stderr).
+#   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
+#   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
+#   agent-ask card <id>                 the ask as the human reads it: question, numbered
+#                                       options with meanings, recommendation, context, and
+#                                       last the judge line, a deferral included
+#   agent-ask target [--reopen] <id>    where the asking session runs now, as an agent-panel
+#                                       jump target; fails saying why (ended, live on a fleet
+#                                       worker, or no session).
+#                                       --reopen starts an ended one again first
+#   agent-ask reopen-on-answer <id>     set a pending ask's `resume` to reopen the calling session
+#                                       with the answer: it may close before it comes (/wind-down auto)
+#   agent-ask reopen <id>               that resume: start each such ended session again with the answer
+#                                       as its first message, unless it still runs or a queue item
+#                                       holds the ask (the queue restarts that one)
+#   agent-ask live-sessions             the Claude session ids running now, one per line
+#   agent-ask titles                    Claude session ids on stdin -> "<id><TAB><title>" for
+#                                       each one the session registry has a title for
+#   agent-ask list [project|--all] [--pending|--parked|--open|--answered] [--undelivered] [--since <n>d]
+#                                       TSV rows for agent-web and the bridge. --pending is what
+#                                       waits on the human now (a parked ask is left out until
+#                                       its date), --parked only the parked ones, --open both
+#   agent-ask park <id> [--until <date>]
+#                                       keep a pending ask off the boards until <date>: it stays
+#                                       pending, so its queue hold and answer are unchanged.
+#                                       Without --until, the days for the held item's priority
+#                                       (park.conf PARK_DAYS)
+#   agent-ask unpark <id>               put a parked ask back on the boards now
+#   agent-ask show <id>                 print the ask file
+#   agent-ask answer [--by who] [--quote words] <id> <answer...>
+#                                       record the answer; flip to answered; queue its
+#                                       delivery (`deliver`) and return.
+#                                       --by human (default from a board) | judge | shepherd | agent
+#                                       -> answered_by. Inside an agent session
+#                                       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set) the
+#                                       default is agent and --by human is refused, except
+#                                       an attended session's relay: --by human --quote
+#                                       '<their words>' (relay_proof checks the transcript, and on
+#                                       an ask with options that the words pick the answer);
+#                                       an agent answer to an approval, a judge human-only ask, one
+#                                       the judge sent to the human (judge: human) or one at the
+#                                       human floor is refused. Any answer releases what the
+#                                       ask holds (agent-queue ask_pending).
+#   agent-ask return [--dry-run] (--refused | <id>...)
+#                                       an agent's answer to an ask `answer` now refuses it goes
+#                                       back to pending for the human, kept as agent_answer;
+#                                       --refused takes every such ask
+#   agent-ask said --since <time> <words...>
+#                                       exit 0 when the human typed those words in this attended
+#                                       session since <time> (the relay's transcript check, for
+#                                       agent-hold set --by human), else say what is missing, exit 1
+#   agent-ask deliver <id> | --all      deliver a recorded answer: typed into its live session,
+#                                       else a board row, then its `resume` (via ask-resume).
+#                                       agent-ask-deliver.path runs --all on each answer
+#   agent-ask delivery-seen <id>        a failed delivery was read; take it off the boards
+#   agent-ask wait-delivered <id>       wait for the answer to go out (inotify, 120 s guard), then
+#                                       print done, failed or the state it is still in
+#   agent-ask cancel <id> [reason...]   flip to cancelled
+#   agent-ask count [project|--all]     a project's pending asks, parked ones left out (for badges); --all is Home's Question count, ? when unread
+#   agent-ask resumable [project|--all] answered asks whose `resume` has not run yet
+#   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed
+#   agent-ask recommend <id> <option> [why...]
+#                                       set/replace the recommended option and its why
+#   agent-ask settle-session <sid> answered [text...]
+#                                       close every pending ask a Claude session owns (the
+#                                       UserPromptSubmit hook): answered when the text names one
+#                                       option or the ask has none, else cancelled
+#   agent-ask judge <id>                the answer judge: score a pending ask and record what it
+#                                       would answer (judge, judge_rule, judge_type, judge_reason,
+#                                       judge_evidence, judge_call), replacing any older verdict;
+#                                       post runs it and answers a type DELAY_RULES lists at
+#                                       its level at 0
+#   agent-ask sweep [project|--all]     judge every pending ask again and answer each live one as
+#                                       the judge, through `answer`'s delivery, or arm its wait;
+#                                       one line per ask. Run it after the policy or DELAY_RULES
+#                                       changes. A verdict whose `settled_by` names an older ask
+#                                       on the same question joins it (see "SETTLED ALREADY")
+#   agent-ask assume-due                answer every armed ask whose wait has passed, once it
+#                                       re-checks, and every gh-login ask whose host's gh auth
+#                                       status is clean; judge once more one ask whose judge
+#                                       call post's guard ended; run `expire`; put an agent-answered ask
+#                                       something still holds back to pending (fleet-state.service,
+#                                       each pass)
+#   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
+#                                       was posted, each today or tonight ask once its day is over
+#                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
+#                                       row whose item landed since it was posted; park
+#                                       each ask older than IDLE_DAYS no live session or queue item
+#                                       waits on (`parked_by: idle`), and cancel one back from that
+#                                       park still idle (park.conf). One line per ask it acts on
+#   agent-ask precedents <before>       the human's latest disagreements answered before an ISO
+#                                       time, newest first: what the judge reads with an ask
+#   agent-ask standing [--propose]      the ask shapes the human answered the same way STANDING_BAR
+#                                       times running (project, kind, shape, answer, count, ids; TSV);
+#                                       --propose files each as one agent-propose, which on accept
+#                                       queues the standing-orders.conf row. assume-due runs it hourly
+#   agent-ask batch [--take]            the daily Decisions batch: park what the last batch listed and nobody
+#                                       answered, list today's, or with --take answer it with its recommendations
+#                                       (cmd_batch; README, "The daily Decisions batch")
+#   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
+#                                       (model, time, cost, prompt sha, raw) and Langfuse link
+#
+# One file per ask: ~/.agent/asks/{project}/{id}.md  (flat `key: value`, like the
+# checkpoint/watch state). {project} is ALWAYS the canonical name (project-name.sh),
+# so an ask lines up with sessions.jsonl and the queue.
+#
+# ONE RECORD FOR "WAITING ON THE HUMAN". A session the human is attached to asks in the
+# conversation AND posts here in the same turn (a Stop check blocks a question left unfiled):
+# post prints the ask into the session (no page per ask: `hub needs --page` pages), every board reads these files, and the
+# ask closes itself when the human answers (typed into the session, or `answer` from a board,
+# which also types the answer into the session), or drops it. A human-only action the session
+# will not wait on is a human-sheet row, not an ask.
+#
+# A QUESTION IS ONE LINE. `post` refuses a question that does not end in `?` or runs past
+# AGENT_ASK_QUESTION_MAX characters: the background goes in --context and what each option
+# does in `--options 'slug=meaning|...'`. 2026-11-05: JSVBgC was one paragraph with bare slugs
+# (fix-flake|wait-for-row|merge-over-red), and the human landing on the session could not
+# tell what was being asked. The slugs stay alone in `options:` (agent-web, settle-session and
+# the judge read it); the meanings sit pipe-aligned in `option_notes:`.
+#
+# ASYNC IS THE PRIMARY PATH. Headless producers (timer runners, queue items) CANNOT block:
+# they post and exit, and the ask's `resume` command consumes the answer. `post --wait` is a
+# secondary convenience for an attended agent.
+#
+# ANSWERING IS STARTING. `answer` records the decision (no page: only the human answers) and
+# queues its delivery, which `deliver` runs in the background (agent-ask-deliver.path): it types
+# the answer into a live session, puts each waiting queue item the ask names whose session ended back
+# in the queue with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
+# command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
+# `resume` runs only when no live session has the answer (start_resume): a live asker carries on. Every
+# surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface
+# can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
+# the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
+# whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.
+# AGENT_ASK_NO_RESUME=1 records the answer only (the test sandbox sets it, so no test
+# can start a real run by answering a gate).
+#
+# A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
+# e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
+# on a question; an approval (a plan, an outbox line's project, the judge's own authority:
+# human_floor) is the human's by rule.
+
+# PARKED is not a status. A pending ask with `parked_until` still ahead waits on something the
+# human will do later (plug in a headset, order parts): `list --pending` and `count` leave it out,
+# so the boards stop showing it, and on that time it is back with no write and no timer. It
+# keeps `status: pending`, so the queue hold on it, `answer` and `resume` need nothing new, and
+# the judge's sweep passes it by. `parked_until` is UTC, so a DST change cannot move it.
+#
+# LIFECYCLE: pending -> answered | cancelled. A question has ONE home, this file, and stays
+# pending until the human answers or drops it, or SETTLED ALREADY below closes it: a session gone
+# is not enough on its own (the card says so). An answer that no live session takes and no
+# `resume` consumes becomes one agent board row, "<question> -> answered: <answer>", so the work
+# it decides is not lost. Nothing else copies a question onto a board: 2026-11-05 the old
+# session-end and 14-day "stale" path filed an "unanswered ask" row and closed the ask, so the A
+# and the card vanished and the question lived on as a board row nobody could answer. `stale` in
+# old files is history; nothing writes it now, and today's `expire` files no row and keeps the
+# file and its card. cancel stamps `closed_at` and, when given, `closed_reason`.
+#
+# SETTLED ALREADY. An ask nobody needs closes itself, its file kept with the why (2026-11-19: 25 of
+# 44 open asks needed no human). `expire` cancels an ask on a board row the human has answered since
+# (worded any way), an ask whose today or tonight is over, and an audit unreviewed past AUDIT_HOURS
+# (it scores as silence), and parks, then on its return cancels, an ask no session or queue item waits on. The
+# judge reads the older pending asks, and its `settled_by` joins an ask to an older one on the same
+# question, its sessions moved there; each premise is checked again before it acts. A hold the human
+# set is no input: it narrows by `agent-hold grant --ask`, which the queue's gate reads, never by its reason.
+#
+# THE ANSWER JUDGE. `post` runs `judge <id>` in the foreground behind AGENT_ASK_JUDGE_TIMEOUT:
+# one call to the registered agent `ask-judge` (its conf sets role, model, schema and the policy
+# prompt) scores the ask on the policy's criteria, and judge.sh judge_derive turns the score into
+# `judge: human | take-recommend | answer:<text> | error`, what decided it (`judge_rule`: the
+# criterion that sent it to the human, or the ask's type when it could be answered), the type
+# (`judge_type`), the criteria that held (`judge_met`), `judge_reason`, the quote behind the rule
+# (`judge_evidence`), and `judge_call`, its line in calls.jsonl. The human's latest disagreements
+# (`precedents`) go in with the ask, so a past answer changes the next verdict. A type listed in
+# the conf's DELAY_RULES, at or under that row's impact level, is answered live (`answered_by:
+# judge`, see "live answers" below), at once or after its wait, and a sample of those answers goes
+# back to the human as an audit; every other rule is shadow, and the human answers. An approval
+# is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
+# are the human's by rule. AGENT_ASK_NO_JUDGE=1 skips the call (the
+# test sandbox sets it), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES replaces the
+# conf's table (tests).
+
+# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+SPLIT_BIN=$SPLIT_DIR/../../bin
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/core.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/post.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/view.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/answer.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/deliver.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/due.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/judge.sh"
+# <<< fleet-split
+
+set -uo pipefail
+
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+ASK_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); a lib's BASH_SOURCE is the lib
+
+: "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
+# jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
+JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
+: "${AGENT_ASK_QUESTION_MAX:=150}"
+: "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
+# The guard on post's foreground judge call (seconds); past it the ask stays with the human.
+: "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
+# The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
+# (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
+# call (ask-judge.conf), weighed by judge-eval promote against PROMOTE_BARS for its level.
+: "${AGENT_ASK_LIVE_BAR:=30}"
+# A live type goes back to shadow when precision over its last AGENT_ASK_LIVE_BAR live answers
+# falls under AGENT_ASK_DEMOTE_PRECISION percent, counted once it has AGENT_ASK_DEMOTE_MIN.
+: "${AGENT_ASK_DEMOTE_PRECISION:=85}" "${AGENT_ASK_DEMOTE_MIN:=10}"
+: "${AGENT_ASK_DEMOTED:=$HOME/.local/state/agent-ask/demoted}"
+: "${AGENT_ASK_JUDGE_BOARD:=agent-runtime}"
+# PARK_DAYS: how long `park` with no --until keeps an ask off the boards, by the held item's priority.
+: "${AGENT_ASK_PARK_CONF:=$HOME/.config/agent-ask/park.conf}"
+# shellcheck source=../lib/judge.sh
+. "$ASK_BIN/../lib/judge.sh"
+# shellcheck source=../lib/fmt.sh
+. "$ASK_BIN/../lib/fmt.sh"
+# shellcheck source=../lib/frontmatter.sh
+. "$ASK_BIN/../lib/frontmatter.sh"
+# shellcheck source=../lib/ask-store.sh
+. "$ASK_BIN/../lib/ask-store.sh"
+ASKS_ROOT="$(ask_root)"
+# shellcheck source=../lib/dispatch-wake.sh
+. "$ASK_BIN/../lib/dispatch-wake.sh"
+# The panels' palette (C_*): a card reads like the panel that shows it and follows a theme swap.
+# shellcheck source=../src/tmux/panel-palette.sh
+. "$ASK_BIN/../src/tmux/panel-palette.sh"
+# shellcheck source=../lib/origin-repo.sh
+. "$ASK_BIN/../lib/origin-repo.sh"   # is_linked_checkout
+# shellcheck source=../lib/typed-prefixes.sh
+. "$ASK_BIN/../lib/typed-prefixes.sh"
+# shellcheck source=../lib/mem0.sh
+. "$ASK_BIN/../lib/mem0.sh"
+# KNOWLEDGE ASKS (post, after the judge names the type). A credential for a service we run is
+# minted through home-config's credentials table, and one in the rbw vault is reused, so an ask
+# for either is refused (policy.md, `credential_or_account`). A physical action is no decision:
+# it becomes a resource hold plus a row on the project's human sheet. A human fact is judged
+# once more with what mem0 and the project's lessons already hold on it.
+: "${AGENT_ASK_CREDENTIALS_DOC:=${HOME_CONFIG:-$HOME/dev/home/home-config}/docs/credentials.md}"
+# An action ask (credential_or_account, human_physical_action) names its key from the human-only
+# table of capabilities.md on a `capability: <key>` line of --context, or post refuses it: any
+# other action is the agent's (capability_unkeyed).
+: "${AGENT_ASK_CAPABILITIES_DOC:=$ASK_BIN/../src/docs/capabilities.md}"
+: "${AGENT_ASK_RBW_CMD:=rbw}"
+: "${AGENT_ASK_HOLD_CMD:=agent-hold}"
+: "${AGENT_ASK_LESSONS_CMD:=lessons}"
+: "${AGENT_ASK_LESSONS_DIR:=$HOME/.agent/lessons}"
+# STANDING ORDERS (post, after route_knowledge). The human answering one ask shape the same way
+# STANDING_BAR times running is a precedent: `standing --propose` files it as one agent-propose, and
+# accepting that queues a row in standing-orders.conf, which settles later asks of the shape.
+: "${AGENT_ASK_STANDING_FILE:=${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/standing-orders.conf}"
+: "${AGENT_ASK_PROPOSE_CMD:=agent-propose}"
+: "${AGENT_ASK_STANDING_STAMP:=$HOME/.local/state/agent-ask/standing-pass}"
+# The asks the last daily batch listed, one `<day>\t<id>\t<project>\t<recommend>\t<question>` row each (cmd_batch).
+: "${AGENT_ASK_BATCH:=$HOME/.local/state/agent-ask/batch}"
+# shellcheck source=../../.config/shared-hooks/project-name.sh
+. "${PROJECT_NAME_LIB:-$ASK_BIN/../../.config/shared-hooks/project-name.sh}"
+
+# --- helpers ---------------------------------------------------------------
+
+# load_ask <file>: every `key: value` of one ask into the global ASK, read once with no fork
+# (a `field` call per key made a card take half a second). The first `key: ` line wins, as in
+# `field`.
+declare -gA ASK=()
+
+FM_FLAT=1   # an ask is flat: no line of it is a body
+# Writing an ask's fields is fm_set (frontmatter.sh), which takes the per-project lock (`.lock` beside the
+# ask) itself: the judge writes an ask in the background while the human may be answering it, and two
+# unlocked rewrites lose whichever finished first. A caller already inside that lock (a `flock 9` block
+# on the same file, post's own write) says so with FM_LOCKED=1, since a second flock on it would wait on
+# the caller itself.
+
+# --- post ------------------------------------------------------------------
+
+# --- blockers --------------------------------------------------------------
+#
+# A BLOCKER IS ONE ASK. `post --blocker <owner/repo>:<cause>` names something outside the session
+# that stops every session it touches (an account's billing, a quota, an outage). The first post
+# files the ask with `blocker:`; each later post on the same key, from any project, adds its
+# session to that ask as another `claude_session:` line, the first line staying the asker. Every
+# reader that matches `claude_session: <sid>` lines (agent-panel, fleet-sessions, 88-ask-filed)
+# then sees the ask as that session's too, the boards show one row, and the answer goes to them
+# all: deliver types it into each live one, and `reopen` restarts each one that closed with
+# reopen-on-answer (its `reopen: <sid>` line).
+
+# --- the gh login ----------------------------------------------------------
+#
+# THE GH LOGIN. An ask that says gh is signed out waits on nothing once gh is signed in again, and
+# nobody tells its session. 2026-11-17: gh was back by 16:30, agents filed asks at 17:00, 17:02 and
+# 18:18 saying it had been signed out since 15:49, and 4 waited 6h on the human until the shepherd
+# answered them (uvpJYi, WZSUYM, mPaMUq, G0quqU). So `post` runs `gh auth status` before filing one
+# and refuses while it is clean; the ask it files carries `login: gh` and `host:`, and assume-due
+# (each fleet-state pass) and sweep answer it as the judge once gh auth status is clean on that host.
+
+# gh_clean_on <host>: whether gh auth status is clean for github.com's active account on <host>:
+# here, or on a roster worker through fleet_host_run. Any failure (no login, no network, a host out
+# of reach, no `timeout` there) reads as not clean, so nothing is refused or answered on a guess,
+# and the ask stays the human's as before. Each host is checked once a run (GH_CLEAN), so one
+# assume-due pass costs one call per host, inside fleet-state's start timeout. The timeout guards a
+# network call: gh auth status checks the token against the API.
+declare -gA GH_CLEAN=()
+
+# --- list / count ----------------------------------------------------------
+
+# --- show / answer / cancel ------------------------------------------------
+
+# --- delivery --------------------------------------------------------------
+#
+# DELIVERY IS QUEUED. `answer` writes the decision with `delivery: queued` and touches
+# ~/.agent/asks/.deliver, which agent-ask-deliver.path watches; its service runs `deliver --all`.
+# The field is the queue, so an answer survives a closed board, a crash or a reboot, and
+# fleet-state.service drains it too, each pass, as the backstop. `deliver` claims an ask
+# (`delivering`) under the project lock, so two runs never type one answer twice, and ends it
+# `done`, or `failed`, with `delivery_note` saying where it went or why not; a board shows a failed one until the human
+# clears it (`seen`). A claim older than AGENT_ASK_DELIVERY_STALE seconds died with its run and is
+# taken again. An ask with no `delivery` field was answered before this and reads as delivered.
+
+# --- live answers ----------------------------------------------------------
+#
+# ask-judge.conf's DELAY_RULES is `<type>@<level>=<minutes>` per type the judge may answer, and
+# the level is its ceiling: the row answers that type at every impact level up to it (self, repo,
+# fleet; JUDGE_LEVELS), so a type is proven where a wrong answer reaches least before it answers
+# where it reaches most. A type it does not list stays shadow. At
+# 0 the judge answers at post: the asker gets the answer in place of the question and goes on.
+# Above 0 the ask is armed: the human keeps the question and its deadline until `assume-due`
+# fires the answer. Either way the human's messages review it (review_judge_answer): naming
+# another option records judge_override, and enough
+# overrides demote the cell, its type at its level (judge_demote_check). A demote is runtime
+# state, not a conf edit: a script writing the tracked conf would leave the private repo's main
+# checkout dirty, so the demote list subtracts from DELAY_RULES until the human re-promotes or
+# drops the row from the conf by PR.
+
+# VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
+# verdict (cmd_judge, gh_login_settle) so none outlives the verdict that wrote it.
+VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
+
+# verdict_save <file> / verdict_restore <file>: the ask's verdict keys to and from `<file>.first`,
+# one `key<TAB>value` a line. The restore writes only those keys (fm_set locks), never the whole
+# file, so a session that attached to the ask meanwhile keeps its lines.
+VERDICT_KEYS="$VERDICT_FIELDS judge judge_reason judged_at judge_human_said"
+
+# timed_out_reason [again]: the judge_reason of a call the guard ended, at post or (again) on the
+# pass that judged it once more (rejudge_timed_out), which tries only the first, matched up to the
+# guard's seconds so a changed AGENT_ASK_JUDGE_TIMEOUT still finds it.
+TIMED_OUT='the judge call timed out after '
+AGAIN=', at post and again on the next pass'
+
+# REOPEN_RESUME: the `resume` reopen-on-answer sets; ask-resume runs it as `agent-ask reopen <id>`.
+REOPEN_RESUME='run: agent-ask reopen'
+
+# bare_yes <message>: true when a message is a bare approval: no "?", every word an approval or a
+# filler word below, and at least one approval. A word of 4+ letters also matches a listed word
+# of 3+ with its first letter and the same letters or one letter more or fewer, so the human's
+# "suer thansk, go off your ruec" counts and "user", "kill" or "wall" do not. Any other word
+# makes it not bare: "yes i have two ryzen 9s" answered a which-box ask about the other box, and
+# "ok added the login, please try" took the option they did not. "continue" and "proceed" alone
+# are nudges, so they are filler. 2026-11-18 about 40 asks with a recommend were cancelled by
+# replies like these.
+AGENT_ASK_YES_WORDS='yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation'
+AGENT_ASK_YES_FILLER='it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship'
+
+# --- dispatch --------------------------------------------------------------
+
+# The header block IS the usage text. Read it by shape (leading `#` lines after the
+# shebang, up to the first blank/code line) rather than by a hardcoded line range - the
+# range was `3,26p` and silently started truncating the moment the header grew.
+# --- judge -----------------------------------------------------------------
+
+# The shape of a question, so two asks that differ only in a quoted title, an id or a number are one:
+# lowercased, each quoted or backticked span `Q`, each token that opens with a digit `N`. Defined in jq
+# once: `standing` groups by it and post matches by it.
+JQ_SHAPE='def shape: ascii_downcase | gsub("\"[^\"]*\"|`[^`]*`"; "Q") | gsub("[0-9][0-9a-z._:-]*"; "N") | gsub("[ \t\n]+"; " ");'
+
+# --- trace -----------------------------------------------------------------
+
+# The roster and the one ssh path to a worker (fleet_host_run, fleet_panel_row): deliver_to_session
+# types into a session that runs on another machine through it.
+# shellcheck source=../lib/fleet-hosts.sh
+. "${FLEET_HOSTS_LIB:-$ASK_BIN/../lib/fleet-hosts.sh}"
+
+# Sourced (by the test suite) rather than run: every function is defined, no subcommand runs.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
+# A write here reaches the other machines at once: store-sync pushes the queue and asks (it does
+# nothing when they are clean, or when these asks are not the store's). AGENT_STORE_HOOK: as in
+# agent-queue, a write under the hook's own sync starts none.
+[[ "$ASKS_ROOT/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+  trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
+sub="${1:-list}"; shift 2>/dev/null || true
+case "$sub" in
+  post)   cmd_post "$@" ;;
+  list)   cmd_list "$@" ;;
+  count)  cmd_count "$@" ;;
+  show)   cmd_show "$@" ;;
+  card)   cmd_card "$@" ;;
+  decision) cmd_decision "$@" ;;
+  answer-names) cmd_answer_names "$@" ;;
+  target) cmd_target "$@" ;;
+  reopen-on-answer) cmd_reopen_on_answer "$@" ;;
+  reopen) cmd_reopen "$@" ;;
+  live-sessions) live_sessions ;;
+  titles) session_titles ;;
+  answer) cmd_answer_cli "$@" ;;
+  return) cmd_return "$@" ;;
+  said)   cmd_said "$@" ;;
+  cancel) cmd_cancel "$@" ;;
+  park)   cmd_park "$@" ;;
+  unpark) cmd_unpark "$@" ;;
+  recommend)    cmd_recommend "$@" ;;
+  resumable)    cmd_resumable "$@" ;;
+  mark-resumed) cmd_mark_resumed "$@" ;;
+  settle-session) cmd_settle_session "$@" ;;
+  judge)        cmd_judge "$@" ;;
+  precedents)   cmd_precedents "$@" ;;
+  standing)     cmd_standing "$@" ;;
+  batch)        cmd_batch "$@" ;;
+  sweep)        cmd_sweep "$@" ;;
+  assume-due)   cmd_assume_due ;;
+  expire)       cmd_expire "$@" ;;
+  deliver)      cmd_deliver "$@" ;;
+  delivery-seen) cmd_delivery_seen "$@" ;;
+  wait-delivered) cmd_wait_delivered "$@" ;;
+  trace)        cmd_trace "$@" ;;
+  -h|--help|help) usage ;;
+  *) echo "agent-ask: unknown command '$sub'" >&2; usage; exit 1 ;;
+esac

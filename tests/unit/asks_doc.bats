@@ -8,9 +8,10 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/tool_text'
   PUB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   PRIV="${ASKS_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
-  ASK="$PUB/.local/bin/agent-ask"
+  ASK="$(tool_file agent-ask)"
 }
 
 # The statuses on the header's `# LIFECYCLE: a -> b | c.` line.
