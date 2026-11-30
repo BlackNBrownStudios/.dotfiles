@@ -58,6 +58,7 @@ The tabs, their groups and order, the retired names that still resolve (`RETIRED
 ### Log
 
 - Merges by hour are per project, on both surfaces: one row (TUI) or one stacked colour (web) per project, the busiest first, with the hourly total last. Both draw `hub_core::boards::merges_by_hour` over the server's local hours; the web gets it in `/api/log` (`hours`, `projects`).
+- Day's order, on both surfaces: tiles and headline, the Sessions table, Merges by hour, History (the day picker, web only), then the Timeline fold. Rows lead and the charts sit under the table they explain (rules 3 and 7); `tests/agent-web/log.test.mjs` and `day.rs`'s `every_section_is_there_in_the_bash_boards_order` fail when it drifts.
 - Log opens with the Work table on both surfaces: `hub_core::worklog`, one row per queue item plus one per PR no item claims, every project, attention first until a header says otherwise. A window (Today, 7d, 30d, All, or one date) narrows finished rows only; unfinished rows stay, because something stuck five days ago is still not done, and a single past day shows only what finished that day. On the web the window is `wday` in Log's URL, and the stepper, `[` `]` and the chart bars write the same key.
 - A table with a time window takes it from `tblDays` in `table.js` (Work's days, Actions' hours), so no tab draws its own window buttons.
 - A PR's project is its repo's name in `project-map.json` (`project_of_repos_json` in `project-name.sh`); a record written before day-log stamped `project` falls back to the repo name without its leading dot.
