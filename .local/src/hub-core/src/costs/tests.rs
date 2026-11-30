@@ -247,15 +247,15 @@ fn costs() -> Costs {
         live: Some(live),
         evals: vec![Eval {
             model: "opus".into(),
-            harness: "claude".into(),
+            harnesses: vec!["claude".into()],
             done: 12,
             landed: 9,
             landed_n: 10,
             redo: 1,
-            reverts: 0,
             cost_usd: 45.0,
             priced: 9,
             source: "list".into(),
+            ..Eval::default()
         }],
         calls: vec![
             Call {
@@ -723,6 +723,19 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
         ..Eval::default()
     };
     assert!(!names_eval(&none, "unrecorded", "unrecorded"));
+    let claude = Eval {
+        run_type: "claude".into(),
+        harnesses: vec!["claude".into(), "claude-lazer".into()],
+        ..Eval::default()
+    };
+    assert!(
+        takes(&claude, "claude-lazer") && !takes(&claude, "codex"),
+        "a session's harness finds the run type that takes it"
+    );
+    assert!(
+        !takes(&Eval::default(), ""),
+        "an unprofiled row takes no harness"
+    );
 }
 
 #[test]
