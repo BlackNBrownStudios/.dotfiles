@@ -6,7 +6,7 @@
 
 // A step's view: the Queue's section for its state, or the tab it names.
 function flowHref(to) {
-  return "#" + to.tab + (to.section ? "/" + to.section : "");
+  return to.section ? hrefTo("section", to.tab + "/" + to.section) : hrefTo("tab", to.tab);
 }
 
 function railNode(n, open) {
@@ -18,7 +18,7 @@ function railNode(n, open) {
 }
 
 function railProblem(t) {
-  return t.item ? `<a class="rprob" href="${esc("#queue?q=" + encodeURIComponent(t.item))}">${esc(t.text)}</a>`
+  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}">${esc(t.text)}</a>`
     : `<span class="rprob">${esc(t.text)}</span>`;
 }
 

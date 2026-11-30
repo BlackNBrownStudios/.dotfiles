@@ -120,7 +120,6 @@ async function readDetail(o, r) {
 // order, each from the one read /api/builds/detail answers (o.detail, filled by readRun) and then the
 // run's log. The table's open row and the run's own page draw the same.
 function runDetail(r, o, folds) {
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
   const prs = (r.prs || []).map((n) => `#${n}`).join(" ");
   const log = o.log && o.log.key === bldKey(r) ? `<pre class="joblog">${esc(o.log.text)}</pre>` : "";
   const link = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">Open run</a>` : "";
@@ -128,9 +127,9 @@ function runDetail(r, o, folds) {
   const read = o.detail && o.detail.key === bldKey(r) ? o.detail : null;
   const d = read && read.d, page = d && d.page;
   const summary = `<div class="muted">${esc(r.title || r.workflow)}</div>` +
-    line("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
-    line("Event", esc(r.event)) + line("Branch", esc(r.branch)) + line("Owner", esc(r.owner || "")) + line("PRs", esc(prs)) +
-    line("Release", rel) + (read ? runHeader(read) : "");
+    kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
+    kvLine("Event", esc(r.event)) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
+    kvLine("Release", rel) + (read ? runHeader(read) : "");
   const own = o === runst ? "run" : "bld";
   return `<div class="sdet" data-own="${own}">${rsec("Summary", "", summary)}` +
     (page ? runChanges(page.changes) + runTests(page.tests) : "") +
@@ -229,7 +228,7 @@ function showRunPage() {
 }
 function runPage() {
   const id = ciRunId();
-  const h = `<div class="bhead" id="sec-run"><span>CI runs / <b>${esc(id)}</b></span><a class="btn sm" href="#infra/runs">All runs</a></div>`;
+  const h = `<div class="bhead" id="sec-run"><span>CI runs / <b>${esc(id)}</b></span><a class="btn sm" href="${hrefTo("section", "infra/runs")}">All runs</a></div>`;
   if (runst.err) return h + `<div class="panel down">${esc(runst.err)}</div>`;
   if (!runst.data) return h + `<div class="empty">Loading...</div>`;
   if (!runst.run) return h + `<div class="panel">No CI run ${esc(id)} in the ledger's 30 days.</div>`;
@@ -265,9 +264,8 @@ function runHeader(o) {
 function runJobs(o, folds, page, owner, r) {
   const d = o.d;
   const k = o.key;
-  const cell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${esc(v)}</td>`;
-  const job = (j) => `<tr>${cell("job", j.name, "wrap")}${cell("class", j.class, "muted")}${cell("wait", j.wait_text, "n")}` +
-    `${cell("took", j.took_text, "n")}${cell("runner", j.runner, "wrap muted")}</tr>`;
+  const job = (j) => `<tr>${labelCell("job", esc(j.name), "wrap")}${labelCell("class", esc(j.class), "muted")}${labelCell("wait", esc(j.wait_text), "n")}` +
+    `${labelCell("took", esc(j.took_text), "n")}${labelCell("runner", esc(j.runner), "wrap muted")}</tr>`;
   const head = "<tr><th>job</th><th>class</th><th>wait</th><th>took</th><th>runner</th></tr>";
   const jobs = (d.jobs || []).length
     ? `<table class="tbl rdjobs">${head}${d.jobs.map(job).join("")}</table>` : "";
@@ -373,17 +371,15 @@ function pipBody(t) {
 
 // The opened pipeline: why it is in its state, then what /api/pipelines/detail says once read.
 function pipDetail(r, o) {
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
-  let html = `<div class="sdet"><div class="cline ${pipClass(r.state)}">${esc(r.why)}</div>` + line("File", esc(r.file));
+  let html = `<div class="sdet"><div class="cline ${pipClass(r.state)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
   if (!o || o.key !== pipKey(r)) return html + `<div class="cline muted">reading...</div></div>`;
   if (o.err) return html + `<div class="cline down">${esc(o.err)}</div></div>`;
   if (!o.d) return html + `<div class="cline muted">reading...</div></div>`;
   const d = o.d;
-  html += line("Purpose", esc(d.purpose || "")) + line("Crons", esc((d.crons || []).join("; "))) + line("Jobs", esc(d.jobs)) +
-    line("Night title", esc(d.night_title || ""));
-  const cell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
-  const run = (x) => `<tr>${cell("started", tblLink(x.link, stamp(x.started)), "n")}${cell("result", esc(x.conclusion || x.state), lastClass(x.conclusion || ""))}` +
-    `${cell("branch", esc(x.branch), "wrap muted")}${cell("event", esc(x.event), "muted")}${cell("title", esc(x.title), "wrap")}${cell("took", secs(x.took), "n")}</tr>`;
+  html += kvLine("Purpose", esc(d.purpose || "")) + kvLine("Crons", esc((d.crons || []).join("; "))) + kvLine("Jobs", esc(d.jobs)) +
+    kvLine("Night title", esc(d.night_title || ""));
+  const run = (x) => `<tr>${labelCell("started", tblLink(x.link, stamp(x.started)), "n")}${labelCell("result", esc(x.conclusion || x.state), lastClass(x.conclusion || ""))}` +
+    `${labelCell("branch", esc(x.branch), "wrap muted")}${labelCell("event", esc(x.event), "muted")}${labelCell("title", esc(x.title), "wrap")}${labelCell("took", secs(x.took), "n")}</tr>`;
   const runs = (d.runs || []).length
     ? `<table class="tbl rdjobs"><tr><th data-role="glance">started</th><th data-role="glance">result</th><th>branch</th><th>event</th><th data-role="lead">title</th><th>took</th></tr>${d.runs.map(run).join("")}</table>`
     : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;

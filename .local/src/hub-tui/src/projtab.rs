@@ -2242,6 +2242,7 @@ pub(crate) mod tests {
         watched.alerts = Some(hub_core::releases::Badge {
             says: "2 watches, 1 firing".into(),
             level: hub_core::releases::Level::Bad,
+            link: None,
         });
         assert!(
             draw(&pr.cards[0], Some(&watched), &pv)
@@ -2252,6 +2253,7 @@ pub(crate) mod tests {
         watched.checks = Some(hub_core::releases::Badge {
             says: "Partial outage: api".into(),
             level: hub_core::releases::Level::Bad,
+            link: None,
         });
         let lines = draw(&pr.cards[0], Some(&watched), &pv);
         let at = |want: &str| lines.iter().position(|l| l.starts_with(want));

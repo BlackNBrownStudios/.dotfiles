@@ -440,12 +440,15 @@ pub fn check_badge(read: &Result<HashMap<String, Badge>, String>, app: &str) -> 
         Ok(m) => m.get(app).cloned().unwrap_or(Badge {
             says: "no check".into(),
             level: Level::Ok,
+            link: None,
         }),
         Err(_) => Badge {
             says: NOT_READ.into(),
             level: Level::Warn,
+            link: None,
         },
     }
+    .linked(crate::links::Kind::App, app)
 }
 
 impl Releases {
@@ -1061,6 +1064,7 @@ fn app(
         checks: Badge {
             says: NOT_READ.into(),
             level: Level::Warn,
+            link: None,
         },
     }
 }
@@ -1247,6 +1251,16 @@ pub struct Badge {
     /// `v1.19.0 prod, ok; channels 4 ok, 1 released, 2 not read`.
     pub says: String,
     pub level: Level,
+    /// Where its words lead (the page that holds the fact in full), when it knows its project.
+    pub link: Option<crate::links::Link>,
+}
+
+impl Badge {
+    /// This badge, leading to `kind`'s page for `id`.
+    pub fn linked(mut self, kind: crate::links::Kind, id: &str) -> Badge {
+        self.link = Some(crate::links::Link::to(kind, id));
+        self
+    }
 }
 
 /// True for the error of a host where no refresh has run yet, which the tab says and a project's
@@ -1280,6 +1294,7 @@ pub fn badge(rows: &[Release]) -> Option<Badge> {
             Badge {
                 says: format!("{live}{}; channels {}", a.status_text, a.channels_text),
                 level: a.level,
+                link: None,
             }
         })
 }
@@ -2172,9 +2187,10 @@ mod tests {
         let up = Badge {
             says: "Operational".into(),
             level: Level::Ok,
+            link: None,
         };
         r.with_checks(&Ok(HashMap::from([("pmp".to_string(), up.clone())])));
-        assert_eq!(r.apps[0].checks, up);
+        assert_eq!(r.apps[0].checks, up.linked(crate::links::Kind::App, "pmp"));
         assert_eq!(r.apps[1].checks.says, "no check");
         assert!(blank(&r.apps[1].checks.says));
         r.with_checks(&Err("vm: refused".into()));

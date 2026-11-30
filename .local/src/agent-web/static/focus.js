@@ -29,7 +29,7 @@ function keepDraft(e) { try { localStorage.setItem(DRAFT + e.path, JSON.stringif
 function dropDraft(path) { try { localStorage.removeItem(DRAFT + path); } catch { /* nothing kept */ } }
 
 const focusTarget = () => st.arg || "daily";
-const focusHref = (t) => "#daily/" + t.split("/").map(encodeURIComponent).join("/");
+const focusHref = (t) => hrefTo("note", t);
 const readNote = (t) => api("/api/focus?t=" + encodeURIComponent(t));
 const isDone = (name) => /^done$/i.test(name || "");
 
@@ -142,7 +142,7 @@ function dayNav() {
   const places = [...PLACES, ...(fcs.links || []).map((l) => ({ target: l.target, name: linkName(l), missing: !l.exists }))]
     .filter((p) => !seen.has(p.target) && seen.add(p.target));
   const n = (p) => (p.target === "outbox" && obx.view ? ` <span class="dlc">${obx.view.doc.waiting}</span>` : "");
-  let html = places.map((p) => `<a class="dn${p.missing ? " missing" : ""}" href="${p.target === "daily" ? "#daily" : focusHref(p.target)}"` +
+  let html = places.map((p) => `<a class="dn${p.missing ? " missing" : ""}" href="${p.target === "daily" ? hrefTo("tab", "daily") : focusHref(p.target)}"` +
     ` title="${esc(p.target)}${p.missing ? " (no such note)" : ""}"${p.target === cur ? ` aria-current="page"` : ""}>${esc(p.name)}${n(p)}</a>`).join("");
   if (parts.length) {
     html += `<span class="dng">This note</span>` + parts.map((p) =>

@@ -1213,6 +1213,7 @@ mod tests {
         down.checks = hub_core::releases::Badge {
             says: "Down".into(),
             level: Level::Bad,
+            link: None,
         };
         assert_eq!(row(&down, p)[4].style, p.bad());
     }

@@ -940,20 +940,24 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
     let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
     let n = |s: &str| mine.iter().filter(|w| w.state == s).count();
     let (trip, error) = (n("TRIP"), n("ERROR"));
-    (!mine.is_empty()).then(|| crate::releases::Badge {
-        says: format!(
-            "{} watch{}, {} firing",
-            mine.len(),
-            if mine.len() == 1 { "" } else { "es" },
-            trip + error
-        ),
-        level: if trip > 0 {
-            crate::releases::Level::Bad
-        } else if error > 0 {
-            crate::releases::Level::Warn
-        } else {
-            crate::releases::Level::Ok
-        },
+    (!mine.is_empty()).then(|| {
+        crate::releases::Badge {
+            says: format!(
+                "{} watch{}, {} firing",
+                mine.len(),
+                if mine.len() == 1 { "" } else { "es" },
+                trip + error
+            ),
+            level: if trip > 0 {
+                crate::releases::Level::Bad
+            } else if error > 0 {
+                crate::releases::Level::Warn
+            } else {
+                crate::releases::Level::Ok
+            },
+            link: None,
+        }
+        .linked(crate::links::Kind::ProjectAlerts, project)
     })
 }
 

@@ -48,7 +48,7 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 const KPI_HUE = { ok: "var(--b-done)", warn: "var(--b-stalled)", red: "var(--b-needs)", nodata: "var(--c-other)" };
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.level ? KPI_HUE[k.level] : "var(--b-working)", esc(k.sub), k.href));
-  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", "#costs"));
+  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="tiles roomy">${tiles.join("")}</div>`;
 }
 
@@ -235,7 +235,7 @@ function doneToday(ci) {
 // opens Runs on its red state; none until that read is in.
 function failed24h() {
   const n = bld.data?.counts?.recent_red;
-  return n ? `<div class="cline warn"><a href="#infra/runs?bs=red" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
+  return n ? `<div class="cline warn"><a href="${withQuery(hrefTo("section", "infra/runs"), "bs=red")}" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
 }
 function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
@@ -290,7 +290,7 @@ const refreshPage = coalesce(async () => {
 function infraPageHtml() {
   const o = infraPage();
   if (!o) return "";
-  const back = `<a class="btn sm" href="#infra/${ENTITY_PAGES.infra[o.p.word]}${st.views.infra ? "?" + st.views.infra : ""}">${o.p.back}</a>`;
+  const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "infra/" + ENTITY_PAGES.infra[o.p.word]), st.views.infra)}">${o.p.back}</a>`;
   const d = pgst.data;
   if (!d) return `<div class="bhead"><span>${esc(o.name)}</span>${back}</div>${readPanel(pgst.err, "Loading...")}`;
   let h = `<div class="bhead"><span>${esc(d.head)}</span>${back}</div>`;
@@ -449,7 +449,7 @@ function machineBody(d) {
   const slots = d.tables.slots;
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
   h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
-  const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? "#infra/pools/" + encodeURIComponent(r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
+  const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? hrefTo("pool", r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
   h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? `<div class="panel scroll"><table class="tbl"><tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>${d.running.map(run).join("")}</table></div>` : `<div class="empty">Nothing runs there now.</div>`}`;
   if (d.live) h += liveBody(d);
   const hist = d.history;

@@ -91,7 +91,7 @@ const chTable = (rows) => `<div class="scroll"><table class="tbl">${CH_HEAD}${ro
 // builds and what the picked tag shipped. An app the snapshot does not have says so.
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
-  const back = `<a class="btn sm" href="#releases/${ENTITY_PAGES.releases.apps}${view ? "?" + view : ""}">All apps</a>`;
+  const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
   const errs = [relst.err, ...(d?.errors || [])].filter(Boolean);
   const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
   // A read asked for another app (or none) is still the old page's: wait for this one's.
@@ -193,14 +193,13 @@ function releaseDeploy(d) {
 
 // An opened channel: both sides with their sources, its deploys, watches and deps.
 function releaseDetail(r) {
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
   const status = [r.drift_since ? `drift since ${when(r.drift_since)}` : "", r.probed_at ? `probed ${when(r.probed_at)}` : ""].filter(Boolean).join(", ");
   return `<tr class="rcd"><td colspan="6"><div class="sdet"><div class="muted">${status || esc(r.status_text)}</div>` +
-    line("Pinned", releaseSide(r.pinned, r.pinned_text)) + line("Live", releaseSide(r.live, r.live_text)) +
-    line("Tag", esc(r.tag || "")) + line("Where", esc(r.where || "")) +
-    line("Prev", esc(r.prev_text)) + line("Last deploy", r.deploys.last ? esc(r.last_deploy_text) : "") +
-    line("Deploys", r.deploys.error ? `<span class="warn">${esc(r.deploys.error)} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
-    line("Watches", r.telemetry.map(releaseWatch).join("")) + line("Deps", r.deps.length ? esc(r.deps_text) : "") + `</div></td></tr>`;
+    kvLine("Pinned", releaseSide(r.pinned, r.pinned_text)) + kvLine("Live", releaseSide(r.live, r.live_text)) +
+    kvLine("Tag", esc(r.tag || "")) + kvLine("Where", esc(r.where || "")) +
+    kvLine("Prev", esc(r.prev_text)) + kvLine("Last deploy", r.deploys.last ? esc(r.last_deploy_text) : "") +
+    kvLine("Deploys", r.deploys.error ? `<span class="warn">${esc(r.deploys.error)} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
+    kvLine("Watches", r.telemetry.map(releaseWatch).join("")) + kvLine("Deps", r.deps.length ? esc(r.deps_text) : "") + `</div></td></tr>`;
 }
 
 // The apps, then how full each history column is (Releases::coverage) in a fold that starts shut.
@@ -538,7 +537,7 @@ $("releases").addEventListener("click", (e) => {
   // An in-app link: Back returns to the table as it was.
   const view = st.views.releases;
   relCh = null;
-  location.hash = `#releases/apps/${encodeURIComponent(tr.dataset.key)}${view ? "?" + view : ""}`;
+  location.hash = withQuery(hrefTo("app", tr.dataset.key), view);
 });
 
 $("releases").addEventListener("change", (e) => {

@@ -52,8 +52,8 @@ const stackStrip = (d) => innerStrip("stack", [], d?.strip);
 
 // What the tab read and when, and anything it could not read, above the open inner tab.
 function stackHead(d) {
-  let html = stackStrip(d) + `<div class="muted">Read ${d.at ? clock(d.at * 1e3) : "-"}. Runners: <a href="#sessions/runners">${d.runners ?? 0} on Sessions, Runners</a>. ` +
-    `Skill spend: <a href="#costs?by=skill">Costs, Spend by skill</a>.</div>`;
+  let html = stackStrip(d) + `<div class="muted">Read ${d.at ? clock(d.at * 1e3) : "-"}. Runners: <a href="${hrefTo("section", "sessions/runners")}">${d.runners ?? 0} on Sessions, Runners</a>. ` +
+    `Skill spend: <a href="${hrefTo("cost_by", "skill")}">Costs, Spend by skill</a>.</div>`;
   if (stk.err) html += `<div class="panel down">${esc(stk.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   return html;
@@ -86,7 +86,7 @@ function skillsBody(d) {
 
 function skillRow(r) {
   const open = r.name === stk.sel;
-  const runners = (r.runners || []).map((n) => `<a href="${runnerHref(n)}">${esc(n)}</a>`).join(", ") || "-";
+  const runners = (r.runners || []).map((n) => `<a href="${hrefTo("runner", n)}">${esc(n)}</a>`).join(", ") || "-";
   const drift = [...new Set((r.drift || []).map((f) => f.kind))];
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(r.name)}">` +
     `<td class="wrap">${esc(r.name)}${r.paths?.length ? ` <span class="muted" title="listed only once a session touches ${esc(r.paths.join(", "))}">scoped</span>` : ""}</td>` +
@@ -96,13 +96,12 @@ function skillRow(r) {
 }
 
 function skillDetail(r) {
-  const line = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
   const finds = (r.drift || []).map((f) => `<div><span class="warn">${esc(f.kind)}</span> ${esc(f.item)} <span class="muted">${esc(f.detail)}</span></div>`).join("");
   const ran = (r.ran || []).map((x) => `<div><a href="${esc(x.link)}">${esc(shownFull(x.title) || x.session_id.slice(0, 8))}</a> <span class="muted">${esc(x.project)}, ${x.calls} call${x.calls === 1 ? "" : "s"}, ${esc(x.updated)}</span></div>`).join("");
   return `<tr class="wdet"><td colspan="${Object.keys(SKILL_COLS).length}"><div class="sdet">` +
     `<div>${esc(r.description || "no description")}</div>` +
-    line("Loads on", esc((r.paths || []).join(", "))) + line("Drift", finds) + line("Ran in", ran) +
-    line("Spend", `<a href="#costs?by=skill&q=${encodeURIComponent(r.name)}">Costs, Spend by skill</a>`) + `</div></td></tr>`;
+    kvLine("Loads on", esc((r.paths || []).join(", "))) + kvLine("Drift", finds) + kvLine("Ran in", ran) +
+    kvLine("Spend", `<a href="${hrefTo("skill_cost", r.name)}">Costs, Spend by skill</a>`) + `</div></td></tr>`;
 }
 
 // Flows: ARCHITECTURE.md's Flows table. A row opens its doc section, read now from the file the
@@ -138,7 +137,7 @@ const hookRow = (r) => `<tr title="${esc(r.command)}">${stackCell(r.harness, "mu
   `<td class="${r.found ? "" : "bad"}">${esc(r.script)}${r.found ? "" : " (missing)"}</td>${stackCell(r.from, "muted")}${hookRules(r)}</tr>`;
 // A hook's mechanism rows in the ledger, linked to Rules filtered to exactly their source.
 const hookRules = (r) => r.rules
-  ? `<td class="n"><a href="#stack/rules?rs=mechanisms&rq=${encodeURIComponent(`source:=${r.source}`)}" title="its rows in the rules ledger">${r.rules}</a></td>`
+  ? `<td class="n"><a href="${hrefTo("source_rules", r.source)}" title="its rows in the rules ledger">${r.rules}</a></td>`
   : stackCell("-", "n muted");
 const hooksBody = (d) => stackList("Hooks", d.hooks, HOOK_COLS, hookRow, "No hooks match.", "No hooks are configured.");
 

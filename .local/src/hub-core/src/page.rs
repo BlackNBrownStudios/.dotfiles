@@ -682,7 +682,8 @@ pub fn read_with(
         .filter(|r| r.project == name)
         .cloned()
         .collect();
-    p.releases = crate::releases::badge(&channels);
+    p.releases = crate::releases::badge(&channels)
+        .map(|b| b.linked(crate::links::Kind::ProjectReleases, name));
     p.release_tab = crate::project_releases::build(
         name,
         &rel,

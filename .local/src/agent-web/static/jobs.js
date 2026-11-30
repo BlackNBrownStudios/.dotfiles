@@ -47,7 +47,7 @@ const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], started
 // tblTab draws the pager under it.
 function jobsBody(d) {
   const t = d.table, rows = d.jobs || [];
-  const page = jobName() ? `<div class="cline">Every run of <b>${esc(jobName())}</b> <a class="btn sm" href="#infra/jobs">All jobs</a></div>` : "";
+  const page = jobName() ? `<div class="cline">Every run of <b>${esc(jobName())}</b> <a class="btn sm" href="${hrefTo("section", "infra/jobs")}">All jobs</a></div>` : "";
   return page + (rows.length
     ? `<div class="panel scroll"><table class="tbl">${tblHead(t, JOB_COLS)}${rows.map(jobRow).join("")}</table></div>`
     : `<div class="panel">${t.total ? "No jobs match." : "No jobs in the window."}</div>`);
@@ -56,7 +56,7 @@ function jobsBody(d) {
 function jobsHead(d) {
   const t = d.table;
   let html = secHead("jobs", "Jobs", tblCount(t));
-  if (d.ci) html += `<div class="cline">CI: <a class="${d.ci.level === "ok" ? "" : d.ci.level}" href="#infra/runs">${esc(d.ci.says)}</a></div>`;
+  if (d.ci) html += `<div class="cline">CI: <a class="${d.ci.level === "ok" ? "" : d.ci.level}" href="${hrefTo("section", "infra/runs")}">${esc(d.ci.says)}</a></div>`;
   if (jst.err) html += `<div class="panel down">${esc(jst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   return html;

@@ -13,6 +13,26 @@ const NOT_READ = "not read", NO_DATA = "no data";
 // A display::Shown's uncut words; an absent one is empty. Every tab draws a Shown through this one.
 const shownFull = (x) => (x ? x.full || x.text : "");
 
+// hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
+// `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
+// `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#queue/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+// A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
+// `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
+const hrefTo = (kind, id) => {
+  const slot = LINK_KINDS[kind];
+  if (!slot) throw new Error(`no link kind ${kind}`);
+  const nested = slot.includes("{/}");
+  const seg = nested ? String(id).split("/").map(encodeURIComponent).join("/") : encodeURIComponent(id);
+  return slot.replace(nested ? "{/}" : "{}", () => seg);
+};
+// An address with search words added: `?` when it has none yet, `&` after one. `view` is a query
+// string, a URLSearchParams or empty, for the page that keeps its tab's view when it opens another.
+const withQuery = (href, view) => {
+  const q = String(view || "");
+  return q ? href + (href.includes("?") ? "&" : "?") + q : href;
+};
+
 // The answer to one request. A fetch that got none (agent-web restarting or down, the network
 // gone) says that, never the browser's bare "NetworkError"; an abort stays an abort.
 async function reach(path, opts) {
@@ -180,7 +200,15 @@ function dur(min) {
 }
 
 const pct = (v) => (v == null ? "-" : Math.round(v * 100) + "%");
+// A token or call count in words: "950", "12k", "3.4M", "1.2B".
+const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
+// Dollars: cents under $100, whole dollars above; a missing figure is "-".
+const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)));
 const secs = (s) => (s == null || !(s > 0) ? "-" : s < 60 ? Math.round(s) + "s" : dur(s / 60));
+// One labelled line of a detail card: `<b>key</b> value`, the value as HTML; an empty one draws nothing.
+const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
+// A table cell that carries its column's label, so a phone stacks a row into labelled lines; `v` is HTML.
+const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
 // A headline number with its label, coloured by --c.
 // A tile with an href is a link to that page.
 const tile = (l, v, c, sub, href) => {

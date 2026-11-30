@@ -1,4 +1,4 @@
-//! The Jobs tab: every job that runs on its own, from hub-core's `jobs`, and one run's log.
+//! Infra's Jobs section: every job that runs on its own, from hub-core's `jobs`, and one run's log.
 //! The list is filtered and sorted here by `hub_core::table`, so the page only draws.
 
 use std::sync::Arc;
@@ -41,7 +41,7 @@ struct Shown<'a> {
     window_secs: i64,
     jobs: Vec<&'a Job>,
     errors: &'a [String],
-    /// The CI runs as one line that links to the Releases tab's Builds section, which owns them.
+    /// The CI runs as one line that links to Infra's Runs inner tab, which owns them.
     ci: Option<CiLine>,
     table: Summary,
 }

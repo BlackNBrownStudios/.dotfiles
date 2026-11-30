@@ -29,8 +29,6 @@ function clip(s, n = 24) {
 // A colour key: [[label, color], ...].
 const legend = (items) => `<span class="legend">${items.map(([l, c]) => `<span><i style="background:${c}"></i>${esc(l)}</span>`).join("")}</span>`;
 
-const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
-
 // Swimlanes over [t0, t1] (ms). lanes: [{label, sub, dim, segs: [{a, b, key, title, link}]}],
 // where colorOf(key) picks a segment's fill and a segment with a link opens it. Each lane's bar is
 // an SVG stretched to the column, so it fills any width; hour ticks sit under the last lane, or
@@ -63,8 +61,6 @@ function swimlanes(lanes, t0, t1, colorOf) {
 // past the slots folds into "Other", never a generated hue.
 const SLOTS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
 const OTHER = "var(--c-other)";
-
-const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)));
 
 // A column chart on one axis. cols: [{key, label, tip, segs: [{v, color}]}], stacked bottom up.
 // Each column carries data-key (for clicks) and data-tip (the shared hover tooltip); `sel` marks

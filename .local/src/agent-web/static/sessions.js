@@ -134,7 +134,7 @@ const sessionId = (a) => a.session || a.target;
 // verdicts' `v` keys that share the URL.
 function sessionClick(r) {
   const a = r.agent, q = tblParams(st.views.sessions).toString();
-  location.hash = `#sessions/sessions/${encodeURIComponent(a ? sessionId(a) : r.session_id || r.key)}${q ? "?" + q : ""}`;
+  location.hash = withQuery(hrefTo("session", a ? sessionId(a) : r.session_id || r.key), q);
 }
 
 // Open a session from another tab: the URL names it, and the tab opens what the URL names.
