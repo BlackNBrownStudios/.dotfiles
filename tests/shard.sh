@@ -4,7 +4,9 @@
 #   shard.sh <unit|integ> <i>/<n> [<list>]
 #                                   the files of shard i of n, one a line, heaviest first, relative to tests/;
 #                                   from <list> (tests/pick.sh output, `-` for stdin) when given,
-#                                   where a shard may come out empty, else the whole tier
+#                                   where a shard may come out empty, else the whole tier; with
+#                                   $SHARD_POOL_SHARDS (k, the matrix's pool_shards) the last k shards
+#                                   are pool and each other one runs $SHARD_HOSTED_SPEED times as fast
 #   shard.sh --junit <tier> <dir>...
 #                                   a weights table, seconds<TAB><tier>/<file>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
@@ -13,24 +15,26 @@
 #                                   one table from several, oldest first: a later table's seconds
 #                                   replace an earlier one's for a file both list
 #   shard.sh --matrix <list> <tier>=<max>...
-#                                   the CI fast matrix for <list>, a JSON array of {tier, shard}:
+#                                   the CI fast matrix for <list>, a JSON array of
+#                                   {tier, shard, runner, pool_shards}:
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
 #                                   with no table it gets <max>, since a test count predicts no time;
 #                                   each shard also names its runner, "pool" (the workflow's own
 #                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX set,
-#                                   that many shards of the run with the least predicted seconds
-#                                   are pool and the rest hosted, a tie going to the earlier shard
-#                                   (the tiers in the order given); unset or empty, every shard is pool;
-#                                   with $SHARD_FORK non-empty, every shard is hosted (a fork's
-#                                   code never runs on the home pool)
+#                                   that many shards are pool and the rest hosted, each seat going
+#                                   to the tier with the most hosted shards left (the earlier tier
+#                                   on a tie) and taking that tier's last hosted shard; unset or
+#                                   empty, every shard is pool; with $SHARD_FORK non-empty, every
+#                                   shard is hosted (a fork's code never runs on the home pool);
+#                                   pool_shards is the tier's pool count, for the split above
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
 # (PR run 42943047319, 2026-11-11 UTC). The same split ran 597s in that run and 415s in main
 # run 42944347070, so one run's shard walls are runner noise; the budget is a p90.
-# Each file goes whole to one shard: heaviest first, onto the lightest shard so far (LPT), by
-# the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
+# Each file goes whole to one shard: heaviest first, onto the shard that would finish it first
+# (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
 # newest full main run's JUnit (the daily schedule or a manual run) with the newer push run's times laid over it (--merge; .github/workflows/tests.yml,
 # job weights), so it never goes
 # stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
@@ -110,13 +114,24 @@ weigh() {
 }
 
 # lpt <n>: the split of "<weight><TAB><file>" lines (stdin) into n shards, "<shard><TAB><weight><TAB><file>",
-# heaviest first: each file onto the shard with the least load so far, the lowest such shard on a tie.
-# The split (shard.sh <tier> <i>/<n>) and the matrix's runner choice both read it, so a pool shard
-# is the shard the split fills light.
+# heaviest first: each file onto the shard whose load would end soonest with it, load over speed,
+# the lowest such shard on a tie. The last $SHARD_POOL_SHARDS shards run at speed 1 and the rest at
+# $SHARD_HOSTED_SPEED, so with no pool count, every shard pool, or no speed, it is the plain LPT.
+# Why speeds: a pool shard runs bats on its pod's one core (tests/cpus.sh) behind a queue and an
+# image pull, a hosted one on four. With equal loads, the 8 pool shards of CI_POOL_SHARDS=8
+# (2026-11-30 07:10Z) ran 180-466 s while the hosted ones ran 85-298 s, and big-pick walls went
+# from 291-480 s to 384-623 s (watch dotfiles-gate-budget, runs 46377873989 and 46386750753).
 lpt() {
+  local k=${SHARD_POOL_SHARDS:-0} speed=${SHARD_HOSTED_SPEED:-1}
+  [[ $k =~ ^[0-9]+$ ]] || die "SHARD_POOL_SHARDS '$k' is not a whole number of shards"
+  if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
+    die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
+  fi
   sort -t$'\t' -k1,1gr -k2,2 |
-    awk -F'\t' -v n="$1" '{ best = 1; for (s = 2; s <= n; s++) if (load[s] < load[best]) best = s
-      load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
+    awk -F'\t' -v n="$1" -v k="$k" -v speed="$speed" '
+      BEGIN { for (s = 1; s <= n; s++) v[s] = (s > n - k || k >= n) ? 1 : speed }
+      { best = 1; for (s = 2; s <= n; s++) if ((load[s] + $1) / v[s] < (load[best] + $1) / v[best]) best = s
+        load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
 }
 
 # The matrix: one shard per SHARD_SECONDS of a tier's pick. Why: every PR run started all 16
@@ -126,7 +141,8 @@ lpt() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files weighed total n rows="" pool count=0 order i runner sep=""
+  local picked arg tier max files total n i t sep="" seats best runner
+  local -a tiers=() ns=() ks=()
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
@@ -136,48 +152,47 @@ matrix() {
     tier=${BASH_REMATCH[1]} max=${BASH_REMATCH[2]}
     [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
     files=$(grep "^$tier/" <<<"$picked" || true)
-    total=0 n=1 weighed=
+    total=0 n=1
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
-    # its 1 s median would size a full pick to a shard or two that run into the job's cap. The
-    # weights still order its shards for the runner choice below, so their notes are not repeated.
+    # its 1 s median would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$tier/" '!/^#/ && index($2, tier) == 1 { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
-      weighed=$(weigh "$tier" "$files" 2>/dev/null)
     elif [ -n "$files" ]; then
-      weighed=$(weigh "$tier" "$files")
-      total=$(awk -F'\t' '{ s += $1 } END { printf "%.0f", s }' <<<"$weighed")
+      total=$(weigh "$tier" "$files" | awk -F'\t' '{ s += $1 } END { printf "%.0f", s }')
       n=$(((total + SHARD_SECONDS - 1) / SHARD_SECONDS))
       ((n >= 1)) || n=1
       ((n <= max)) || n=$max
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
-    # One row a shard, in run order: "<predicted load><TAB><order><TAB><tier><TAB><i><TAB><n>".
-    rows+=$({ [ -z "$weighed" ] || lpt "$n" <<<"$weighed"; } |
-      awk -F'\t' -v n="$n" -v tier="$tier" -v base="$count" '{ l[$1] += $2 }
-        END { for (s = 1; s <= n; s++) printf "%.1f\t%d\t%s\t%d\t%d\n", l[s], base + s, tier, s, n }')$'\n'
-    count=$((count + n))
+    tiers+=("$tier") ns+=("$n") ks+=(0)
   done
-  # Which shards run on the pool. Why the lightest: a pool shard runs bats on its pod's one core
-  # (tests/cpus.sh) and a hosted one on four, and the split fills its first shards with the heaviest
-  # files. With the first N on the pool, from CI_POOL_SHARDS=8 (2026-11-30 07:10Z) every 24-shard
-  # pick put one 283-566 s file on each pool shard, which ran 180-466 s while the 16 hosted shards
-  # ran 85-298 s, and those runs' walls went from 291-480 s to 384-623 s (watch dotfiles-gate-budget).
+  # The pool seats: each to the tier with the most hosted shards left, so no tier is all pool
+  # while another has hosted shards to spare; the split then loads a tier's pool shards less.
   if [ -n "${SHARD_FORK-}" ]; then
-    pool=
+    seats=0
   elif [ -z "${SHARD_POOL_MAX-}" ]; then
-    pool=$(cut -f2 <<<"$rows")
+    for t in "${!tiers[@]}"; do ks[t]=${ns[t]}; done
+    seats=0
   else
-    pool=$(sort -t$'\t' -k1,1g -k2,2n <<<"$rows" | awk -F'\t' -v k="$((10#$SHARD_POOL_MAX))" 'NF && ++c <= k { print $2 }')
-    [ -z "$pool" ] || echo "shard.sh: the pool takes the $(grep -c . <<<"$pool") of $count shards with the least predicted time, hosted the rest" >&2
+    seats=$((10#$SHARD_POOL_MAX))
   fi
+  while ((seats > 0)); do
+    best=0
+    for t in "${!tiers[@]}"; do ((ns[t] - ks[t] > ns[best] - ks[best])) && best=$t; done
+    ((ns[best] - ks[best] > 0)) || break
+    ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
+  done
+  [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] ||
+    for t in "${!tiers[@]}"; do echo "shard.sh: ${tiers[t]}: the last ${ks[t]} of ${ns[t]} shards on the pool, the rest hosted" >&2; done
   printf '['
-  while IFS=$'\t' read -r _ order tier i n; do
-    [ -n "$order" ] || continue
-    runner=hosted
-    ! grep -qxF "$order" <<<"$pool" || runner=pool
-    printf '%s{"tier":"%s","shard":"%d/%d","runner":"%s"}' "$sep" "$tier" "$i" "$n" "$runner"
-    sep=,
-  done <<<"$rows"
+  for t in "${!tiers[@]}"; do
+    for ((i = 1; i <= ns[t]; i++)); do
+      runner=hosted
+      ((i <= ns[t] - ks[t])) || runner=pool
+      printf '%s{"tier":"%s","shard":"%d/%d","runner":"%s","pool_shards":%d}' "$sep" "${tiers[t]}" "$i" "${ns[t]}" "$runner" "${ks[t]}"
+      sep=,
+    done
+  done
   printf ']\n'
 }
 
@@ -207,12 +222,17 @@ unit=s
 [ -n "$WEIGHTS" ] || unit=' tests'
 weighed=$(weigh "$tier" "$files")
 
-out=$(lpt "$n" <<<"$weighed" |
-  awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" '
+split=$(lpt "$n" <<<"$weighed")
+where=
+if [ -n "${SHARD_POOL_SHARDS-}" ]; then
+  where=", a hosted shard"
+  ((i <= n - 10#$SHARD_POOL_SHARDS)) || where=", a pool shard"
+fi
+out=$(awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" -v where="$where" '
     $1 == i { print $3; k++; load += $2 }
     { all += $2 }
-    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s\n", tag, k, load, unit, all, unit > "/dev/stderr" }
-  ')
+    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s%s\n", tag, k, load, unit, all, unit, where > "/dev/stderr" }
+  ' <<<"$split")
 
 [ -n "$out" ] || [ -n "$list" ] || die "shard $spec of $tier has no files"
 [ -n "$out" ] || exit 0
