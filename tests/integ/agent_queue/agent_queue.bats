@@ -467,6 +467,20 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = d-red-low ]
 }
 
+@test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {
+  "$AQ" add --project game --slug a-high --priority high "a"
+  "$AQ" add --project game --slug b-req-low --priority low --tags "requested" "b"
+  "$AQ" add --project game --slug c-urgent --priority urgent "c"
+  "$AQ" add --project game --slug d-req-normal --priority normal --tags "#requested" "d"
+  "$AQ" add --project game --slug e-agent-req --priority high --tags "requested" "e"
+  sed -i '/^priority:/a asker: agent' "$(item queued e-agent-req)"
+  run bash -c "'$AQ' list --json | jq -r 'select(.state == \"queued\") | .slug'"
+  # urgent first; then the two asks, normal before low as the tier orders them inside the asks; the agent's own #requested follow-up is no ask and
+  # ranks as the high it is, behind a-high by queued time.
+  assert_output $'c-urgent\nd-req-normal\nb-req-low\na-high\ne-agent-req'
+  [ "$("$AQ" next --json | jq -r .slug)" = c-urgent ]
+}
+
 @test "list orders by priority, then queued time, and next is the head" {
   "$AQ" add --project game --slug b-bare "b"
   "$AQ" add --project game --slug c-low --priority low "c"
@@ -800,13 +814,13 @@ load 'common'
   "$AQ" add --project app --slug d-app-high --priority high "d"
   "$AQ" add --project app --slug e-app-req --tags requested "e"
   "$AQ" add --project game --slug f-game-low --priority low "f"
-  # With no focus, the low game item goes last.
+  # With no focus, the low game item goes last; the app's ask goes ahead of its unasked highs (ar-6809).
   run bash -c "'$AQ' list --json | jq -r .slug"
-  assert_output $'b-app-red\nc-app-urgent\na-app\nd-app-high\ne-app-req\nf-game-low'
+  assert_output $'b-app-red\nc-app-urgent\ne-app-req\na-app\nd-app-high\nf-game-low'
   printf 'game\tfocus\n' > "$NOTES_FIXTURE/prios"
   run bash -c "'$AQ' list --json | jq -r '\"\\(.slug) \\(.hold // \"-\")\"'"
   # On focus, it still goes last: focus turns sprints on and ranks nothing.
-  assert_output $'b-app-red -\nc-app-urgent -\na-app -\nd-app-high -\ne-app-req -\nf-game-low -'
+  assert_output $'b-app-red -\nc-app-urgent -\ne-app-req -\na-app -\nd-app-high -\nf-game-low -'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
 }

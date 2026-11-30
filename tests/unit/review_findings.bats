@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # review-findings: the findings record of /code-review and kb-reviewer (~/.local/src/docs/judges.md,
-# review-fixed). The fixture is a throwaway git repo with a GitHub origin and a canned transcript.
+# review-fixed). The fixture is a throwaway git repo whose origin, a bare repo at o/r.git, holds
+# PR 42's head as refs/pull/42/head, and a canned transcript.
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -12,14 +13,13 @@ setup() {
   export REVIEW_FINDINGS="$HOME/findings.jsonl"
   REPO="$HOME/repo"
   git init -q -b main "$REPO"
-  git -C "$REPO" remote add origin https://github.com/o/r.git
+  git init -q --bare "$HOME/o/r.git"
+  git -C "$REPO" remote add origin "$HOME/o/r.git"
   seq 1 20 | sed 's/^/line /' > "$REPO/a.sh"
   git -C "$REPO" add a.sh
   git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm init
   HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
-  # schedules-sync prs, canned: PR 42's head is the fixture's commit.
-  printf '#!/usr/bin/env bash\necho %s\n' "'[{\"number\":42,\"head_sha\":\"$HEAD_SHA\"}]'" > "$SANDBOX/bin/schedules-sync"
-  chmod +x "$SANDBOX/bin/schedules-sync"
+  git -C "$REPO" push -q origin HEAD:refs/pull/42/head
 }
 
 # transcript <command args>: a transcript whose newest review command is /code-review <args>
@@ -56,15 +56,91 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   assert_output '["review",0]'
 }
 
-@test "hook: a PR number in the review command is its target, read at the PR store's head" {
-  transcript "high --max-findings 5 42"
+@test "hook: a PR number or this repo's PR URL is the target, read at the PR's head on the remote now" {
+  # A push since: the PR's head is a commit this checkout's HEAD and tree are not.
+  git -C "$REPO" checkout -qb pr
+  sed -i 's/^line 10$/line 10 fixed/' "$REPO/a.sh"
+  git -C "$REPO" -c user.name=t -c user.email=t@t commit -qam push
+  PR_SHA="$(git -C "$REPO" rev-parse HEAD)"
+  git -C "$REPO" push -q origin HEAD:refs/pull/42/head
+  git -C "$REPO" checkout -q main
   echo 'line 10 changed in the tree' > "$REPO/a.sh"
+  want="$(git -C "$REPO" show "$PR_SHA:a.sh" | sed -n '7,13p' | head -c -1 | sha1sum | cut -c1-16)"
+  for args in "high --max-findings 5 42" "high https://github.com/o/r/pull/42"; do
+    : > "$REVIEW_FINDINGS"
+    transcript "$args"
+    run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+    run -0 jq -c 'select(.kind == "finding") | [.repo, .pr, .branch, .head == "'"$PR_SHA"'", .ctx_n]' "$REVIEW_FINDINGS"
+    assert_output '["o/r",42,"",true,7]'
+    # The hash is of the PR head's lines 7..13, not HEAD's or the working tree's.
+    assert_equal "$(jq -r 'select(.kind == "finding") | .ctx' "$REVIEW_FINDINGS")" "$want"
+  done
+}
+
+@test "hook: another repo's PR URL, or this owner/repo on another forge, is recorded under it with no head and no neighbourhood" {
+  for args in "high https://github.com/x/y/pull/42" "high https://git.example.org/o/r/pulls/42"; do
+    : > "$REVIEW_FINDINGS"
+    transcript "$args"
+    run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+    run -0 jq -c '[.kind, .pr, .root, .head, .ctx_n]' "$REVIEW_FINDINGS"
+    assert_line --index 0 '["review",42,"","",null]'
+    assert_line --index 1 '["finding",42,"","",0]'
+  done
+  assert_equal "$(jq -r 'select(.kind == "review") | .repo' "$REVIEW_FINDINGS")" "o/r"
+  # A path that looks like one, with no scheme, is no PR.
+  : > "$REVIEW_FINDINGS"
+  transcript "high docs/pull/7"
   run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
-  run -0 jq -c 'select(.kind == "finding") | [.pr, .branch, .head == "'"$HEAD_SHA"'", .ctx_n]' "$REVIEW_FINDINGS"
-  assert_output '[42,"",true,7]'
-  # The hash is of the committed lines 7..13, not the working tree's one line.
-  want="$(git -C "$REPO" show HEAD:a.sh | sed -n '7,13p' | head -c -1 | sha1sum | cut -c1-16)"
-  assert_equal "$(jq -r 'select(.kind == "finding") | .ctx' "$REVIEW_FINDINGS")" "$want"
+  assert_equal "$(jq -c 'select(.kind == "finding") | [.pr, .repo, .ctx_n]' "$REVIEW_FINDINGS")" '[null,"o/r",7]'
+}
+
+@test "hook: a stack-review Skill call between the review command and its report is not the reviewer" {
+  transcript "high 42"
+  jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "s2", name: "Skill",
+    input: {skill: "stack-review", args: "low"}}]}}' >> "$HOME/t.jsonl"
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+  assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr]' "$REVIEW_FINDINGS")" '["code-review","high",42]'
+  # Another review that reported after the last code-review report is that reviewer, not code-review.
+  jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "r1", name: "ReportFindings", input: {}},
+    {type: "tool_use", id: "s3", name: "Skill", input: {skill: "security-review", args: "high"}}]}}' >> "$HOME/t.jsonl"
+  : > "$REVIEW_FINDINGS"
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING" | jq -c '. + {tool_use_id: "r2"}')'"
+  assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr]' "$REVIEW_FINDINGS")" '["security-review","high",null]'
+}
+
+# rf_py <python>: run python with the script loaded as module m, under a timeout so a hang fails.
+rf_py() {
+  timeout 20 python3 - "$RF" <<PY
+import importlib.machinery, importlib.util, io, json, os, sys, time
+loader = importlib.machinery.SourceFileLoader("rf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("rf", loader))
+loader.exec_module(m)
+$1
+PY
+}
+
+@test "deadline: past it no call runs, and a call whose grandchild holds the pipe is killed at its timeout" {
+  run -0 rf_py '
+m._DEADLINE = time.monotonic() + 60
+assert m.out("echo", "x") == "x", "before the deadline a call runs"
+m._DEADLINE = time.monotonic()
+assert m.out("echo", "x") == "" and m.git_show(".", "HEAD", "a") is None, "past it none does"
+# A hung remote: the child waits on a grandchild that never ends and holds stdout, as git does on ssh.
+m._DEADLINE = time.monotonic() + 1
+t = time.monotonic()
+assert m.bounded(["sh", "-c", "tail -f /dev/null & wait"]) is None
+assert time.monotonic() - t < 5, "killed at the deadline"'
+}
+
+@test "deadline: a transcript scan past SCAN_S records the review with no target and no neighbourhood" {
+  transcript "high 42"
+  run -0 rf_py "
+m.SCAN_S = -1
+sys.stdin = io.StringIO(json.dumps($(payload "$FINDING")))
+m.cmd_record(['--hook'])"
+  run -0 jq -c '[.kind, .reviewer, .pr, .head, .ctx_n]' "$REVIEW_FINDINGS"
+  assert_line --index 0 '["review","code-review",null,"",null]'
+  assert_line --index 1 '["finding","code-review",null,"",0]'
 }
 
 @test "hook: a review run through the Skill tool is found, and one before an earlier ReportFindings call is not" {
@@ -89,13 +165,12 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   assert_equal "$(jq -c 'select(.kind == "review") | [.reviewer, .level, .pr]' "$REVIEW_FINDINGS")" '["code-review","high",42]'
 }
 
-@test "hook: a PR store that cannot be read still records the review, with no neighbourhood" {
-  rm "$SANDBOX/bin/schedules-sync"
-  transcript "high 42"
-  run -0 env PATH="$SANDBOX/bin:/usr/bin:/bin" bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
+@test "hook: a PR the remote does not have still records the review, with no neighbourhood" {
+  transcript "high 43"
+  run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"
   run -0 jq -c '[.kind, .pr, .head, .ctx_n]' "$REVIEW_FINDINGS"
-  assert_line --index 0 '["review",42,"",null]'
-  assert_line --index 1 '["finding",42,"",0]'
+  assert_line --index 0 '["review",43,"",null]'
+  assert_line --index 1 '["finding",43,"",0]'
 }
 
 @test "hook: a re-report after fixes records nothing" {
@@ -116,14 +191,21 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
 
 @test "kb-reviewer: a findings list on stdin, a line given as text is read, one with no line keeps no neighbourhood" {
   cd "$REPO"
-  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":\"1\",\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"},{\"file\":\"a.sh\",\"line\":1e999}]}'"
+  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer --pr 7 <<<'{\"findings\":[{\"file\":\"a.sh\",\"line\":\"1\",\"severity\":\"BLOCK\"},{\"file\":\"a.sh\",\"severity\":\"NIT\"},{\"file\":\"a.sh\",\"line\":1e999},{\"file\":\"a.sh\",\"line\":\"\u00b2\"},{\"file\":\"a.sh\",\"line\":\"$(printf '1%.0s' {1..5000})\"},{\"file\":\"../repo/a.sh\",\"line\":3},{\"file\":\"/etc/passwd\",\"line\":1},{\"file\":\"a\u0000b\",\"line\":1}]}'"
   run -0 jq -c '[.kind, .reviewer, .pr, .line, .ctx_n]' "$REVIEW_FINDINGS"
   assert_line --index 0 '["review","kb-reviewer",7,null,null]'
   # Line 1 has no lines above it: its neighbourhood is lines 1..4.
   assert_line --index 1 '["finding","kb-reviewer",7,1,4]'
   assert_line --index 2 '["finding","kb-reviewer",7,null,0]'
-  # A line JSON reads as infinity is no line.
+  # A line JSON reads as infinity is no line, and so is a non-ASCII digit, without dropping the review.
   assert_line --index 3 '["finding","kb-reviewer",7,null,0]'
+  assert_line --index 4 '["finding","kb-reviewer",7,null,0]'
+  # A digit string too long for int() is no line either.
+  assert_line --index 5 '["finding","kb-reviewer",7,null,0]'
+  # A path outside the checkout, or with a NUL, is never read.
+  assert_line --index 6 '["finding","kb-reviewer",7,3,0]'
+  assert_line --index 7 '["finding","kb-reviewer",7,1,0]'
+  assert_line --index 8 '["finding","kb-reviewer",7,1,0]'
 }
 
 @test "lanes: a line cut short is skipped, not the record, and a reviewer name with white space is refused" {
@@ -134,4 +216,11 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   assert_output --partial "reviewer name 'kb reviewer' is not"
   run -0 "$RF" lanes
   assert_output 'kb-reviewer'
+}
+
+@test "label: a PR store body that is not a list of objects is no PRs, never a crash" {
+  printf '#!/usr/bin/env bash\necho "$PR_BODY"\n' > "$SANDBOX/bin/schedules-sync"
+  chmod +x "$SANDBOX/bin/schedules-sync"
+  PR_BODY='{"a":1}' run -0 rf_py 'assert m.pr_store("o/r") == []'
+  PR_BODY='[1, "x", {"number": 2}]' run -0 rf_py 'assert m.pr_store("o/r") == [{"number": 2}]'
 }

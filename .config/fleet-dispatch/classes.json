@@ -3,6 +3,11 @@
   "window_days": 7,
   "starve_days": 3,
   "lag_places": 20,
+  "tier3": {
+    "skip": "\\b(device|pads?|headset|playtest)\\b|\\b(waybar|hypr[a-z]*|ananicy|sysctl|sudo|wi-?fi)\\b|\\b(secrets?|passwords?|credentials?|rbw|sops|o?auth(entication|enticate|orization|orize|n|z)?[0-9]*|(api|access|signing|ssh|deploy) (keys?|tokens?))\\b|\\b(bank(ing)?|payments?|billing)\\b|\\b(prod|production|dns)\\b|\\b(data|schema|database|db) migrations?\\b|\\bmigrate (the )?(data|database|db|schema)\\b|\\brelease cuts?\\b|\\bcut (a |the )?release\\b|would be cool|should i\\b|\\bmaybe\\b|\\bideally\\b|investigate whether",
+    "observer": "#kpi/|^[a-z]+\\((kpi|lesson|watch|runner|unit|logs)\\):",
+    "cleanup_not": "\\b(deps?|dependenc(y|ies)|bump(s|ed)?|pin(s|ned)?|upgrade[sd]?|version|migrat(e|es|ion|ions)|schema|deploy(s|ment)?|release|ci|workflows?)\\b"
+  },
   "classes": [
     {"name": "bug", "share": 15, "tags": ["red"], "kinds": ["fix", "perf"]},
     {"name": "requested", "share": 60, "tags": ["requested"], "from": ["human"], "min_live": 4},
