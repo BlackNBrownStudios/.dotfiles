@@ -2,7 +2,7 @@
 # agentctl-inbox-plan: a #plan row gets its plan as detail lines and loses the tag, through
 # `notes ptask --exact edit` and `ptask add` only.
 #
-# The real notes against a sandbox vault, as inbox_triage.bats: the CI rust job builds notes
+# The real notes against a sandbox vault, as tests/integ/inbox_triage/*.bats: the CI rust job builds notes
 # and sets NOTES_BIN; without it every case skips.
 
 setup() {

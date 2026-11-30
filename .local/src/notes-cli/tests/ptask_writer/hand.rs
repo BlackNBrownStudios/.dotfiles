@@ -1,0 +1,342 @@
+//! A hand session on the agent board: the shortlist it is shown, the rows it files, a game on its parent's version and a focus that ends.
+
+use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS};
+use std::fs;
+use std::path::PathBuf;
+
+fn ingest(h: &Home) -> String {
+    fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap_or_default()
+}
+
+#[test]
+fn a_hand_session_is_shown_the_similar_rows_then_files_once_it_names_them() {
+    let h = Home::new("hand-shortlist");
+    ok(&agent(
+        &h,
+        &["add", "fix(ui): the pause menu flickers #low #size/s"],
+    ));
+    let text = "fix(ui): the pause menu drops input on resume #low #size/s";
+    let o = add_as(&h, &[HAND], &[], text);
+    assert_eq!(
+        o.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let shown = String::from_utf8_lossy(&o.stdout);
+    assert!(shown.starts_with("dm-1\t"), "{shown}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--checked dm-1"));
+    assert_eq!(ids(&h.board()), ["dm-1"], "nothing filed yet");
+    // An id that is not one shown is not a review of the shortlist.
+    let o = add_as(&h, &[HAND], &["--checked", "dm-7"], text);
+    assert_eq!(o.status.code(), Some(5));
+    ok(&add_as(&h, &[HAND], &["--checked", "dm-1"], text));
+    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert!(
+        !outbox(&h).contains("drops input"),
+        "a hand session files directly"
+    );
+    let log = ingest(&h);
+    let ev = log.lines().find(|l| l.contains("drops input")).unwrap();
+    assert!(
+        ev.contains(r#""why":"self-check""#) && ev.contains(r#""checked":["dm-1"]"#),
+        "{ev}"
+    );
+    // A row nothing resembles files on the first try.
+    ok(&add_as(
+        &h,
+        &[HAND],
+        &[],
+        "docs(api): document the export endpoint #low #size/s",
+    ));
+}
+
+#[test]
+fn a_hand_session_files_no_row_without_a_priority_and_no_standing_epic() {
+    let h = Home::new("hand-refusals");
+    h.systems(Some(SYSTEMS));
+    let o = add_as(&h, &[HAND], &[], "fix(ui): the pause menu flickers #size/s");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("rules/priority.md"));
+    let o = add_human(&h, &[HAND], "epic(ui): ui to standard");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("standing epic"));
+    assert!(ids(&h.board()).is_empty() && ids(&h.sheet()).is_empty());
+    // A person's terminal keeps its old freedom: no priority needed.
+    ok(&add_as(&h, &[], &[], "fix(ui): typed by a person #size/s"));
+}
+
+#[test]
+fn an_epic_names_a_system_of_its_project_or_is_refused() {
+    let h = Home::new("hand-epic-system");
+    h.systems(Some(SYSTEMS));
+    for text in [
+        "epic(views): no such system",
+        "epic(menu): an alias, not the id",
+    ] {
+        let o = add_human(&h, &[HAND], text);
+        assert_eq!(o.status.code(), Some(1), "{text}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains("names no system of demo") && err.contains("ui, docs"),
+            "{err}"
+        );
+    }
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
+    // An epic takes no priority from a session: it ranks as its most urgent open row.
+    let o = add_human(&h, &[HAND], "epic(docs): every page has an owner #low");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("ranks as its most urgent open row"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    ok(&add_human(
+        &h,
+        &[HAND],
+        "epic(docs): every page has an owner",
+    ));
+    assert!(
+        h.sheet().contains("epic(docs): every page has an owner"),
+        "{}",
+        h.sheet()
+    );
+    // A queue item's epic waits in the outbox before any system is looked up.
+    let o = add_human(&h, &[("AGENT_QUEUE_ITEM", "ar-9")], "epic(views): proposed");
+    assert_eq!(o.status.code(), Some(4));
+}
+
+#[test]
+fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
+    let h = Home::new("hand-want");
+    let o = add_as(
+        &h,
+        &[HAND],
+        &["--want", "human"],
+        "fix(ui): asked for by hand #low #size/s",
+    );
+    ok(&o);
+    // The session is the human's own channel, so their want is the row's, as from their terminal.
+    assert!(
+        h.board()
+            .lines()
+            .any(|l| l.contains("asked for by hand") && l.contains("#requested")),
+        "{}",
+        h.board()
+    );
+    // NEGATIVE CONTROL: agent-queue filing a plan's phase files directly under a queue item.
+    ok(&add_from(
+        &h,
+        "agent-queue",
+        &[
+            ("AGENT_QUEUE_ITEM", "ar-9"),
+            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
+        ],
+        &["--agent"],
+        &["--origin", "plan"],
+        "feat(ui): a plan's phase #size/s",
+    ));
+    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+}
+
+/// This HOME with a second project, `game`, that the registry versions from `demo` (it has
+/// `buildTags` and `demo` a `tagGlob`), one human row and one agent row; `own` is the game
+/// sheet's own `Version:` line, or "" for none.
+fn with_game(h: &Home, own: &str) -> PathBuf {
+    let game = h.0.join("notes/projects/current/game");
+    fs::create_dir_all(game.join("agent")).unwrap();
+    fs::write(
+        h.0.join("notes/projects/index.md"),
+        "## Current\n- [[projects/current/demo/summary|demo]]\n- [[projects/current/game/summary|game]]\n",
+    )
+    .unwrap();
+    fs::write(game.join("summary.md"), "# game\n").unwrap();
+    fs::write(
+        game.join("README.md"),
+        format!(
+            "# game #alpha\n{own}\n## Tasks\n- [ ] feat(ui): a game row #size/s <!-- id:gm-1 -->\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        game.join("agent/README.md"),
+        "# game - agent board\n\n## Tasks\n- [ ] fix(ui): a game agent row #size/s <!-- id:gm-2 -->\n",
+    )
+    .unwrap();
+    fs::write(
+        h.0.join("map.json"),
+        r#"{"trackers": {"demo": {"type": "game", "code": "dm", "tagGlob": "v*"},
+            "game": {"type": "game", "code": "gm", "repo": "demo", "buildTags": ["v*-game*"]}}}"#,
+    )
+    .unwrap();
+    game
+}
+
+#[test]
+fn a_game_with_no_version_of_its_own_is_on_its_parents_version_and_window() {
+    let h = Home::new("one-version");
+    with_game(&h, "");
+    // Its open version is the parent's, and its head tags are still read off its README.
+    let out = h.run(&["projects"]);
+    ok(&out);
+    let list = String::from_utf8_lossy(&out.stdout).into_owned();
+    let game_line = list
+        .lines()
+        .find(|l| l.starts_with("game\t"))
+        .unwrap_or_default();
+    assert!(game_line.ends_with("\tv0.1.0"), "{list}");
+    let out = h.run(&["projects", "--stage", "game"]);
+    ok(&out);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "alpha");
+    // The stats name the parent, which is how wave-roll and fleet-bench know not to cut it.
+    let out = h.run(&["projects", "--stats", "--json"]);
+    ok(&out);
+    let stats = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(stats.contains(r#""version_parent":"demo""#), "{stats}");
+    // A game has no window of its own to commit.
+    let out = h.run(&["projects", "--commit", "game"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("demo's window"));
+    // The parent's window commits the game's agent row beside its own.
+    ok(&h.run(&["projects", "--commit", "demo"]));
+    let note =
+        fs::read_to_string(h.0.join("notes/projects/current/demo/sprints/v0.1.0.md")).unwrap();
+    assert!(note.contains("id:gm-2"), "{note}");
+}
+
+#[test]
+fn a_game_its_parent_versions_declares_itself_on_its_readme() {
+    let h = Home::new("front-page");
+    // notes prints the canonical path, so compare against it.
+    let game = fs::canonicalize(with_game(&h, "")).unwrap();
+    let front = |h: &Home| {
+        let out = h.run(&["projects", "--front-page", game.to_str().unwrap()]);
+        ok(&out);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    // The README has no `Version:` line, and its stage tag is still the one the shell reads.
+    assert_eq!(front(&h), game.join("README.md").display().to_string());
+    // NEGATIVE CONTROL: with no version parent in the registry, the same README is no sheet,
+    // and the project declares itself on its summary.
+    fs::write(
+        h.0.join("map.json"),
+        r#"{"trackers": {"demo": {"type": "game", "code": "dm", "tagGlob": "v*"},
+            "game": {"type": "game", "code": "gm"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(front(&h), game.join("summary.md").display().to_string());
+}
+
+#[test]
+fn a_game_that_keeps_its_own_version_stays_out_of_its_parents_window() {
+    // NEGATIVE CONTROL for the test above: a game sheet still carrying a `Version:` line is
+    // its own number until it is migrated, so nothing reads it twice.
+    let h = Home::new("own-version");
+    with_game(&h, "Version: v2.1.7\n");
+    let out = h.run(&["projects"]);
+    let list = String::from_utf8_lossy(&out.stdout).into_owned();
+    let game_line = list
+        .lines()
+        .find(|l| l.starts_with("game\t"))
+        .unwrap_or_default();
+    assert!(game_line.ends_with("\tv2.1.7"), "{list}");
+    let out = h.run(&["projects", "--stats", "--json"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""version_parent":null"#));
+    ok(&h.run(&["projects", "--commit", "demo"]));
+    let note =
+        fs::read_to_string(h.0.join("notes/projects/current/demo/sprints/v0.1.0.md")).unwrap();
+    assert!(!note.contains("id:gm-2"), "{note}");
+}
+
+#[test]
+fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
+    let h = Home::new("game-freeze");
+    let game = with_game(&h, "");
+    fs::write(
+        h.0.join("notes/projects/current/demo/README.md"),
+        "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Inbox\n\n## Tasks\n",
+    )
+    .unwrap();
+    ok(&h.run(&["projects", "--commit", "demo"]));
+    let mut c = h.cmd(&["ptask", "game", "add", "fix(ui): a later game bug #low"]);
+    c.env("AGENTCTL_NAME", "inbox-triage");
+    ok(&c.output().unwrap());
+    let sheet = fs::read_to_string(game.join("README.md")).unwrap();
+    let row = sheet
+        .lines()
+        .find(|l| l.contains("a later game bug"))
+        .unwrap_or_default();
+    assert!(row.contains("#v0.1.1"), "{sheet}");
+}
+
+/// A focus is a short push: `--set focus` records its end on a `Focus until:` head line
+/// (`--hours`, default 4, at most 24), `--set normal` drops the tag and the line, and a focus
+/// whose end has passed, or that has none, is not listed by `--prios`. The retired ladder words
+/// are refused.
+#[test]
+fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
+    let h = Home::new("focus-until");
+    let readme = h.0.join("notes/projects/current/demo/README.md");
+    ok(&h.run(&[
+        "projects", "--prio", "demo", "--set", "focus", "--hours", "2",
+    ]));
+    let sheet = fs::read_to_string(&readme).unwrap();
+    assert!(
+        sheet.contains("Version: v0.1.0 #prio/focus\nFocus until: "),
+        "{sheet}"
+    );
+    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
+    assert!(prios.contains("demo\tfocus"), "{prios}");
+    // Its end passed: the tag stays on the page, the read lists nothing.
+    let line = sheet
+        .lines()
+        .find(|l| l.starts_with("Focus until:"))
+        .unwrap();
+    fs::write(
+        &readme,
+        sheet.replace(line, "Focus until: 2020-01-01 00:00 +0000"),
+    )
+    .unwrap();
+    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
+    assert!(!prios.contains("demo"), "{prios}");
+    // NEGATIVE CONTROL: a bare tag with no end is no focus either.
+    fs::write(
+        &readme,
+        "# demo\nVersion: v0.1.0 #prio/focus\n\n## Inbox\n\n## Tasks\n",
+    )
+    .unwrap();
+    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
+    assert!(!prios.contains("demo"), "{prios}");
+    // normal drops the tag and the end; the retired ladder words write nothing.
+    ok(&h.run(&["projects", "--prio", "demo", "--set", "focus"]));
+    for retired in ["high", "low"] {
+        let o = h.run(&["projects", "--prio", "demo", "--set", retired]);
+        assert!(!o.status.success(), "--set {retired} is refused");
+        assert!(String::from_utf8_lossy(&o.stderr).contains("retired"));
+    }
+    assert!(fs::read_to_string(&readme).unwrap().contains("#prio/focus"));
+    ok(&h.run(&["projects", "--prio", "demo", "--set", "normal"]));
+    let sheet = fs::read_to_string(&readme).unwrap();
+    assert!(
+        !sheet.contains("Focus until:") && !sheet.contains("#prio/"),
+        "{sheet}"
+    );
+    assert!(!h
+        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "30"])
+        .status
+        .success());
+    assert!(!h
+        .run(&["projects", "--prio", "demo", "--set", "normal", "--hours", "2"])
+        .status
+        .success());
+    assert!(!h.run(&["projects", "--hours", "2"]).status.success());
+    // A read with hours is no write, and a focus shorter than a minute is none.
+    assert!(!h
+        .run(&["projects", "--prio", "demo", "--hours", "2"])
+        .status
+        .success());
+    assert!(!h
+        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "0.001"])
+        .status
+        .success());
+}

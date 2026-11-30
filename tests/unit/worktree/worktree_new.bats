@@ -1,0 +1,762 @@
+#!/usr/bin/env bats
+# worktree.sh, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
+# One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 94 (estimated by test share of the old worktree.bats; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+
+# make_drifted_submodule, with agent-1 never initialised (a slot whose module store is empty),
+# and the trunk's commit moved on so `submodule update` has to clone.
+make_empty_submodule() {
+  make_drifted_submodule
+  git -C "$WT" submodule deinit --quiet --force sub
+  rm -rf "$(git -C "$WT" rev-parse --absolute-git-dir)/modules"
+  # deinit dropped the shared URL; a sibling clone having registered it is the real state.
+  git -C "$MAIN" submodule init --quiet sub
+}
+
+# make_empty_submodule, whose clone cannot succeed.
+make_unfillable_submodule() {
+  make_empty_submodule
+  git -C "$MAIN" config submodule.sub.url "$SANDBOX/gone.git"
+}
+
+# ── Naming: the basename IS the identity ─────────────────────────────────────
+@test "a leading dot is stripped, so ~/.dotfiles yields dotfiles-agent-N" {
+  # Not cosmetic. agent-panel's project_from_path folds `.dotfiles` to `dotfiles` and
+  # short_target strips a leading dot before reading the agent number; naming the directory
+  # `.dotfiles-agent-1` would make the panel's two halves disagree about the same row.
+  run wt_repo_name /home/someone/.dotfiles
+  assert_success
+  assert_output 'dotfiles'
+}
+
+@test "an interior dot is folded to an underscore" {
+  # tmux reads `.` as the window separator inside a target: `-t my.project` addresses window
+  # "project" of session "my". panel-lib.sh:panel_session_name is where the rule lives.
+  run wt_repo_name /home/someone/my.dotted.project
+  assert_success
+  assert_output 'my_dotted_project'
+}
+
+@test "an ordinary repo name passes through untouched" {
+  run wt_repo_name /home/someone/dev/platform
+  assert_success
+  assert_output 'platform'
+}
+
+# ── Slot allocation ──────────────────────────────────────────────────────────
+@test "the first worktree of a repo is agent-1" {
+  make_repo
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "1${PANEL_TAB}fresh"
+}
+
+@test "a gap in the numbering is filled, not skipped past" {
+  # THREE occupied slots with a hole, not two: with two, "lowest free" and "one past the
+  # highest" are the same answer and the test asserts nothing. The numbers stay small
+  # because agent-panel says them out loud as a row label ("3:1").
+  make_repo
+  mkdir -p "$WT_ROOT/platform-agent-1" "$WT_ROOT/platform-agent-2" "$WT_ROOT/platform-agent-4"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}fresh"
+}
+
+@test "a cut whose stamped name is taken, locally or on origin, gets a counter" {
+  # Two cuts of one slot in the same second: rm -rf of a slot, then `new` at once.
+  make_repo
+  date() { printf '261110-120000\n'; }
+  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000
+  git -C "$MAIN" branch agent-1-261110-120000
+  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000-2
+  git -C "$MAIN" push --quiet origin main:agent-1-261110-120000-2
+  git -C "$MAIN" fetch --quiet origin
+  assert_equal "$(wt_branch_name "$MAIN" 1)" agent-1-261110-120000-3
+}
+
+@test "a live SESSION pins its slot even after its directory is gone" {
+  # unity-core-playground-agent-4: an agent force-removed its own worktree with its session
+  # still up, `new` handed slot 4 out again, and the user landed in the old session among
+  # panes sitting in the deleted directory.
+  make_repo
+  rm -f "$NOTES_FIXTURE/tmux.no-session"
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
+}
+
+@test "a branch left by an earlier cut pins no slot, and the next cut leaves it alone" {
+  # Every cut starts on a new name (wt_branch_name), so a leftover agent-N branch is never
+  # reset: not one with the only copy of a commit, not one checked out elsewhere, not a merged
+  # one (unity-core-playground once had three slots nobody could take again).
+  make_repo
+  git -C "$MAIN" branch agent-1
+  git -C "$MAIN" worktree add --quiet "$SANDBOX/elsewhere" -b agent-2 origin/main
+  git -C "$MAIN" branch agent-3
+  git -C "$MAIN" checkout --quiet agent-3
+  git -C "$MAIN" commit --quiet --allow-empty -m only-copy
+  git -C "$MAIN" checkout --quiet main
+  only_copy=$(git -C "$MAIN" rev-parse agent-3)
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "1${PANEL_TAB}fresh"
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  assert_success
+  assert_equal "$(git -C "$MAIN" rev-parse agent-3)" "$only_copy"
+  git -C "$MAIN" rev-parse --verify --quiet agent-1 >/dev/null || fail "the cut touched a leftover branch"
+}
+
+@test "each cut of a slot starts on a branch name no earlier cut used (ar-1121)" {
+  # GitHub keeps a PR's head after it merges or closes, so a reused `agent-N` met a stale
+  # origin/agent-N: the push was rejected and `gh pr create` opened a PR on the old head
+  # (dotfiles #1546, #1579). The negative control is the stale remote head itself.
+  make_repo
+  git -C "$MAIN" push --quiet origin main:agent-1
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  assert_success
+  first=$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)
+  [[ "$first" =~ ^agent-1-[0-9]{6}-[0-9]{6}$ ]] || fail "unexpected branch name: $first"
+  run git -C "$MAIN" ls-remote --exit-code --heads origin "$first"
+  assert_failure 2 # the new name is not on origin, unlike agent-1
+
+  wt_branch_name() { printf 'agent-1-later\n'; }
+  run wt_recycle "$WT_ROOT/platform-agent-1" 1 origin/main
+  assert_success
+  assert_equal "$(git -C "$WT_ROOT/platform-agent-1" branch --show-current)" agent-1-later
+  git -C "$MAIN" rev-parse --verify --quiet "$first" >/dev/null && fail "the merged old branch was kept"
+  return 0
+}
+
+@test "an IDLE landed worktree is recycled before a higher free slot is cut" {
+  # The ratchet this prevents: a session killed any way but `wt done` leaves a clean, merged
+  # worktree on disk, and stepping over it every time pushed unity-core-playground to
+  # agent-15 with eight of them sitting idle. Slot 1 is a plain directory (not a worktree of
+  # this repo, so never touched), slot 2 is idle, slot 3 is free: 2 must win.
+  make_repo
+  mkdir -p "$WT_ROOT/platform-agent-1"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+}
+
+@test "an idle worktree ABOVE a free hole is recycled, not passed over for the hole" {
+  # unity-core-playground 2026-10-16: slot 15 had no directory and no branch, so `new` cut a
+  # full Unity checkout there while agent-20 and agent-27 sat idle. Slot 1 is a plain
+  # directory, slot 2 is the hole, slot 3 is idle: 3 must win, because a fresh checkout is
+  # the slow path and cold build state on top.
+  make_repo
+  mkdir -p "$WT_ROOT/platform-agent-1"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-3" -b agent-3 origin/main
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+}
+
+@test "a session on ANOTHER tmux server keeps its worktree from being recycled" {
+  # Agents run in `lab` while you sit in `hub`. Asking only the current server saw agent-1
+  # as idle while a Claude worked in it, and `new` would have switched its branch.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'lab\n'; }
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
+}
+
+@test "a slot with a live session is passed over without its git work check" {
+  # That check is ~1s per slot on unity-core-playground (status across a 150k-file
+  # submodule) and runs before any session is on screen; with agent-1..9 live, Prefix+F
+  # showed nothing for ~9s. The session lookup is 45ms and answers the same question.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'lab\n'; }
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
+  [ ! -s "$SANDBOX/work.log" ] || fail "git work check ran on a live slot: $(cat "$SANDBOX/work.log")"
+}
+
+@test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'lab\n'; }
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  printf '%s\n' "$WT_ROOT/platform-agent-1" > "$NOTES_FIXTURE/tmux.panes.lab"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
+}
+
+@test "the current server is not asked twice when it is also in the socket list" {
+  # $TMUX names the socket we are on; wt_other_servers drops it so every other server is
+  # asked exactly once.
+  tmux_live_servers() { printf 'hub\nlab\n'; }
+  TMUX=/tmp/tmux-1000/hub,1,0 run wt_other_servers
+  assert_success
+  assert_output 'lab'
+}
+
+@test "an idle worktree still holding WORK is stepped over, never recycled" {
+  # Refusal first. Recycling switches the branch, so a dirty tree or unpushed commits would
+  # be the one thing this could lose; the reap policy is what says no.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  printf 'wip\n' > "$WT_ROOT/platform-agent-1/file.txt"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
+  printf 'work\n' > "$WT_ROOT/platform-agent-2/file.txt"
+  git -C "$WT_ROOT/platform-agent-2" commit --quiet -am work
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}fresh"
+}
+
+@test "a landed worktree with a tmux pane open inside it is not idle" {
+  # No session carries its name, but a pane from another session has cd'd into a subdir --
+  # an agent started elsewhere and pointed here. That is as live as its own session.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  printf '%s\n' /somewhere/else "$WT_ROOT/platform-agent-1/sub" > "$NOTES_FIXTURE/tmux.panes"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
+}
+
+@test "a pane in a SIBLING whose name merely extends this one does not pin it" {
+  # agent-1 is a string prefix of agent-10; a prefix match would keep agent-1 busy forever
+  # while agent-10 is in use.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  printf '%s\n' "$WT_ROOT/platform-agent-10" > "$NOTES_FIXTURE/tmux.panes"
+  run wt_next_slot platform "$MAIN"
+  assert_success
+  assert_output "1${PANEL_TAB}recycle"
+}
+
+# ── Eligibility: the refusals ────────────────────────────────────────────────
+@test "a MAIN checkout is never reapable" {
+  # The worst thing this tool could do. --git-dir == --git-common-dir only in a main
+  # checkout, which is the one structural fact that distinguishes it.
+  make_repo
+  run wt_reap_reason "$MAIN"
+  assert_failure
+  assert_output --partial 'a main checkout'
+}
+
+@test "a dirty worktree is refused, and the reason counts the files" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'dirty (1 uncommitted)'
+}
+
+@test "an UNTRACKED file counts as dirty" {
+  # `status --porcelain` includes untracked, and that is the behaviour wanted: an untracked
+  # file is the one kind of work that exists nowhere else at all.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf 'notes\n' > "$WT_ROOT/repo-agent-1/scratch.md"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'dirty'
+}
+
+@test "a clean worktree with UNPUSHED commits is refused" {
+  # Clean is not the same as safe. This is the commit that exists on exactly one disk.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf 'work\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am work
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'unpushed commits'
+}
+
+@test "a live tmux session pins the worktree even when the work has landed" {
+  # "Clean and pushed" is a SNAPSHOT, not a promise: an agent working detached in this
+  # worktree is clean-and-pushed for a moment after every push, and a gc landing in that
+  # window would delete the tree out from under it mid-turn.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  rm -f "$NOTES_FIXTURE/tmux.no-session" # stub: has-session now reports EXISTS
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'session is live'
+}
+
+# ── Eligibility: the passes ──────────────────────────────────────────────────
+@test "a clean worktree sitting on the trunk is reapable" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+}
+
+@test "a clean worktree whose commits are all PUSHED is reapable" {
+  # Pushed counts as landed. Requiring a local merge would keep every open-PR worktree
+  # alive for days after its work was done, which is the sprawl this tool exists to stop --
+  # and the branch is on the remote, so nothing is lost.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf 'work\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am work
+  git -C "$WT_ROOT/repo-agent-1" push --quiet -u origin agent-1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+}
+
+@test "a submodule left on an older PUSHED commit does not make a worktree dirty" {
+  make_drifted_submodule
+  run git -C "$WT" status --porcelain
+  assert_output ' M sub' # the fixture really is in the drifted state
+  run wt_reap_reason "$WT"
+  assert_success
+  run wt_next_slot platform "$MAIN"
+  assert_output "1${PANEL_TAB}recycle"
+}
+
+@test "a submodule on an UNPUSHED commit still pins the worktree" {
+  # The commit exists only in this checkout; recycling would strand it.
+  make_drifted_submodule
+  git -C "$WT/sub" commit --quiet --allow-empty -m local-only
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+  run wt_next_slot platform "$MAIN"
+  assert_output "2${PANEL_TAB}fresh"
+}
+
+@test "uncommitted edits INSIDE a drifted submodule still pin the worktree" {
+  make_drifted_submodule
+  printf 'wip\n' > "$WT/sub/wip.txt"
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
+@test "a worktree whose git status FAILS is held, never recycled or listed reapable" {
+  # Refusal first. A canary run on razer-laptop left a submodule .git holding a bare sha, so
+  # every status there died; read as zero lines, the tree was idle and dispatch tried to
+  # recycle it every pass, and the switch refused on the run's files (ar-6220).
+  make_drifted_submodule
+  git -C "$WT" submodule update --quiet
+  printf '%s\n' "$C1" >"$WT/sub/.git"
+  run git -C "$WT" status --porcelain=v2
+  assert_failure # the fixture really is in the broken state
+  run wt_dirty_count "$WT"
+  assert_failure
+  assert_output --regexp '.+' # git's own error, whatever its wording
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output --regexp '^git status fails: .+'
+  run wt_next_slot platform "$MAIN"
+  assert_output "2${PANEL_TAB}fresh"
+  run wt_row "$WT" agent-1 origin/main ''
+  assert_output --regexp $'\tdirty\t'
+}
+
+@test "a STAGED submodule pointer is somebody's intent, not drift" {
+  make_drifted_submodule
+  git -C "$WT" add sub
+  run wt_reap_reason "$WT"
+  assert_failure
+}
+
+@test "recycling a drifted worktree brings the submodule up to the trunk" {
+  make_drifted_submodule
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+  run git -C "$WT" status --porcelain
+  assert_output ''
+}
+
+@test "a recycle that leaves a submodule empty fails and names it" {
+  make_unfillable_submodule
+  run wt_recycle "$WT" 1 origin/main
+  assert_failure
+  assert_output --partial 'has empty submodules: sub'
+}
+
+@test "a submodule cloned without its pinned commit counts as empty" {
+  # The clone lands, so <sub>/.git exists, but the commit is not in it and nothing is checked out.
+  make_empty_submodule
+  git -C "$MAIN/sub" commit --quiet --allow-empty -m c3
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  rm -f "$MAIN/sub/.git"
+  run wt_recycle "$WT" 1 origin/main
+  assert_failure
+  assert_output --partial 'has empty submodules: sub'
+}
+
+@test "a submodule name with a space is read whole" {
+  make_repo
+  git -C "$MAIN" config -f .gitmodules 'submodule.my lib.path' 'ext/my lib'
+  run wt_submodule_list "$MAIN"
+  assert_output "my lib${PANEL_TAB}ext/my lib"
+}
+
+@test "wt_prepare stops on an empty submodule, so no session starts" {
+  make_unfillable_submodule
+  run wt_prepare "$MAIN" "$WT" 1 recycle
+  assert_failure
+  refute_output --partial 'reusing idle'
+}
+
+@test "a submodule that clones cleanly on recycle is filled and passes" {
+  make_empty_submodule
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+}
+
+@test "a recycle fills an empty submodule over the host's own credentials, scoped to the update" {
+  # ar-3218: on razer-laptop the clone of External/unity-core went to ssh with no GitHub key, and
+  # of External/asset-library to Forgejo with no credential in the store. Stubs stand in for
+  # github_over_https and so_forgejo_git_env (their own tests: origin_repo.bats, session_outcomes.bats),
+  # so a URL only the GitHub stub can rewrite proves the update ran under both, and nothing else did.
+  make_empty_submodule
+  git -C "$MAIN" config submodule.sub.url gh.invalid:o/sub.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$SUBORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/sub.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
+  wt_gh_has_token() { true; }
+  wt_recycle "$WT" 1 origin/main
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+  [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
+  assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
+}
+
+@test "a host whose gh holds no token keeps GitHub on its own transport" {
+  make_empty_submodule
+  github_over_https() { : >"$SANDBOX/https-called"; }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { false; }
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  [ ! -e "$SANDBOX/https-called" ] || fail "github_over_https ran with no gh token"
+}
+
+@test "a failed update on an already-filled submodule still only warns" {
+  # Behind is usable; only empty stops the start. C3 was never pushed, and the main checkout's
+  # copy that wt_recycle would borrow it from is gone, so `update` cannot get it.
+  make_drifted_submodule
+  git -C "$WT" submodule update --quiet
+  git -C "$MAIN/sub" commit --quiet --allow-empty -m c3
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  rm -f "$MAIN/sub/.git"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  assert_output --partial 'are not at origin/main'
+}
+
+@test "a module store path in the shared URL is restored from .gitmodules" {
+  # 2026-11-08: the URL named agent-55's own store, and every clone in the repo failed on it.
+  make_empty_submodule
+  git -C "$MAIN" config submodule.sub.url "$MAIN/.git/worktrees/platform-agent-55/modules/sub"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  assert_output --partial 'restoring the one in .gitmodules'
+  run git -C "$MAIN" config --get submodule.sub.url
+  assert_output "$SUBORIGIN"
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+}
+
+@test "a fresh worktree also gets the shared URL restored" {
+  make_drifted_submodule
+  git -C "$MAIN" config submodule.sub.url "$MAIN/.git/modules/sub"
+  SLOT="$WT_ROOT/platform-agent-2"
+  run wt_prepare "$MAIN" "$SLOT" 2 fresh
+  assert_success
+  run git -C "$MAIN" config --get submodule.sub.url
+  assert_output "$SUBORIGIN"
+}
+
+@test "a local mirror URL that is not a module store is left alone" {
+  make_drifted_submodule
+  git -C "$MAIN" config submodule.sub.url "$SANDBOX/mirror.git"
+  run wt_heal_submodule_urls "$WT"
+  assert_success
+  assert_output ''
+  run git -C "$MAIN" config --get submodule.sub.url
+  assert_output "$SANDBOX/mirror.git"
+}
+
+@test "recycling takes a submodule's new commit from the main checkout, not the network" {
+  # The main fetch already brought it into the main checkout's copy; each worktree has its
+  # own submodule store, and fetching it again was ~1s of ssh to github per recycle. C3
+  # exists only upstream and in $MAIN/sub, and upstream then goes away: only a local fetch
+  # can reach it.
+  make_drifted_submodule
+  git -C "$WT" submodule update --quiet
+  git -C "$SANDBOX/subwork" commit --quiet --allow-empty -m c3
+  C3=$(git -C "$SANDBOX/subwork" rev-parse HEAD)
+  git -C "$SANDBOX/subwork" push --quiet origin main
+  git -C "$MAIN/sub" fetch --quiet origin
+  git -C "$MAIN/sub" checkout --quiet "$C3"
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  git -C "$MAIN" fetch --quiet origin
+  mv "$SUBORIGIN" "$SUBORIGIN.offline"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C3"
+  run git -C "$WT" status --porcelain
+  assert_output ''
+  # Borrowed is not pushed: this store never saw C3 on a remote, and must not claim it did.
+  run wt_submodule_pushed "$WT/sub"
+  assert_failure
+}
+
+@test "a submodule commit already fetched but on no ref is still borrowed from main" {
+  # `update` treats a commit no ref reaches as missing and goes to the network for it, so
+  # "the object exists" is not enough to skip the local fetch. Same fixture as above, but C3
+  # is first fetched into FETCH_HEAD only.
+  make_drifted_submodule
+  git -C "$WT" submodule update --quiet
+  git -C "$SANDBOX/subwork" commit --quiet --allow-empty -m c3
+  C3=$(git -C "$SANDBOX/subwork" rev-parse HEAD)
+  git -C "$SANDBOX/subwork" push --quiet origin main
+  git -C "$MAIN/sub" fetch --quiet origin
+  git -C "$MAIN/sub" checkout --quiet "$C3"
+  git -C "$MAIN" commit --quiet -am 'sub at c3'
+  git -C "$MAIN" push --quiet origin main
+  git -C "$MAIN" fetch --quiet origin
+  git -C "$WT/sub" fetch --quiet "$MAIN/sub" "$C3" # FETCH_HEAD, no ref
+  mv "$SUBORIGIN" "$SUBORIGIN.offline"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C3"
+}
+
+@test "recycling never smudges LFS through the worktree's own submodule store" {
+  # A smudge here is a download into a per-worktree store (4.2 GB on unity-core-playground).
+  # Stub git-lfs and record what the smudge filter would have been asked to do.
+  make_drifted_submodule lfs
+  mkdir -p "$SANDBOX/bin"
+  # Real git-lfs reads GIT_LFS_SKIP_SMUDGE itself (git still calls the filter), so the stub
+  # logs a smudge only when it would have fetched.
+  cat >"$SANDBOX/bin/git-lfs" <<EOF
+#!/bin/sh
+case "\$1" in
+smudge) [ "\$GIT_LFS_SKIP_SMUDGE" = 1 ] || echo smudge >>"$SANDBOX/lfs.log"; cat ;;
+*) echo "\$*" >>"$SANDBOX/lfs.log" ;;
+esac
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/git-lfs"
+  export PATH="$SANDBOX/bin:$PATH"
+  export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_1=filter.lfs.smudge GIT_CONFIG_VALUE_1='git-lfs smudge -- %f' \
+    GIT_CONFIG_KEY_2=filter.lfs.clean GIT_CONFIG_VALUE_2=cat
+  touch "$SANDBOX/lfs.log"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run grep -c '^smudge' "$SANDBOX/lfs.log"
+  assert_output 0
+  run grep -c '^checkout' "$SANDBOX/lfs.log"
+  assert_output 1
+  # Only what c1 -> c2 changed, never a bare whole-tree scan (20s+ on asset-library).
+  run grep '^checkout' "$SANDBOX/lfs.log"
+  assert_output 'checkout -- .gitattributes a.bin'
+}
+
+@test "recycling skips lfs checkout in a submodule that did not move" {
+  # On unity-core-playground that scan is 28k LFS files in asset-library, 20s+ of a recycle,
+  # and it bought nothing when the pointer had not changed.
+  make_drifted_submodule lfs
+  git -C "$WT" submodule update --quiet # already at the trunk's C2: nothing will move
+  mkdir -p "$SANDBOX/bin"
+  cat >"$SANDBOX/bin/git-lfs" <<EOF
+#!/bin/sh
+case "\$1" in
+smudge | clean) cat ;;
+*) echo "\$1" >>"$SANDBOX/lfs.log" ;;
+esac
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/git-lfs"
+  export PATH="$SANDBOX/bin:$PATH"
+  touch "$SANDBOX/lfs.log"
+  run wt_recycle "$WT" 1 origin/main
+  assert_success
+  run git -C "$WT/sub" rev-parse HEAD
+  assert_output "$C2"
+  run grep -c '^checkout' "$SANDBOX/lfs.log"
+  assert_output 0
+}
+
+# ── Repo resolution ──────────────────────────────────────────────────────────
+@test "the main repo resolves identically from inside a linked worktree" {
+  # `wt new` run inside dotfiles-agent-1 must cut dotfiles-agent-2, not
+  # dotfiles-agent-1-agent-1. --git-common-dir is what makes the answer position-independent.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  run wt_main_repo "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output "$MAIN"
+}
+
+@test "inside a submodule the main repo is the submodule's checkout" {
+  # Its --git-common-dir is <super>/.git/modules/sub, not */.git: this read as a bare repo
+  # and `wt new` died with "not inside a git repository" (ar-255).
+  make_drifted_submodule
+  run wt_main_repo "$MAIN/sub"
+  assert_success
+  assert_output "$MAIN/sub"
+  git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
+  run wt_main_repo "$WT_ROOT/sub-agent-1"
+  assert_success
+  assert_output "$MAIN/sub"
+  # A superproject worktree's submodule keeps its store under .git/worktrees/<n>/modules.
+  run wt_main_repo "$WT/sub"
+  assert_success
+  assert_output "$WT/sub"
+}
+
+@test "a deinitialised submodule resolves to nothing, not a missing checkout" {
+  make_drifted_submodule
+  git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
+  rm -rf "$MAIN/sub"
+  run wt_main_repo "$WT_ROOT/sub-agent-1"
+  assert_failure
+}
+
+@test "a submodule's main checkout is never listed as one of its worktrees" {
+  # git names a submodule's main worktree by its .git/modules dir, which matched no path.
+  make_drifted_submodule
+  git -C "$MAIN/sub" worktree add --quiet "$WT_ROOT/sub-agent-1" -b agent-1
+  run wt_worktrees_of "$MAIN/sub"
+  assert_success
+  assert_output "$WT_ROOT/sub-agent-1	agent-1"
+}
+
+@test "a bare repo still resolves to nothing" {
+  git init --quiet --bare "$SANDBOX/bare.git"
+  run wt_main_repo "$SANDBOX/bare.git"
+  assert_failure
+}
+
+@test "a directory outside any repo resolves to nothing" {
+  mkdir -p "$SANDBOX/not-a-repo"
+  run wt_main_repo "$SANDBOX/not-a-repo"
+  assert_failure
+}
+
+@test "the default branch comes from origin/HEAD when it is set" {
+  make_repo
+  git -C "$MAIN" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  run wt_default_branch "$MAIN"
+  assert_success
+  assert_output 'main'
+}
+
+@test "git config wt.trunk overrides origin/HEAD" {
+  make_repo
+  git -C "$MAIN" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git -C "$MAIN" config wt.trunk develop
+  run wt_default_branch "$MAIN"
+  assert_success
+  assert_output 'develop'
+}
+
+@test "a Forgejo-canonical repo's trunk remote is its forge, any other repo's is origin (ar-3218)" {
+  make_repo
+  git -C "$MAIN" remote add forgejo https://git.example.test/me/repo.git
+  export SO_FORGEJO_HOSTS=git.example.test
+  # NEGATIVE CONTROL: no mirror marker, so the forge remote is not where it lands
+  run wt_trunk_remote "$MAIN"
+  assert_output origin
+  mkdir -p "$MAIN/.forgejo/workflows"
+  : > "$MAIN/.forgejo/workflows/mirror-to-github.yaml"
+  run wt_trunk_remote "$MAIN"
+  assert_output forgejo
+}
+
+@test "wt_prepare fetches the forge and cuts off its tip in a clone with no origin (ar-3218)" {
+  # razer-laptop's home-config clone has only a `forgejo` remote: `fetch origin` failed every
+  # dispatch start there, and the cut went off a local master 414 commits behind the forge.
+  FORGE="$SANDBOX/forge.git"
+  MAIN="$SANDBOX/repo"
+  git init --quiet --bare -b main "$FORGE"
+  git init --quiet -b main "$MAIN"
+  git -C "$MAIN" commit --quiet --allow-empty -m seed
+  git -C "$MAIN" remote add forgejo "$FORGE"
+  git -C "$MAIN" push --quiet -u forgejo main
+  git clone --quiet "$FORGE" "$SANDBOX/other"
+  git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  tip=$(git -C "$FORGE" rev-parse main)
+  # so_forge_remote reads a forge host off the URL, which a bare path has none of; the test above
+  # covers that half.
+  so_forge_remote() { printf 'forgejo git.example.test/me/repo\n'; }
+  run wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh
+  assert_success
+  refute_output --partial 'fetch failed'
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+}
+
+@test "wt_prepare with a pinned commit cuts the branch from it, not the trunk; a commit the fetch does not bring is refused (ar-3852)" {
+  make_repo
+  git -C "$MAIN" checkout --quiet -b pr-head
+  git -C "$MAIN" commit --quiet --allow-empty -m "an open PR's work"
+  pr_sha=$(git -C "$MAIN" rev-parse HEAD)
+  git -C "$MAIN" push --quiet origin pr-head
+  git -C "$MAIN" checkout --quiet main
+  git -C "$MAIN" branch --quiet -D pr-head
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh "$pr_sha"
+  assert_success
+  assert_equal "$(git -C "$WT_ROOT/platform-agent-1" rev-parse HEAD)" "$pr_sha"
+  # NEGATIVE CONTROL: no pin, the same cut starts on the trunk.
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
+  assert_success
+  assert_equal "$(git -C "$WT_ROOT/platform-agent-2" rev-parse HEAD)" "$(git -C "$MAIN" rev-parse origin/main)"
+  # A pin that is no commit here fails the cut: it never falls back to the trunk.
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-3" 3 fresh 1111111111111111111111111111111111111111
+  assert_failure
+  assert_output --partial "no commit in"
+  [ ! -d "$WT_ROOT/platform-agent-3" ] || fail "cut a worktree off a commit that is not there"
+}
+
+# tests/vendor: a new tree gets the main checkout's bats
+@test "wt_prepare links tests/vendor to the main checkout's when the repo ignores it, and only then" {
+  make_repo
+  mkdir -p "$MAIN/tests/vendor/bats-core/bin"
+  printf 'tests/vendor\n' > "$MAIN/.gitignore"
+  : > "$MAIN/tests/x.bats"
+  git -C "$MAIN" add .gitignore tests/x.bats
+  git -C "$MAIN" commit --quiet -m tests
+  git -C "$MAIN" push --quiet origin main
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-1" 1 fresh
+  assert_success
+  assert_equal "$(readlink "$WT_ROOT/platform-agent-1/tests/vendor")" "$MAIN/tests/vendor"
+  [ -z "$(git -C "$WT_ROOT/platform-agent-1" status --porcelain)" ] || fail "the link shows as dirt"
+  # NEGATIVE CONTROL: a repo that does not ignore tests/vendor gets no link, and the cut still succeeds.
+  git -C "$MAIN" rm --quiet .gitignore
+  git -C "$MAIN" commit --quiet -m unignore
+  git -C "$MAIN" push --quiet origin main
+  run wt_prepare "$MAIN" "$WT_ROOT/platform-agent-2" 2 fresh
+  assert_success
+  [ ! -e "$WT_ROOT/platform-agent-2/tests/vendor" ] && [ ! -L "$WT_ROOT/platform-agent-2/tests/vendor" ] || fail "linked an unignored path"
+}
