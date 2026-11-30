@@ -101,7 +101,7 @@ def ssh_power(head, argv, env, cwd):
     return r if r and r != "hit" else None
 
 
-def decide(data):
+def reason_for(data):
     # gate: hook-host-power-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     global FORGE
@@ -110,6 +110,9 @@ def decide(data):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), ssh_power)
+
+
+decide = reason_for  # the name walker-guards.py calls on every guard
 
 
 if __name__ == "__main__":
