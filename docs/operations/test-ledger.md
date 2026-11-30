@@ -12,13 +12,32 @@ One row per execution of a test case, read once from every finished run of a rep
 | What is left out as infra | the module doc of `cases.rs`; the mass-red share repeats the playground's `quarantine.py` `MAX_FAILED_SHARE` |
 | Who runs it | `schedules-sync.service`: `ExecStartPost=-hub-cases ingest` after each sync (the lease holder only). The `-` keeps a failure from failing the sync; the summary and errors are in `journalctl --user -u schedules-sync` |
 | Retention | rows and marks 90 days (`KEEP_DAYS`) |
+| The score | `hub_core::flake` (`.local/src/hub-core/src/flake.rs`), the one home of the Wilson bound and the verdict rules; output `~/.local/state/ci/flake.json` (`$HUB_FLAKE_JSON` moves it): `{generated_at, repos: {OWNER/NAME: Score}}`. Readers (agent-web, `quarantine.py lift`, Sentinel) read it and never recompute |
+| The cause table and the lift bound | the repo's `scripts/test/flake-causes.json` in its checkout (`flakeCauses` on the tracker moves it): `causes` and `policy.liftBound.value`. No checkout or no file: no cause is named and the bound is `DEFAULT_LIFT_BOUND` (5%); the score says so in `causes_from` and `lift_bound_from` |
+| Who writes it | `schedules-sync.service`: `ExecStartPost=-hub-cases score` after the ingest |
 
 ## Use
 
 - `hub-cases ingest` reads the last 3 days of runs not yet in the ledger, newest first, at most 40 fetched and 240 seconds of wall time. Each run is read once; a run is done when it has a file or a mark. A rerun (attempt 2) is read as its own file, minus the rows an earlier attempt already holds.
 - Back-fill, once after deploy: `hub-cases ingest --backfill --days 30 --bundle 'test-runs-*'`. It reads main's nightly and `Tests (all)` runs and the same-SHA proof runs, and for a run from before `meta.json` falls back to the old `test-runs-*` bundles, whose rows say `bundle` in `source` and carry the run's head, since no tested commit exists. Run it again to drain a backlog the cap stopped.
-- Reading it: `hub_core::cases::files` and `read_file`. The flake score over it is a later change.
+- Reading it: `hub_core::cases::files` and `read_file`; the flake score below is the one reader that counts.
 - GitHub reads go through the fleet `gh` wrapper and its REST reserve. When the wrapper defers ("REST calls left"), the pass stops and says so; the next timer pass continues.
+
+## The flake score
+
+`hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]` scores every case per arm (`normal`, `frame_ms=N`, `random-order`, `repeat`) and pooled. A bare `score` scores every repo and writes `flake.json`; any filter or `--out` prints and writes only what you name (`--until` is exclusive). `hub-cases causes` lists the cases with flake evidence or a break, worst first.
+
+| Field | Meaning |
+|---|---|
+| `n`, `f` | clean executions, and the fails that count as flake evidence; `p_hat = f/n`, `upper` the Wilson 95% upper bound |
+| `flips` | commits (the tested sha) with a pass and a fail; every fail on one is evidence |
+| `order_flips` | runs where the case failed in a batch and passed alone |
+| `unproven` | fails left out of `f`: a lone red on a branch (it may be the change's own red) and a break |
+| `verdict` | `broken` (failed 2 commits in a row, latest state), else `flaky` (`f > 0`), else `stable` (bound at or under the lift bound), else `thin` |
+| `cause` | the cause table's first signature that matches the failures; with none, the cause naming the one arm the fails came from (`batch` for a batch-only fail); else `unclassified` |
+| `false_red` | gate runs (lane `gate`) red where a later run of the same tested commit was green, over gate runs with rows |
+
+The rules and their numbers are the module doc of `flake.rs`; the counts are provisional (revisit when a lone red is read as a break). The false-red rate counts only runs the ledger holds: a run with an infra mark is in neither count, so it is lower than the run-level rate until a back-fill covers the window.
 
 ## Troubleshooting
 
@@ -28,4 +47,6 @@ One row per execution of a test case, read once from every finished run of a rep
 | A run says `refused: Unity results with no meta.json` | The artifact predates the playground's `meta.json` (phase 1). It is read only by a back-fill with `--bundle`; otherwise it stays marked `.refused` |
 | A night has no rows and a `.infra` mark | A Unity run: over 10% of at least 20 classes failed (a bats run is never mass red): one infra event, deliberately no failure for any case. The mark's text says the count |
 | A run has a `.none` mark but results exist | The mark is written 4 hours after the start. Delete the mark; the next pass reads it |
+| `flake.json` is missing or its `generated_at` is over 36 h old | The score runs after each sync: read `journalctl --user -u schedules-sync` for `hub-cases:` errors (a bad regex in the cause table names the cause and the pattern). A missing binary: build and link it as in the first row. A node that holds no fleet lease never writes it |
+| Every case says `cause: null` | No cause table was read: `causes_from` is null. Clone the repo here, or name the file with `flakeCauses` on its tracker |
 | `still to read` stays above 0 | The cap or the time budget stopped the pass; the next passes drain it, newest first |
