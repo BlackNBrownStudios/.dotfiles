@@ -268,8 +268,11 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 GATE_RC=6
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID=""
-  if [ "$DRY" = 1 ]; then printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0; fi
+  FILED_ID="" FILED_ROWS=0
+  if [ "$DRY" = 1 ]; then
+    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
+    FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
+  fi
   errf="$(mktemp)"
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
@@ -278,6 +281,7 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
+    FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
@@ -550,7 +554,7 @@ file_routed() {
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
   # Counted as the record will count it (a written row); a dup writes none, and a twin is counted anyway, never fewer.
   [ "$rc" != 0 ] || [[ " $* " == *" --dup "* ]] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
-  [ "$rc" != 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + new))
+  [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
   [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the intake gate refused them"
@@ -717,6 +721,7 @@ route() {
           # answers are sorted), so one board read after them holds the row: its project and lane,
           # as for any dup, since the CLI may file on a lane the model did not name (`#agent`).
           id="${line_id[$of]:-}"
+          [ -z "${line_held[$of]:-}" ] || HELD=$((HELD + 1))
           [ -n "$id" ] || { leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
           if [ "$DRY" = 1 ]; then
             dest="${line_dest[$of]}"; args=(--dup "$id")

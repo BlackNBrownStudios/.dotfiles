@@ -6,9 +6,9 @@
 # (shape-grow).
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
-# `held: <why>`. <why> starts `cap <board>:` or `door <door>:`, which pass reads to skip the line
+# `held: <why>` and counted in left and held alike. <why> starts `cap <board>:` or `door <door>:`, which pass reads to skip the line
 # while that quota has no room and ask it again once it has (QUEUE.md "Admission").
-hold() { HELD=$((HELD + 1)); HELD_WHY="held: $3"; note left "$1" "$HELD_WHY" "$2"; }
+hold() { HELD=$((HELD + 1)); HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS
 # as {cap, room: {board: n}}; a board with no line has the whole cap. Unread, CAP_ROOMS is empty
@@ -68,8 +68,8 @@ record_seen() {
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" --arg door "$(door_room)" '
     def full: (.why // "") as $w
       | if ($w | startswith("held: door ")) then $door == "0"
-        else ($w | capture("^held: cap (?<p>[^:]+):")?.p) as $p
-          | $p != null and $rooms != null and (($rooms.room[$p] // $rooms.cap // 1) <= 0) end;
+        else ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
+          | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber)) end;
     def epoch: (.ts // "") as $t | try (
       ($t[0:19] + "Z" | fromdateiso8601)
       - (($t | capture("(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")? // {s: "+", h: "0", m: "0"})

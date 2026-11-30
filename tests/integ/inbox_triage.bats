@@ -417,7 +417,8 @@ door_filed() {
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake_daily_cap)'
-  assert_output --partial 'improvements 0, held 1'
+  assert_output --partial 'left 2, refused 0'
+  assert_output --partial 'improvements 0, held 2'
   [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the cap demoted the line"
   [ "$(inbox | grep -c 'empty state')" = 2 ] || fail "a held line left the inbox: $(cat "$SHEET")"
   run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
@@ -435,6 +436,18 @@ door_filed() {
   run inbox
   refute_output --partial 'empty state'
   grep -q 'chore(ui): a nicer empty state' "$PROJ/scratch/agent/README.md" || fail "the line was not filed once room opened"
+}
+
+@test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
+  sed -i '1i intake_daily_cap = 1' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] chore(ui): a nicer empty state and lobby list #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "chore(ui): a nicer lobby list #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake_daily_cap)'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a line held for 2 rows was asked again with room for 1"
 }
 
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
