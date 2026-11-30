@@ -1,10 +1,18 @@
 //! `hub-cases ingest`: reads every finished run of a repo's declared test workflow into the
 //! per-case ledger (`hub_core::cases`), once. `schedules-sync`'s timer runs it after its own sync.
+//! `hub-cases score` and `hub-cases causes` read the ledger back through `hub_core::flake`.
 //!
 //! ```text
 //! hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N]
 //!                  [--backfill [--bundle GLOB]...]
+//! hub-cases score  [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY]
+//!                  [--json] [--out FILE]
+//! hub-cases causes [--repo NAME] [--since DAY] [--until DAY]
 //! ```
+//!
+//! `score` with no filter scores every repo in the ledger and writes `flake.json`
+//! (`hub_core::flake::flake_json`); with a filter or `--out` it prints and writes nothing else.
+//! `--until` is exclusive, so `--since 2026-11-06 --until 2026-11-13` is seven days.
 //!
 //! A bare `ingest` reads the last `LIVE_DAYS` of runs, at most `PASS_FETCHES` fetched, newest
 //! first. `--backfill` reads main's nightly and same-SHA proof runs over `--days` (30 by default),
@@ -19,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use hub_core::builds;
 use hub_core::cases::{self, Opts};
+use hub_core::flake;
 use hub_core::junit;
 use hub_core::session_actions::System;
 
@@ -26,7 +35,7 @@ use hub_core::session_actions::System;
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -76,14 +85,182 @@ fn scratch() -> PathBuf {
     base.join("hub-cases").join(std::process::id().to_string())
 }
 
+/// What a `score` or `causes` call was asked.
+#[derive(Default)]
+struct ScoreArgs {
+    repo: Option<String>,
+    json: bool,
+    out: Option<PathBuf>,
+    opts: flake::Opts,
+}
+
+impl ScoreArgs {
+    /// Whether a filter narrows the score, so it must not stand as the whole `flake.json`.
+    fn filtered(&self) -> bool {
+        self.repo.is_some()
+            || self.opts.case.is_some()
+            || self.opts.class.is_some()
+            || self.opts.since.is_some()
+            || self.opts.until.is_some()
+    }
+}
+
+/// A `YYYY-MM-DD` as the unix second its day starts, UTC.
+fn day(s: &str) -> Result<i64, String> {
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|t| t.and_utc().timestamp())
+        .ok_or(format!("{s}: not a day (YYYY-MM-DD)"))
+}
+
+fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
+    let mut o = ScoreArgs::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("{a} needs {what}"));
+        match a.as_str() {
+            "--repo" => o.repo = Some(val("a repo")?),
+            "--case" => o.opts.case = Some(val("text")?),
+            "--class" => o.opts.class = Some(val("a class")?),
+            "--since" => o.opts.since = Some(day(&val("a day")?)?),
+            "--until" => o.opts.until = Some(day(&val("a day")?)?),
+            "--out" => o.out = Some(PathBuf::from(val("a file")?)),
+            "--json" => o.json = true,
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    Ok(o)
+}
+
+/// The repo's cause table when this machine has its checkout; an unreadable table is an error, a
+/// missing one is said and the score carries no causes.
+fn causes_of(
+    registry: Option<&project_map::Registry>,
+    repo: &str,
+) -> Result<Option<flake::Causes>, String> {
+    let Some(path) = registry.and_then(|r| r.flake_causes_file(repo)) else {
+        eprintln!("hub-cases: {repo}: no checkout here, so no cause table: causes are not named");
+        return Ok(None);
+    };
+    if !path.is_file() {
+        eprintln!(
+            "hub-cases: {repo}: no {}: causes are not named",
+            path.display()
+        );
+        return Ok(None);
+    }
+    flake::Causes::load(&path).map(Some)
+}
+
+/// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
+fn score_main(args: &[String], causes_only: bool) -> ExitCode {
+    let a = match parse_score(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if causes_only && (a.json || a.out.is_some()) {
+        eprintln!("hub-cases: causes prints a table: --json and --out are for score\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let root = cases::root();
+    let repos = match &a.repo {
+        Some(r) => flake::resolve_repo(&root, r).map(|r| vec![r]),
+        None => Ok(flake::repos(&root)),
+    };
+    let repos = match repos {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("hub-cases: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let registry = project_map::Registry::load();
+    let now = hub_core::jobs::now();
+    let whole = !a.filtered() && a.out.is_none() && !causes_only;
+    let mut scores = vec![];
+    let mut failed = false;
+    for repo in &repos {
+        let scored = causes_of(registry.as_ref(), repo).and_then(|c| {
+            let opts = flake::Opts {
+                since: a.opts.since,
+                until: a.opts.until,
+                case: a.opts.case.clone(),
+                class: a.opts.class.clone(),
+            };
+            flake::score_repo(&root, repo, opts, c.as_ref(), now)
+        });
+        match scored {
+            Ok(s) => scores.push(s),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                failed = true;
+            }
+        }
+    }
+    if causes_only {
+        for s in &scores {
+            print!("{}", flake::causes_table(s));
+        }
+        return ExitCode::from(failed as u8);
+    }
+    let doc = if scores.len() == 1 && a.repo.is_some() {
+        serde_json::to_value(&scores[0])
+    } else {
+        let by_repo: std::collections::BTreeMap<&str, &flake::Score> =
+            scores.iter().map(|s| (s.repo.as_str(), s)).collect();
+        Ok(serde_json::json!({"generated_at": now, "repos": by_repo}))
+    };
+    let doc = match doc {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("hub-cases: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    // a whole-file write that lost a repo, or had none to score, would read as a fresh all-clear
+    // to a reader that only checks the file's age: keep the last good file and fail instead
+    if whole && (failed || scores.is_empty()) {
+        eprintln!(
+            "hub-cases: flake.json not written: {}",
+            if failed {
+                "a repo failed to score"
+            } else {
+                "no ledger to score"
+            }
+        );
+        return ExitCode::from(1);
+    }
+    if let Some(path) = a.out.clone().or(whole.then(flake::flake_json)) {
+        if let Err(e) = flake::write_json(&path, &doc) {
+            eprintln!("hub-cases: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    if a.json {
+        println!("{doc}");
+    } else {
+        for s in &scores {
+            print!("{}", flake::summary(s));
+        }
+    }
+    ExitCode::from(failed as u8)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (Some("ingest"), rest) = (
-        args.first().map(String::as_str),
-        args.get(1..).unwrap_or(&[]),
-    ) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    let rest = args.get(1..).unwrap_or(&[]);
+    let rest = match args.first().map(String::as_str) {
+        Some("ingest") => rest,
+        Some("score") => return score_main(rest, false),
+        Some("causes") => return score_main(rest, true),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
     };
     let opts = match parse(rest) {
         Ok(o) => o,
