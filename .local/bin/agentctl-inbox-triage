@@ -1191,6 +1191,29 @@ managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects 
 # a cached answer for one is never replayed or reported, and no row can be called its dup.
 backlog_board() { managed_board | jq -c --arg keys "$BOARD_KEY_ERE" '.rows |= map(select((.text // "") | test($keys) | not))'; }
 
+# lane_batches <batch fn> <rows json>: each project and lane's rows, the most first, go to
+# `<batch fn> <project> <lane> <batch json>` in batches budget_batch sizes; a capped call is retried
+# smaller and a budget stop ends the pass. rc 1 when a batch failed, EX_BUDGET on a budget stop.
+lane_batches() {
+  local fn="$1" rows="$2" p lane total off size r rc=0
+  while IFS=$'\t' read -r p lane; do
+    [ -n "$p" ] || continue
+    local mine; mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .lane == $l)] | sort_by(.line)' <<<"$rows")"
+    total="$(jq length <<<"$mine")"; off=0
+    agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
+    while [ "$off" -lt "$total" ]; do
+      size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+      "$fn" "$p" "$lane" "$(jq -c --argjson o "$off" --argjson m "$size" '.[$o:$o + $m]' <<<"$mine")"; r=$?
+      [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
+      [ "$r" = "$EX_BUDGET" ] && break 2
+      [ "$r" = 0 ] || rc=1
+      off=$((off + size))
+    done
+  done < <(jq -r 'group_by([.project, .lane]) | sort_by(-length) | .[] | [.[0].project, .[0].lane] | @tsv' <<<"$rows")
+  [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
+  return "$rc"
+}
+
 # shellcheck source=../src/inbox-triage/priority.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
 
@@ -1235,7 +1258,7 @@ size_batch() {
 # with the most such rows first. A row's old #size/, a hand-set one included, is in its text the
 # model reads, and the points replace it: the stamp from machine load was no estimate.
 size_pass() {
-  local board rows p lane total off size r rc=0
+  local board rows
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
@@ -1243,22 +1266,7 @@ size_pass() {
     | select((.lane == "human" or .lane == "agent") and .id != null and (.state == "open" or .state == "doing")
              and .type != "epic" and .points == null and (.raw | test("^\\s") | not)
              and ($only == "" or .project == $only))]' <<<"$board")"
-  while IFS=$'\t' read -r p lane; do
-    [ -n "$p" ] || continue
-    local mine; mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .lane == $l)] | sort_by(.line)' <<<"$rows")"
-    total="$(jq length <<<"$mine")"; off=0
-    agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
-    while [ "$off" -lt "$total" ]; do
-      size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
-      size_batch "$p" "$lane" "$(jq -c --argjson o "$off" --argjson m "$size" '.[$o:$o + $m]' <<<"$mine")"; r=$?
-      [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
-      [ "$r" = "$EX_BUDGET" ] && break 2
-      [ "$r" = 0 ] || rc=1
-      off=$((off + size))
-    done
-  done < <(jq -r 'group_by([.project, .lane]) | sort_by(-length) | .[] | [.[0].project, .[0].lane] | @tsv' <<<"$rows")
-  [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
-  return "$rc"
+  lane_batches size_batch "$rows"
 }
 
 # One --link answer line -> n, system, of, epic, split by US.
