@@ -19,7 +19,7 @@ setup() {
 }
 
 @test "setup_suite unsets the live-state exports a lane session hands its tests, PASS_TOOLS included" {
-  # fleet_shepherd.bats leaves PASS_TOOLS to this scrub alone (ar-4206): a shepherd lane exports
+  # the fleet_shepherd_*.bats files leave PASS_TOOLS to this scrub alone (ar-4206): a shepherd lane exports
   # its conf's list, and the lean start test's negative control then saw --tools. CI never sets
   # them, so this sets each one before the scrub instead of reading the run's own environment.
   run env PASS_TOOLS=Bash,Read AGENTCTL_NAME=x AGENTCTL_STATE_DIR=/x BATS_SUITE_TMPDIR="$BATS_TEST_TMPDIR" \

@@ -923,16 +923,7 @@ fn screen(v: &CostsView, w: usize) -> String {
 }
 
 fn paced() -> Costs {
-    use hub_core::settings::{Allowance, KeyRow, Schedule, View};
-    let row = |value: &str, state: &'static str, by: &str, can_end| Schedule {
-        value: value.into(),
-        from: "-".into(),
-        until: "-".into(),
-        by: by.into(),
-        state,
-        start: None,
-        can_end,
-    };
+    use hub_core::settings::{Allowance, View};
     let mut c = burning();
     c.pace = View {
         error: None,
@@ -943,60 +934,37 @@ fn paced() -> Costs {
             default: "200%".into(),
             level: "warn",
             lagging: false,
-            max: Some(1000.0),
             allowed: Some(5.5),
             sustain: Some(1.37),
             burn: Some(4.52),
             spare: Some(3),
             as_of: Some(1_000_000 - 120),
-            window_max_days: Some(7),
             note: "Loosens only committed.",
-            rows: vec![
-                row("400", "In force", "agent-web", true),
-                row("200", "Default", "config file", false),
-            ],
         }),
-        keys: vec![
-            KeyRow {
-                key: "pace.BURN_OVER_PCT".into(),
-                value: "400".into(),
-                source: "window to Tue 22:00".into(),
-                default: "200".into(),
-                range: "0 to 1000".into(),
-            },
-            KeyRow {
-                key: "pace.RESERVE_PCT".into(),
-                value: "10".into(),
-                source: "default".into(),
-                default: "10".into(),
-                range: "0 to 50".into(),
-            },
-        ],
     };
     c
 }
 
 #[test]
-fn limits_shows_the_allowance_with_its_schedule_and_every_pace_key_read_only() {
+fn limits_shows_the_allowance_read_only_and_points_at_settings() {
     let s = screen_of(&paced(), &on("limits"), 100);
     assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
     let at = |n: &str| s.find(n).unwrap_or_else(|| panic!("{n} missing\n{s}"));
     assert!(
         at("BURN  ") < at("ALLOWANCE  400% (window to Tue 22:00), default 200%")
-            && at("ALLOWANCE  400%") < at("PACE CONFIG  2 keys")
-            && at("PACE CONFIG") < at("CONSUMERS"),
-        "burn, allowance, pace config, consumers\n{s}"
+            && at("ALLOWANCE  400%") < at("CONSUMERS"),
+        "burn, allowance, consumers\n{s}"
     );
     assert!(
         s.contains("4.52/h now against 1.37/h sustainable and 5.50/h allowed, 3 spare sessions"),
         "{s}"
     );
-    assert!(s.contains("In force") && s.contains("agent-web"), "{s}");
+    assert!(s.contains("Set or end a window in Settings"), "{s}");
+    // the pace config table and the schedule moved to the Settings tab
     assert!(
-        s.contains("pace.RESERVE_PCT") && s.contains("RANGE") && s.contains("0 to 1000"),
+        !s.contains("PACE CONFIG") && !s.contains("pace.RESERVE_PCT"),
         "{s}"
     );
-    assert!(s.contains("Set or end a window in agent-web"), "{s}");
 }
 
 #[test]
@@ -1017,12 +985,11 @@ fn a_figure_from_before_the_change_says_so_and_the_verdict_is_the_views_not_the_
 }
 
 #[test]
-fn an_unreadable_pace_config_says_why_in_both_sections() {
+fn an_unreadable_pace_config_says_why_in_the_allowance() {
     let mut c = paced();
     c.pace = hub_core::settings::view(Err("settings: boom".into()), &c.burn);
     let s = screen_of(&c, &on("limits"), 100);
     assert!(s.contains("ALLOWANCE  settings: boom"), "{s}");
-    assert!(s.contains("PACE CONFIG  settings: boom"), "{s}");
 }
 
 #[test]

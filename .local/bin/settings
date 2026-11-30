@@ -16,16 +16,29 @@
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one
 #   settings history KEY [--json]                 every set and end of KEY, oldest first
+#   settings stale                                the standing overrides older than stale_days (14): exit 1
+#                                                 when there is one, 0 when none, 2 when it cannot be read
+#   settings promote KEY [--dry-run]              fold KEY's standing override into its conf default: a
+#                                                 branch, a worktree, a PR; its body ends the override
+#                                                 once merged. A key whose default is its registry row
+#                                                 (private repo) is refused: change that row by PR
+#   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
+#                                                 key with an override or window in force: how a runner
+#                                                 started by its unit takes a live budget or tunable
 #
 # KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
 # type inside its registry bounds. A window beats the standing override; when it ends, the standing
-# one or the default is back with no timer.
+# one or the default is back with no timer. A standing override left past stale_days is a second
+# default: stale lists it, promote makes it the default, end drops it (the settings-stale watch
+# calls stale).
 # Usage and troubleshooting: .local/src/docs/settings.md.
 set -euo pipefail
 
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the one reader of a default branch
 
 die() { echo "settings: $*" >&2; exit 1; }
 usage() { sed -n '/^#   settings/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
@@ -82,7 +95,7 @@ cmd_list() {
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
-        jq -Rn --argjson now "$NOW" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
+        jq -Rn --argjson now "$NOW" --argjson stale "$SETTINGS_STALE_DAYS" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
             --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
             def typed($t): if . == "" or . == null then null
@@ -97,7 +110,7 @@ cmd_list() {
                    source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
                    min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
                    description: $m.description}] as $settings
-            | {now: $now, window_max_days: $reg[0].window_max_days, overrides: $file, settings: $settings,
+            | {now: $now, window_max_days: $reg[0].window_max_days, stale_days: $stale, overrides: $file, settings: $settings,
                schedule: [$rows | split("\n")[] | select(. != "") | split("|")
                  | select($group == "" or (.[0] | startswith($group + ".")))
                  | . as $r | {key: .[0], value: (.[1] | typed($meta[$r[0]].type // "")), from: (.[2] | num),
@@ -108,9 +121,9 @@ cmd_list() {
                              elif .from > $now then "upcoming" else "in_force" end)]
                  | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
     else
-        printf '%-28s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
+        printf '%-40s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
         while IFS=$US read -r k v src d; do
-            printf '%-28s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
+            printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
         done <<< "${lines%$'\n'}"
         local r f u by
         r=$(live_rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
@@ -287,11 +300,90 @@ cmd_history() {
     fi
 }
 
+# cmd_stale -> each stale standing override, its age and the two ways out; exit 1 when there is one
+cmd_stale() {
+    [[ $# -eq 0 ]] || usage
+    local rows k v f d rc=0
+    [[ ! -e "$SETTINGS_OVERRIDES" || -r "$SETTINGS_OVERRIDES" ]] || { echo "settings: cannot read $SETTINGS_OVERRIDES" >&2; exit 2; }
+    rows=$(settings_stale "$NOW")
+    while IFS='|' read -r k v f d; do
+        [[ -n "$k" ]] || continue
+        echo "$k $v: standing since $(at "$f") ($d days, over $SETTINGS_STALE_DAYS); settings promote $k folds it into its default, settings end $k drops it"
+        rc=1
+    done <<< "$rows"
+    return "$rc"
+}
+
+# cmd_promote KEY [--dry-run] -> a PR that writes KEY's standing override into its conf line. The
+# default stays in git, so this changes the default the way every change to one goes: a branch cut from
+# the trunk in its own worktree, a commit, a push, a PR. The override stays in force until the PR
+# merges, and its body carries the `After deploy: settings end KEY` line that drops it then.
+cmd_promote() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local key=$1 dry=0 conf rel name cur val base slug branch wt repo title body url
+    if [[ $# -eq 2 ]]; then [[ "$2" == --dry-run ]] || usage; dry=1; fi
+    known "$key"
+    val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
+    [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
+    conf=${_ST_CONF[$key]}
+    [[ -n "$conf" ]] || die "$key's default is its row in $SETTINGS_REGISTRY, which lives in the private repo: change the row's default by a PR there, then settings end $key"
+    rel=${_SC_PATH[$conf]}
+    [[ -n "$rel" ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
+    name=${key#*.}
+    cur=$(settings_default "$key")
+    [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
+    repo=$SETTINGS_REPO
+    git -C "$repo" rev-parse --git-dir > /dev/null 2>&1 || die "$repo is not a git checkout, so there is no PR to cut"
+    grep -q "^$name=" "$repo/$rel" 2> /dev/null || die "$rel has no $name= line to change"
+    slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
+    title="feat(settings): $key $val, was $cur (settings promote)"
+    body="settings promote: $key has been $val as a standing override, and its default in $rel is $cur. This makes $val the default.
+
+After deploy: settings end $key"
+    if ((dry)); then
+        echo "$rel: $name=$cur -> $name=$val"
+        echo "PR: $title"
+        echo "after it merges: settings end $key"
+        return 0
+    fi
+    base=$(merge_proof_ref "$repo") || die "cannot tell $repo's default branch"
+    branch="settings-promote-$slug"
+    wt="${SETTINGS_WORKTREES:-$HOME/.worktrees}/$(basename "$repo" | sed 's/^\.//')-promote-$slug"
+    [[ ! -e "$wt" ]] || die "$wt is already there: an earlier promote of $key is open (merge or reap it)"
+    git -C "$repo" fetch -q "${base%%/*}" "${base#*/}" || die "cannot fetch $base"
+    git -C "$repo" worktree add -q -b "$branch" "$wt" "$base" || die "cannot cut $branch from $base (a branch of that name is left from an earlier promote: delete it)"
+    # From here a failure takes the branch and worktree with it, so a retry starts clean.
+    promote_undo() { git -C "$repo" worktree remove --force "$wt" > /dev/null 2>&1; git -C "$repo" branch -D "$branch" > /dev/null 2>&1; die "$1"; }
+    awk -v n="$name" -v v="$val" 'index($0, n "=") == 1 {print n "=" v; next} {print}' "$wt/$rel" > "$wt/$rel.new" && mv "$wt/$rel.new" "$wt/$rel"
+    git -C "$wt" add -- "$rel"
+    git -C "$wt" commit -q -m "$title" || promote_undo "nothing to commit: $base already has $name=$val"
+    git -C "$wt" push -q -u origin "$branch" || promote_undo "cannot push $branch: nothing was opened, run it again"
+    url=$(cd "$wt" && gh pr create --title "$title" --body "$body") || die "cannot open the PR: $branch is pushed from $wt; open it by hand with gh pr create there"
+    echo "$key: $name=$val in $rel, $url; settings end $key runs when it merges (its After deploy line)"
+}
+
+# cmd_env GROUP.ID -> an export line for each key of GROUP.ID.* that is not on its default, nothing
+# for the rest (the runner's conf stays the default); exit 1 when a row of one is malformed
+cmd_env() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*\.[A-Za-z0-9_-]+$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local k v rc=0
+    while IFS= read -r k; do
+        [[ "$k" == "$1".* ]] || continue
+        v=$(settings_override "$k") || { rc=1; continue; }
+        [[ -z "$v" ]] || printf 'export %s=%q\n' "${k##*.}" "$v"
+    done < <(settings_keys)
+    return "$rc"
+}
+
 case "${1:-}" in
     ''|--json|--group) cmd_list "$@" ;;
     get) shift; cmd_get "$@" ;;
     set) shift; cmd_set "$@" ;;
     end) shift; cmd_end "$@" ;;
     history) shift; cmd_history "$@" ;;
+    stale) shift; cmd_stale "$@" ;;
+    promote) shift; cmd_promote "$@" ;;
+    env) shift; cmd_env "$@" ;;
     *) usage ;;
 esac

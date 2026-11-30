@@ -12,8 +12,12 @@
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$HOME/.agent/settings/overrides}"
 SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
-# a conf path in the registry is relative to this repo's root
-SETTINGS_REPO="$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")"
+# a conf path in the registry is relative to this repo's root (settings promote cuts its PR from it)
+SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
+# a standing override older than this many days is stale: it has outlived the reason it was set, and
+# is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
+# it. The one home of the number: `settings --json` carries it, so the hub reads it, never restates it.
+SETTINGS_STALE_DAYS=14
 
 # settings_now -> epoch seconds; SETTINGS_NOW is a test's clock
 settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
@@ -21,25 +25,25 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=()
 declare -ga _ST_KEYS=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
     local US=$'\x1f' tag a b c d e f out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _ST_KEYS=()
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _ST_KEYS=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
-        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)"),
+        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
             (if has("default") then "=\(.default | s)" else "" end)] | join("\u001f"))
         ' "$SETTINGS_REGISTRY" 2>/dev/null) || return 1
     while IFS=$US read -r tag a b c d e f; do
         case "$tag" in
             @days) _ST_DAYS=$a ;;
-            @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c ;;
+            @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e ;;
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
                _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
                # a row with a default is set here only, so [[ -v ]] tells it from a conf key's
@@ -76,24 +80,33 @@ settings_has() { [[ -n "${1:-}" ]] && _settings_ready 2>/dev/null && [[ -n "${_S
 settings_window_max_days() { _settings_ready && printf '%s' "$_ST_DAYS"; }
 
 # settings_conf_file KEY -> the conf file that holds KEY's default (its registry conf's env names a
-# test's copy); empty for a key whose default is its registry row
+# test's copy); empty for a key whose default is its registry row. A conf with a `dir` is one file
+# a key group-id: runner.<id>.<NAME> reads <NAME> from the conf's `file` for <id> in that dir (env
+# names a test's dir), ~ meaning $HOME.
 settings_conf_file() {
     settings_has "$1" || return 0
-    local c=${_ST_CONF[$1]} env
+    local c=${_ST_CONF[$1]} env rest dir
     [[ -n "$c" ]] || return 0
     env=${_SC_ENV[$c]:-}
-    if [[ -n "$env" && -n "${!env:-}" ]]; then printf '%s' "${!env}"
+    if [[ -n "${_SC_DIR[$c]:-}" ]]; then
+        rest=${1#*.}; dir=${_SC_DIR[$c]}
+        [[ -n "$env" && -n "${!env:-}" ]] && dir=${!env}
+        dir=${dir/#\~/$HOME}
+        printf '%s/%s' "$dir" "${_SC_FILE[$c]//\{id\}/${rest%.*}}"
+    elif [[ -n "$env" && -n "${!env:-}" ]]; then printf '%s' "${!env}"
     else printf '%s/%s' "$SETTINGS_REPO" "${_SC_PATH[$c]:-}"; fi
 }
 
-# settings_default KEY -> the default as written, unchecked: the conf line (the key after its group)
-# or the registry row's own default; empty when there is none
+# settings_default KEY -> the default as written, unchecked: the conf line (the key after its group,
+# or after its id for a conf with a dir; quotes dropped) or the registry row's own default; empty when
+# there is none
 settings_default() {
     settings_has "$1" || return 0
     if [[ -v _ST_DEF[$1] ]]; then printf '%s' "${_ST_DEF[$1]}"; return 0; fi
-    local file name=${1#*.}
+    local file name=${1#*.} c=${_ST_CONF[$1]}
+    [[ -z "${_SC_DIR[$c]:-}" ]] || name=${1##*.}
     file=$(settings_conf_file "$1")
-    [[ -n "$file" ]] && sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null
+    [[ -n "$file" ]] && sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'"
     return 0
 }
 
@@ -203,6 +216,43 @@ settings_source() {
     settings_has "$1" || return 0
     row=$(_settings_in_force "$1") || return 0
     if [[ -z "$row" ]]; then echo default; else echo "${row#*$'\t'}"; fi
+}
+
+# settings_stale [NOW] -> one key|value|since|days line for each standing override older than
+# SETTINGS_STALE_DAYS (days is whole days old), from the overrides file; nothing when none, or when the
+# file is not there. A window is never stale: it ends by itself.
+settings_stale() {
+    [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
+    awk -F'|' -v now="${1:-$(settings_now)}" -v max="$SETTINGS_STALE_DAYS" '
+        NF && $4 == "" && $3 ~ /^[0-9]+$/ && now - $3 > max * 86400 {
+            printf "%s|%s|%s|%d\n", $1, $2, $3, (now - $3) / 86400
+        }' "$SETTINGS_OVERRIDES"
+}
+
+# settings_override KEY -> the value of the override or window in force for KEY, nothing when it runs
+# on its default; exit 1, naming the file, on a malformed row of KEY. For a reader that already holds
+# the default (agentctl has sourced the runner's conf) and takes only a live layer over it.
+settings_override() {
+    settings_has "$1" || return 0
+    local row
+    row=$(_settings_in_force "$1") || {
+        echo "${0##*/}: a $1 row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end $1 drops it)" >&2
+        return 1
+    }
+    printf '%s' "${row%%$'\t'*}"
+}
+
+# settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line
+settings_conf_enabled() { sed -n '/^ENABLED=/{s///p;q;}' "$1" 2>/dev/null | tr -d "\"' "; }
+
+# settings_runner_enabled ID CONF -> yes, no or invalid: CONF's ENABLED line (yes when it has none)
+# under a live override of runner.ID.ENABLED. The one reading of whether a runner is on, for a caller
+# that is not agentctl's load_agent (fleet-bench, the unit's start check).
+settings_runner_enabled() {
+    local v o
+    v=$(settings_conf_enabled "${2:-/dev/null}")
+    o=$(settings_override "runner.$1.ENABLED" 2>/dev/null) || { printf invalid; return 0; }
+    printf '%s' "${o:-${v:-yes}}"
 }
 
 # settings_live_rows [NOW] -> stdin's rows to stdout, less blank lines and windows ended by NOW

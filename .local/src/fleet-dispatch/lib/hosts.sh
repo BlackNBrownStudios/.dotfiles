@@ -282,7 +282,7 @@ mem_avail_pct() {
 # until its units, which each start spends, catch up.
 local_share() {
   local cores load pend
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load _ < <(pace_load "$cores")
   read -r _ pend < <(pending_load)
   room_share "${LOCAL_FREE:-$TARGET}" "$TARGET" "$load" "$cores" "$(mem_avail_pct)" "$pend"

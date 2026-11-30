@@ -27,7 +27,7 @@ pub struct Tab {
     pub inner: &'static [Inner],
 }
 
-pub const TABS: [Tab; 13] = [
+pub const TABS: [Tab; 14] = [
     // The landing page: every action that waits on the human, then the summary lines.
     Tab {
         id: "home",
@@ -350,7 +350,6 @@ pub const TABS: [Tab; 13] = [
             "sections",
             "burn",
             "allowance",
-            "pace",
             "consumers",
             "tokens",
             "langfuse",
@@ -369,7 +368,7 @@ pub const TABS: [Tab; 13] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "pace", "consumers"],
+                sections: &["burn", "allowance", "consumers"],
             },
             Inner {
                 id: "models",
@@ -421,6 +420,23 @@ pub const TABS: [Tab; 13] = [
                 sections: &["rules"],
             },
         ],
+    },
+    // Every operator-tunable value the fleet reads at run time, each with the value in force, its
+    // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
+    // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
+    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Past the tenth, so Tab
+    // reaches it.
+    Tab {
+        id: "settings",
+        group: "System",
+        title: "Settings",
+        question: "What can I change on the fleet, and what is changed from its default?",
+        sections: &["settings"],
+        inner: &[Inner {
+            id: "fleet",
+            title: "Fleet",
+            sections: &["settings"],
+        }],
     },
 ];
 
@@ -548,6 +564,10 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Sections table moved from Models to Spend, beside the spend it cuts; the old two-part
     // address (`#costs/models/sections`) still opens it there.
     ("costs", "models/sections", "costs", "sections"),
+    // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
+    // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
+    // link (2026-11-30, P2 of settings-page.md).
+    ("costs", "pace", "settings", "settings"),
     // Home's Running list: the Queue tab's Running section holds every running item, with its
     // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
     // abundant-diffie, 2026-11-24).
@@ -624,7 +644,7 @@ pub const PROJECT_PAGE: [Inner; 9] = [
     },
     Inner {
         id: "rows",
-        title: "Rows",
+        title: "Board",
         sections: &["p-rows"],
     },
     // Build until 2026-11-15: the same table as Projects > Deliverables, so the same name.

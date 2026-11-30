@@ -89,6 +89,21 @@ function tblTiles(t, extra = "") {
   return tiles || extra ? `<div class="tiles stiles">${tiles}${extra}</div>` : "";
 }
 
+// A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
+// the chip and the search in force by name, with a button that clears both back to every row
+// (the `all` chip where the table has one), so an empty view is never a dead end.
+function tblEmpty(t, none, cls = "card muted") {
+  if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
+  const chip = t.state || t.states?.[0]?.name || "", q = (t.q || "").trim();
+  const all = t.states?.some((c) => c.name === "all") ? "all" : "";
+  const what = `No row${chip ? ` on ${chip}` : ""}${q ? ` matches "${q}"` : ""}.`;
+  // Show all only where it would show more: not on `all` with no search, nor back to the first chip.
+  const more = q || (all ? chip !== "all" : !!t.state);
+  // The button names where it goes: no `all` chip means back to the first chip, or only the search.
+  const go = all ? "Show all" : t.state ? `Show ${t.states[0].name}` : "Clear search";
+  return `<div class="${cls}">${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">${esc(go)}</button>` : ""}</div>`;
+}
+
 // The window buttons a table can carry beside its dropdowns: each writes one URL key (`key`), a blank
 // value being the plain view, and `date` adds a day picker on the same key.
 function tblDays({ key, on, windows, date }) {
@@ -171,6 +186,8 @@ function tblPatch(e) {
   if (clear) return { q: clear.dataset.tqc };
   const sort = t.closest("[data-tsort]");
   if (sort) return { sort: sort.dataset.tsort, dir: sort.dataset.tsort && sort.dataset.tdir === "asc" ? "asc" : "" };
+  const all = t.closest("[data-tall]");
+  if (all) return { s: all.dataset.tall, q: "" };
   const chip = t.closest("[data-ts]");
   if (chip) return { s: chip.dataset.ts };
   const pg = t.closest("[data-tpg]");

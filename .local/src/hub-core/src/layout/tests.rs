@@ -230,13 +230,13 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
             ("Projects", vec!["projects", "releases"]),
             (
                 "System",
-                vec!["alerts", "infra", "schedules", "costs", "stack"]
+                vec!["alerts", "infra", "schedules", "costs", "stack", "settings"]
             ),
         ]
     );
     // The number row: Home 1, Reports 2, Log 3, Queue 4, Sessions 5, Projects 6, Releases 7,
-    // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs
-    // and Stack are past the tenth, so Tab reaches them.
+    // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs,
+    // Stack and Settings are past the tenth, so Tab reaches them.
     let ids = [
         "home",
         "reports",

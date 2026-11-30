@@ -183,7 +183,7 @@ ledger_roster() {
     # A KIND=call agent is a model call its caller starts, not a runner: no unit, no timer.
     grep -qE '^KIND=["'"'"']?call' "$c" && { n_call=$((n_call + 1)); continue; }
     n_conf=$((n_conf + 1))
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
+    runner_off "$c" && continue
     n_on=$((n_on + 1))
     grep -qE '^KIND=["'"'"']?oneshot' "$c" && grep -qE '^SCHEDULE=["'"'"']?[^"'"'"' ]' "$c" && n_timer=$((n_timer + 1))
     name=$(scheduled_runner "$c") || continue

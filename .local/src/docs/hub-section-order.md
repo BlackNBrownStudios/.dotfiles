@@ -60,7 +60,7 @@ What it fixes: today the first screen of Day is two charts and the table is belo
 
 ## Costs: "How fast are the limits burning, what does the fleet cost, and is each model worth it?"
 
-Inner tabs stay: Spend, Limits, Models, Budget. No section moves. Spend already runs tiles, the spend table with its total row, the history chart, then the cut table and Outcomes; Limits already runs Burn (the readings) before Allowance, Pace config and Consumers. The 2026-11-12 lesson holds: a Costs ask is one figure on the existing table, and a view called cluttered loses its controls before it gains a fold.
+Inner tabs stay: Spend, Limits, Models, Budget. No section moves. Spend already runs tiles, the spend table with its total row, the history chart, then the cut table and Outcomes; Limits runs Burn (the readings) before Allowance and Consumers; the pace config table, schedule and form moved to the Settings tab (ar-6941). The 2026-11-12 lesson holds: a Costs ask is one figure on the existing table, and a view called cluttered loses its controls before it gains a fold.
 
 ```
 Costs
@@ -75,8 +75,7 @@ SPEND                                            (unchanged)
 
 LIMITS                                           (unchanged)
   BURN         one row per source: KIND USED RESERVE POOL 5H 5H RESETS $24H
-  ALLOWANCE    the Set form: allowance %, from, until
-  PACE CONFIG  read-only table with each range, set with `settings`
+  ALLOWANCE    read-only: in force, what it lets through; a link to Settings to change it
   CONSUMERS
 ```
 
