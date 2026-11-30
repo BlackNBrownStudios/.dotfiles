@@ -140,8 +140,14 @@ def find_functions(lines):
     return funcs
 
 
+LIB_RE = re.compile(r"^\.local/src/([a-z][a-z0-9-]*)/lib/([A-Za-z0-9_-]+\.sh)$")
+
+
 def read_concern_map(path, tool):
-    rows, tooldir = [], f".local/src/{tool}/lib/"
+    """{function: (folder, lib)} for the rows of <tool>. A row's lib is a file of the tool's own folder, or of
+    another tool's (fleet-bench's acting half is fleet-triage's): the split writes it there and the entry
+    sources it from there until that tool has an entry of its own."""
+    rows = []
     with open(path) as f:
         for ln in f:
             if ln.startswith("#") or not ln.strip():
@@ -149,17 +155,18 @@ def read_concern_map(path, tool):
             cols = ln.rstrip("\n").split("\t")
             if len(cols) != 3 or cols[0] != tool:
                 continue
-            if not (cols[2].startswith(tooldir) and cols[2].endswith(".sh") and "/" not in cols[2][len(tooldir):]):
-                die(f"map row for {cols[1]}: {cols[2]} is not a lib file of {tool} ({tooldir}<name>.sh)")
-            rows.append((cols[1], cols[2][len(tooldir):]))
+            m = LIB_RE.match(cols[2])
+            if not m:
+                die(f"map row for {cols[1]}: {cols[2]} is not a lib file (.local/src/<tool>/lib/<name>.sh)")
+            rows.append((cols[1], (m.group(1), m.group(2))))
     if not rows:
         die(f"{path} has no rows for {tool}")
     return dict(rows)
 
 
-def concern_text(root, tool, lib):
+def concern_text(root, tool, dest, lib):
     doc = os.path.join(root, "docs", "architecture.md")
-    pat = re.compile(r"^\| " + re.escape(tool) + r" \| [a-z-]+ \| `\.local/src/" + re.escape(tool) + "/lib/" + re.escape(lib) + r"` \|.*\| ([^|]+) \|$")
+    pat = re.compile(r"^\| " + re.escape(tool) + r" \| [a-z-]+ \| `\.local/src/" + re.escape(dest) + "/lib/" + re.escape(lib) + r"` \|.*\| ([^|]+) \|$")
     try:
         with open(doc) as f:
             for ln in f:
@@ -182,11 +189,16 @@ def collapse(lines):
     return out
 
 
-def block(libs):
+def lib_ref(tool, dest, lib):
+    """The path the entry sources a lib by, from its own folder."""
+    return f"lib/{lib}" if dest == tool else f"../{dest}/lib/{lib}"
+
+
+def block(refs):
     lines = [BEGIN, 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")', "SPLIT_BIN=$SPLIT_DIR/../../bin", "# shellcheck source=/dev/null"]
-    for i, lib in enumerate(libs):
-        lines.append(f'. "$SPLIT_DIR/lib/{lib}"')
-        if i + 1 < len(libs):
+    for i, ref in enumerate(refs):
+        lines.append(f'. "$SPLIT_DIR/{ref}"')
+        if i + 1 < len(refs):
             lines.append("# shellcheck source=/dev/null")
     lines.append(END)
     return lines
@@ -205,12 +217,9 @@ def write_split(tool, source, mapfile, unmapped, root):
     missing = [f["name"] for f in funcs if f["name"] not in cmap]
     if missing and not unmapped:
         die("functions the map does not name (add rows to " + os.path.relpath(mapfile, root) + " or pass --unmapped lib/<name>.sh): " + " ".join(missing))
-    libname = {}
-    for f in funcs:
-        libname[f["name"]] = cmap.get(f["name"]) or os.path.basename(unmapped)
     libs, bodies = [], {}
     for f in funcs:
-        lib = libname[f["name"]]
+        lib = cmap.get(f["name"]) or (tool, os.path.basename(unmapped))
         if lib not in bodies:
             libs.append(lib)
             bodies[lib] = []
@@ -228,7 +237,7 @@ def write_split(tool, source, mapfile, unmapped, root):
         ins -= 1
     if ins == 0:
         ins = at
-    entry = top[:ins] + block(libs) + [""] + top[ins:]
+    entry = top[:ins] + block([lib_ref(tool, d, lb) for d, lb in libs]) + [""] + top[ins:]
     entry = collapse(entry)
     tdir = os.path.join(root, ".local", "src", tool)
     os.makedirs(os.path.join(tdir, "lib"), exist_ok=True)
@@ -237,12 +246,13 @@ def write_split(tool, source, mapfile, unmapped, root):
     with open(epath, "w") as f:
         f.write("\n".join(entry) + "\n")
     os.chmod(epath, mode | 0o111)
-    for lib in libs:
-        what = concern_text(root, tool, lib)
-        head = ["# shellcheck shell=bash", f"# {tool} lib/{lib}" + (f": {what}" if what else "")]
+    for dest, lib in libs:
+        what = concern_text(root, tool, dest, lib)
+        head = ["# shellcheck shell=bash", f"# {dest} lib/{lib}" + (f": {what}" if what else "")]
         head.append("# Function definitions only; the entry point sources it (docs/architecture.md \"Fleet code\").")
-        with open(os.path.join(tdir, "lib", lib), "w") as f:
-            f.write("\n".join(head) + "\n\n" + "\n\n".join(bodies[lib]) + "\n")
+        os.makedirs(os.path.join(root, ".local", "src", dest, "lib"), exist_ok=True)
+        with open(os.path.join(root, ".local", "src", dest, "lib", lib), "w") as f:
+            f.write("\n".join(head) + "\n\n" + "\n\n".join(bodies[(dest, lib)]) + "\n")
     link = os.path.join(root, ".local", "bin", tool)
     if os.path.realpath(link) != os.path.realpath(epath):
         if os.path.lexists(link):
@@ -262,7 +272,7 @@ def sourced_libs(entry_path):
             elif ln == END:
                 break
             elif on:
-                m = re.match(r'^\. "\$SPLIT_DIR/lib/([^"/]+)"$', ln)
+                m = re.match(r'^\. "\$SPLIT_DIR/((?:lib|\.\./[a-z][a-z0-9-]*/lib)/[^"/]+)"$', ln)
                 if m:
                     libs.append(m.group(1))
     return libs
@@ -321,7 +331,7 @@ def prove(tool, source, root):
     libs = sourced_libs(entry)
     if not libs:
         die(f"{entry} has no fleet-split block", 1)
-    paths = [os.path.join(tdir, "lib", lib) for lib in libs]
+    paths = [os.path.normpath(os.path.join(tdir, lib)) for lib in libs]
     old, rc, err, _ = defs([source])
     if rc:
         die(f"sourcing {source} failed: {err.strip()}", 1)
@@ -397,6 +407,14 @@ def main():
         binpath = os.path.join(root, ".local", "bin", tool)
         tooldir = os.path.join(root, ".local", "src", tool)
         saved = os.path.join(os.path.dirname(source), os.path.basename(source) + ".tree")
+        # Folders of other tools the map sends libs to are put back too, each as it was.
+        others = sorted({d for d, _ in read_concern_map(mapfile, tool).values()} - {tool})
+        otherdirs = {d: os.path.join(root, ".local", "src", d) for d in others}
+        saved_others = {d: os.path.join(os.path.dirname(source), f"{os.path.basename(source)}.{d}.tree") for d in others}
+        had_others = {d: os.path.isdir(p) for d, p in otherdirs.items()}
+        for d, p in otherdirs.items():
+            if had_others[d]:
+                shutil.copytree(p, saved_others[d], symlinks=True)
         had_tree = os.path.isdir(tooldir)
         was_link = os.readlink(binpath) if os.path.islink(binpath) else None
         was_file = None
@@ -421,12 +439,18 @@ def main():
             shutil.rmtree(tooldir, ignore_errors=True)
             if had_tree:
                 shutil.copytree(saved, tooldir, symlinks=True)
+            for d, p in otherdirs.items():
+                shutil.rmtree(p, ignore_errors=True)
+                if had_others[d]:
+                    shutil.copytree(saved_others[d], p, symlinks=True)
             raise
         finally:
             os.unlink(source)
             if had_tree:
                 shutil.rmtree(saved, ignore_errors=True)
-        print(f"fleet-split: {tool}: {nf} functions in {nl} libs ({', '.join(libs)}), {nt} top-level lines; declare -f identical")
+            for d in others:
+                shutil.rmtree(saved_others[d], ignore_errors=True)
+        print(f"fleet-split: {tool}: {nf} functions in {nl} libs ({', '.join(lb for _, lb in libs)}), {nt} top-level lines; declare -f identical")
         return
     nf, nl, nt = prove(tool, source, root)
     print(f"fleet-split: {tool}: {nf} functions in {nl} libs, {nt} top-level lines; declare -f identical")

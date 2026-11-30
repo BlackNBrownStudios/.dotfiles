@@ -1,0 +1,279 @@
+# shellcheck shell=bash
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: say, now, the parallel-read and bench_read wrappers, outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+say() { printf 'fleet-bench: %s\n' "$*" >&2; }
+
+# agent-proof.sh owns the agentctl state dir and the last-outcome contract.
+proof_lib() {
+  local lib="${BENCH_LIB_DIR:-$HOME/.local/lib}/agent-proof.sh"
+  # shellcheck source=/dev/null
+  [ -f "$lib" ] && . "$lib"
+}
+
+report_outcome() { proof_lib && proof_outcome "$NAME" "$@"; }
+
+now() { printf '%s' "${BENCH_NOW:-$(date +%s)}"; }
+
+# with_reads <cmd...>: run the command inside one read cache (BENCH_READ_CACHE), removed after it,
+# so the counts it takes read one snapshot of each source and read it once. Nested, it joins the
+# open one. The concurrent sections of par_go keep their output in it too.
+with_reads() {
+  [ -z "${BENCH_READ_CACHE:-}" ] || { "$@"; return; }
+  local BENCH_READ_CACHE rc traps
+  traps=$(trap -p TERM INT HUP)
+  BENCH_READ_CACHE=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-reads.XXXXXX") || return 1
+  trap 'rm -rf -- "$BENCH_READ_CACHE"; exit 143' TERM INT HUP
+  "$@"; rc=$?
+  trap - TERM INT HUP; eval "$traps"
+  rm -rf -- "$BENCH_READ_CACHE"
+  return "$rc"
+}
+
+# bench_read <cmd...> -> the command's output and status. Under with_reads each distinct command
+# line runs once and every later caller gets that answer, a concurrent section included (it waits
+# on the lock); outside one, the command just runs. A failed read is not kept, so the next caller
+# tries it again. The queue's done read alone is about 3 s and 10 MB, and the KPIs took it four
+# times (ar-4590).
+bench_read() {
+  [ -n "${BENCH_READ_CACHE:-}" ] && command -v flock >/dev/null || { "$@"; return; }
+  local f rc=0
+  f="$BENCH_READ_CACHE/read.$(printf '%s\0' "$@" | sha1sum | cut -d' ' -f1)"
+  {
+    flock 9
+    if [ ! -e "$f.ok" ]; then
+      "$@" >"$f.out" 9>&- || rc=$?
+      [ "$rc" -ne 0 ] || : >"$f.ok"
+    fi
+    cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
+  } 9>"$f.lock"
+  return "$rc"
+}
+
+# Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
+# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name>, par_wait waits for
+# them all. The caller prints the files in its own order, so the output is the serial one.
+par_open() { PAR=$(mktemp -d "$BENCH_READ_CACHE/par.XXXXXX") && PAR_PIDS=(); }
+
+par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
+
+par_wait() { wait "${PAR_PIDS[@]}"; }
+
+# outcomes_newest [<rows file>] -> the newest session-outcomes line per session_id (its own reader rule); with a
+# file, only the sessions its rows' session_id names, picked as the lines stream past. canary_lanes joins a few
+# hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
+# every dispatch start (ar-5068).
+outcomes_newest() {
+  if compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null; then
+    if [ -n "${1:-}" ]; then
+      cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
+        '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
+    else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
+  fi | jq -c -s 'map(select(.session_id)) | group_by(.session_id) | map(last) | .[]'
+}
+
+outcomes_latest() {
+  outcomes_newest | jq -cs 'map({key: .session_id, value: {prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, tool_errors: .hard_errors.tool_errors}}) | from_entries'
+}
+
+# ci_claimed -> the pr-ci rows a session claims; a repo with sections also holds every other merged
+# PR, and only `sections` and the review itself read those
+ci_claimed() { [ ! -s "$CI" ] || jq -c "$JQ_LIB"'select(claimed)' "$CI"; }
+
+# vm_map <label> <promql> <epoch> -> prom_map read from VictoriaMetrics (vm_q), for a window of days that
+# Prometheus no longer holds
+vm_map() {
+  [ -z "${BENCH_PROM_TSV:-}" ] || return 1
+  vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
+}
+
+# commit_paths <owner/repo> <merge sha> -> what the merge changed: the merge commit, not
+# pulls/N/files, which is a 422 on a diff too big to generate (#1403, 2.7M lines), nor `pr view
+# --json files`, which stops at 100. A squash holds the whole PR; a multi-commit rebase merge would
+# list its last commit only, and main has none.
+commit_paths() {
+  gh api --paginate "repos/$1/commits/$2?per_page=100" --jq '.files[].filename'
+}
+
+# scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
+# roster: a retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is
+# fired by hand, so neither can count as bad. The caller has already skipped KIND=call and ENABLED=no.
+scheduled_runner() {
+  local name
+  grep -qE '^SCHEDULE=["'"'"']?[^"'"'"' ]' "$1" || grep -qE '^AUTOSTART=["'"'"']?yes' "$1" || return 1
+  name=$(sed -n '/^NAME=/{s///p;q;}' "$1")
+  printf '%s\n' "${name:-$(basename "$1" .conf)}"
+}
+
+# bench_profile -> sets BENCH_PROFILE to the profile `notes config` names unless it is set; fails with none
+bench_profile() {
+  [ -n "${BENCH_PROFILE:-}" ] || BENCH_PROFILE=$(notes config 2>/dev/null | awk '$1 == "profile" { print $2; exit }')
+  [ -n "$BENCH_PROFILE" ]
+}
+
+# kpi_now <now> -> kpi_json as of now, its ledger counts and live KPIs taken at once
+kpi_now() {
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_now "$@"; return; }
+  local PAR PAR_PIDS
+  par_open || return 1
+  par_go counts ledger_counts
+  par_go live kpi_live "$1"
+  par_wait
+  kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
+}
+
+# kv_json -> key=value lines on stdin as one object; a value that is not a number is null
+kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
+
+effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
+
+# prom_match_rows -> cc:pool_match_{slots,busy,runners} per pool and cc:pool_match_labels "<pool>/<label sets>":
+# the slots that can take the jobs the pool has long waited on. A job runs only on a runner holding all
+# its labels (GitHub compares them without case), so a pool's total busy/slots says nothing about a
+# job that fits two of its ten runners (2026-11-05: razer-laptop-unity-pool-1/2 were the only ones that
+# matched while mac-studio slots sat idle). The join is hub_core::ci, the one copy the hub and agent-web
+# draw too; this only asks it. Empty when nothing waits long or it is unread: the rule then falls back
+# to the pool's own totals. It reads Prometheus now, which is the newest sample the one reader of this asks for.
+# A failed ask is the row cc:pool_match_unread, so the finding says its match is unread instead of
+# reading as one that matched nothing (2026-11-25: hub ci failed while Prometheus restarted, ar-4653).
+prom_match_rows() {
+  local out
+  out=$($BENCH_CI_MATCH_CMD "$(finding_limits | jq -r .finding_pool_wait_s)" 2>/dev/null) || { printf 'cc:pool_match_unread\t-\t1\n'; return 0; }
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# prom_rows <epoch> [match] -> metric, label, value (tab-separated) at that moment; rc 1 when unreadable.
+# "match" adds the cc:pool_match_* rows, which only the newest sample of a finding reads.
+# BENCH_PROM_TSV is a recorded series (metric, label, epoch, value), so a replay needs no server.
+prom_rows() {
+  local t="$1" out
+  if [ -n "${BENCH_PROM_TSV:-}" ]; then
+    out=$(awk -F'\t' -v t="$t" -v old="$FINDING_SAMPLE_S" '$3 <= t && $3 > t - old { v[$1 "\t" $2] = $4 }
+      END { for (k in v) print k "\t" v[k] }' "$BENCH_PROM_TSV")
+  else
+    out=$(prom_q "{__name__=~\"$FINDING_METRICS\"}" "$t" | jq -r '.data.result[]
+      | [.metric.__name__, (.metric.host // .metric.pool // "-"), (.value[1] | tonumber)] | @tsv') || return 1
+    # Which repos' jobs wait in each pool, as "<pool>/<repo>": a starved pool holds only the work
+    # that feeds it. Unread, a starved pool names no repos, and whoever reads it must assume all.
+    out+=$'\n'$(prom_q "count by (pool, repo) ($W (github_actions_job_waiting{stuck!=\"true\"}))" "$t" |
+      jq -r '.data.result[] | select(.metric.pool and .metric.repo) | ["cc:pool_waiting_repo", "\(.metric.pool)/\(.metric.repo)", (.value[1] | tonumber)] | @tsv' 2>/dev/null)
+    [ -n "${2:-}" ] && out+=$'\n'$(prom_match_rows)
+    out=$(grep . <<<"$out")
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
+
+# prom_snapshot <epoch> [match] -> {metric: {label: value}}; rc 1 when unreadable
+prom_snapshot() {
+  local rows
+  rows=$(prom_rows "$@") || return 1
+  jq -Rn 'reduce (inputs | split("\t")) as $r ({}; .[$r[0]][$r[1]] = ($r[2] | tonumber))' <<<"$rows"
+}
+
+# merge_rows <until> [since] -> project, merge epoch (tab-separated) for each project sampled in that
+# time, default 24h. A project whose merges cannot be read prints "!project": no repo in the map, or a
+# failed fetch, whose old refs would otherwise read as no merges. A name the map lacks is an app inside
+# a repo (project-name.sh resolves a bnb-platform worktree to its app) or a progress line written before
+# rows carried their project, a worktree's `<repo>-<slug>`: the longest spelling in the name index
+# (project_index_json) it starts with names it, and its merges count under that name.
+merge_rows() {
+  local until="$1" since="${2:-$(($1 - 86400))}" p path ref
+  if [ -n "${BENCH_MERGES_TSV:-}" ]; then cat "$BENCH_MERGES_TSV"; return; fi
+  [ -s "$PROGRESS" ] || return 0
+  [ -r "$BENCH_PROJECT_MAP" ] || { echo '!project-map'; return 0; }
+  while read -r p path; do
+    [ -n "$path" ] || { printf '!%s\n' "$p"; continue; }
+    ref=$(merge_proof_ref "$path") || ref=origin/main
+    if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
+    git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
+  done < <(jq -rn --argjson since "$since" --slurpfile m "$BENCH_PROJECT_MAP" \
+      --argjson idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)" '
+    ($m[0].paths | to_entries | map({key: .value, value: .key}) | from_entries) as $path
+    | [$idx | to_entries[] | {b: .key, p: ($path[.value] // "")} | select(.b != "" and .p != "")] as $bases
+    | [inputs | select(.epoch >= $since) | .project | select(. != "")] | unique
+    | [.[] | . as $n | ($path[$idx[$n | ascii_downcase] // $n] // "") as $direct
+       | if $direct != "" then "\($n) \($direct)"
+         else ([$bases[] | select(.b as $b | $n | ascii_downcase | startswith($b + "-"))] | max_by(.b | length)) as $hit
+           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' "$PROGRESS")
+}
+
+# throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
+throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
+
+# canary_tasks [id...] -> one compact task a line, by id; every listed id must exist
+canary_tasks() {
+  local f id
+  if [ $# -eq 0 ]; then
+    compgen -G "$BENCH_CANARY_DIR/*.json" >/dev/null || return 0
+    set -- "$BENCH_CANARY_DIR"/*.json
+  else
+    for id in "$@"; do
+      [ -f "$BENCH_CANARY_DIR/$id.json" ] || { say "canary: no task $id in $BENCH_CANARY_DIR"; return 2; }
+    done
+    set -- "${@/#/$BENCH_CANARY_DIR/}"; set -- "${@/%/.json}"
+  fi
+  for f in "$@"; do
+    jq -ce 'select((.id | strings) and (.project | strings) and (.base | strings)
+                   and ((.merge | type == "string") or ((.oracle.script | type == "string") and (.oracle.answer.script | type == "string") and (.oracle.answer.cmd | type == "array")))
+                   and (.task | strings) and (.pts | numbers and . >= 1 and . == floor)
+                   and (.oracle.paths | arrays) and (.oracle.cmd | arrays))' "$f" 2>/dev/null ||
+      { say "canary: $f is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts, oracle.paths, oracle.cmd)"; return 2; }
+  done
+}
+
+canary_week() { date -d "@$(now)" +%Gw%V; }
+
+# usage: the verb list at the top of this file, through the line before its State note
+usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
+
+main() {
+  case "${1:-}" in
+    sample) cmd_sample ;;
+    eta) shift; cmd_eta "$@" ;;
+    report) cmd_report ;;
+    accuracy) shift; cmd_accuracy "$@" ;;
+    headline) cmd_headline ;;
+    scorecard) cmd_scorecard ;;
+    sessions) shift; cmd_sessions "$@" ;;
+    stats) shift; cmd_stats "$@" ;;
+    review) shift; cmd_review "$@" ;;
+    sections) shift; cmd_sections "$@" ;;
+    asks) shift; cmd_asks "$@" ;;
+    ledger) shift; cmd_ledger "$@" ;;
+    rules) shift; cmd_rules "$@" ;;
+    kpi) shift; cmd_kpi "$@" ;;
+    chain) shift; cmd_chain "$@" ;;
+    prio-defaults) shift; cmd_prio_defaults "$@" ;;
+    inflow) shift; cmd_inflow "$@" ;;
+    churn) shift; cmd_churn "$@" ;;
+    startup) shift; cmd_startup "$@" ;;
+    pipeline) shift; cmd_pipeline "$@" ;;
+    bottleneck) shift; cmd_bottleneck "$@" ;;
+    prs) shift; cmd_prs "$@" ;;
+    effect) shift; cmd_effect "$@" ;;
+    improve) shift; cmd_improve "$@" ;;
+    retro) cmd_retro ;;
+    canary) shift; cmd_canary "$@" ;;
+    room) intake_room ;;
+    triage) shift; cmd_triage "$@" ;;
+    health) shift; cmd_health "$@" ;;
+    reds) shift; cmd_reds "$@" ;;
+    findings) shift; cmd_findings "$@" ;;
+    respond) shift; cmd_respond "$@" ;;
+    loop) shift; cmd_loop "$@" ;;
+    throughput) shift; cmd_throughput "$@" ;;
+    flow) shift; cmd_flow "$@" ;;
+    forecast) shift; cmd_forecast "$@" ;;
+    epics) shift; cmd_epics "$@" ;;
+    vs) shift; cmd_vs "$@" ;;
+    queue) shift; cmd_queue "$@" ;;
+    requests) shift; cmd_requests "$@" ;;
+    models) shift; cmd_models "$@" ;;
+    skills) shift; cmd_skills "$@" ;;
+    landed) shift; cmd_landed "$@" ;;
+    sources) shift; cmd_sources "$@" ;;
+    sizes) shift; cmd_sizes "$@" ;;
+    -h | --help) usage ;;
+    *) usage >&2; return 2 ;;
+  esac
+}
