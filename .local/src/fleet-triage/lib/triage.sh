@@ -162,10 +162,10 @@ upsert_report() {
 # triage_reset_gone <dry> -> each failed user unit with nothing left to fix that it ran reset-failed
 # on, or would on a dry run, one a line: one whose unit file is gone (LoadState not-found: retired
 # while failed), or a hand `systemd-run` service left failed (Transient=yes, auto-named run-u<N> or
-# named with --unit like hd-proof-ucp-3449: every fleet caller of a systemd-run service, public or
-# private repo (agent-notify), passes
-# --collect, so only a one-off job a session or the human started keeps its failed state, and its
-# red is that job's caller's, ar-6975). A failed scope is filed: one fails
+# named with --unit like hd-proof-ucp-3449: every fleet caller of a systemd-run service, in the
+# public or the private repo (agent-notify), passes --collect, so only a one-off job a session or the
+# human started keeps its failed state, and its red is that job's caller's, ar-6975). A failed scope
+# is filed: one fails
 # 'resources' when a stop kills its systemd-run before the manager attaches it, and the callers whose
 # work a later run repeats (store-sync, worker_pull_live) pass --collect for that (ar-6516), so a failed
 # scope is a start nothing repeats (ask-resume, fleet-shepherd). A detached hand job's failure
