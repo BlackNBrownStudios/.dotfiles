@@ -6,12 +6,13 @@ Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
 at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
-longer than at <base> (a new function counts from 0). The cap is LIMIT, unless the repo's SIZE_CONF at
-<base> gives the path one. That conf also caps whole files: a code file (those three languages, or
-TypeScript, JavaScript or C#) over its `files` cap at <head> and longer than at <base> prints
-`path file base->head lines, over N` (a new file counts from 0, a renamed one from its old path).
-A SIZE_CONF line is `files <n> <path glob>...` or `functions <n> <path glob>...`, `#` a comment; the
-first line of its kind whose glob matches a path sets that path's cap.
+longer than at <base> (a new function counts from 0, one moved from another file from its old
+length). The cap is LIMIT, unless the repo's SIZE_CONF at <base> gives the path one. That conf also
+caps whole files: a code file (those three languages, or TypeScript, JavaScript or C#) over its
+`files` cap at <head> and longer than at <base> prints `path file base->head lines, over N` (a new
+file counts from 0, a renamed one from its old path). A SIZE_CONF line is `files <n> <path
+glob>...` or `functions <n> <path glob>...`, `#` a comment; the first line of its kind whose glob
+matches a path sets that path's cap.
 
 Copy: only in a repo whose <base> has COPY_CONF, and over the code files of <head> (the same three
 languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` for each copy the
