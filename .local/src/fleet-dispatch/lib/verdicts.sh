@@ -298,7 +298,7 @@ skip_exits() {
        | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $gone
     | $ssf[0] as $ss
     | ($kinds | to_entries | map(select(.value.enabled == false and .key != "epic") | {key, value: true}) | from_entries) as $off
-    | .open_of as $parents
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
         and (bench_keyed | not))
     | $by["\(.project)\t\(.id)"] as $d
@@ -482,7 +482,7 @@ ask_stale_skips() {
     $agesf[0] as $ages
     | ($v | map(select(.lane == "agent" and .verdict == "skip" and usable($prules)))
        | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
-    | .open_of as $parents
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not)
         and (.type // "") != "epic" and ($parents[.id] | not) and "\(.type)(\(.area))" != "check(epics)" and (bench_keyed | not))
     | $by["\(.project)\t\(.id)"] as $d | select($d != null)

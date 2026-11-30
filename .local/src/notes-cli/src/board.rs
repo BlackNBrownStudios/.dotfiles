@@ -41,7 +41,10 @@ mod release;
 pub use release::*;
 
 mod ids;
+// The open rows by their #of/ parent in any release: the feed's `open_of`.
+mod open_of;
 pub use ids::*;
+use open_of::open_parents;
 
 pub(crate) mod id_rows;
 
@@ -1089,26 +1092,6 @@ fn epic_ranked(
     rank.prio = prio.unwrap_or(md::PRIORITIES.len() - 1) as u8;
     row.rank = rank.key();
     row
-}
-
-/// The parent each open row of one project dir names in `#of/<id>` (lower-cased), on both
-/// sheets and in any release: the feed's rows hold only the open version, but a row aimed at a
-/// later one still holds its parent open (`settle_children`). An epic's verify names its epic
-/// without being its child ([`crate::epics::is_epic_check`]), so it is left out.
-fn open_parents(dir: &std::path::Path) -> Vec<String> {
-    [Lane::Human, Lane::Agent]
-        .into_iter()
-        .filter_map(|lane| project_tasks::task_sheet(&lane.dir(dir)))
-        .filter_map(|path| fs::read_to_string(path).ok())
-        .flat_map(|content| {
-            sheet::open_rows(&content)
-                .into_iter()
-                .filter(|(_, l)| !crate::epics::is_epic_check(l))
-                .filter_map(|(_, l)| crate::epics::parent_of(l))
-                .map(|p| p.to_lowercase())
-                .collect::<Vec<_>>()
-        })
-        .collect()
 }
 
 /// Every open row of one project dir: its sheet's open version, its agent sheet's, and its

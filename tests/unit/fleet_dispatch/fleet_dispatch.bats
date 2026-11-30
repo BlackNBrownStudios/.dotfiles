@@ -1492,6 +1492,12 @@ game low: fleet, #low, beta, 4d old"
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-6,ap-1,ap-2'
+  # A feed with no open_of (a notes built before it) knows no parent: no row starts, and it says so.
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run cmd_candidates
+  assert_success
+  assert_output --partial 'has no open_of'
+  refute_output --partial '"key":'
 }
 
 @test "size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge" {

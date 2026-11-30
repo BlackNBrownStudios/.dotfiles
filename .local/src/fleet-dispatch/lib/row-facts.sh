@@ -293,9 +293,17 @@ load_extras() {
   local -a ds=()
   for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
   sigs_load "${ds[@]+"${ds[@]}"}"
-  while read -r i; do
-    [ -n "$i" ] && PAR[$i]=1
-  done < <(jq -r '.open_of | keys[]' <<<"$board")
+  # A feed with no open_of (a notes built before it) knows no parent, so it holds every start as a
+  # failed gate read does: a parent read as a leaf runs empty.
+  local pars
+  if pars=$(jq -r 'if has("open_of") then .open_of | keys[] else error("no open_of") end' <<<"$board" 2>/dev/null); then
+    while read -r i; do
+      [ -n "$i" ] && PAR[$i]=1
+    done <<<"$pars"
+  else
+    GATES_FAILED="notes board --json has no open_of, so no parent row is known (an old notes? notes-bootstrap --build-only)"
+    say "$GATES_FAILED, so no board row starts this pass"
+  fi
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
