@@ -675,8 +675,7 @@ def cmd_validate(path, strict=False):
     errors = []
     if strict:
         errors.extend(legibility_errors(doc))
-        errors.extend(expiry_errors(path, doc))
-        errors.extend(route_errors(path, doc))
+        errors.extend(expiry_errors(path, doc) + route_errors(path, doc))
         for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
