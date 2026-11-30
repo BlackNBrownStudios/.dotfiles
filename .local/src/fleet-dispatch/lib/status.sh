@@ -423,6 +423,37 @@ headroom_last() {
   printf '%s\n' "$hr"
 }
 
+# kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
+# epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
+# in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
+# time minus the wake epoch, so a start's own seconds are inside it (an upper bound on kick-to-start).
+# Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
+# The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
+# NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
+# covered_days is the log's whole span of wake-named lines, because the join exists only since
+# 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+kick_lag() {
+  local days=${1:-7} log
+  case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
+  # shellcheck source=/dev/null
+  . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
+  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
+  [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
+    def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
+      | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
+    def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+    ($now - $days * 86400) as $from
+    | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
+        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+    | [$all[] | select(.t >= $from)] as $ev
+    | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
+    | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
+       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
+       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
+    | . + {full_window: (.covered_days >= $days)}' "$log"
+}
+
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
@@ -450,7 +481,8 @@ cmd_stats() {
   case "${1:-}" in
     "") ;;
     --room) headroom_last | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
-    *) echo "usage: fleet-dispatch stats [--room]" >&2; return 2 ;;
+    --kick) shift; kick_lag "$@"; return ;;
+    *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
   now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M')
   hr=$(headroom_last)
