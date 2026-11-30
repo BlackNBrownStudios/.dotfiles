@@ -73,11 +73,12 @@ const bOpt = (list, cur, label) => list.map((v) => {
 
 const B_DLG = "b-new";
 
-// The head: Board over every project's rows, Rows under an opened project with its open count.
-function bHead() {
-  const c = !bOnBoard() && pCard(pst.open);
-  return pageHead(bOnBoard() ? "board" : "p-rows", bOnBoard() ? "Board" : "Rows", c ? c.progress.open : null, dialogButton(B_DLG, "New row"));
-}
+// The head: Board, over every project's rows or an opened project's, one name for one view. Its
+// count is the line under it (hub-core `tasks::count::words`), never a second one here. Refresh
+// sits beside New row: nothing watches the notes vault (dashboards.md rule 9), so a row another
+// session wrote shows only on a read.
+const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
+  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
 // lands (or when it fails) and fills its Project list once it does.
@@ -245,18 +246,19 @@ function bBody() {
   const waiting = bst.feed.inbox || 0;
   // Focus rows are the Daily tab's (hub_core::tasks counts them): All says how many and links there.
   const focus = one ? [] : bst.feed.focus || [];
-  const fbadge = focus.length ? `<a class="btn sm" href="${hrefTo("tab", "daily")}">Daily: ${focus.map((c) => `${esc(c.profile)} ${c.open}`).join(", ")} open</a>` : "";
-  const tiers = bst.feed.tiers ? `; ${esc(bst.feed.tiers)}` : "";
+  const daily = focus.length ? tblLink(hrefTo("tab", "daily"), `Daily ${focus.map((c) => `${c.profile} ${c.open}`).join(", ")}`) : "";
+  // One line, one separator: the chip's count, the tiers (hub-core Tiers::words, `|` already), the
+  // inboxes, the Daily link.
+  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
-  return said + `<div class="muted qstats">${esc(bst.feed.count || "")}${tiers}${waiting ? `, ${waiting} still waiting in the inboxes` : ""} ${fbadge}` +
-    ` <button class="btn sm" id="b-refresh">Refresh</button></div>` +
+  return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
     (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
     (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? `<div class="panel down">The board feed has no ${esc(bEpicGap(t))} column: restart agent-web to match this page.</div>`
         : `<div class="panel scroll"><table class="tbl">${bEpics() ? tblHead(bEpicTable(t), E_COLS) + rows.map(bEpicLine).join("") : tblHead(t, B_COLS) + rows.map(bLine).join("")}</table></div>`
-      : `<div class="card muted">${t.total ? "No row matches." : "No rows."}</div>`);
+      : tblEmpty(t, "No rows."));
 }
 
 function renderBoard() {
