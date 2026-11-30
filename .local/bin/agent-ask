@@ -1950,14 +1950,13 @@ cmd_target() {
 
 # reopen_session <ask file> <claude session> [prompt] [item]: start an ended conversation again, with the
 # prompt as its first message when one is given, working the queue item when one is given (answer_item),
-# and print its jump target. fleet-dispatch start
-# --resume is the one path that opens sessions (restore uses it too); this picks only where: the
-# directory the conversation started in, which `claude --resume` needs to find it, and the world
-# and session that directory routes to, as window ask-<id>. A world session that is up gains the
-# window; one that is not starts with it. A worktree wind-down reaped when the session closed over
-# its ask is put back first (`wt revive`), on the branch the conversation last ran on.
+# and print its jump target. fleet-dispatch start --resume is the one path that opens sessions (restore uses
+# it too); this picks only where: the directory the conversation started in, which `claude --resume` needs,
+# and the world and session it routes to, as window ask-<id>; an answer's reopen (a prompt) is agent work, so
+# one routed off the agents world (a main checkout's, hub: ar-6754) gets its own session there, <session>-ask-<id>.
+# A live world session gains the window, else one starts; a reaped worktree is put back first (`wt revive`).
 reopen_session() {
-  local f="$1" sid="$2" prompt="${3:-}" item="${4:-}" cwd world sess win out
+  local f="$1" sid="$2" prompt="${3:-}" item="${4:-}" cwd world sess win out agents=''
   # A running process outside tmux has no pane to go to, and a second resume would fork it.
   session_alive "$sid" && { echo "session $sid still runs outside tmux; nothing to go to" >&2; return 1; }
   cwd="$(session_cwd "$sid")"
@@ -1976,7 +1975,8 @@ reopen_session() {
   win="ask-$(field "$f" id)"
   # A session a shared blocker attached gets its own window: several can reopen in one world session.
   [ "$sid" = "$(field "$f" claude_session)" ] || win+="-${sid:0:6}"
-  # The item's origin is the ask, so the start records it as agent work, not the human's own resume.
+  # The item's origin is the ask, so the start records agent work, not the human's own resume; with no item it re-attaches the live one.
+  [ -z "$prompt" ] || { agents="$(tmux-world agents)"; [ -z "$agents" ] || [ "$world" = "$agents" ] || { world="$agents" sess="$sess-$win"; }; }
   out="$(env ${item:+START_ORIGIN=ask} fleet-dispatch start --project "$(field "$f" project)" --server "$world" --session "$sess" \
     --window "$win" --cwd "$cwd" --resume "$sid" ${prompt:+--prompt "$prompt"} ${item:+--item "$item"} </dev/null 2>&1)" ||
     { echo "could not reopen: ${out##*$'\n'}" >&2; return 1; }

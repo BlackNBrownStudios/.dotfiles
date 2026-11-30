@@ -55,7 +55,7 @@ One decision list. Walk it top to bottom for every red.
 
 ## Harness changes
 
-- A change to the CI harness or the picker ships with a test and a negative control that proves the test can fail. Why: a gate that cannot fail is not a gate (playground rule 13; dotfiles `shell-test-harness` section 3).
+- A change to the CI harness or the picker ships with a test and a negative control that proves the test can fail, and a fix ships a test that fails without it; in dotfiles the `fail-before` job of `tests.yml` checks that one of the bats cases a fix PR adds or changes under `tests/unit` or `tests/integ` fails on the merge base, and passes a fix PR that changes none (`tests/fail-before.sh`). Why: a gate that cannot fail is not a gate (playground rule 13; dotfiles `shell-test-harness` section 3).
 - A gate that cannot enumerate its inputs fails rather than reporting clean. Why: dotfiles lesson 2026-07-26; a silent empty pick is a green on nothing.
 - A cost or speed change is measured before and after with the same script and window, and the measured number replaces the plan's estimate. Why: a saving measured with another script or window cannot be credited to the lever (skill `ci-cleanup`, Cost step 5, playground `docs/operations/ci-cost.md` log).
 

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# fail-before.sh - a fix's new or changed bats tests must fail on the merge base, for the bug's reason.
+#
+#   fail-before.sh <base>           run them on the merge base of <base> and HEAD; exit 0 when one fails there
+#   fail-before.sh --files <base>   the test files the check reads, one a line relative to the repo; none: nothing to check
+#
+# The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
+# base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
+# but adds or changes a line outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
+# the merge base, so the test meets the code before the fix. At least one case must fail there, and
+# not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
+# missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
+# not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
+# limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
+# check of the output the fix changes. It reads commits only (HEAD against the base), never the working
+# tree, and runs on the host as well as in the test image.
+# Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
+# tests.yml's fail-before job runs it on a pull request whose title type is fix.
+# Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
+# ~/.local/src/docs/ci.md); borrowed from the Agentless reproduction-test filter (ar-6674).
+set -euo pipefail
+
+TESTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+usage() { echo "usage: fail-before.sh [--files] <base rev>" >&2; exit 2; }
+list=
+[ "${1-}" != --files ] || { list=1; shift; }
+[ $# -eq 1 ] && [ -n "$1" ] || usage
+ROOT=$(git -C "$TESTS" rev-parse --show-toplevel) || exit 2
+mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base of $1 and HEAD" >&2; exit 2; }
+short=$(git -C "$ROOT" rev-parse --short "$mb")
+files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
+if [ -n "$list" ]; then
+  [ -z "$files" ] || printf '%s\n' "$files"
+  exit 0
+fi
+[ -n "$files" ] || { echo "fail-before: no new or changed test file under tests/unit or tests/integ"; exit 0; }
+PATTERNS="$TESTS/fail-before.patterns"
+grep -qvE '^(#|$)' "$PATTERNS" || { echo "fail-before: no pattern read from $PATTERNS" >&2; exit 2; }
+BATS="$TESTS/vendor/bats-core/bin/bats"
+[ -x "$BATS" ] || "$TESTS/bootstrap.sh" >&2
+
+# cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
+# only deletes lines touches the block it deleted from. When no block is touched but an added or changed
+# line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
+# outside blocks, or changes only the mode, counts none. raw is the description as written, what bats
+# --filter matches; name is it unescaped, as TAP prints it. A one-line block (@test "x" { true; }) counts.
+cases() {
+  awk 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
+    /^@test[ \t]/ { rest = $0; sub(/^@test[ \t]+/, "", rest); q = substr(rest, 1, 1)
+      if (q == "\"" && match(rest, /^"([^"\\]|\\.)*"/)) name = substr(rest, 2, RLENGTH - 2)
+      else if (q == "\047" && match(rest, /^\047[^\047]*\047/)) name = substr(rest, 2, RLENGTH - 2)
+      else { name = rest; sub(/[ \t]*\{.*$/, "", name) }
+      raw = name
+      if (q == "\"") gsub(/\\"/, "\"", name)
+      start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
+    !open && (FNR in ch) { outside = 1 }
+    open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
+    open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
+    END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
+    <(git -C "$ROOT" diff -U0 "$mb" HEAD -- "$1" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' | awk '{ print $1, ($2 == "" ? 1 : $2) }') \
+    <(git -C "$ROOT" show "HEAD:$1")
+}
+
+# case_verdicts <cases file> <tap file>: "<verdict><TAB><name>[<TAB><line>]" for each case, verdict real,
+# structural (with the line that matched), passed, skipped or absent (no result in the run)
+case_verdicts() {
+  awk -F'\t' -v pats="$PATTERNS" '
+    BEGIN { while ((getline p <pats) > 0) if (p !~ /^(#|$)/) pat[++np] = p }
+    FILENAME == ARGV[1] { want[$2]; order[++nw] = $2; next }
+    /^(not )?ok [0-9]+ / { cur = ""; bad = /^not /; name = $0; sub(/^(not )?ok [0-9]+ /, "", name)
+      skip = !bad && sub(/ # skip( .*)?$/, "", name)
+      if (name in want && !(name in v)) { cur = name; v[name] = bad ? "real" : (skip ? "skipped" : "passed") }
+      next }
+    cur != "" && /^# / && v[cur] == "real" { line = substr($0, 3)
+      for (i = 1; i <= np; i++) if (line ~ pat[i]) { v[cur] = "structural"; why[cur] = line; break } }
+    END { for (i = 1; i <= nw; i++) { n = order[i]; printf "%s\t%s%s\n", (n in v ? v[n] : "absent"), n, (n in why ? "\t" why[n] : "") } }
+  ' "$1" "$2"
+}
+
+tree=$(mktemp -d)
+trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -rf "$tree"; git -C "$ROOT" worktree prune' EXIT
+git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
+# The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
+[ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
+
+total=0 real=0
+while read -r f; do
+  cases "$f" >"$tree/names"
+  [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
+  mkdir -p "$tree/base/${f%/*}"
+  git -C "$ROOT" show "HEAD:$f" >"$tree/base/$f"
+  # One bats run per file over its cases, matched by exact name.
+  re=$(cut -f1 "$tree/names" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
+  (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
+  echo "--- $f on $short" >&2
+  cat "$tree/tap" >&2
+  while IFS=$'\t' read -r verdict name why; do
+    total=$((total + 1))
+    case $verdict in
+      real) real=$((real + 1)); say="fails on base for the bug's reason" ;;
+      structural) say="fails on base from a missing piece, which does not count: $why" ;;
+      passed) say="passed on base" ;;
+      skipped) say="skipped on base" ;;
+      *) say="did not run on base" ;;
+    esac
+    echo "fail-before: $f: \"$name\": $say"
+  done < <(case_verdicts "$tree/names" "$tree/tap")
+done <<<"$files"
+
+if [ "$total" -eq 0 ]; then
+  echo "fail-before: no new or changed case: nothing to check"
+  exit 0
+fi
+if [ "$real" -gt 0 ]; then
+  echo "fail-before: ok, $real of $total new or changed tests fail on base $short for the bug's reason"
+  exit 0
+fi
+echo "fail-before: none of the $total new or changed tests fails on base $short for the bug's reason: a fix's test must fail without the fix, from the bug, not from a missing command, file or helper (tests/fail-before.sh)"
+exit 1
