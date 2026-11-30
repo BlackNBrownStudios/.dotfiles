@@ -524,8 +524,11 @@ proj_hi() {
 #     project at HEAD and each remote tip (the other host's row is already published), and every other
 #     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it.
 #  2. The text merge; a conflict in it falls back to the union of both sides' lines.
-#  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's,
-#     else the first.
+#  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
+#     when both do, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: a
+#     host's start beat the other host's merged close, and the row stood open with its work landed), else
+#     the first. A reopen of a closed row beats an edit of it. The losing copy's text edit is dropped, logged
+#     as below.
 # So two hosts' rows both stay and the sync goes on. The old id is logged: a queue item that names it
 # (`--row`, `Task:`) must be pointed at the new one.
 cmd_merge_board() {
@@ -588,17 +591,26 @@ cmd_merge_board() {
     [ $? -lt 128 ] || { rm -rf "$tmp"; return 1; }
   fi
   awk -v re="$rowid" -F'\t' '
+    # box <line>: its checkbox character, "x" for a closed row
+    function box(s) { return match(s, /^[ \t]*- \[.\]/) ? tolower(substr(s, RSTART + RLENGTH - 2, 1)) : "" }
     FILENAME == bf { basefirst[$1] = $2; bc[$1]++; next }
     { L[++n] = $0
       if (match($0, re)) {
         cur = substr($0, RSTART + 8, RLENGTH - 8); k[cur]++; curk = k[cur]
         if (!(cur in basefirst) || basefirst[cur] != $0) changed[cur, curk] = 1
+        rowbox[cur, curk] = box($0)
         who[n] = cur; ord[n] = curk
         isrow[n] = 1
       } else if ($0 ~ /^[ \t]/ || $0 == "") { who[n] = cur; ord[n] = curk; if ($0 != "" && cur != "") hascont[cur, curk] = 1 }
       else cur = "" }
     END {
-      for (id in k) if (k[id] > 1 && bc[id] <= 1) { keep[id] = 1; for (j = 1; j <= k[id]; j++) if ((id, j) in changed) { keep[id] = j; break } }
+      for (id in k) if (k[id] > 1 && bc[id] <= 1) {
+        keep[id] = 1; best = -1; bb = (id in basefirst) ? box(basefirst[id]) : ""
+        for (j = 1; j <= k[id]; j++) if ((id, j) in changed) {
+          sc = (rowbox[id, j] != bb) + (rowbox[id, j] == "x" && bb != "x")
+          if (sc > best) { best = sc; keep[id] = j }
+        }
+      }
       for (i = 1; i <= n; i++) {
         id = who[i]
         if (id == "" || !(id in keep)) { print L[i]; continue }
