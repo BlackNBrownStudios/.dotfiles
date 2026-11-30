@@ -39,6 +39,7 @@
 #        · root <name> · goto <name> <session> · open <name> <file> [line]
 #        - goto <host>@<server>/<session>[:<window>]  (a fleet worker's session, over ssh)
 #        · land <name> <last|root|session[:window]> · back · mark
+#        - recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
 #        - hop-take <token>  (reads what a world key pressed in a hopped worker session asked for)
 #        - board (Prefix+i), sessionize (Prefix+f)
 #        · reload
@@ -393,7 +394,95 @@ cmd_mark() {
         _mark_one "$t" "$srv" "$sess" "$win"
     done < <(tmux -L "$srv" list-clients -t "=$sess" -F '#{client_tty}'$'\t''#{window_id}' 2>/dev/null)
   } 9>>"$PLACES_DIR/.lock"
+  _seen "$srv" "$sess"
   return 0
+}
+
+# Sessions you were in, kept past the session: `tmx recent` reopens one that has since closed
+# (a wind-down, a kill-server, a reboot). tmux keeps nothing of a closed session, so every
+# arrival (cmd_mark) refreshes one record per session: "<epoch> <server> <session> <dir>".
+# Its time is the last visit, which is when a session you closed was last on screen.
+SEEN_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tmx/sessions"
+RECENT_DAYS=7
+
+_seen_file() { printf '%s/%s__%s\n' "$SEEN_DIR" "$1" "${2//[^A-Za-z0-9._-]/_}"; }
+
+# _seen <server> <session> -- stamp now and the session's start directory. Its own temp name
+# and a rename, so a reader never sees half a record.
+_seen() {
+  local srv="$1" sess="$2" dir f
+  dir="$(tmux -L "$srv" display-message -p -t "=$sess:" '#{session_path}' 2>/dev/null)"
+  [ -n "$dir" ] || return 0
+  mkdir -p "$SEEN_DIR" 2>/dev/null || return 0
+  f="$(_seen_file "$srv" "$sess")"
+  { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$srv" "$sess" "$dir" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null ||
+    rm -f "$f.$$"
+  return 0
+}
+
+# _recent_rows -- "<epoch> <server> <session> <dir>" for each session seen in the last
+# RECENT_DAYS that is not running now and whose directory still exists, newest first. Records
+# older than the window are deleted here: nothing else prunes them.
+_recent_rows() {
+  local f t srv sess dir cut
+  cut=$(( $(date +%s) - RECENT_DAYS * 86400 ))
+  for f in "$SEEN_DIR"/*__*; do
+    [ -f "$f" ] || continue
+    IFS=$'\t' read -r t srv sess dir < "$f" || continue
+    [[ "$t" =~ ^[0-9]+$ ]] && [ -n "$srv" ] && [ -n "$sess" ] || continue
+    if [ "$t" -lt "$cut" ]; then rm -f "$f"; continue; fi
+    [ -d "$dir" ] || continue
+    tmux -L "$srv" has-session -t "=$sess" 2>/dev/null && continue
+    printf '%s\t%s\t%s\t%s\n' "$t" "$srv" "$sess" "$dir"
+  done | sort -t$'\t' -k1,1nr
+}
+
+# _age <epoch> -- "5m", "3h", "2d" since then.
+_age() {
+  local s=$(( $(date +%s) - $1 ))
+  if   [ "$s" -lt 3600 ];  then printf '%dm' $(( s / 60 ))
+  elif [ "$s" -lt 86400 ]; then printf '%dh' $(( s / 3600 ))
+  else printf '%dd' $(( s / 86400 )); fi
+}
+
+# _recent_display -- the rows as "<age>  <server>/<session>  <dir>" columns, tab-led by the
+# row itself so a picker can hand the whole row back.
+_recent_display() {
+  local t srv sess dir tilde='~'
+  while IFS=$'\t' read -r t srv sess dir; do
+    printf '%s\t%s\t%s\t%s\t%-4s %s/%s  %s\n' "$t" "$srv" "$sess" "$dir" "$(_age "$t")" "$srv" "$sess" "${dir/#$HOME/$tilde}"
+  done
+}
+
+# _reopen <server> <session> <dir> -- build the session again where it was, then go to it.
+_reopen() {
+  local srv="$1" sess="$2" dir="$3"
+  tmux -L "$srv" has-session -t "=$sess" 2>/dev/null ||
+    tmux -L "$srv" new-session -d -s "$sess" -c "$dir" || die "could not start $srv/$sess in $dir"
+  _enter "$srv" "$sess"
+}
+
+# recent [--list | <session>] -- a session closed in the last RECENT_DAYS days, back where it
+# was: the same name, on the same server, in the same directory. It is a new shell: what ran
+# in its windows is not restored. No argument picks from a list; a name takes the newest match.
+cmd_recent() {
+  local arg="${1:-}" rows t srv sess dir
+  rows="$(_recent_rows)"
+  case "$arg" in
+    --list) [ -z "$rows" ] || _recent_display <<<"$rows" | cut -f5; return 0 ;;
+    '')
+      [ -n "$rows" ] || { echo "tmx: no session closed in the last $RECENT_DAYS days"; return 0; }
+      command -v fzf >/dev/null 2>&1 || die "fzf not installed (tmx recent --list works without it)"
+      local choice
+      choice="$(_recent_display <<<"$rows" | fzf --reverse --border --no-sort --delimiter=$'\t' --with-nth=5 \
+        --prompt='reopen > ' --header='Enter: reopen it where it was . Esc: cancel')"
+      [ -n "$choice" ] || return 0
+      IFS=$'\t' read -r t srv sess dir _ <<<"$choice" ;;
+    *)
+      IFS=$'\t' read -r t srv sess dir <<<"$(awk -F'\t' -v n="$arg" '$3 == n { print; exit }' <<<"$rows")"
+      [ -n "$sess" ] || die "no session '$arg' closed in the last $RECENT_DAYS days (tmx recent --list)" ;;
+  esac
+  _reopen "$srv" "$sess" "$dir"
 }
 
 # back -- Prefix+L: go to the place before this one. A window that has closed since means its
@@ -1211,6 +1300,7 @@ main() {
     open)         shift; cmd_open "${1:-}" "${2:-}" "${3:-}" ;;
     land)         shift; cmd_land "${1:-}" "${2:-last}" ;;
     back)         cmd_back ;;
+    recent)       shift; cmd_recent "${1:-}" ;;
     board)        cmd_board ;;
     hop-take)     shift; cmd_hop_take "${1:-}" ;;
     sessionize)   shift; exec "${SELF%/*}/sessionizer.sh" "$@" ;;
