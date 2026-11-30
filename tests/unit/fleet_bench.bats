@@ -4991,23 +4991,17 @@ LIB
   # the last pass tagged from 04:30Z to 04:36Z on the 30th, in the record's own form (nanoseconds, a local
   # offset); d-2 was added before it, d-3 while it ran (it read the board at the start, so never saw d-3);
   # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
-  # d-5 on the 30th, d-6 says neither; d-7 was added before the pass but moved to this project after it
-  # started, so that board never had it when the pass read it (ar-6525); d-8 moved before it, with no add
+  # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
     {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
-    {project: "game", id: "d-6", lane: "agent", state: "open", untriaged: true, tags: []},
-    {project: "game", id: "d-7", lane: "agent", state: "open", untriaged: true, tags: []},
-    {project: "game", id: "d-8", lane: "agent", state: "open", untriaged: true, tags: []}]' "$BJSON" > "$BJSON.new"
-  mv "$BJSON.new" "$BJSON"
+    ("d-6", "d-7", "d-8" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
-    jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}'
-    jq -cn '{ts: "2026-11-30T05:00:00Z", action: "rehomed", from: "other", to: "game", id: "d-7", by: "s2"}'
-    jq -cn '{ts: "2026-11-29T12:00:00Z", action: "rehomed", from: "other", to: "game", id: "d-8", by: "s2"}'
+    jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}, ({ts: "2026-11-30T05:00:00Z", id: "d-7"}, {ts: "2026-11-29T12:00:00Z", id: "d-8"} | . + {action: "rehomed", from: "other", to: "game", by: "s2"})'
     jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
