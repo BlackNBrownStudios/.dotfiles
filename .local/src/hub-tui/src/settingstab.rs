@@ -1,0 +1,209 @@
+//! The Settings tab: every operator-tunable value the fleet reads at run time
+//! (`hub_core::settings_page`, the one read agent-web draws too), the value in force, where it came
+//! from and its default, one table per group. Read-only here: a value is set, ended and its
+//! history read in agent-web's Settings or with the `settings` CLI (the one writer).
+
+use hub_core::layout::{self, Tab};
+use hub_core::settings_page::{Item, Page};
+use ratatui::text::{Line, Span};
+
+use crate::fit::{cell, clip_line, wrap, Table};
+use crate::fmt::Palette;
+use crate::innertabs;
+
+/// `--once --tab settings`: the page as plain lines; the exit code is the read's.
+pub fn print(p: Palette, w: usize, out: &mut impl std::io::Write) -> i32 {
+    let page = hub_core::settings_page::read(&hub_core::session_actions::System);
+    for l in lines(Some(&page), "", p, w) {
+        let _ = writeln!(out, "{}", crate::fit::plain(&l));
+    }
+    i32::from(page.error.is_some())
+}
+
+pub fn tab() -> &'static Tab {
+    layout::resolve("settings").expect("hub_core::layout has a settings tab")
+}
+
+/// The tally line above the tables: what is set off its default, and what needs the operator.
+fn tally(page: &Page, p: Palette, w: usize) -> Line<'static> {
+    let t = &page.tally;
+    let mut spans = vec![Span::raw(format!(
+        "{} settings, {} off default, {} windows",
+        t.total, t.overridden, t.windows
+    ))];
+    if !t.next_end_text.is_empty() {
+        spans.push(Span::raw(format!(", next ends {}", t.next_end_text)));
+    }
+    if t.stale > 0 {
+        spans.push(Span::styled(format!(", {} stale", t.stale), p.warn()));
+    }
+    if t.unreadable > 0 {
+        spans.push(Span::styled(
+            format!(", {} unreadable", t.unreadable),
+            p.bad(),
+        ));
+    }
+    clip_line(Line::from(spans), w)
+}
+
+fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
+    let level = match i.level {
+        "bad" => p.bad(),
+        "warn" => p.warn(),
+        _ => ratatui::style::Style::new(),
+    };
+    let source = if i.overridden {
+        ratatui::style::Style::new()
+    } else {
+        p.dim()
+    };
+    vec![
+        cell(i.key.clone(), p.head()),
+        cell(i.value_text.clone(), level),
+        cell(i.source_text.clone(), source),
+        i.default_text.clone().into(),
+        cell(i.range.clone(), p.dim()),
+    ]
+}
+
+/// The body: the strip, the tally, then each group's heading, table and the notes of the settings
+/// that carry one (a stale override, an unreadable value).
+pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![innertabs::strip(tab(), on, &[], p, w)];
+    let Some(page) = page else {
+        out.push(Line::styled("Reading the settings...", p.dim()));
+        return out;
+    };
+    if let Some(why) = &page.error {
+        out.push(clip_line(Line::styled(why.clone(), p.bad()), w));
+        return out;
+    }
+    out.push(tally(page, p, w));
+    out.push(Line::raw(""));
+    for g in &page.groups {
+        out.push(clip_line(
+            Line::styled(
+                format!(
+                    "{}  {} settings",
+                    g.title.text().to_uppercase(),
+                    g.items.len()
+                ),
+                p.dim(),
+            ),
+            w,
+        ));
+        out.extend(
+            Table {
+                header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "RANGE"],
+                rows: g.items.iter().map(|i| row(i, p)).collect(),
+                keep: vec![0, 1, 2, 3, 4],
+                right: vec![1, 3],
+                ..Default::default()
+            }
+            .fit(w, p.head()),
+        );
+        for i in g.items.iter().filter(|i| !i.note.is_empty()) {
+            let style = if i.level == "bad" { p.bad() } else { p.warn() };
+            for l in wrap(&[format!("{}: {}", i.key, i.note.full())], " ", w) {
+                out.push(clip_line(Line::styled(l, style), w));
+            }
+        }
+        out.push(Line::raw(""));
+    }
+    out.push(clip_line(
+        Line::styled(
+            "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
+            p.dim(),
+        ),
+        w,
+    ));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_core::display::Shown;
+    use hub_core::settings_page::{Group, Tally};
+
+    fn item(key: &str, value: &str, overridden: bool, note: &str, level: &'static str) -> Item {
+        Item {
+            key: key.into(),
+            value_text: value.into(),
+            source_text: if overridden { "override" } else { "default" }.into(),
+            default_text: "200".into(),
+            range: "0 to 1000".into(),
+            overridden,
+            note: Shown::note(note),
+            level,
+            ..Item::default()
+        }
+    }
+
+    fn page() -> Page {
+        Page {
+            error: None,
+            tally: Tally {
+                total: 2,
+                overridden: 1,
+                windows: 0,
+                stale: 1,
+                ..Tally::default()
+            },
+            groups: vec![Group {
+                id: "pace".into(),
+                title: Shown::name("Pace"),
+                items: vec![
+                    item(
+                        "pace.BURN_OVER_PCT",
+                        "400",
+                        true,
+                        "a standing override is a second default: settings promote pace.BURN_OVER_PCT makes it the default, settings end pace.BURN_OVER_PCT drops it",
+                        "warn",
+                    ),
+                    item("pace.RESERVE_PCT", "10", false, "", "ok"),
+                ],
+            }],
+        }
+    }
+
+    fn text(l: &[Line<'static>]) -> String {
+        l.iter()
+            .map(crate::fit::plain)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_tab_shows_each_group_its_tally_and_a_stale_override_note() {
+        let s = text(&lines(Some(&page()), "", Palette::default(), 100));
+        assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
+        assert!(
+            s.contains("2 settings, 1 off default, 0 windows, 1 stale"),
+            "{s}"
+        );
+        assert!(s.contains("PACE  2 settings"), "{s}");
+        assert!(
+            s.contains("pace.RESERVE_PCT") && s.contains("0 to 1000"),
+            "{s}"
+        );
+        assert!(s.contains("settings promote pace.BURN_OVER_PCT"), "{s}");
+        // the control: a setting with no note adds no note line
+        assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
+    }
+
+    #[test]
+    fn an_unread_registry_says_so_and_a_failed_read_says_why() {
+        let s = text(&lines(None, "", Palette::default(), 80));
+        assert!(s.contains("Reading the settings"), "{s}");
+        let bad = Page {
+            error: Some("settings: boom".into()),
+            ..Page::default()
+        };
+        let s = text(&lines(Some(&bad), "", Palette::default(), 80));
+        assert!(
+            s.contains("settings: boom") && !s.contains("0 settings"),
+            "{s}"
+        );
+    }
+}

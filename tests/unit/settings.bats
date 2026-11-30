@@ -317,6 +317,101 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   [[ "$stderr" == *"cannot read the settings registry $SANDBOX/no-registry.json"* ]] || fail "$stderr"
 }
 
+@test "settings stale lists a standing override older than stale_days, never a window or a young one, and --json carries the number" {
+  D=86400
+  run "$ST" stale
+  assert_success
+  assert_output ''
+  printf '%s\n' "pace.RESERVE_PCT|20|$((SETTINGS_NOW - 14 * D))||hand" "$K|300|$((SETTINGS_NOW - 15 * D - 60))||agent-web" \
+    "pace.ACTIVE_MIN|30|$((SETTINGS_NOW - 30 * D))|$((SETTINGS_NOW + H))|hand" > "$SETTINGS_OVERRIDES"
+  run "$ST" stale
+  assert_failure 1
+  # 14 days to the second is not over it; 15 is; a window of any age is not an override left standing
+  assert_output --partial "$K 300: standing since"
+  assert_output --partial "(15 days, over 14); settings promote $K folds it into its default, settings end $K drops it"
+  refute_output --partial RESERVE_PCT
+  refute_output --partial ACTIVE_MIN
+  run "$ST" --json
+  assert_success
+  assert_equal "$(jq .stale_days <<<"$output")" 14
+  run "$ST" stale extra
+  assert_failure 2
+  # negative control: ending it clears the trip
+  run "$ST" end $K
+  run "$ST" stale
+  assert_success
+}
+
+# promote_repo -> a git checkout of the pace conf with a local origin, and a gh stub that records its argv
+promote_repo() {
+  PR="$SANDBOX/repo"
+  mkdir -p "$PR/.config/claude-acct" "$SANDBOX/stubbin"
+  git init -q --bare -b main "$SANDBOX/origin.git"
+  git init -q -b main "$PR"
+  cp "$CONF" "$PR/.config/claude-acct/pace.conf"
+  git -C "$PR" add -A
+  git -C "$PR" -c user.name=t -c user.email=t@t commit -qm seed
+  git -C "$PR" remote add origin "$SANDBOX/origin.git"
+  git -C "$PR" push -q origin main
+  printf '#!/bin/sh\necho "gh $*" >> "%s/gh.log"\necho https://example.test/pr/1\n' "$SANDBOX" > "$SANDBOX/stubbin/gh"
+  chmod +x "$SANDBOX/stubbin/gh"
+  export PATH="$SANDBOX/stubbin:$PATH" SETTINGS_REPO="$PR" SETTINGS_WORKTREES="$SANDBOX/wts"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+}
+
+@test "settings promote cuts a PR that writes the standing override into the conf line, and its body ends the override on merge" {
+  promote_repo
+  run "$ST" set $K 777
+  assert_success
+  run "$ST" promote $K --dry-run
+  assert_success
+  assert_output --partial "BURN_OVER_PCT=$DEFAULT -> BURN_OVER_PCT=777"
+  [ ! -e "$SANDBOX/wts" ]
+  run "$ST" promote $K
+  assert_success
+  assert_output --partial "https://example.test/pr/1"
+  wt="$SANDBOX/wts/repo-promote-pace-burn-over-pct"
+  assert_equal "$(sed -n 's/^BURN_OVER_PCT=//p' "$wt/.config/claude-acct/pace.conf")" 777
+  # only that line changed, on a branch pushed to origin; the checkout the registry names is untouched
+  assert_equal "$(git -C "$wt" diff --numstat origin/main HEAD | cut -f1,2)" "$(printf '1\t1')"
+  git -C "$SANDBOX/origin.git" rev-parse --verify -q settings-promote-pace-burn-over-pct
+  assert_equal "$(sed -n 's/^BURN_OVER_PCT=//p' "$PR/.config/claude-acct/pace.conf")" "$DEFAULT"
+  grep -q "After deploy: settings end $K" "$SANDBOX/gh.log"
+  # the override is still in force until the PR merges
+  assert_equal "$(settings_get $K)" 777
+  # a second promote of the same key names the open one
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "an earlier promote of $K is open"
+}
+
+@test "settings promote refuses a key with no standing override, one already at its default, a window, and a registry-default key" {
+  promote_repo
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "no standing override to promote"
+  run "$ST" set $K "$DEFAULT"
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "already its default"
+  run "$ST" set $K 5 --for 1h
+  run "$ST" end $K
+  run "$ST" set $K 5 --for 1h
+  run "$ST" promote $K
+  assert_failure 1
+  assert_output --partial "no standing override to promote"
+  run "$ST" promote NO_SUCH_KEY
+  assert_failure 1
+  assert_output --partial "is not a setting"
+  jq '.settings += [{key: "t.COUNT", type: "int", min: 0, max: 5, default: 2}]' "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json"
+  run "$ST" set t.COUNT 4
+  run "$ST" promote t.COUNT
+  assert_failure 1
+  assert_output --partial "private repo"
+  [ ! -e "$SANDBOX/wts" ]
+}
+
 # A runner group: one conf per runner id (`confs.runner.dir` + `file`), a row's default being that
 # runner's conf line or, for a runner whose conf lacks it, the row's own.
 runner_registry() {

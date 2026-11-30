@@ -4,7 +4,7 @@ use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 22] = [
+const WARMED: [&str; 23] = [
     "actions",
     "agents",
     "alerts",
@@ -22,6 +22,7 @@ const WARMED: [&str; 22] = [
     "releases-card",
     "schedules",
     "session-table",
+    "settings",
     "shepherd-stats",
     "stack",
     "suites-newest",
@@ -460,10 +461,10 @@ fn a_retry_drops_gone_projects_and_a_late_start_adds_new_ones() {
 }
 
 #[test]
-fn settings_overrides_is_costs_and_its_temp_file_is_nothing() {
+fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
     assert_eq!(
         classify(&settings_overrides()).as_deref(),
-        Some(COSTS_EVENT)
+        Some(SETTINGS_EVENT)
     );
     assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
