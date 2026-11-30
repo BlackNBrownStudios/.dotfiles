@@ -671,7 +671,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
 # 2026-11-26 (ar-6265): fleet-bench filed the board-chain check row on the agent board, the judge skipped it
 # needs-person, and skip_exits moved it to the sheet; triage dropped that copy and filed it again, an add and a
 # drop on every pass. Triage's route owns a keyed row's lane, so no exit here touches one.
-@test "skip_exits: a row fleet-bench triage filed by key takes no exit, whatever its skip; a plain row with the same skip still does (ar-6265)" {
+@test "skip_exits: a row fleet-triage triage filed by key takes no exit, whatever its skip; a plain row with the same skip still does (ar-6265)" {
   exits_fixture
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
   row game agent gk-2 "- [ ] check(alert): game Disk firing since 2026-11-25 #size/l $T <!-- id:gk-2 -->"
@@ -2036,7 +2036,7 @@ EOF
 }
 
 # promote --dispatch is a capped pull like dispatch's own, where a caller with no queue item is otherwise
-# the human's hand start: fleet-bench triage promotes its reds with it, so the cap holds them (ar-3659).
+# the human's hand start: fleet-triage triage promotes its reds with it, so the cap holds them (ar-3659).
 # NEGATIVE CONTROL: with --dispatch ignored, the promote queues past the cap and this fails.
 @test "fleet-dispatch promote --dispatch is held at the cap; the human's Start is not" {
   unset AGENT_QUEUE_ITEM AGENT_QUEUE_PULL   # the human at a terminal, whatever session runs the suite

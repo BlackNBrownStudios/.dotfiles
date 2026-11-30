@@ -12,7 +12,7 @@
 # Readers: fleet-bench; agentctl-inbox-triage, whose plain --backlog pass leaves these rows
 # alone, since a rewritten prefix is a row fleet-bench can neither refresh nor close (ar-2482: 54
 # rows lost theirs on 2026-11-15); and fleet-dispatch, whose skip exits leave a keyed row's lane to
-# fleet-bench triage's route (ar-6265). A new key shape in fleet-bench is added here;
+# fleet-triage triage's route (ar-6265). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
 #

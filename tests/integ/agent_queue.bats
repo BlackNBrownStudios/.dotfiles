@@ -2158,7 +2158,7 @@ nrun() {
   [ "$(field "$(item running e)" end_reason)" = limit ]
 }
 
-# ar-4215: fleet-bench triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
+# ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
 @test "set proves_at takes a UTC time and refuses any other shape" {
   "$AQ" add --project game --running --slug p "p" >/dev/null
   run "$AQ" set p proves_at=tomorrow

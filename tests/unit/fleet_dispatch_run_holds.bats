@@ -192,13 +192,13 @@ chain_phase() {
   assert_output ''
 }
 
-# 2026-11-06 (P3 live): the pass's own fleet-bench triage reported NOOP under AGENTCTL_NAME=fleet-dispatch,
+# 2026-11-06 (P3 live): the pass's own fleet-triage triage reported NOOP under AGENTCTL_NAME=fleet-dispatch,
 # which ended the hold at the top of every pass, so the Stopped line never reached its threshold.
-@test "the pass's fleet-bench triage reports under its own name and leaves the hold standing" {
+@test "the pass's fleet-triage triage reports under its own name and leaves the hold standing" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
   export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
-  stub fleet-bench '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
+  stub fleet-triage '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED

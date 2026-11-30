@@ -355,7 +355,7 @@ cmd_run() {
   # Transcript metrics, one file per due session. A pruned transcript yields null
   # metrics rather than a skipped session: the registry row (cost, edits) still counts.
   # Lessons that carry a sig, read once: each transcript counts its hits (lesson_hits), and
-  # fleet-bench retro turns a lesson recurring in two sessions into a guard row.
+  # fleet-triage retro turns a lesson recurring in two sessions into a guard row.
   local row sid tr n=0 sigs
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
   : > "$work/links.jsonl"

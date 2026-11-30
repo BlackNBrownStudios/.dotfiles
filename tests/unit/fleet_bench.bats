@@ -1391,7 +1391,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_line '| buzzes_per_day | 63.1 | 28.5 | max 15 | past |'
   assert_line '| comms_pass_pct | 61 | 40 | min 60 | ok |'
   assert_line '| rows_pass_pct | - | - | - | - |'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" buzzes_per_day
 }
@@ -1408,7 +1408,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_line '| ask_answered_pct | 52 | 0 | min 50 | ok |'
   refute_line --partial ask_false_defer_pct
   assert_line '| ask_unclear_pct | - | - | - | - |'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" judge_precision
 }
@@ -1514,7 +1514,7 @@ ask_row() {
   run "$SUBJECT" kpi
   assert_line '| human_answered_per_day | 1.1 | 0.3 | max 0.2 | past |'
   assert_line '| ask_wait_p90_min | 60 | 60 | max 10000 | ok |'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" human_answered_per_day
 }
@@ -1530,7 +1530,7 @@ ask_row() {
   assert_line '| runner_score_inbox_triage | 0 | 12.5 | - | - |'
   assert_line '| runner_score_inbox_plan | 80 | - | min 70 | ok |'
   printf '%s\n' runner_score_inbox_triage_min=70 >> "$KPI_THRESHOLDS"
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" runner_score_inbox_triage
 }
@@ -1669,7 +1669,7 @@ tok_fixture() {
   kpi_setup; tok_fixture
   claim ar-7 locate_read_share 0.6 max 0.35 20
   closed '{id: "ar-7", action: "done", why: "pr:991", ts: ago(15)}'
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   run jq -c 'select(.type == "verdict") | [.subject, .kpi, .verdict, .from, .after]' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '["ar-7","locate_read_share","improved",0.6,0.52]'
@@ -1716,12 +1716,12 @@ tok_fixture() {
   triage_setup
   watch nightly TRIP -25200 urgent
   printf 'TRIP exit 1 (want 0)\nnoise\n\n[2026-10-30T03:00:00] pod web-1234 failed #7 at /var/run/x\n' > "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'why: pod web-N failed N at P, evidence: watch-companion-loop list --long nightly #high'
   first=$output
   sed -i 's/1234/5678/; s/#7/#9/' "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_equal "$output" "$first"
 }
 
@@ -1729,7 +1729,7 @@ tok_fixture() {
   triage_setup
   watch release-runs TRIP -25200 high
   printf 'TRIP exit 1 (want 0)\nOK  release.yml: success on main\nRED steam.yml: failure on main\nRED ios-release.yml: failure on main\nOK  Multi (all) of a tag: no run in 72 h\n' > "$TRIAGE_WATCH_STATE/release-runs.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'expected: release-runs is healthy., why: RED steam.yml: failure on main, evidence:'
 }
@@ -1738,11 +1738,11 @@ tok_fixture() {
   triage_setup
   watch spend TRIP -25200 urgent
   printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$TRIAGE_WATCH_STATE/spend.quarantine"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   printf '%s ar-1 %s waits on the provider\n' $((T0 - 60)) "$T0" > "$TRIAGE_WATCH_STATE/spend.quarantine"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since '
 }
@@ -1754,36 +1754,36 @@ tok_fixture() {
   printf 'TRIP exit 1\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$q.quarantine.covers"
   # the same red at a new time and share: covered, no row
   printf 'TRIP exit 1\nRED lazer over budget at 2026-11-21T08:13 (97%%)\n' > "$q.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   # a red the quarantine was not taken on: one row, its why the new red and the owner
   printf 'TRIP exit 1\nRED main over budget at 2026-11-21T08:13 (99%%)\nRED lazer over budget at 2026-11-21T08:13 (97%%)\n' > "$q.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since .*why: RED main over budget at N-N-NTN:N \(N%\) \(not covered by the quarantine ar-1 holds\)'
   [ "$(grep -c '^check(watch): spend' <<<"$output")" -eq 1 ]
   # taken on both, the pair reordered with new times and shares: covered, no row
   printf 'RED main over budget at 2026-11-20T10:00 (90%%)\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$q.quarantine.covers"
   printf 'RED lazer over budget at 2026-11-22T01:02 (98%%)\nRED main over budget at 2026-11-22T01:02 (99%%)\n' > "$q.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   # the same shape on another unit is another red: covered only by its own name
   printf 'RED unit a.service failed\n' > "$q.quarantine.covers"
   printf 'RED unit b.service failed\n' > "$q.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since .*why: RED unit b.service failed \(not covered by the quarantine ar-1 holds\)'
   # covers that name no red (taken on no evidence) cover whatever is red, as a quarantine from
   # before covers files does
   : > "$q.quarantine.covers"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   printf 'RED disk full on /dev/sda1\n' > "$q.out"
   rm "$q.quarantine.covers"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
 }
@@ -1792,17 +1792,17 @@ tok_fixture() {
   triage_setup
   watch preview TRIP -25200 high
   mv "$TRIAGE_WATCHES/preview.yaml" "$TRIAGE_WATCHES/preview.yaml.paused"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): preview'
   # the row a watch filed before its pause retires, as a recovered one does
   board_row ' ' 'check(watch): preview tripped since 2026-11-01, expected: preview is healthy.'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): preview tripped since'
   sed -i '/preview tripped since/d' "$BOARD"
   mv "$TRIAGE_WATCHES/preview.yaml.paused" "$TRIAGE_WATCHES/preview.yaml"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
@@ -1823,7 +1823,7 @@ tok_fixture() {
   watch spend TRIP -25200 urgent    # 7h: a row
   watch nightly TRIP -600 high      # 10m: inside the flap window, no row
   watch drift OK -90000 normal      # OK: no row
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'fix(runner): alpha is STALLED: 2026-10-30 lock held 40m #low'
   assert_line 'fix(runner): beta is FAILED: 2026-10-30 why: no answer block #high'
@@ -1837,7 +1837,7 @@ tok_fixture() {
   assert_output 1
   run grep -Ec -- ' (add|edit|done|drop) ' "$NLOG"
   assert_output 0
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'fix(runner): alpha is\|fix(runner): beta is\|fix(unit): foo\|check(watch): spend' "$BOARD"
   assert_output 4
@@ -1846,7 +1846,7 @@ tok_fixture() {
   run outcome
   assert_output WORKED
   : > "$NLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -Ec -- ' (add|edit|done|drop) ' "$NLOG"
   assert_output 0
@@ -1857,7 +1857,7 @@ tok_fixture() {
 @test "triage: a gone unit whose reset-failed fails is still filed" {
   triage_setup
   echo 'stuck.service exit-code not-found' > "$SANDBOX/failed"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'reset: could not reset-failed stuck.service'
   run grep -c 'fix(unit): stuck.service failed' "$BOARD"
@@ -1868,7 +1868,7 @@ tok_fixture() {
   triage_setup
   printf '%s\n' 'run-p2794638-i409215738.service exit-code loaded' 'run-u77.service exit-code loaded' \
     'run-p1-i2.scope resources loaded' 'run-me.service exit-code loaded' > "$SANDBOX/failed"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'fleet-bench: reset: run-p2794638-i409215738.service failed: exit-code, a hand systemd-run with no --collect; dry run, not reset'
   assert_line 'fleet-bench: reset: run-u77.service failed: exit-code, a hand systemd-run with no --collect; dry run, not reset'
@@ -1877,7 +1877,7 @@ tok_fixture() {
   # a scope is a fleet caller's own (store-sync, fleet-dispatch), and a named unit is not a hand one
   assert_line 'fix(unit): run-p1-i2.scope failed: resources #high'
   assert_line 'fix(unit): run-me.service failed: exit-code #high'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cut -d' ' -f1 "$SANDBOX/failed"
   assert_output "$(printf '%s\n' run-p1-i2.scope run-me.service)"
@@ -1891,7 +1891,7 @@ tok_fixture() {
   board_row ' ' 'fix(unit): gone.service failed: exit-code, the unit file is gone'
   board_row ' ' 'fix(unit): fixed.service failed: exit-code'
   board_row '/' 'fix(unit): started.service failed: exit-code'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'fix(unit): gone\|fix(unit): fixed' "$BOARD"
   assert_output 0
@@ -1907,7 +1907,7 @@ tok_fixture() {
   triage_setup
   board_row ' ' 'fix(unit): fixed.service failed: exit-code'
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/systemctl-stub"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'fix(unit): fixed' "$BOARD"
   assert_output 1
@@ -1916,12 +1916,12 @@ tok_fixture() {
 @test "triage: nothing at fault is a NOOP that writes nothing to the board" {
   triage_setup
   watch drift OK -90000 normal
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'no runner, unit, watch or log error at fault'
   run grep -Ec -- ' (add|edit|done|drop) ' "$NLOG"
   assert_output 0
-  run "$SUBJECT" triage --bogus
+  run "$SUBJECT_TRIAGE" triage --bogus
   assert_failure 2
 }
 
@@ -1933,13 +1933,13 @@ board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOAR
   watch drift OK -90000 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   board_row ' ' 'fix(hold): liveness-179 went red after cleanup merges nc-76 (pr 1 at abc)'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
   assert_line 'retire: fix(hold): liveness-179 went red'
   run grep -Ec -- ' (add|edit|done|drop) ' "$NLOG"
   assert_output 0
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'tripped since\|went red' "$BOARD"
   assert_output 0
@@ -1965,7 +1965,7 @@ board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOAR
   watch sheet OK -90000 normal
   board_row '/' 'check(watch): idle tripped since 2026-11-01, expected: idle is healthy.'
   BOARD="$BOARD.agent-runtime" board_row '/' 'check(watch): sheet tripped since 2026-11-01, expected: sheet is healthy. <!-- id:ar-9003 -->'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
   refute_line 'retire: check(watch): load tripped since'
@@ -1973,7 +1973,7 @@ board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOAR
   refute_line 'retire: check(watch): sheet tripped since'
   # negative control: the queue cannot be read, so retire closes nothing at all
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/items-stub"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'retire: check(watch)'
 }
@@ -1984,11 +1984,11 @@ board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOAR
   watch spend TRIP -25200 high
   printf 'board.md\t9\tcheck(watch): drift tripped since 2026-11-01, expected: drift is healthy.\t- [ ] check(watch): drift tripped since 2026-11-01\n' > "$BOARD.agent-runtime"
   printf 'board.md\t10\tcheck(watch): spend tripped since 2026-11-01, expected: spend is healthy.\t- [ ] check(watch): spend tripped since 2026-11-01\n' >> "$BOARD.agent-runtime"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
   refute_line 'retire: check(watch): spend tripped since'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'drift tripped since' "$BOARD.agent-runtime"
   assert_output 0
@@ -2001,7 +2001,7 @@ board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOAR
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
   board_row '/' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   board_row ' ' 'check(watch): re-run the runner-score probe now the judge is typed'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c -- '--agent done' "$NLOG"
   assert_output 0
@@ -2027,7 +2027,7 @@ closed_feed() {
     'personal agent-runtime ar-77 2026-11-14 check(watch): spend tripped since 2026-11-13, expected: old' \
     'personal game g-5 2026-11-15 check(watch): drift tripped since 2026-11-13, expected: old' \
     'bnb agent-runtime ar-80 2026-11-15 check(watch): load tripped since 2026-11-13, expected: old'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 reopened'
   run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again$' "$NLOG"
@@ -2051,7 +2051,7 @@ closed_feed() {
   watch spend TRIP -25200 urgent
   closed_feed 'personal agent-runtime ar-77 2026-11-14 check(watch): spend tripped since 2026-11-13, expected: old'
   touch "$BOARD.reopen-fails"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'could not reopen ar-77 for check(watch): spend tripped since: filing a new row'
   run grep -c -- '--agent add check(watch): spend tripped since' "$NLOG"
@@ -2109,7 +2109,7 @@ key_of() {
   printf '[2026-10-30T04:00:00-07:00] outcome=FAILED why: no answer block\n' > "$AGENTCTL_STATE_DIR/beta/activity.log"
   echo 'foo.service exit-code loaded' > "$SANDBOX/failed"
   watch spend TRIP -25200 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --partial 'fix(runner): beta is'
   assert_line --partial 'check(red): watch voice-puck is red'
@@ -2129,7 +2129,7 @@ key_of() {
   board_row ' ' 'fix(runner): gamma is FAILED: 2026-10-30 why: gone'
   board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
   refute_line --partial 'retire: fix(runner)'
@@ -2143,7 +2143,7 @@ key_of() {
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   export TRIAGE_ITEMS_CMD=false
   : > "$NLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   run grep -c -- '--agent done' "$NLOG"
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
@@ -2154,7 +2154,7 @@ key_of() {
   triage_setup
   watch drift ERROR -90000 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   run grep -c -- '--agent done' "$NLOG"
   assert_output 0
 }
@@ -2164,7 +2164,7 @@ key_of() {
   watch drift OK -90000 normal
   board_row ' ' 'check(watch): drift went red again after the deploy, look at the logs'
   board_row ' ' 'fix(hold): drift tripped since yesterday'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'retire:'
 }
 
@@ -2174,7 +2174,7 @@ key_of() {
   watch spend TRIP -90000 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   touch "$BOARD.done-fails"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'retire: could not close check(watch): drift tripped since'
   run grep -c 'check(watch): spend' "$BOARD"
@@ -2183,7 +2183,7 @@ key_of() {
 
 @test "triage: a dry run with an unreadable board records no outcome" {
   triage_setup
-  BENCH_NOTES_CMD=false run "$SUBJECT" triage --dry-run
+  BENCH_NOTES_CMD=false run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'agent board unreadable'
   run outcome
@@ -2196,7 +2196,7 @@ key_of() {
   ci 1 success aaa11111 -3000
   board_row ' ' 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge kept (PR 5 at aaa11111): shell tests red'
   board_row ' ' 'fix(hold): ci-bbb22222-shell-tests went red after cleanup merge expired (PR 6 at bbb22222): shell tests red'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line 'retire: fix(hold): ci-aaa11111-shell-tests went red'
   refute_line 'retire: fix(hold): ci-bbb22222-shell-tests went red'
 }
@@ -2210,12 +2210,12 @@ key_of() {
   board_row ' ' 'fix(hold): liveness-179 went red after cleanup merges kept (pr 5 at aaa11111)'
   for state in unsynced down; do
     touch "$GHD/$state"
-    run "$SUBJECT" triage --dry-run
+    run "$SUBJECT_TRIAGE" triage --dry-run
     assert_line 'retire: check(watch): drift tripped since'
     refute_line 'retire: fix(hold): liveness-179 went red'
     rm "$GHD/$state"
   done
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line 'retire: fix(hold): liveness-179 went red'
 }
 
@@ -2225,10 +2225,10 @@ key_of() {
   cleanup inrange -3600 6 bbb22222 .local/bin/other
   ci 1 success aaa11111 -7201; ci 2 failure bbb22222 -3601
   board_row ' ' 'fix(hold): ci-ccc33333-shell-tests went red after cleanup merge inrange (PR 6 at ccc33333): shell tests red'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_line 'retire: fix(hold): ci-ccc33333-shell-tests went red'
   echo 'lint failed' > "$GHD/log.2"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line 'retire: fix(hold): ci-ccc33333-shell-tests went red'
 }
 
@@ -2263,7 +2263,7 @@ quietrun() {
   run "$SUBJECT" room
   assert_failure
   lock_route '#size/m'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   refute_output --partial held
   assert_output --partial '1 queued as red fixes'
@@ -2275,11 +2275,11 @@ quietrun() {
 
 @test "triage: a stderr error seen in two runs is one row; one seen once and a rotated range are none" {
   log_triage_setup
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
   assert_equal "$(grep -c . <<<"$output")" 1
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'fix(logs): alpha error' "$BOARD"
   assert_output 1
@@ -2292,23 +2292,23 @@ quietrun() {
   # rotated range or an err with no numbers is no run
   errlog alpha -60 'all good'
   jq -cn --argjson f "$T0" '{name: "alpha", finished: $f, err: []}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'integer expression'
   assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
   quietrun alpha -40
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output ''
   errlog alpha -30 'error: lock /run/e/5.lock held by pid 6'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
 }
 
 @test "triage: a log row whose error the runner's newest runs no longer log closes; a live one or a thinly read runner keeps it" {
   log_triage_setup
   local live
-  live=$("$SUBJECT" triage --dry-run | grep -oE '^fix\(logs\): alpha error [0-9a-f]{8}:')
+  live=$("$SUBJECT_TRIAGE" triage --dry-run | grep -oE '^fix\(logs\): alpha error [0-9a-f]{8}:')
   [ -n "$live" ]
   local once; once=$(printf 'alpha\t%s' 'error: seen once' | sha1sum | cut -c1-8)
   errlog alpha -30 'error: seen once'   # in the newest run: too few runs to file, but not gone
@@ -2321,7 +2321,7 @@ quietrun() {
   board_row ' ' 'fix(logs): beta error 1234abcd: error: beta broke'
   board_row ' ' 'fix(logs): gamma error 5678cdef: error: gamma never ran'
   board_row ' ' 'fix(logs): delta error 9abc0123: error: delta broke'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: fix(logs): alpha error 8b645240:'
   assert_line 'retire: fix(logs): delta error 9abc0123:'
@@ -2331,7 +2331,7 @@ quietrun() {
   refute_line --partial 'retire: fix(logs): gamma'
   # with no run ledger nothing was read, so no log row is a recovery
   rm "$AGENTCTL_STATE_DIR/runs.jsonl"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'retire: fix(logs)'
 }
@@ -2340,7 +2340,7 @@ quietrun() {
   log_triage_setup
   # a later run big enough that a reader stopping at the range end would cut a pipe mid-write
   errlog alpha -100 $(seq 1 60000)
-  run bash -c 'trap "" PIPE; exec "$1" triage --dry-run' _ "$SUBJECT"
+  run bash -c 'trap "" PIPE; exec "$1" triage --dry-run' _ "$SUBJECT_TRIAGE"
   assert_success
   refute_output --partial 'Broken pipe'
   assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: error: lock /run/a/1\.lock held by pid 4411 #low$'
@@ -2352,13 +2352,13 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   log_triage_setup
   printf '# comment\n' > "$TRIAGE_ROUTES"; route 'not in any row' agent - never
   lock_route '#size/m hold:x'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line --regexp '^fix\(logs\): alpha error [0-9a-f]{8}: .*pid 4411; fix with fix-red: clear the stale lock no\.2 in alpha #size/m #low \(agent\)$'
   # --causes prints the tags the fix item below is filed with, for a fix queued by hand
-  run "$SUBJECT" triage --causes
+  run "$SUBJECT_TRIAGE" triage --causes
   assert_success
   assert_line --regexp "^red cause:$(cause_of) hold:x"$'\t''fix\(logs\): alpha error [0-9a-f]{8}:$'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
@@ -2367,12 +2367,12 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   assert_output 0
   # started on the board: never queued twice
   sed -i 's/- \[ \] fix(logs)/- [\/] fix(logs)/' "$BOARD"; : > "$PLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   printf 'nothing matches\tagent\t-\tx\n' > "$TRIAGE_ROUTES"
   rm "$BOARD"; printf 'board.md\t1\tother task\t- [ ] other task #low\n' > "$BOARD"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   [ ! -s "$PLOG" ]
 }
 
@@ -2381,14 +2381,14 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
 @test "triage: a red's row left started by a closed fix no live item holds is queued again with --restart; a refusal is logged" {
   log_triage_setup
   lock_route
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   local id; id=$(grep -o 'fix(logs).*<!-- id:ar-[0-9]*' "$BOARD" | grep -o 'ar-[0-9]*$')
   [ -n "$id" ] || fail "the filed row has no id"
   sed -i 's/- \[ \] fix(logs)/- [\/] fix(logs)/' "$BOARD"; : > "$PLOG"
   # its own item closed ok with no PR: a try that did not hold, so the row is queued again as a retry
   jq -cn --arg t "red cause:$(cause_of)" --arg id "$id" '{slug: $id, tags: $t, state: "done", status: "ok", queued: "2020-01-01T00:00:00Z", row: ("agent-runtime:" + $id)}' > "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
@@ -2396,13 +2396,13 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   # negative control: a live item of the row holds it, so nothing is queued
   : > "$PLOG"
   jq -cn --arg id "$id" '{slug: "ar-78", tags: "", state: "running", queued: "2020-01-01T00:00:00Z", row: ("agent-runtime:" + $id)}' >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # the promote's refusal is said, never dropped
   sed -i 2d "$ITEMS"
   printf '#!/usr/bin/env bash\necho "fleet-dispatch: skip agent-runtime: row gone" >&2; exit 1\n' > "$SANDBOX/bin/promote-stub"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_line --regexp '^fleet-bench: triage: could not queue fix\(logs\): alpha error .* \(- \[/\]\): fleet-dispatch: skip agent-runtime: row gone$'
 }
@@ -2411,7 +2411,7 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   triage_setup
   watch hot TRIP -1000 high; watch hotter TRIP -1000 urgent; watch young TRIP -600 high; watch slow TRIP -1000 low; watch none TRIP -1000 ''
   watch late TRIP -2000 low
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'check(watch): hot tripped'
   assert_output --partial 'check(watch): hotter tripped'
@@ -2427,7 +2427,7 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
   watch commented TRIP -1000 "'urgent' # page on-call"
   watch med_early TRIP -1000 'medium # normal'
   watch med_late TRIP -2000 'medium # normal'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp 'check\(watch\): quoted tripped .* #high$'
   assert_line --regexp 'check\(watch\): commented tripped .* #high$'
@@ -2448,19 +2448,19 @@ fix_item() {
   log_triage_setup
   local want; want=$(printf '%s' 'fix(logs):lock' | sha256sum | cut -c1-8)
   route 'error: (lock) .* held by pid' agent fix-red 'clear it'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$want "
   : > "$BOARD"; : > "$PLOG"; : > "$TRIAGE_ROUTES"
   route 'error: (lock|mutex) [^ ]+ held by pid [0-9]+' agent fix-red 'clear it'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$want "
   # Negative control: a line with no capture group is still its ERE's one cause.
   : > "$BOARD"; : > "$PLOG"; : > "$TRIAGE_ROUTES"; lock_route
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) "
 }
@@ -2469,11 +2469,11 @@ fix_item() {
   log_triage_setup
   lock_route
   fix_item ar-1 running ''
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   : > "$ITEMS"; fix_item ar-1 review '' o/r#5 ''
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   run grep -c 'fix(logs): alpha error' "$BOARD"   # the row still files
@@ -2490,7 +2490,7 @@ fix_item() {
     : > "$ITEMS"; : > "$PLOG"
     # shellcheck disable=SC2086
     fix_item ar-1 $row
-    run "$SUBJECT" triage
+    run "$SUBJECT_TRIAGE" triage
     assert_success
     assert_output --partial '1 queued as red fixes'
     run cat "$PLOG"
@@ -2505,7 +2505,7 @@ fix_item() {
     : > "$ITEMS"; : > "$PLOG"
     # shellcheck disable=SC2086
     fix_item ar-1 $row
-    run "$SUBJECT" triage
+    run "$SUBJECT_TRIAGE" triage
     assert_success
     assert_output --partial '1 queued as red fixes'
     run cat "$PLOG"
@@ -2521,13 +2521,13 @@ fix_item() {
   fix_item ar-1 done ok o/r#5 abc
   local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
   jq -c --arg f "$(date -u -d "@$((T0 - 600))" +%FT%TZ)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # NEGATIVE CONTROL: the same merge past the patience, with the red still here, is queued once more
   : > "$ITEMS"
   jq -c --arg f "$(date -u -d "@$((T0 - 1900))" +%FT%TZ)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
@@ -2542,20 +2542,20 @@ fix_item() {
   local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
   at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
   jq -c --arg f "$(at -3600)" --arg p "$(at 3600)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # NEGATIVE CONTROL: its proves_at passed with the red still here, so it did not hold
   : > "$ITEMS"
   jq -c --arg f "$(at -3600)" --arg p "$(at -60)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
   # a proves_at past TRIAGE_PROVES_MAX holds only that long after the merge
   : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
   jq -c --arg f "$(at -7200)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT" triage
+  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp " retry:ar-1 --raw "
@@ -2577,12 +2577,12 @@ fix_item() {
   # the verdict is from before the fix, which closed 40 minutes ago, past TRIAGE_WATCH_AFTER
   touch -d "@$((T0 - 3600))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
   item -2400
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # NEGATIVE CONTROL: the runner ran after the fix and still reads STALLED, so it did not hold
   touch -d "@$((T0 - 600))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
@@ -2590,7 +2590,7 @@ fix_item() {
   : > "$PLOG"; : > "$BOARD"
   touch -d "@$((T0 - 9000))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
   item -7200
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT" triage
+  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp " cause:$c retry:ar-1 --raw "
@@ -2604,7 +2604,7 @@ fix_item() {
   lock_route
   fix_item ar-1 done cancelled
   fix_item ar-2 done ok o/r#5 2020-01-02T00:00:00Z
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   refute_output --partial 'for the human'
@@ -2617,7 +2617,7 @@ fix_item() {
   assert_line 'reds_spent=0'
   # the escalation did not hold either: no fourth item, one ask, and the KPI counts the cause once
   : > "$PLOG"; fix_item ar-3 done failed
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   refute_output --partial 'queued as red fixes'
   [ ! -s "$PLOG" ]
@@ -2634,7 +2634,7 @@ fix_item() {
   run "$SUBJECT" ledger
   assert_line 'reds_spent=1'
   # the next pass keeps the ask it has and posts no second one
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c . "$ASKLOG"
   assert_output 1
@@ -2642,29 +2642,29 @@ fix_item() {
   assert_output Ask123
   # a post that failed records no ask, and the next pass posts it
   : > "$ASKLOG"; rm "$XDG_STATE_HOME/agentctl/triage-spent"
-  TRIAGE_ASK_CMD=false run "$SUBJECT" triage
+  TRIAGE_ASK_CMD=false run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'could not ask about the spent red'
   run cut -f3 "$XDG_STATE_HOME/agentctl/triage-spent"
   assert_output ''
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   run grep -c . "$ASKLOG"
   assert_output 1
   # a row an earlier triage wrote to the human sheet is closed as the twin it is
   grep 'fix(logs): alpha error' "$BOARD" > "$BOARD.agent-runtime"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$BOARD.agent-runtime" ]
   # an ask the human already closed is left as it is when its cause leaves the spent set
   cp "$XDG_STATE_HOME/agentctl/triage-spent" "$SANDBOX/spent.keep"; : > "$ASKLOG"
-  ASKSTATUS=answered TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  ASKSTATUS=answered TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$ASKLOG"
   assert_output 'show Ask123'
   # NEGATIVE CONTROL: one more allowed try is one more item, the escalation, and nothing is spent;
   # the cause left the spent set, so its still-pending ask is cancelled: it needs the human no longer
   cp "$SANDBOX/spent.keep" "$XDG_STATE_HOME/agentctl/triage-spent"; : > "$PLOG"; : > "$ASKLOG"
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
@@ -2675,7 +2675,7 @@ fix_item() {
   assert_line 'reds_spent=0'
   # the next pass has no ask left to cancel
   : > "$ASKLOG"
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   [ ! -s "$ASKLOG" ]
   # and a count no triage pass refreshed reads ?, never an old 0
   touch -d '-2 hours' "$XDG_STATE_HOME/agentctl/triage-spent"
@@ -2693,19 +2693,19 @@ fix_item() {
   fix_item ar-3 done failed
   jq -cn '{slug: "hc-9", tags: "", state: "running", queued: "2020-01-01T00:00:00Z"}' >> "$ITEMS"
   local t=${BENCH_NOW:-$(date +%s)} held="$XDG_STATE_HOME/agentctl/triage-held"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
   # the cause leaves the spent set: its pending ask is cancelled by triage and kept as held
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cut -f1,2 "$held"
   assert_output "$(cause_of)"$'\t'Ask123
   # an hour after another hand cancelled it, the cause is spent again and takes that ask, posting none
   export ASKSTATUS=cancelled ASKWHY='not a human call: owned by hc-9' ASKCLOSED; ASKCLOSED=$(date -d "@$((t - 3600))" +%FT%T%z)
   : > "$ASKLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^post ' "$ASKLOG"
   assert_output 0
@@ -2713,35 +2713,35 @@ fix_item() {
   assert_output Ask123
   [ ! -s "$held" ]
   # two days on, the item its reason names is still running, so it still holds
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   ASKCLOSED=$(date -d "@$((t - 2 * 86400))" +%FT%T%z); : > "$ASKLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^post ' "$ASKLOG"
   assert_output 0
   # NEGATIVE CONTROL: that item closed, so the red is asked again
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   sed -i 's/"state":"running"/"state":"done"/' "$ITEMS"; : > "$ASKLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
   # an ask triage cancelled itself (its red cleared) holds nothing: the next spell is asked
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   ASKWHY='the red cleared or agents are trying it again (fleet-bench triage)'; ASKCLOSED=$(date -d "@$((t - 60))" +%FT%T%z); : > "$ASKLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
   # a held line older than TRIAGE_FIX_DAYS goes, so the file keeps only causes that left lately
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   [ -s "$held" ]
   awk -F'\t' -v OFS='\t' '{ $3 = 0; print }' "$held" > "$held.old" && mv "$held.old" "$held"
-  TRIAGE_FIX_TRIES=3 run "$SUBJECT" triage
+  TRIAGE_FIX_TRIES=3 run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$held" ]
 }
@@ -2760,7 +2760,7 @@ fix_item() {
     '{slug: $slug, tags: $t, state: "done", status: $st, queued: $q, pr: (if $pr == "" then null else $pr end),
       merged: (if $pr == "" then null else "abc" end)}' >> "$ITEMS"; }
   watch_item ar-1 ok "$this"; watch_item ar-2 ok "${this%Z}.123Z"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   refute_output --partial 'for the human'
@@ -2768,39 +2768,39 @@ fix_item() {
   # an owned route's item stands the same way
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' owned:ar-9 - 'its plan owns it'
   : > "$ITEMS"; watch_item ar-1 ok "${this%Z}.5Z"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' alert - 'the spend watch pages on its own'
   # one that merged a PR beside the red stands too (ar-1663): no merge clears an alert red
   : > "$ITEMS"; watch_item ar-1 ok "$this" o/r#5
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # NEGATIVE CONTROL: the same items from before this trip did not see it, so it is queued again,
   # as this trip's first try (ar-4064)
   : > "$ITEMS"; watch_item ar-1 ok "$before"
-  run "$SUBJECT" triage --causes
+  run "$SUBJECT_TRIAGE" triage --causes
   assert_line --regexp "^red watch cause:$want"$'\t''check\(watch\): '
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # ... and so is one that merged a PR before this trip
   : > "$ITEMS"; : > "$PLOG"; watch_item ar-1 ok "$before" o/r#5
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   # an item that failed this trip did not do its job either
   : > "$ITEMS"; : > "$PLOG"; watch_item ar-1 failed "$this"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   # an agent route's red is the session's to clear: closed ok with it still red did not hold
   : > "$TRIAGE_ROUTES"; : > "$ITEMS"; : > "$PLOG"
   route 'watch.: (spend) tripped' agent - 'fix the spend'
   watch_item ar-1 ok "$this"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
@@ -2820,7 +2820,7 @@ fix_item() {
   jq -cn --arg t "red watch cause:$want" --arg q "$before" '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, ask: "Ask123"}' >> "$ITEMS"
   jq -cn --arg t "red watch cause:$want" --arg q "${before%Z}.5Z" '{slug: "ar-2", tags: $t, state: "done", status: "ok", queued: $q}' >> "$ITEMS"
   export ASKSTATUS=answered ASKANSWERED; ASKANSWERED=$(date -d "@$((T0 - 2 * 86400))" +%FT%T%z)
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   assert_output --partial "triage: $want (check(watch): spend"
@@ -2828,26 +2828,26 @@ fix_item() {
   run cat "$ASKLOG"
   assert_output 'show Ask123'
   # a pending ask stands too: the decision is with the human
-  ASKSTATUS=pending ASKANSWERED='' run "$SUBJECT" triage
+  ASKSTATUS=pending ASKANSWERED='' run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   # an agent route reads no recorded ask: its red is a fault to fix
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' agent - 'fix the spend'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' alert - 'pace is their call'
   # NEGATIVE CONTROL: an answer older than TRIAGE_FIX_DAYS has aged out, so this trip gets its item
   : > "$PLOG"; ASKANSWERED=$(date -d "@$((T0 - 8 * 86400))" +%FT%T%z)
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # ... and so does one whose ask was cancelled, or that agent-ask cannot show
-  : > "$PLOG"; ASKSTATUS=cancelled run "$SUBJECT" triage
+  : > "$PLOG"; ASKSTATUS=cancelled run "$SUBJECT_TRIAGE" triage
   assert_output --partial '1 queued as red fixes'
-  : > "$PLOG"; ASKANSWERED=$(date -d "@$((T0 - 86400))" +%FT%T%z) TRIAGE_ASK_CMD=false run "$SUBJECT" triage
+  : > "$PLOG"; ASKANSWERED=$(date -d "@$((T0 - 86400))" +%FT%T%z) TRIAGE_ASK_CMD=false run "$SUBJECT_TRIAGE" triage
   assert_output --partial '1 queued as red fixes'
 }
 
@@ -2865,7 +2865,7 @@ fix_item() {
   after=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%TZ); before=$(date -u -d "@$((T0 - 13 * 86400))" +%FT%TZ)
   jq -cn --arg t "red watch cause:$want" --arg q "$after" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   run grep -c -- "--since $(date -d "@$((T0 - 12 * 86400))" +%F)" "$SANDBOX/since.log"
@@ -2873,14 +2873,14 @@ fix_item() {
   # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
   : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # a queue that cannot be read from the trip skips the row, never the narrow window's answer
   printf '#!/usr/bin/env bash\n[ "$2" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
     "$(date -d "@$((T0 - 12 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
-  : > "$PLOG"; run "$SUBJECT" triage
+  : > "$PLOG"; run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'cannot read the queue since its trip: no item'
   [ ! -s "$PLOG" ]
@@ -2900,7 +2900,7 @@ fix_item() {
     '{slug: $slug, tags: $t, state: "done", status: $st, queued: $q, pr: null, merged: null}' >> "$ITEMS"; }
   # two tries that did not hold an earlier trip: this trip still gets its first, with no retry:
   watch_item ar-1 failed "$before"; watch_item ar-2 cancelled "$before"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   refute_output --partial 'for the human'
@@ -2909,20 +2909,20 @@ fix_item() {
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # one try this trip: the retry names it, not the earlier trip's
   : > "$PLOG"; watch_item ar-3 failed "$this"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want retry:ar-3 --raw "
   # two tries this trip that did not hold get the escalation, this trip's own slugs named
   : > "$PLOG"; watch_item ar-4 cancelled "${this%Z}.5Z"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want escalate retry:ar-3,ar-4 --raw "
   # NEGATIVE CONTROL: the escalation failed too, so the trip is spent: no fourth item, and the red
   # stays its agent row (ar-4018), never a human row
   : > "$PLOG"; watch_item ar-5 cancelled "${this%Z}.7Z"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   refute_output --partial 'queued as red fixes'
   refute_output --partial 'for the human'
@@ -2948,48 +2948,48 @@ fix_item() {
       pr: (if $pr == "" then null else $pr end), merged: (if $pr == "" then null else "abc" end)}' >> "$ITEMS"; }
   # one merged fix before this trip is a per-trip first try, as before
   fix_item ar-1 "$older" o/r#5
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # a second item recording the same PR (one landing closed both) and one merged 8 days ago are no second fix
   : > "$PLOG"; fix_item ar-2 "${older%Z}.5Z" o/r#5; fix_item ar-0 "$ancient" o/r#4
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   refute_output --partial ' cause retry:'
   # two merged fixes it came back after: one cause item on the escalation model, naming both
   : > "$PLOG"; fix_item ar-3 "$old" o/r#6
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
   [ "$(grep -c . "$PLOG")" = 1 ]
   # its brief reads both PRs from the queue, once each, oldest first
-  run "$SUBJECT" triage --backs "$want" $((T0 - 25200))
+  run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200))
   assert_success
   assert_output "$(printf 'ar-1\to/r#5\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
   # given its watch, the probe output file follows, when the watch has one
   echo 'red: x' > "$TRIAGE_WATCH_STATE/links.out"
-  run "$SUBJECT" triage --backs "$want" $((T0 - 25200)) links
+  run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200)) links
   assert_line --index 2 "$(printf 'probe\t%s' "$TRIAGE_WATCH_STATE/links.out")"
   # NEGATIVE CONTROL: with the cause branch off (a bar no watch reaches), the same queue gets a fresh per-trip item
   : > "$PLOG"
-  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT" triage
+  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red watch cause:$want --raw "
   # a further trip while the cause item is open queues nothing
   : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   refute_output --partial 'queued as red fixes'
   # its cause item closed and the red is back: spent, one ask, never a second cause item
   : > "$ITEMS"; fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
   fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" o/r#7 cause
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   run grep -c '^post ' "$ASKLOG"
@@ -2999,7 +2999,7 @@ fix_item() {
   : > "$ITEMS"; : > "$ASKLOG"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
   fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
   fix_item ar-4 "$(date -u -d "@$((T0 - 25200 - 90000))" +%FT%TZ)" o/r#7 cause
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-4,ar-3 --raw "
@@ -3013,7 +3013,7 @@ fix_item() {
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-flaky"
   chmod +x "$SANDBOX/bin/notes-flaky"
-  BENCH_NOTES_CMD=notes-flaky run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes-flaky run "$SUBJECT_TRIAGE" triage
   assert_failure
   assert_output --partial 'add failed for check(watch): links'
   assert_output --partial '1 queued as red fixes'
@@ -3035,7 +3035,7 @@ fix_item() {
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
-  BENCH_NOTES_CMD=notes-capped run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board's daily cap holds this row; the next pass tries it again"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
@@ -3054,14 +3054,14 @@ fix_item() {
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
-  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
   refute_output --partial "held by the board's daily cap"
   run outcome
   assert_output --partial FAILED
   # negative control: the same red with no twin files its row and fails nothing
-  BENCH_NOTES_CMD=notes run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
   run grep -c -- '--key check(watch): links tripped since$' "$NLOG"
   assert_output 1
@@ -3079,7 +3079,7 @@ fix_item() {
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
   printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 -->\tv9.9.9\n' > "$BOARD.later"
-  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
   run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"
   assert_output 1
@@ -3089,19 +3089,19 @@ fix_item() {
   refute_output --partial FAILED
   # negative control: with no such row the add is refused as a twin and the pass fails
   rm "$BOARD.later"
-  BENCH_NOTES_CMD=notes-twin run "$SUBJECT" triage
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial 'board write failed for check(watch): links tripped since'
 }
 
 @test "triage: a dispatch hold or an unreadable queue queues nothing, and the row still files" {
   log_triage_setup
   lock_route
-  TRIAGE_HOLD_CMD=false run "$SUBJECT" triage
+  TRIAGE_HOLD_CMD=false run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   run grep -c 'fix(logs): alpha error' "$BOARD"
   assert_output 1
-  TRIAGE_ITEMS_CMD=false run "$SUBJECT" triage
+  TRIAGE_ITEMS_CMD=false run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
 }
@@ -3111,21 +3111,21 @@ fix_item() {
   lock_route
   today=$(date -u -d "@$T0" +%F)
   jq -cn --arg d "${today}T01:00:00Z" '{tags: "red cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT" triage
+  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  TRIAGE_FIX_CAP=2 run "$SUBJECT" triage
+  TRIAGE_FIX_CAP=2 run "$SUBJECT_TRIAGE" triage
   [ "$(grep -c . "$PLOG")" = 1 ]
   : > "$PLOG"; : > "$ITEMS"
   triage_setup_two() { watch one TRIP -25200 high; watch two TRIP -25200 high; }
   triage_setup_two
   printf 'check.watch.: [ot][nw][eo] tripped\tagent\t-\tshared\t-\n' > "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c . "$PLOG")" = 1 ]
   : > "$PLOG"
   printf 'check.watch.: (one|two) tripped\tagent\t-\tshared\t-\n' > "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c . "$PLOG")" = 2 ]
 }
@@ -3139,7 +3139,7 @@ fix_item() {
   route 'watch.: nightly' owned:ar-9 - 'its plan owns it'
   route 'watch.: drift' script - 'dotfiles-deploy --apply'
   route 'watch.: puck' human:home-config - 'check the puck'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 for the human'
   assert_output --partial '3 queued as red fixes'
@@ -3154,7 +3154,7 @@ fix_item() {
   assert_output 1
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c 'home-config sheet: check(watch): puck' "$NOTIFY")" = 1 ]
   [ "$(grep -c . "$BOARD.home")" = 1 ]
@@ -3169,7 +3169,7 @@ fix_item() {
   # the spend row is already on the board (an earlier pass filed it), so its red fix queues though the lock is held
   printf 'board.md\t9\t%s\t- [ ] %s <!-- id:ar-9 -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' >> "$BOARD"
   exec 8>"$BENCH_UPSERT_LOCK"; flock 8
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   exec 8>&-
   assert_failure
   assert_output --partial 'board upsert lock'
@@ -3178,7 +3178,7 @@ fix_item() {
   assert_output 0
   [ ! -s "$BOARD.home" ]
   # Negative control: with the lock free the same pass files the agent row and the human sheet's row.
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): spend tripped since' "$BOARD"
   assert_output 1
@@ -3194,7 +3194,7 @@ fix_item() {
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): spend tripped since' "$BOARD"
   assert_output 1
@@ -3203,7 +3203,7 @@ fix_item() {
   run grep -c 'ptask agent-runtime drop check(watch): spend tripped since --why moved to the agent board' "$NLOG"
   assert_output 1
   : > "$NLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'tripped since' "$BOARD"
   assert_output 1
@@ -3219,7 +3219,7 @@ fix_item() {
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   printf 'board.md\t9\t%s\t- [ ] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   # the pass files other causes (the alpha log errors), so only this key's writes are counted
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
@@ -3237,7 +3237,7 @@ fix_item() {
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   printf 'board.md\t9\t%s\t- [/] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'started on the human sheet, left there'
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
@@ -3253,12 +3253,12 @@ fix_item() {
   : > "$BOARD.agent-runtime"   # the human sheet, empty
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
   assert_output 1
   : > "$NLOG"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -cE -- '(add|drop|reopen) check\(watch\): spend' "$NLOG"
   assert_output 0
@@ -3273,7 +3273,7 @@ fix_item() {
   watch puck TRIP -25200 high
   route 'watch.: puck' human:home-config - 'check the puck'
   board_row ' ' 'check(watch): puck tripped since 2026-11-01, expected: x'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): puck' "$BOARD"
   assert_output 0
@@ -3287,10 +3287,10 @@ fix_item() {
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c . "$BOARD.agent-runtime"
   assert_output 0
@@ -3304,7 +3304,7 @@ fix_item() {
   watch spend TRIP -25200 high
   route 'watch.: (spend) tripped' agent - 'fix the spend'
   jq -cn --arg d "${today}T01:00:00Z" '{tags: "red cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT" triage
+  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 1 ]
   [ "$(grep -c -- '--tags red cause:' "$PLOG")" = 0 ]
@@ -3312,7 +3312,7 @@ fix_item() {
   rm "$TRIAGE_WATCH_STATE/spend.state"
   lock_route
   jq -cn --arg d "${today}T01:00:00Z" '{tags: "red watch cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT" triage
+  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- "--tags red cause:$(cause_of)" "$PLOG")" = 1 ]
 }
@@ -3321,7 +3321,7 @@ fix_item() {
   log_triage_setup
   : > "$TRIAGE_ROUTES"
   watch one TRIP -25200 high; watch two TRIP -25200 high
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 2 ]
   [ "$(grep -o 'cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
@@ -3334,12 +3334,12 @@ fix_item() {
   : > "$TRIAGE_ROUTES"
   watch one TRIP -25200 high
   want=$(printf 'check(watch):one' | sha256sum | cut -c1-8)
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   grep -q -- "--tags red watch cause:$want" "$PLOG"
   : > "$PLOG"
   route '^check\(watch\): (one|two) tripped' agent - 'fix it'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   grep -q -- "--tags red watch cause:$want" "$PLOG"
 }
@@ -3347,7 +3347,7 @@ fix_item() {
 @test "triage: an alert or owned route's owner note goes on a watch row only" {
   log_triage_setup
   route 'lock .* held by pid' alert - 'the human picks'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'held by pid'
   refute_output --partial 'own it'
@@ -3357,7 +3357,7 @@ fix_item() {
 @test "triage: a route the table does not know is unrouted, never a silent sink" {
   log_triage_setup
   route 'lock .* held by pid' agnet - 'typo'
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'no such route: agnet'
   [ ! -s "$PLOG" ]
@@ -3367,7 +3367,7 @@ fix_item() {
 
 @test "triage --coverage: every standing watch and runner resolves; a one-off watch needs no line" {
   coverage_setup
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''
 }
@@ -3375,17 +3375,17 @@ fix_item() {
 @test "triage --coverage: a watch or runner losing its route line fails and names it" {
   coverage_setup
   sed -i '/standing/d' "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing'
   coverage_setup
   sed -i '/runner/d' "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'runner alpha'
   coverage_setup
   sed -i '/hold/d' "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'hold'
 }
@@ -3394,18 +3394,18 @@ fix_item() {
   coverage_setup
   sed -i '/standing/d' "$TRIAGE_ROUTES"
   printf '^check.watch.: ([a-z0-9-]+) tripped\tagent\t-\tdo the action\t-\n' >> "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing'
-  run "$SUBJECT" triage --route 'watch standing'
+  run "$SUBJECT_TRIAGE" triage --route 'watch standing'
   assert_output --partial "$(printf 'watch standing\tagent')"
   # naming it covers it, in an alternation too; a name that only contains it does not
   printf '^check.watch.: (outstanding|standing-by) tripped\tagent\t-\tdo it\t-\n' > "$SANDBOX/named"
   cat "$TRIAGE_ROUTES" >> "$SANDBOX/named"; mv "$SANDBOX/named" "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_output 'watch standing'
   sed -i '1s/(outstanding|standing-by)/(outstanding|standing)/' "$TRIAGE_ROUTES"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''
 }
@@ -3418,15 +3418,15 @@ fix_item() {
   mkdir -p "$AGENTCTL_SKILLS_DIR/dream" "$AGENTCTL_COMMANDS_DIR"
   : > "$AGENTCTL_SKILLS_DIR/dream/SKILL.md"
   printf 'NAME=alpha\nKIND=oneshot\nLANE=observe\nCOMMAND=true\nDESCRIPTION=a\nEFFECT=none\nSKILL=dream\n' > "$LEDGER_CONF_DIR/alpha.conf"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''
   sed -i 's/^SKILL=.*/SKILL=no-such-skill/' "$LEDGER_CONF_DIR/alpha.conf"
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'skill alpha SKILL=no-such-skill'
   # a check that cannot run is not a clean one
-  BENCH_SKILL_CMD=no-such-command run "$SUBJECT" triage --coverage
+  BENCH_SKILL_CMD=no-such-command run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output --partial 'skill the SKILL check failed'
 }
@@ -3438,52 +3438,52 @@ fix_item() {
   chmod +x "$SANDBOX/bin/feed-stub"
   export BENCH_NOTES_CMD=feed-stub
   # negative control: no owned route reads no feed
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''
   [ ! -e "$NLOG" ]
   sed -i 's/\talert\t/\towned:ar-1\t/' "$TRIAGE_ROUTES"
   feed() { jq -cn --argjson r "$1" '{today: "2026-11-24", rows: $r}' > "$FEED"; }
   feed '[{"id": "ar-1", "state": "open", "dup": null}]'
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''
   assert_equal "$(cat "$NLOG")" 'board --json --id ar-1'
   feed '[{"id": "ar-1", "state": "done", "dup": null}]'
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing owned:ar-1 is closed'
   feed '[{"id": "ar-1", "state": "done", "dup": "ar-2"}]'
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing owned:ar-1 is closed, folded into ar-2'
   # a reopened row keeps its old close in a version note: the open copy wins
   feed '[{"id": "ar-1", "state": "done", "dup": null}, {"id": "ar-1", "state": "doing", "dup": null}]'
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   feed '[{"id": "ar-9", "state": "open", "dup": null}]'
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing owned:ar-1 is on no board here'
   # the routes_unresolved KPI counts it
   run bash -c 'source "$1"; chain_routes' _ "$SUBJECT"
   assert_output 'routes_unresolved=1'
   # a feed that cannot be read is not a clean one
-  BENCH_NOTES_CMD=false run "$SUBJECT" triage --coverage
+  BENCH_NOTES_CMD=false run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'watch standing owned:ar-1 unchecked: notes board --json --id cannot be read'
 }
 
 @test "triage --route: each key gets the first line its row matches, and no line is a dash" {
   coverage_setup
-  run "$SUBJECT" triage --route 'watch standing' 'runner alpha' 'watch gone' 'nonsense x'
+  run "$SUBJECT_TRIAGE" triage --route 'watch standing' 'runner alpha' 'watch gone' 'nonsense x'
   assert_success
   assert_line --index 0 "$(printf 'watch standing\talert\t-\t-')"
   assert_line --index 1 "$(printf 'runner alpha\tagent\t-\t-')"
   assert_line --index 2 "$(printf 'watch gone\t-\t-\t')"
   assert_line --index 3 "$(printf 'nonsense x\t-\t-\t')"
   # an unreadable table fails the read instead of answering every key with a dash
-  TRIAGE_ROUTES="$SANDBOX/no-such-routes" run "$SUBJECT" triage --route 'watch standing'
+  TRIAGE_ROUTES="$SANDBOX/no-such-routes" run "$SUBJECT_TRIAGE" triage --route 'watch standing'
   assert_failure 2
   assert_output --partial 'cannot read'
 }
@@ -3495,7 +3495,7 @@ fix_item() {
   chmod +x "$SANDBOX/bin/red-stub"
   watch local-one TRIP -3600 low
   printf 'NAME=alpha\n' > "$LEDGER_CONF_DIR/alpha.conf"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line 'check(red): watch voice_kitchen_puck is red #low'
   refute_line --partial 'local_one'
   refute_line --partial 'runner alpha'
@@ -3846,7 +3846,7 @@ cleanup() {
   sed -i 's|\[ "$1 $3 $4" = "runs --branch main" \]|[ "$1 $2 $3 $4" = "runs forgejo:o/r --branch master" ]|' "$SS_FIXTURE/ss.script"
   cleanup hit -7200 5 aaa11111 .local/bin/tool
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'is not in the run ledger'
   assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
@@ -3858,7 +3858,7 @@ cleanup() {
   touch "$GHD/unsynced"   # a runs read would exit 3 (not in the ledger): it must not happen
   cleanup kept -3600 5 aaa11111 .local/bin/tool
   board_row ' ' 'fix(hold): liveness-179 went red after cleanup merges kept (pr 5 at aaa11111)'
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'is not in the run ledger'
   assert_line 'retire: fix(hold): liveness-179 went red'
@@ -3873,7 +3873,7 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201; ci 3 failure bbb22222 -7101; ci 4 failure ccc33333 -1201
   failed 2 integ/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit (PR 5 at aaa11111): shell tests red at aaa11111: tests/integ/tool.bats #high'
 }
@@ -3888,7 +3888,7 @@ cleanup() {
   printf 'fast tier\tFast tier\t2026-11-06T17:49:04Z        in test file unit/warned.bats, line 363)\n' >> "$GHD/log.2"
   printf 'fast tier\tFast tier\t2026-11-06T17:49:04Z # (in test file unit/body.bats, line 9)\n' >> "$GHD/log.2"
   printf 'fast tier\tFast tier\t2026-11-06T17:49:04Z # (from function `setup'"'"' in test file unit/setup.bats, line 12)\n' >> "$GHD/log.2"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'shell tests red at aaa11111: tests/integ/tool.bats, tests/unit/body.bats, tests/unit/setup.bats #high'
   refute_output --partial 'warned.bats'
@@ -3905,7 +3905,7 @@ cleanup() {
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
   failed 2 integ/tool.bats
   [ "$(jq -c 'map(select(.event == "push"))' "$GHD/runs" | wc -c)" -gt 131072 ]
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'Argument list too long'
   assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit (PR 5 at aaa11111)'
@@ -3918,7 +3918,7 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   ci 1 success aaa11111 -80001; ci 2 failure bbb22222 -3600
   failed 2 unit/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'cleanup merge first (PR 5 at aaa11111)'
 }
 
@@ -3930,7 +3930,7 @@ cleanup() {
   CI_NAME='shell (old)' ci 1 success aaa11111 -3000
   ci 2 failure bbb22222 -2000
   failed 2 unit/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'cleanup merge first (PR 5 at aaa11111)'
 }
 
@@ -3942,7 +3942,7 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
   failed 2 integ/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'cleanup merge split (PR 5 at aaa11111)'
 }
@@ -3954,7 +3954,7 @@ cleanup() {
   echo 'names nothing' > "$GHD/plain.bats"
   ci 1 success zzz00000 -7300; ci 2 failure bbb22222 -7000
   failed 2 unit/plain.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'cleanup merges own (PR 5 at aaa11111), harness (PR 6 at bbb22222): '
 }
 
@@ -3963,14 +3963,14 @@ cleanup() {
   cleanup before -7200 5 aaa11111 .local/bin/tool
   cleanup inrange -3600 6 bbb22222 .local/bin/other
   ci 1 success aaa11111 -7201; ci 2 failure bbb22222 -3601
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
   assert_output --partial 'hold: cannot read the log of run 2 on o/r'
   : > "$GHD/log.2"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'hold: cannot read the log of run 2 on o/r'
   echo 'lint: a red that is no bats file' > "$GHD/log.2"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output 'fix(hold): ci-bbb22222-shell-tests went red after cleanup merge inrange (PR 6 at bbb22222): shell tests red at bbb22222, no bats file named #high'
 }
 
@@ -3980,14 +3980,14 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   failed 2 unit/tool.bats
   ci 1 success zzz00000 -7200; ci 2 failure aaa11111 -3601; ci 3 success fix00000 -600
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
   printf '[]' > "$GHD/runs"; ci 1 success zzz00000 -9000; ci 2 failure yyy00000 -7200; ci 3 failure aaa11111 -3601
   failed 2 unit/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
   printf '[]' > "$GHD/runs"; ci 2 failure aaa11111 -3601
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
 }
 
@@ -3997,13 +3997,13 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   failed 2 unit/tool.bats
   ci 1 success aaa11111 -3601; CI_EVENT=schedule ci 2 failure bbb22222 -1800
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
   printf '[]' > "$GHD/runs"; ci 1 success zzz00000 -7200; ci 2 failure aaa11111 -3601
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red'
   rm "$GHD/log.2" "$GHD/tool.bats" "$GHD/files.aaa11111"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'unit/tool.bats'
 }
 
@@ -4013,12 +4013,12 @@ cleanup() {
   echo 'run tool' > "$GHD/tool.bats"
   ci 1 success zzz00000 -7200; ci 2 cancelled aaa11111 -3600; ci 3 failure bbb22222 -3595
   failed 3 unit/tool.bats
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'cleanup merge a (PR 5 at aaa11111)'
   run "$SUBJECT" ledger
   assert_line --regexp '^reds_unfixed=[0-9]+$'
   touch "$GHD/down"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'hold: cannot read the runs on o/r main'
   refute_output --partial 'fix(hold)'
@@ -4059,7 +4059,7 @@ liveness_runner() {
   cleanup after -600 7 ccc33333 z
   cleanup old -100000 8 ddd44444 w
   watch fleet-liveness TRIP -3600 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
 }
 
@@ -4075,17 +4075,17 @@ liveness_runner() {
   cleanup ar-1086b -6800 689 00c84ae5 docs/x.md
   cleanup ar-275 -6700 1625 bc7b9807 .local/bin/agentctl-trader-research-sync
   watch fleet-liveness TRIP -3600 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'fix(hold)'
   assert_output --partial 'check(watch): fleet-liveness tripped since'
   # the same path in the runner's own repo is a suspect
   liveness_runner tool o/r .local/bin/agentctl-trader-research-sync
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge ar-275 (PR 1625 at bc7b9807): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
   cleanup unread -6600 1700 fff66666 .local/bin/agentctl-trader-research-sync
   touch "$GHD/down"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'hold: cannot read the files of o/r fff66666'
 }
 
@@ -4098,7 +4098,7 @@ liveness_runner() {
   cleanup delete -7200 5 aaa11111 .local/bin/gone
   cleanup edit -7100 6 bbb22222 .local/bin/tilde
   watch fleet-liveness TRIP -3600 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges delete (PR 5 at aaa11111), edit (PR 6 at bbb22222)"
   rm "$TRIAGE_WATCH_STATE/fleet-liveness.out"
   run "$SUBJECT" reds
@@ -4110,10 +4110,10 @@ liveness_runner() {
   liveness_runner tool o/r x
   cleanup near -7200 5 aaa11111 x
   watch fleet-liveness TRIP -60 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'fix(hold)'
   watch fleet-liveness TRIP -9000 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'check(watch): fleet-liveness tripped since'
   refute_output --partial 'fix(hold)'
 }
@@ -4125,7 +4125,7 @@ liveness_runner() {
   cleanup a -7200 5 aaa11111 x
   cleanup b -7100 6 bbb22222 y
   watch fleet-liveness TRIP -3600 urgent
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial '; fix: revert or fix it #size/s #high (agent)'
 }
 
@@ -4236,7 +4236,7 @@ loop_fixture() {
   echo loop_dark_max=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi
   assert_line '| loop_dark (now) | 1 | - | max 0 | past |'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" loop_dark
 }
@@ -4665,7 +4665,7 @@ LIB
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$BATS_TEST_DIRNAME/../../.config/inbox-triage/rules/priority-reasons.tsv" key pri why
-  source "$SUBJECT"
+  source "$SUBJECT_TRIAGE"
   # each kind of key at each priority triage files; the reason must exist and belong to that priority
   for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
              'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do

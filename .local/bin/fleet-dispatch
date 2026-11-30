@@ -168,7 +168,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/board-keys.sh
-. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench triage files by key, whose lane skip_exits leaves to it
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 # shellcheck source=../src/agent-run/lib/sandbox.sh
 . "$HERE/../src/agent-run/lib/sandbox.sh"
@@ -209,7 +209,7 @@ LEVEL=$(machine_level)
 # kinds.json): the human-merge list, release cuts, secrets and auth and production data migrations (ask BwiKfB, 2026-11-21), plus
 # money (the go hard gate), anything needing a device or the human's own machine, and wishes. Case-insensitive ERE.
 : "${DISPATCH_T3_SKIP:=\b(device|pads?|headset|playtest)\b|\b(waybar|hypr[a-z]*|ananicy|sysctl|sudo|wi-?fi)\b|\b(secrets?|passwords?|credentials?|rbw|sops|o?auth(entication|enticate|orization|orize|n|z)?[0-9]*|(api|access|signing|ssh|deploy) (keys?|tokens?))\b|\b(bank(ing)?|payments?|billing)\b|\b(prod|production|dns)\b|\b(data|schema|database|db) migrations?\b|\bmigrate (the )?(data|database|db|schema)\b|\brelease cuts?\b|\bcut (a |the )?release\b|would be cool|should i\b|\bmaybe\b|\bideally\b|investigate whether}"
-# Observer rows: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding
+# Observer rows: an improvement row (`#kpi/<k>`, filed by `fleet-triage improve`) or a typed finding
 # retro and triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 : "${DISPATCH_T3_OBSERVER:=#kpi/|^[a-z]+\((kpi|lesson|watch|runner|unit|logs)\):}"
 # A row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup, whatever
@@ -630,16 +630,16 @@ ROW_JQ='
 def details_json($n): (.details // []) | join("\n") | .[0:$n] | tojson;
 def planned: any(.details[]?; test("^goal:"; "i"));
 def plan_tagged: any(.tags[]?; . == "plan");
-# triage_red: a red row fleet-bench triage filed (`check(watch): `, `check(alert): `). Its route skill
+# triage_red: a red row fleet-triage triage filed (`check(watch): `, `check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\((watch|alert)\\): ");
-# bench_keyed: a row fleet-bench triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
+# bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
-# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-bench triage owns it.
+# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
 # red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
 # it clear, so picks starts it and suggest lists it as dispatch.
@@ -1429,7 +1429,7 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
 # counts in n and total. `share_passes` (share_exempt names a door) is the test held_return also applies
 # to an item a finding holds.
-# The one canary predicate: `from: canary`, the field `fleet-bench canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
+# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'
@@ -1611,7 +1611,7 @@ live_where() {
 live_reds() { live_tagged red; }
 live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
 
-# watch_reds -> how many red items of a tripped watch (tags `red watch`, fleet-bench triage) are
+# watch_reds -> how many red items of a tripped watch (tags `red watch`, fleet-triage triage) are
 # running, or queued and not held: each one widens the red floor by one.
 watch_reds() {
   # One count, 0 when the queue cannot be read: under pipefail a locked queue failed the pipe after jq
@@ -2451,7 +2451,7 @@ human_merge_set() {
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
-# Nor does a row fleet-bench triage filed by key (BOARD_KEY_ERE: check(watch), check(alert), fix(hold) and
+# Nor does a row fleet-triage triage filed by key (BOARD_KEY_ERE: check(watch), check(alert), fix(hold) and
 # the rest): triage's route (agent or human:<sheet>) is the one writer of its lane, and a sheet exit
 # here was undone by triage on its next pass, an add and a drop on every pass (ar-6265: board-chain).
 # A keyed red that needs a person gets a human:<sheet> route in triage-routes, not an exit here.
@@ -2689,7 +2689,7 @@ waits_gate() {
 # clears the gate and picks takes it as committed work, drop settles it (settle_answered_gates), and
 # any other answer holds it on #hold/row-<id>. Any other row (#low) is kept in improvements.md and dropped, the skip as its
 # why. Its age never ranks it: priority stays ahead of age (#2232, ask Q6vMPb). An epic, a parent, a
-# check(epics) row and a row fleet-bench triage filed by key (bench_keyed: its lane is triage's) are left alone. At most DISPATCH_STALE_MAX rows a
+# check(epics) row and a row fleet-triage triage filed by key (bench_keyed: its lane is triage's) are left alone. At most DISPATCH_STALE_MAX rows a
 # day, each try a `stale:` line in the log (0 is no cap); DISPATCH_STALE_DAYS 0 is off. --dry-run writes nothing and prints `<ask|drop> TAB
 # <project> TAB <id> TAB <rule> TAB <days>` per row, then the counts.
 ask_stale_skips() {
@@ -2941,7 +2941,7 @@ claude_effort() {
 }
 
 # claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
-# fleet-bench canary queue --model): a pin like --model, so the lane is the model it says. A model a
+# fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
 # start recorded (the item has sessions) is not one, so a requeued item is picked afresh.
 claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // "") == "") | .model // empty' <<<"${1:-null}"; }
 
@@ -3361,7 +3361,7 @@ gateway_launch() {
         cmd="$cmd run -m $(printf '%q' "$id")"
       fi
       cmd="$cmd --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check"
-      # An item's effort: (a canary lane's, fleet-bench canary queue --effort) overrides config.toml's.
+      # An item's effort: (a canary lane's, fleet-triage canary queue --effort) overrides config.toml's.
       effort=$(jq -r '.effort // empty' <<<"$it")
       [ -z "$effort" ] || cmd="$cmd -c model_reasoning_effort=$(printf '%q' "$effort")"
       [ -n "$thread" ] || cmd="$cmd --color never"   # a resume takes no --color
@@ -3484,7 +3484,7 @@ harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNE
 
 # sandbox_item_why <item json> <harness> [model] [verdict] -> why a sandboxed harness cannot run the
 # item, or nothing. Its run sees its worktree alone (no skills, queue, gh or push), so it takes a canary
-# item that names its task (`canary`, fleet-bench canary queue sets it), a row of a class model-lane
+# item that names its task (`canary`, fleet-triage canary queue sets it), a row of a class model-lane
 # promoted the pair for (direct_why), or a trainee row (trainee_why): fleet-dispatch runs the canary
 # steps, the direct landing, or the trainee's review hand-off, around the run (gateway_launch).
 sandbox_item_why() {
@@ -5331,9 +5331,9 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-bench triage queues one for a watch whose red came back
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
 # after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-bench triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
+# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
 # probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
 # cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
@@ -5341,7 +5341,7 @@ cause_line() {
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
   w=$(jq -r '.title // .task // ""' <<<"$1" | sed -nE '1s/^check\(watch\): ([^ ]+).*/\1/p')
-  out=$([ -z "$c" ] || [ -z "$q" ] || fleet-bench triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
+  out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
@@ -5358,7 +5358,7 @@ cause_line() {
 # on one plans first (plan_stage). A start that resumes the item's last run (resume_thread) gets
 # resume_brief instead, and one that does not, of an item with salvaged work, is told where it is
 # (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
-# A `canary` item (fleet-bench canary queue) opens no PR: its task is the whole brief, as is a trainee's
+# A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
 # canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree.
 item_brief() {
@@ -6492,7 +6492,7 @@ fix_human_escalated() {
 # the weekly pace, load, the run gate); while the agent-queue cap holds adds it waits in
 # review/. DISPATCH_FIX_TRIES tries of each, then one agent row tagged
 # #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, and fleet-bench triage asks the human once if that does not
+# human-sheet row and no page since ar-4765, and fleet-triage triage asks the human once if that does not
 # hold), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that row (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
@@ -6801,7 +6801,7 @@ other_source_start() {
 }
 
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
-# queued by `fleet-bench canary queue --max N` as dispatch's own pull (AGENT_QUEUE_PULL=dispatch, so
+# queued by `fleet-triage canary queue --max N` as dispatch's own pull (AGENT_QUEUE_PULL=dispatch, so
 # agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
 # instead of sitting in the queue whole (the cap and the queue age count every queued item). They start
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
@@ -6829,7 +6829,7 @@ canary_top_up() {
   # A Claude lane's canary of a project whose share is full would wait in queued/ (SHARE_JQ), so the top-up leaves those projects out of its Claude lanes.
   local off=() full; full=$(jq -r '[.projects // {} | to_entries[] | select(.value.full) | .key] | join(",")' <<<"$SHARE_STATE" 2>/dev/null) || full=
   if [ -n "$full" ]; then off=(--off-claude "$full"); note+=", Claude lanes skip the full share of $full"; fi
-  out=$(AGENT_QUEUE_PULL=dispatch fleet-bench canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
+  out=$(AGENT_QUEUE_PULL=dispatch fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-bench exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
@@ -8990,7 +8990,7 @@ queue_depth() {
 # start_pull -> the AGENT_QUEUE_PULL of a `start` or `promote` from the command line: `hand` (never held by
 # the cap, agent-queue pull_ok) when no queue item's session runs it, the human at a terminal or the
 # hub; a session dispatch started that starts another is a pull like dispatch's own, capped. A machine
-# caller with no item says so with `promote --dispatch` (fleet-bench triage's reds).
+# caller with no item says so with `promote --dispatch` (fleet-triage triage's reds).
 start_pull() { [ -n "${AGENT_QUEUE_ITEM:-}" ] && echo dispatch || echo hand; }
 
 queue_headroom() {
@@ -9995,7 +9995,7 @@ settle_board() {
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
   local out
-  out=$(AGENTCTL_NAME=fleet-bench fleet-bench triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
+  out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
@@ -10908,7 +10908,7 @@ promote() {
 # cmd_promote --project P [--profile X] [--agent] [--dispatch] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
 # human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. No load
 # gate: the item starts like any board item (a row gate not yet clear refuses it, promote). --dispatch is a
-# machine caller's pull, capped like dispatch's own (fleet-bench triage's reds, which as a hand start went
+# machine caller's pull, capped like dispatch's own (fleet-triage triage's reds, which as a hand start went
 # past the cap with no make_room); without it a caller with no queue item is the human's hand start.
 # --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's

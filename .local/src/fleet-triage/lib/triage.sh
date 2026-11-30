@@ -495,7 +495,7 @@ triage_spent_ask() {
   if [ -z "$id" ]; then
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
     id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" \
-      --context "A red is a check the fleet reads as failing; this one is \"$2\". Triage (fleet-bench, which queues a fix item for each red) queued $3 for it, the last a root-cause pass on $TRIAGE_ESCALATE_MODEL, and none held, so it queues no more. What each found is on its item (agent-queue show <slug>)." \
+      --context "A red is a check the fleet reads as failing; this one is \"$2\". Triage (fleet-triage, which queues a fix item for each red) queued $3 for it, the last a root-cause pass on $TRIAGE_ESCALATE_MODEL, and none held, so it queues no more. What each found is on its item (agent-queue show <slug>)." \
       "Red \"${2:0:70}\" outlasted every fix tried: what should the next fix do?" 2>/dev/null </dev/null | tail -n 1)
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
   fi
@@ -678,7 +678,7 @@ cmd_triage() {
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the
       # record, never a copy carried on the item.
       # Given its watch, a last `probe TAB <file>` line names the watch's probe output now, when it has one.
-      [ -n "${2:-}" ] && [[ "${3:-}" =~ ^[0-9]+$ ]] || { say "usage: fleet-bench triage --backs <cause> <before epoch> [<watch>]"; return 2; }
+      [ -n "${2:-}" ] && [[ "${3:-}" =~ ^[0-9]+$ ]] || { say "usage: fleet-triage triage --backs <cause> <before epoch> [<watch>]"; return 2; }
       q=$(triage_items) || { say "triage --backs: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
       cause_backs "$q" "$2" "$3"
       [ -z "${4:-}" ] || [ ! -s "$TRIAGE_WATCH_STATE/$4.out" ] || printf 'probe\t%s\n' "$TRIAGE_WATCH_STATE/$4.out"
@@ -689,7 +689,7 @@ cmd_triage() {
       [ -z "$rows" ] || { echo "$rows"; return 1; }
       return 0
       ;;
-    *) say "usage: fleet-bench triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]"; return 2 ;;
+    *) say "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]"; return 2 ;;
   esac
   TRIAGE_GONE=$(triage_reset_gone "$dry")
   gone=$(grep -c . <<<"$TRIAGE_GONE")

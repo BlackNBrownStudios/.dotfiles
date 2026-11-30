@@ -124,15 +124,13 @@ MORE
   [ ! -e "$R/.local/src/demo" ]
 }
 
-@test "a map row that names another tool's lib writes it there, and the entry sources it from there" {
+@test "a map row that names another tool's lib writes it there, and the entry leaves it to that tool's entry" {
   printf 'demo\tgreet\t.local/src/sibling/lib/acts.sh\n' > "$R/docs/fleet-code.tsv"
   printf 'demo\thelper\t.local/src/demo/lib/util.sh\n' >> "$R/docs/fleet-code.tsv"
   run "$SUBJECT" demo --root "$R"
   assert_success
   grep -q '^greet() {' "$R/.local/src/sibling/lib/acts.sh"
-  grep -q '^\. "\$SPLIT_DIR/\.\./sibling/lib/acts.sh"$' "$R/.local/src/demo/demo"
-  run "$R/.local/bin/demo" greet w
-  assert_output "hello w"
+  [ -z "$(grep sibling "$R/.local/src/demo/demo")" ]
   run "$SUBJECT" --prove demo --root "$R" --source "$BATS_TEST_TMPDIR/demo.old"
   assert_success
 }

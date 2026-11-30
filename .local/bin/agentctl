@@ -197,7 +197,7 @@ load_agent() {
         # owner link, not a prompt: a runner script reads it (`agentctl skill`) to name the skill
         # it starts, but a name that resolves to nothing must not make the conf invalid (install
         # would drop the runner's timer for a doc field). It is reported as SKILL_FOUND=no instead, which `list` and
-        # `list --md` show and `fleet-bench triage --coverage` counts.
+        # `list --md` show and `fleet-triage triage --coverage` counts.
         SKILL_FOUND=-
         if [ -n "${SKILL:-}" ]; then
             if skill_resolves "$SKILL"; then SKILL_FOUND=yes; else SKILL_FOUND=no; fi
@@ -575,7 +575,7 @@ cmd_list_md() {
 # skill <name>: the skill or command the runner's conf names (empty when it names none), so a
 # script that starts that skill reads the name from the conf instead of holding a copy.
 # skill --dangling: each runner whose SKILL resolves to nothing, as "<runner> SKILL=<name>", exit 1
-# when there is one (fleet-bench triage --coverage counts these).
+# when there is one (fleet-triage triage --coverage counts these).
 cmd_skill() {
     local name conf bad=0
     case "${1:-}" in

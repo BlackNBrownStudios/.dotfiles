@@ -145,8 +145,8 @@ LIB_RE = re.compile(r"^\.local/src/([a-z][a-z0-9-]*)/lib/([A-Za-z0-9_-]+\.sh)$")
 
 def read_concern_map(path, tool):
     """{function: (folder, lib)} for the rows of <tool>. A row's lib is a file of the tool's own folder, or of
-    another tool's (fleet-bench's acting half is fleet-triage's): the split writes it there and the entry
-    sources it from there until that tool has an entry of its own."""
+    another tool's (fleet-bench's acting half is fleet-triage's): the split writes it there and this entry
+    does not source it, because that tool's entry does."""
     rows = []
     with open(path) as f:
         for ln in f:
@@ -237,7 +237,7 @@ def write_split(tool, source, mapfile, unmapped, root):
         ins -= 1
     if ins == 0:
         ins = at
-    entry = top[:ins] + block([lib_ref(tool, d, lb) for d, lb in libs]) + [""] + top[ins:]
+    entry = top[:ins] + block([lib_ref(tool, d, lb) for d, lb in libs if d == tool]) + [""] + top[ins:]
     entry = collapse(entry)
     tdir = os.path.join(root, ".local", "src", tool)
     os.makedirs(os.path.join(tdir, "lib"), exist_ok=True)
@@ -324,7 +324,7 @@ def dump_map(dump):
     return out
 
 
-def prove(tool, source, root):
+def prove(tool, source, root, mapfile):
     """Raise SystemExit(1) with the first difference; return the counts when the split is exact."""
     tdir = os.path.join(root, ".local", "src", tool)
     entry = os.path.join(tdir, tool)
@@ -332,6 +332,8 @@ def prove(tool, source, root):
     if not libs:
         die(f"{entry} has no fleet-split block", 1)
     paths = [os.path.normpath(os.path.join(tdir, lib)) for lib in libs]
+    # The libs the map sends to another tool's folder are not sourced by this entry: the proof reads them from there.
+    paths += [os.path.join(root, ".local", "src", d, "lib", lb) for d, lb in read_concern_map(mapfile, tool).values() if d != tool]
     old, rc, err, _ = defs([source])
     if rc:
         die(f"sourcing {source} failed: {err.strip()}", 1)
@@ -425,7 +427,7 @@ def main():
             shutil.copytree(tooldir, saved, symlinks=True)
         try:
             libs = write_split(tool, source, mapfile, unmapped, root)
-            nf, nl, nt = prove(tool, source, root)
+            nf, nl, nt = prove(tool, source, root, mapfile)
         except BaseException:
             # A split that fails its proof is not left linked in: put the monolith and the folder back.
             if os.path.lexists(binpath):
@@ -452,7 +454,7 @@ def main():
                 shutil.rmtree(saved_others[d], ignore_errors=True)
         print(f"fleet-split: {tool}: {nf} functions in {nl} libs ({', '.join(lb for _, lb in libs)}), {nt} top-level lines; declare -f identical")
         return
-    nf, nl, nt = prove(tool, source, root)
+    nf, nl, nt = prove(tool, source, root, mapfile)
     print(f"fleet-split: {tool}: {nf} functions in {nl} libs, {nt} top-level lines; declare -f identical")
 
 

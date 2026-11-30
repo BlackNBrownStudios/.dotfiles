@@ -92,7 +92,7 @@ canary_queue() {
       --task) only_ids="${2:?canary queue: --task needs task ids, comma-separated}"; shift 2 ;;
       --pts) only_pts="${2:?canary queue: --pts needs sizes, comma-separated}"; shift 2 ;;
       --off-claude) off_claude="${2:?canary queue: --off-claude needs projects, comma-separated}"; shift 2 ;;
-      *) say "usage: fleet-bench canary queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]]"; return 2 ;;
+      *) say "usage: fleet-triage canary queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]]"; return 2 ;;
     esac
   done
   [[ -z "$only_pts" || "$only_pts" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { say "canary queue: --pts needs whole sizes, comma-separated"; return 2; }

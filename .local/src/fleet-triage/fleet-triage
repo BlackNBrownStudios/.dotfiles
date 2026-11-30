@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# fleet-triage - the acting half of fleet-bench: it files and queues, where fleet-bench only counts. It reads
+# the fleet-bench measurements (reds, KPIs, the canary eval set) and acts on them.
+#
+#   fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
+#                                the KPI furthest past its threshold that no live claim owns (exit 1
+#                                when none, or BENCH_IMPROVE_MAX are live); file adds its row with a
+#                                check and claims it, claim records a row or item that owns it (a
+#                                row may claim each KPI its lever moves; the cap holds pick and file)
+#   fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
+#                                regression files a revert row), and one agent-board row per lesson
+#                                that recurred in BENCH_GUARD_RECUR sessions or that dream found
+#                                again in BENCH_GUARD_SEEN sweeps (a guard row), and
+#                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in
+#                                BENCH_CANARY_LANES whose source has room
+#   fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <epoch> [<watch>]]
+#                                one agent-board row per FAILED or STALLED scheduled runner, failed
+#                                user unit, Sentinel watch tripped past TRIAGE_WATCH_AFTER, runner
+#                                stderr error signature recurring in BENCH_GUARD_RECUR runs and
+#                                cc:red_now item nothing here reads, plus one per red that started
+#                                within HOLD_HOURS after a cleanup merge; TRIAGE_ROUTES decides where
+#                                each one goes, and an agent route or any watch route but a human's
+#                                queues a red fix. --route prints
+#                                each key (watch X, runner X, unit X) with its route, skill and
+#                                tags, filing nothing, and exits 2 when TRIAGE_ROUTES cannot be read; --causes prints, for each red it would queue, the
+#                                tags it files the fix with and its key (fix-red step 5 tags a fix
+#                                queued by hand with them); --coverage lists each standing watch,
+#                                runner and the hold row no line resolves, each owned:<row> route
+#                                whose row is not open, and each runner whose SKILL names nothing; --backs prints a
+#                                cause's fixes merged in TRIAGE_FIX_DAYS before <epoch> (slug, PR,
+#                                finished), the earlier fixes a cause item's brief lists, then
+#                                the watch's probe output file when given its watch
+#   fleet-triage canary queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire
+#                                queue adds one canary item per task a week (retro runs it), retire cancels an earlier week's queued ones;
+#                                the rest of the canary set (list, verify, score, release, matrix) is fleet-bench canary
+# State, config and the counting are fleet-bench's: this tool sources its entry, so every BENCH_* and TRIAGE_* setting reads the same.
+# Formulas, fields and outcomes: the fleet-bench skill.
+
+TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# The measurement half: its config, its helpers and its libs. Sourcing it runs no command (its main runs only when it is executed).
+# shellcheck source=/dev/null
+. "$TRIAGE_DIR/../fleet-bench/fleet-bench"
+# shellcheck source=/dev/null
+. "$TRIAGE_DIR/lib/improve.sh"
+# shellcheck source=/dev/null
+. "$TRIAGE_DIR/lib/triage.sh"
+# shellcheck source=/dev/null
+. "$TRIAGE_DIR/lib/canary-queue.sh"
+# shellcheck source=/dev/null
+. "$TRIAGE_DIR/lib/core.sh"
+
+# Sourceable for tests; runs main only when executed.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  triage_main "$@"
+fi

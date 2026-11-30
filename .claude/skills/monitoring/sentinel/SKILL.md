@@ -46,7 +46,7 @@ manifest CRUD; the running service does the watching.
   `~/.local/state/watch-companion/<name>.state`.
 - Runbook (schema, probe types, cost model): `~/.config/agentctl/SENTINEL.md`.
 - Templates: copy the nearest live manifest of the same probe kind in `~/.agent/watches/`; `~/.config/agentctl/sentinel-watches.examples/` keeps only the bake-watch (`pmp-bake.yaml`).
-- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` (the runner's FAILED outcome), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-bench triage resets an auto-named `run-*` one and files a named one as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
+- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` (the runner's FAILED outcome), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets an auto-named `run-*` one and files a named one as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
 
 ## Hard constraints (read first, non-negotiable)
 
@@ -82,7 +82,7 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, and `fleet-bench triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A standing watch's Command Center domain is its `system:`: home-config's `apps/monitoring/prometheus-rules-command-center.yaml` (`~/dev/home/home-config`, Forgejo) groups watches by the `mqtt_system_<id>` gauge below, one domain per system, so a new watch lands in its system's domain with no edit there. A tripped watch is down and turns the health heart red, unless its manifest says `bookkeeping: true` or `severity: low`, which can only warn (weight 1). A watch that must warn and is neither is a name in a `cc:watch_warn_only` group of that file, with a case in `apps/monitoring/tests/command-center.test.yaml`, as its own home-config PR opened beside this one. That rules file is the only home for a warn-only name, and a manifest field is the only other thing that caps a weight. A watch with no `system:` lands in `other`, down on its first trip unless one of those caps applies.
 
@@ -124,7 +124,7 @@ Then **verify before telling the user it is registered**:
 
 ```bash
 sentinel-manifest validate --strict ~/.agent/watches/<name>.yaml
-fleet-bench triage --coverage    # standing watch: no `watch <name>` line once its route is in
+fleet-triage triage --coverage    # standing watch: no `watch <name>` line once its route is in
 ```
 
 `--strict` is the write-time lint that requires the four fields, a `system:` (the system the watch is about, ids of `systems.md`; its red loads that system's skills), an explicit `expiry`, `--paginate` on a `gh api` read of a list endpoint in `expect_cmd` (one page is 30 items: ar-2393), and an aggregation (`max(...)`, `sum(...)`) on a Prometheus query it reads by `.result[0]` (one series per exporter pod after a rollout: ar-3437); plain `validate` (what the daemon

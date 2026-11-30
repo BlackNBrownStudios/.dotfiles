@@ -251,11 +251,8 @@ main() {
     bottleneck) shift; cmd_bottleneck "$@" ;;
     prs) shift; cmd_prs "$@" ;;
     effect) shift; cmd_effect "$@" ;;
-    improve) shift; cmd_improve "$@" ;;
-    retro) cmd_retro ;;
     canary) shift; cmd_canary "$@" ;;
     room) intake_room ;;
-    triage) shift; cmd_triage "$@" ;;
     health) shift; cmd_health "$@" ;;
     reds) shift; cmd_reds "$@" ;;
     findings) shift; cmd_findings "$@" ;;

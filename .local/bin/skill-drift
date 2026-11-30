@@ -148,7 +148,7 @@
 #                                skills (metadata.system in the deployed tree), its pass skills (those
 #                                naming analysis-streams.md), its watches (a watch manifest's system:,
 #                                SKILL_WATCHES) and its red owner (the triage-routes skill of its
-#                                watches, from fleet-bench triage --route, else fix-red); none is a
+#                                watches, from fleet-triage triage --route, else fix-red); none is a
 #                                gap. [any] skills, watches naming no system and ids outside the
 #                                registry are listed apart. Report-only: exit 0 with gaps, 2 when no
 #                                registry, no skill or no route table was read. no_skill lists the systems with no
@@ -219,7 +219,7 @@ CATEGORIES=" authoring memory messaging monitoring ops reference research ticket
 SYSTEMS_DOC="${SKILL_SYSTEMS_DOC:-$(dirname "$(readlink -f "$0")")/../src/docs/systems.md}"
 # --systems: the watch manifests, and the route table's reader beside this script.
 WATCHES="${SKILL_WATCHES:-$HOME/.agent/watches}"
-FLEET_BENCH="${SKILL_FLEET_BENCH:-$(dirname "$(readlink -f "$0")")/fleet-bench}"
+FLEET_TRIAGE="${SKILL_FLEET_TRIAGE:-$(dirname "$(readlink -f "$0")")/fleet-triage}"
 
 # The per-skill description budget, in bytes. Measured 2026-11-02: the listing
 # shares about 30 KB across 129 skills and commands, and with descriptions
@@ -1206,10 +1206,10 @@ if [ "$MODE" = systems ]; then
     rows+=("watch"$'\t'"$w"$'\t'"$ids"$'\t'0)
     [ -z "${ids// /}" ] || keys+=("watch $w")
   done
-  # The route table has one reader, fleet-bench's; one call answers every watch with a system.
+  # The route table has one reader, fleet-triage's; one call answers every watch with a system.
   routes=""
   if [ "${#keys[@]}" -gt 0 ]; then
-    routes=$("$FLEET_BENCH" triage --route "${keys[@]}") || { echo "skill-drift --systems: $FLEET_BENCH triage --route failed, so no red owner was read" >&2; exit 2; }
+    routes=$("$FLEET_TRIAGE" triage --route "${keys[@]}") || { echo "skill-drift --systems: $FLEET_TRIAGE triage --route failed, so no red owner was read" >&2; exit 2; }
   fi
   json=$(printf '%s\n' "${rows[@]}" | jq -Rnc --arg ids "$SYSTEM_IDS$OWN_IDS" --arg routes "$routes" '
     def has_id($id): any(.ids[]; . == $id);

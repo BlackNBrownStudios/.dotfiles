@@ -249,9 +249,9 @@ J
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
   refute_output --partial 'this is its cause item'
-  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-bench triage --backs
+  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-triage triage --backs
   : > "$NOTES_FIXTURE/cmds.log"
-  stub fleet-bench "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
+  stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
   agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
   cmd_start --item r3 >/dev/null || fail "start r3"
   run cat "$NOTES_FIXTURE/fb.log"
@@ -1846,7 +1846,7 @@ stale_fixture() {
   assert_output 'stale: '
 }
 
-@test "ask_stale_skips: a row fleet-bench triage filed by key is never asked about or dropped, however old its skip (ar-6265)" {
+@test "ask_stale_skips: a row fleet-triage triage filed by key is never asked about or dropped, however old its skip (ar-6265)" {
   stale_fixture
   row game agent sx-10 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:sx-10 -->"
   row game agent sx-11 "- [ ] fix(hold): briefing went red #low $T <!-- id:sx-11 -->"

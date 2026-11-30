@@ -34,17 +34,17 @@ HELD_RE='-eq "?5"?|-eq "?\$AQ_EX_HELD"?|^[[:space:]]*5\)|\^held '
 #   pull   <proof> is <file>:<fixed string>, the caller that runs this one with AGENT_QUEUE_PULL set
 #   human  <proof> is a string the call line must not hold: with no --from the add is the human's
 KNOWN=(
-  'fleet-bench|$BENCH_CANARY_QUEUE_CMD add|pull|fleet-dispatch:AGENT_QUEUE_PULL=dispatch fleet-bench canary queue|dispatch tops the canaries up as its own pull'
+  'canary-queue.sh|$BENCH_CANARY_QUEUE_CMD add|pull|fleet-dispatch:AGENT_QUEUE_PULL=dispatch fleet-triage canary queue|dispatch tops the canaries up as its own pull'
   'agent-propose|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
 )
 
-# calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin that runs an add: the
+# calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin and a split tool's <root>/.local/src/<tool>/lib that runs an add: the
 # command at the start of a line, after $( or |, after env assignments, or as a JSON argv. Prose
 # naming it (a die message, a brief) and agent-queue itself are not callers.
 calls() {
-  local d="$1/.local/bin"
-  [ -d "$d" ] || return 0
-  grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "$d" 2>/dev/null \
+  local d=("$1/.local/bin" "$1"/.local/src/*/lib)
+  [ -d "${d[0]}" ] || return 0
+  grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "${d[@]}" 2>/dev/null \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
     | sed -E 's/^([^:]+):([0-9]+):/\1\t\2\t/' \
     | awk -F'\t' '$1 !~ /\/agent-queue$/'
@@ -115,12 +115,12 @@ check_callers() { # <root>...
 
 @test "negative control: a pull caller whose AGENT_QUEUE_PULL is gone fails" {
   local root="$BATS_TEST_TMPDIR/root"
-  mkdir -p "$root/.local/bin"
-  cp "$REPO_ROOT/.local/bin/fleet-bench" "$root/.local/bin/"
-  sed 's/AGENT_QUEUE_PULL=dispatch fleet-bench canary queue/fleet-bench canary queue/' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$root/.local/bin/fleet-dispatch"
+  mkdir -p "$root/.local/bin" "$root/.local/src/fleet-triage/lib"
+  cp "$REPO_ROOT/.local/src/fleet-triage/lib/canary-queue.sh" "$root/.local/src/fleet-triage/lib/"
+  sed 's/AGENT_QUEUE_PULL=dispatch fleet-triage canary queue/fleet-triage canary queue/' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$root/.local/bin/fleet-dispatch"
   run check_callers "$root"
   assert_failure
-  assert_output --partial '.local/bin/fleet-bench:'
+  assert_output --partial '.local/src/fleet-triage/lib/canary-queue.sh:'
 }
 
 # --- (b) and (c): pull_ok and hand_caller against QUEUE.md and ADMIT ------------------

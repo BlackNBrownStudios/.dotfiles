@@ -268,15 +268,15 @@ load 'fleet_dispatch/run'
 }
 
 @test "triage: a run pass triages before it counts its room, and a dry run does not" {
-  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  stub fleet-triage 'echo "fleet-triage $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_not_called 'fleet-bench triage'
+  assert_not_called 'fleet-triage triage'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_called 'fleet-bench triage'
+  assert_called 'fleet-triage triage'
 }
 
 @test "triage: a failed triage is named in the pass and turns a quiet pass FAILED, and the pass still runs" {
-  stub fleet-bench '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
+  stub fleet-triage '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
   TRIAGE_FAILED='board unreadable' DRY=1
   run settle NOOP 'nothing to do'
   assert_output --partial 'triage failed (board unreadable); nothing to do'

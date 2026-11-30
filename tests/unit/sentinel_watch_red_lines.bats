@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # watch_red_lines (.local/lib/sentinel-watch.sh): the red lines a watch's evidence names, the first of
-# which is fleet-bench triage's why. A status-row probe (vendor-check) names its worst row, not its last.
+# which is fleet-triage triage's why. A status-row probe (vendor-check) names its worst row, not its last.
 
 setup() {
   load '../vendor/bats-support/load'

@@ -110,7 +110,7 @@ improve_file() {
     '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")") || rc=$?
   case $rc in
     0) ;;
-    3) say "improve: a row with that text is already open; claim it: fleet-bench improve claim $1 <its id>"; return 3 ;;
+    3) say "improve: a row with that text is already open; claim it: fleet-triage improve claim $1 <its id>"; return 3 ;;
     *) say "improve: the add failed ($rc)"; return 1 ;;
   esac
   improve_claim_write "$id" "$t"
@@ -193,7 +193,7 @@ improve_check() {
 
 # improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
 cmd_improve() {
-  local usage="usage: fleet-bench improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]"
+  local usage="usage: fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]"
   case "${1:-}" in
     ""|--json) improve_show "${1:-}" ;;
     file) [ $# -eq 3 ] && [ -n "$3" ] || { say "$usage"; return 2; }; improve_file "$2" "$3" ;;
@@ -236,7 +236,7 @@ retro_guard_rows() {
 # retro reads each live improvement claim (improve_check), queues no canary (fleet-dispatch
 # keeps DISPATCH_CANARY_KEEP canaries queued, canary_top_up), and keeps exactly one open agent-board row per lesson that keeps recurring
 # (`check(lesson): guard <hash>:`). A KPI past its threshold gets
-# no row here: `fleet-bench improve` names one at a time, and its row carries the check.
+# no row here: `fleet-triage improve` names one at a time, and its row carries the check.
 cmd_retro() {
   local grows why=()
   improve_check || { report_outcome FAILED "$IMPROVE_FAIL"; return 1; }

@@ -502,16 +502,16 @@ findings_due() {
 }
 
 # improve_due -> one line for the KPI furthest past its threshold that no live row owns
-# (`fleet-bench improve`), so a pass files a defined row with a check, or claims the row or plan
+# (`fleet-triage improve`), so a pass files a defined row with a check, or claims the row or plan
 # that already owns it. The line carries no measured value, so its due_key holds still while the
 # number moves. Silent when fleet-bench fails: findings_due already names it unreadable.
 improve_due() {
   local pick
-  pick="$(fleet-bench improve --json 2>/dev/null)" || return 0
+  pick="$(fleet-triage improve --json 2>/dev/null)" || return 0
   [ -n "$pick" ] || return 0
   jq -r '"improve: \(.kpi) past \(.bound) \(.threshold), no live row"
     + (if .last then ", last \(.last.subject) \(.last.verdict)" else "" end)
-    + "; then: fleet-bench improve file \(.kpi) \"<defined fix>\", or claim \(.kpi) <id> when a row or plan already owns it"' \
+    + "; then: fleet-triage improve file \(.kpi) \"<defined fix>\", or claim \(.kpi) <id> when a row or plan already owns it"' \
     <<<"$pick" 2>/dev/null || true
 }
 
@@ -863,7 +863,7 @@ cmd_infra() {
 # urgent TRIP ones of `watch-companion-loop tripped`, which lists every red watch with its state, TRIP
 # or ERROR (a probe that could not run: triage files no row for it, ar-3570). On 2026-11-04 the
 # shepherd heard urgent only, so queue-starved (high) never reached it. Every other trip is owned by
-# its fleet-bench triage red item, or by the human sheet on a human route, so it raises no line here.
+# its fleet-triage triage red item, or by the human sheet on a human route, so it raises no line here.
 # A watch whose `red` item is running or queued unheld has an owner, so it raises no line either; a
 # held one does not, as fleet-dispatch watch_reds gives it no slot. A watch with an unexpired
 # quarantine (`watch-companion-loop quarantined`, in force only) is owned by the ask or row it names,

@@ -41,6 +41,7 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
+  SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-usage wakes, canned: serves $WAKES when it exists, else fails like a missing transcript tree
   export BENCH_WAKES_CMD=wakes-stub WAKES="$SANDBOX/wakes.json"

@@ -63,7 +63,7 @@ Verbs
 `system:` names the system or systems a watch is about: ids of the Systems table in
 `~/.local/src/docs/systems.md` plus each project's own ids in project-map.json (the vocabulary a skill's
 `metadata.system` uses). `validate --strict` requires it and checks the ids; plain `validate` checks only
-its shape, for the same reason it never checks `flows:` names. `fleet-bench triage` reads it to name the
+its shape, for the same reason it never checks `flows:` names. `fleet-triage triage` reads it to name the
 skills of that system in a tripped watch's red item.
 
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
@@ -559,7 +559,7 @@ def expiry_errors(path, doc):
     """--strict only: expiry is the literal `null` (standing) or a value.
 
     A missing key, a bare `expiry:`, `~` or `''` all read as standing at runtime, so a
-    forgotten bake-window expiry leaves a zombie watch. fleet-bench triage --coverage
+    forgotten bake-window expiry leaves a zombie watch. fleet-triage triage --coverage
     also reads `null` as the standing marker when it asks for a route line.
     """
     if scalar(doc.get("expiry")):
