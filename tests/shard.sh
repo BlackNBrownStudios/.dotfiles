@@ -18,7 +18,8 @@
 #                                   replace an earlier one's for a file both list
 #   shard.sh --matrix <list> <tier>=<max>...
 #                                   the CI fast matrix for <list>, a JSON array of {tier, shard, kind, runner}
-#                                   (kind is the image stage the shard loads: editors for the editors tier, else lean):
+#                                   (kind is the image stage the shard loads: editors for the editors tier, else lean;
+#                                   a pick with no editors file gets no editors shard):
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
 #                                   with no table it gets <max>, since a test count predicts no time;
@@ -79,9 +80,9 @@ junit() {
     sed -nE 's/^<testsuite name="([^"]*)".* time="([0-9.]+)".*/\2\t\1/p' |
     awk -F'\t' -v tier="$tier/" -v ed="$EDITORS" '
       # The editors tier spans both directories: its files are named in editors.txt, by path.
-      BEGIN { if (tier == "editors/") { while ((getline l < ed) > 0) if (l !~ /^#/ && l != "") { b = l; sub(/.*\//, "", b); path[b] = l } } }
+      BEGIN { if (tier == "editors/") { while ((getline l < ed) > 0) if (l !~ /^#/ && l != "") { b = l; sub(/.*\//, "", b); if (b in path) { print "shard.sh: editors.txt lists two files named " b ", which JUnit cannot tell apart" > "/dev/stderr"; bad = 1; exit 2 } path[b] = l } } }
       { sum[$2] += $1 }
-      END { for (f in sum) if (tier != "editors/") printf "%.1f\t%s%s\n", sum[f], tier, f; else if (f in path) printf "%.1f\t%s\n", sum[f], path[f] }' |
+      END { if (bad) exit 2; for (f in sum) if (tier != "editors/") printf "%.1f\t%s%s\n", sum[f], tier, f; else if (f in path) printf "%.1f\t%s\n", sum[f], path[f] }' |
     sort -t$'\t' -k2,2
 }
 
@@ -153,6 +154,8 @@ matrix() {
     tier=${BASH_REMATCH[1]} max=${BASH_REMATCH[2]}
     [ "$tier" = editors ] || [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
     files=$(tier_files "$tier" "$picked")
+    # No editors file picked: no editors shard, so no pod pulls the larger image for nothing.
+    [ "$tier" != editors ] || [ -n "$files" ] || continue
     kind=lean
     [ "$tier" != editors ] || kind=editors
     total=0 n=1

@@ -388,3 +388,21 @@ XML
   assert_line --index 2 $'2.5\tunit/h.bats'
   refute_output --partial z.bats
 }
+
+@test "a pick with no editors file gets no editors shard, and a basename two editors.txt lines share is refused" {
+  export SHARD_SECONDS=100
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  printf 'unit/a.bats\n' > "$BATS_TEST_TMPDIR/list"
+  unset SHARD_WEIGHTS
+  run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/list" unit=2 editors=2
+  assert_success
+  assert_equal "$(jq -c 'map(.tier) | unique' <<<"$output")" '["unit"]'
+  # Two paths with one basename cannot be told apart in JUnit.
+  printf 'unit/h.bats\ninteg/h.bats\n' > "$SHARD_DIR/editors.txt"
+  mkdir -p "$BATS_TEST_TMPDIR/j"
+  printf '<testsuite name="h.bats" tests="1" time="2.5">\n' > "$BATS_TEST_TMPDIR/j/report.xml"
+  run --separate-stderr "$SUBJECT" --junit editors "$BATS_TEST_TMPDIR/j"
+  assert_failure 2
+  [[ $stderr == *"two files named h.bats"* ]] || fail "stderr: $stderr"
+}

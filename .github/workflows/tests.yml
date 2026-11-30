@@ -911,7 +911,7 @@ jobs:
     runs-on: *pool
     timeout-minutes: 10
     env:
-      TEST_IMAGE_KIND: lean   # bats and git, as the fast tier
+      TEST_IMAGE_KIND: editors   # bats and git, as the fast tier, plus bun and nvim: it reruns any changed fast file, editors.txt's too, on the base
     steps:
       - name: A fix pull request?
         id: fix

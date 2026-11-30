@@ -360,7 +360,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
-  assert_output "$(printf '%s\n' 'fail-before lean' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before editors' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
   # Negative control: a job with no kind is named "-".
   sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
@@ -733,7 +733,7 @@ EOF
 @test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
-  : >"$BATS_TEST_TMPDIR/none"
+  grep -vE '^#|^$' "$BATS_TEST_DIRNAME/../editors.txt" >"$BATS_TEST_TMPDIR/none"   # a pick of the editors files: an editors shard exists only for one
   want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) | unique[]' | tr '\n' ' ')
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', matrix kinds '$want'"; return 1; }
