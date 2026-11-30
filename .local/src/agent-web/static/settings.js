@@ -116,7 +116,7 @@ function settingsItem(it) {
 const LIVE_ROUTES = { hold: "hold", release: "release", pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch" };
 // What stops work or silences a check asks twice.
 const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
-const liveBody = (kind, arg) => ({
+const liveReq = (kind, arg) => ({
   hold: () => ({ resource: "dispatch", hours: Number(sset.ldraft.hours), reason: sset.ldraft.holdReason.trim() }),
   release: () => ({ resource: arg }),
   pause: () => ({ reason: sset.ldraft.pauseReason.trim() }),
@@ -141,7 +141,7 @@ function liveButton(kind, arg, label, cls = "btn") {
 const liveMsg = (sec) => errPanel(sset.lmsg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
-  return `<div class="panel down">Could not read ${what}: ${esc(err)}</div>`;
+  return `<div class="panel down">${NOT_READ}: ${what}: ${esc(err)}</div>`;
 }
 
 function settingsPause(p) {
@@ -222,7 +222,7 @@ async function settingsLiveAct(kind, arg) {
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveBody(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; }
+  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; }
   catch (e) { sset.lmsg[sec] = e.message; }
   sset.lbusy = "";
   settingsRender();

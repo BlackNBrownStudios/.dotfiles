@@ -322,7 +322,7 @@ test("a refused write shows the server's words under its section, and a section 
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="live-msg-hold">Could not send to settings \(HTTP 400\): agent-hold: dispatch is not held/);
   const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], dispatch_held: false, rows: [] } }));
-  assert.match(h, /Could not read the pause flag: agentctl\/PAUSED: permission denied/);
-  assert.match(h, /Could not read the holds: holds: permission denied/);
+  assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
+  assert.match(h, /not read: the holds: holds: permission denied/);
   assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");
 });
