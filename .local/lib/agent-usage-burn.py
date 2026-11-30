@@ -8,7 +8,9 @@ transcript touched in the window (minutes for a week of a busy fleet).
 Sources and what each one is trusted for:
   transcripts  $PROJECTS_ROOT/**/*.jsonl, main and subagent threads. Tokens, models,
                turns, triggers, tool calls. One assistant message is counted once, by
-               message id (streamed chunks repeat the same usage).
+               message id (streamed chunks repeat the same usage). A hand session (claude-recall's
+               session_kind) also counts its human prompts and responses up to its first
+               compact_boundary (hand_to_compact).
   registry     $SESS_ROOT/*/sessions.jsonl. Billed cost (reported by Claude Code, so only the
                sessions that report it) and the account, read from the transcript path's account dir.
   cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
@@ -40,6 +42,8 @@ There is no price table on purpose; see the agent-usage header.
 import argparse
 import datetime as dt
 import glob
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +51,7 @@ import statistics
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from pathlib import Path
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -92,6 +97,11 @@ MIX = ("investigate", "wait", "write", "reply")
 IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
 IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
+# A user string that opens with one of these is a hook, command, notification, peer message or
+# compaction summary, not a prompt the human typed.
+NOT_PROMPT = ("This session is being continued", "<command", "<local-command", "<system",
+              "<task-notification", "<cross-session", "Stop hook", "Another Claude")
+CONTINUED = NOT_PROMPT[0]
 
 # Where each part of a recorded request's system-role text starts. Text before the first
 # marker is system_other.
@@ -286,6 +296,77 @@ def trigger(d):
     return "human"
 
 
+def recall():
+    """claude-recall loaded as a module: its session_kind is the one hand/dispatched/runner rule."""
+    if "claude_recall" not in sys.modules:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "claude-recall")
+        loader = importlib.machinery.SourceFileLoader("claude_recall", path)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_recall", loader))
+        loader.exec_module(mod)
+        sys.modules["claude_recall"] = mod
+    return sys.modules["claude_recall"]
+
+
+def typed_before_compact(d):
+    """A user record the human typed: string content, not meta, not a NOT_PROMPT opener."""
+    c = (d.get("message") or {}).get("content")
+    return isinstance(c, str) and not d.get("isMeta") and not c.lstrip().startswith(NOT_PROMPT)
+
+
+class ToCompact:
+    """One transcript up to its first compact_boundary, sidechain records left out: the human
+    prompts, the responses (one per message id, not synthetic, some input), whether a compaction
+    summary came before any prompt (a continuation), and the first typed text session_kind reads."""
+
+    def __init__(self):
+        self.prompts = self.responses = 0
+        self.boundary, self.continued, self.entry, self.first, self.mids = None, False, None, None, set()
+
+    def see(self, d):
+        """Count one record; return it, so scan's parse line feeds it through."""
+        t = d.get("type")
+        if self.first is None and t == "user" and not d.get("isMeta"):
+            self.entry, self.first = d.get("entrypoint"), recall().user_text(d) or None
+        if self.mids is None or d.get("isSidechain"):
+            return d
+        msg = d.get("message") or {}
+        if t == "system" and d.get("subtype") == "compact_boundary":
+            self.boundary, self.mids = ts(d.get("timestamp", "")) or 0, None
+        elif t == "user" and typed_before_compact(d):
+            self.prompts += 1
+        elif t == "user" and not self.prompts and str(msg.get("content")).lstrip().startswith(CONTINUED):
+            self.continued = True
+        elif t == "assistant" and (msg.get("id") or d.get("requestId")) not in self.mids:
+            self.mids.add(msg.get("id") or d.get("requestId"))
+            u = msg.get("usage") or {}
+            self.responses += msg.get("model") != "<synthetic>" and bool(
+                u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
+        return d
+
+
+def hand_to_compact(by_path, meta, start, end):
+    """Over the hand main threads with turns in the window (meta), continuations counted apart: how
+    many there are, and the prompts and responses of each whose first compaction fell in the window.
+    The lists are per session, so fleet-bench pools days into one median."""
+    n, prompts, responses = Counter(), [], []
+    for path, c in by_path.items():
+        if "/subagents/" in path or session_of(path) not in meta or recall().session_kind(Path(path), c.entry, c.first) != "hand":
+            continue
+        n["continued" if c.continued else "sessions"] += 1
+        if not c.continued and c.boundary is not None and start <= c.boundary < end:
+            prompts.append(c.prompts)
+            responses.append(c.responses)
+    return {"sessions": n["sessions"], "compacted": len(prompts), "continued": n["continued"],
+            "prompts_median": statistics.median(prompts) if prompts else None,
+            "responses_median": statistics.median(responses) if responses else None,
+            "prompts": sorted(prompts), "responses": sorted(responses)}
+
+
+def hand_line(h):
+    return (f"hand sessions to first compaction: median {h['prompts_median']} prompts, {h['responses_median']} responses; "
+            f"{h['compacted']} of {h['sessions']} compacted ({h['continued']} continuations left out)")
+
+
 def session_of(path):
     """The session a transcript belongs to: its own id, or its parent's for a subagent thread."""
     parts = path.split(os.sep)
@@ -414,7 +495,7 @@ def scan(path, start, end, acc):
     sid = session_of(path)
     sess = acc["session"][sid]
     first, turns, seq = None, 0, 0  # seq: the session's responses, in the window or not
-    reqs = Requests()
+    reqs, h2c = Requests(), acc["h2c"][path]
     try:
         fh = open(path, errors="ignore")
     except OSError:
@@ -422,7 +503,7 @@ def scan(path, start, end, acc):
     with fh:
         for line in fh:
             try:
-                d = json.loads(line)
+                d = h2c.see(json.loads(line))
             except ValueError:
                 continue
             if first is None and d.get("type") in ("user", "assistant"):
@@ -1103,7 +1184,7 @@ def main():
            "trigger": defaultdict(tok), "idle_wakes": defaultdict(tok), "first_ctx": [],
            "mix": defaultdict(tok), "session": defaultdict(tok), "meta": {},
            "first_parts": Parts(), "every_parts": Parts(), "every_kind": Counter(), "every_unrecorded": 0,
-           "wait_calls": 0, "wait_ctx": 0, "compactions": 0, "kind_files": defaultdict(set),
+           "wait_calls": 0, "wait_ctx": 0, "compactions": 0, "kind_files": defaultdict(set), "h2c": defaultdict(ToCompact),
            "tok": defaultdict(Counter), "time_use": time_use_patterns()}
     for p in glob.glob(os.path.join(proj_root, "**", "*.jsonl"), recursive=True):
         try:
@@ -1233,7 +1314,7 @@ def main():
         "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: -x[1]["cache_write"])},
         "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: -x[1]["wakes"])},
         "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: -x[1]["context"])},
-        "compactions": acc["compactions"],
+        "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
         "dream_runs_by_night": dream_runs(start, end, env.get("DREAM_LOG", f"{home}/.local/log/dream.log")),
     }
     if a.json:
@@ -1281,7 +1362,7 @@ def main():
     wt = out["waits"]
     print(f"wait-style calls: {wt['calls']:,}, context {m(wt['context'])} ({wt['share']} of all)")
     print("turn mix: " + ", ".join(f"{k} {v['turns']:,} ({v['share']})" for k, v in out["turn_mix"].items()))
-    print(f"compactions: {out['compactions']}\n")
+    print(f"compactions: {out['compactions']}\n{hand_line(out['hand_to_compact'])}\n")
     print(f"by session (top {a.top} of {len(sessions)} by {a.sort}; cost is the session's in the window, billed or priced from its tokens)")
     print("  " + "\t".join(["session", "project", "origin", "model", "cost_usd", "turns", "context", "inv/wait/write/reply",
                             "wait_share", "compactions", "first_turn", "merged_prs", "per_pr"]))
