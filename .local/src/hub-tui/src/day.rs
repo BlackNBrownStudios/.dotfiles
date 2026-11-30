@@ -219,16 +219,13 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
             .map(|l| clip_line(Line::raw(l), w)),
     );
 
-    let grid = hub_core::boards::merges_by_hour(rec, &Local);
-    out.extend(hour_grid(&grid, p, w));
-
     let mut section = |out: &mut Vec<Line<'static>>, title: String| {
         out.push(Line::raw(""));
         sections.push(out.len());
         out.push(Line::styled(title, p.head()));
     };
 
-    // What waits on you is Home's to list and answer; the day says how much, under the grid.
+    // What waits on you is Home's to list and answer; the day says how much, under the headline.
     let n = hub_core::boards::waiting_total(rec);
     if n > 0 {
         out.push(clip_line(
@@ -295,6 +292,9 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
             .fit(w, p.head()),
         );
     }
+
+    let grid = hub_core::boards::merges_by_hour(rec, &Local);
+    out.extend(hour_grid(&grid, p, w));
 
     // TIMELINE, newest first, the date dropped
     let tl: Vec<&str> = rec["timeline"]
@@ -455,6 +455,17 @@ pub mod tests {
             "the Work table has them"
         );
         assert!(at("SESSIONS (1)") < at("TIMELINE (2)"));
+        let rows: Vec<String> = pg.lines.iter().map(plain).collect();
+        let line = |from: usize, f: &dyn Fn(&str) -> bool| {
+            from + rows[from..].iter().position(|l| f(l)).unwrap()
+        };
+        let sessions = line(0, &|l| l.starts_with("SESSIONS (1)"));
+        let grid = line(sessions, &|l| l.starts_with("unity-core"));
+        let timeline = line(sessions, &|l| l.starts_with("TIMELINE (2)"));
+        assert!(
+            grid < timeline,
+            "merges by hour sit under the sessions table, before the timeline\n{t}"
+        );
         assert_eq!(pg.sections.len(), 2);
         for i in &pg.sections {
             assert!(plain(&pg.lines[*i])
