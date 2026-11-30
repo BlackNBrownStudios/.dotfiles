@@ -517,7 +517,7 @@ row_types() {
 # door_held <text> <file args>...: whether this routed line is over the door's allowance and so is
 # kept as an improvement, no board row. Never held: the person's words (--want), a dup (--dup, it joins
 # an open row and files none), a row on no agent
-# board, a row with an urgent #why (the board cap exempts the same), or a door whose record was not
+# board, a row with an urgent #why (the board cap still holds it), or a door whose record was not
 # read (the board cap still holds).
 door_held() {
   local text="$1" a; shift
