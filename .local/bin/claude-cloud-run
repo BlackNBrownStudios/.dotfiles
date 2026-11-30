@@ -28,6 +28,9 @@ brief=${3:?usage: claude-cloud-run <slug> <owner/repo> <brief>}
 # transcript to read the session URL from.
 log=$(mktemp "${TMPDIR:-/tmp}/claude-cloud-run.XXXXXX")
 trap 'rm -f "$log"' EXIT
+# The store lists only the repos `schedules-sync repos` syncs; for any other the poll below could never see the PR.
+rc=0; pr_store "$repo" --state open >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 3 ] || { echo "claude-cloud-run: $repo is not a repo the PR store syncs (schedules-sync repos); no session was created" >&2; exit 2; }
 started=$(now_utc)
 rc=0
 if command -v script >/dev/null 2>&1; then

@@ -31,9 +31,7 @@ Triage and land the open pull-request queue on the forge. Its FIRST and mandator
 
 **Scope is the user's own PRs, always.** Filter with `--author @me` unless the user explicitly names another author or asks for the whole repo. Other people's PRs are not the user's queue: do not list them, tier them or propose verdicts for them. Why: 2026-10-21 a brightsign-fleet-platform survey listed all 16 open PRs, six of them other people's, and the user had to stop it ("it should always be my PRs").
 
-One list call for the shape of the queue:
-
-Live from GitHub, not the PR store: this needs `mergeable`, `mergeStateStatus` and `reviewDecision`, which the store does not keep.
+One list call for the shape of the queue (live from GitHub, not the PR store: it needs `mergeable`, `mergeStateStatus` and `reviewDecision`, which the store does not keep):
 
 ```bash
 gh pr list --state open --author @me --limit 100 \

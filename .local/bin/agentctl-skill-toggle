@@ -81,7 +81,7 @@ fi
 # The store lags GitHub by up to its 30 min sync, and an earlier night's PR is hours old, so it cannot miss one.
 key=$(origin_store_name "$REPO") || fail "origin of $REPO names no PR store repo"
 open=$(pr_store "$key" --state open | jq -r --arg p "$BRANCH_PREFIX" \
-    '[.[] | select(.branch | startswith($p)) | .number] | first // empty') ||
+    '[.[] | select((.branch // "") | startswith($p)) | .number] | first // empty') ||
     fail "the PR store cannot answer for $key (schedules-sync prs exit $?)"
 if [ -n "$open" ]; then
     report BLOCKED "toggle PR #$open from an earlier night is still open ($summary)"

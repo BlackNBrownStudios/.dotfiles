@@ -25,3 +25,11 @@ setup() {
   grep -q '^schedules-sync prs o/r --state all --since ' "$SS_FIXTURE/calls.log"
   [ ! -e "$NOTES_FIXTURE/gh.log" ]
 }
+
+@test "a repo the PR store does not sync is refused before any session is created" {
+  ss_answer prs.rc 3
+  run "$RUN" a-b o/unlisted 'do it'
+  assert_failure 2
+  assert_output --partial 'is not a repo the PR store syncs'
+  [ ! -e "$NOTES_FIXTURE/aq.log" ]
+}

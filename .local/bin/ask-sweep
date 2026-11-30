@@ -126,7 +126,8 @@ human_messages() {
   done
 }
 
-# merged_titles <repo dirs, one a line> <since ISO>: the titles of the PRs merged since, from the PR store.
+# merged_titles <repo dirs, one a line> <since ISO>: the titles of the PRs merged since, from the PR store
+# (its --since is "updated since", so merged_at is filtered here).
 # A repo the store cannot answer for (stale, or not synced) adds no titles and is said, so the model's
 # "already merged" list is short, never silently so.
 merged_titles() {
@@ -134,7 +135,7 @@ merged_titles() {
   while IFS= read -r r; do
     [ -d "$r" ] || continue
     key="$(origin_store_name "$r")" || { say "$r: no origin, its merged PRs are not read"; continue; }
-    pr_store "$key" --state merged --since "$2" 2>/dev/null | jq -r '.[].title' \
+    pr_store "$key" --state merged --since "$2" 2>/dev/null | jq -r --arg t "$2" '.[] | select(.merged_at >= $t) | .title' \
       || say "$key: the PR store cannot answer, its merged PRs are not read"
   done <<<"$1"
 }

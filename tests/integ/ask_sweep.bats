@@ -19,7 +19,7 @@ setup() {
     trackers: {_comment: "x", board: {lab: "personal"}, two: {lab: "bnb"}, work: {lab: "client", client: "acme"}}}' > "$PROJECT_MAP_FILE"
   # Each repo's origin names its PR store key (o/<dir>); the store logs the keys it is asked for and answers none.
   for d in board two work loose; do git -C "$R/$d" init -q; git -C "$R/$d" remote add origin "https://github.com/o/$d.git"; done
-  ss_script 'echo "$*" >> "$NOTES_FIXTURE/store.log"; case "$2" in o/two) echo "[{\"title\": \"fix(two): the merged one\"}]" ;; *) echo "[]" ;; esac'
+  ss_script 'echo "$*" >> "$NOTES_FIXTURE/store.log"; case "$2" in o/two) echo "[{\"title\": \"fix(two): the merged one\", \"merged_at\": \"2999-01-01T00:00:00Z\"}, {\"title\": \"old, only touched\", \"merged_at\": \"2000-01-01T00:00:00Z\"}]" ;; *) echo "[]" ;; esac'
   gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/gh.log"; exit 1'
   # The model saves each prompt and answers from model.out.<board>, else model.out
   stub model-stub 'for a; do case "$a" in *"## Messages"*) echo "the prompt came as an argument" >&2; exit 64 ;; esac; done; p="$(cat)"; b="$(sed -n "1s/^## Messages (\(.*\))$/\1/p" <<<"$p")"; echo "$b" >> "$NOTES_FIXTURE/model.log"; printf "%s" "$p" > "$NOTES_FIXTURE/prompt.$b"
@@ -236,6 +236,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   [ ! -e "$NOTES_FIXTURE/gh.log" ]
   run cat "$NOTES_FIXTURE/prompt.two"
   assert_output --partial $'## Merged PRs\nfix(two): the merged one'
+  refute_output --partial 'old, only touched'   # updated since the floor, merged long before it
 }
 
 @test "a repo the PR store cannot answer for is said, and the board is still asked" {
