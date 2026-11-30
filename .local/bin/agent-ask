@@ -688,8 +688,7 @@ cmd_post() {
     exec {blk}>"$ASKS_ROOT/.blocker.lock"
     command -v flock >/dev/null 2>&1 && flock "$blk"
     local shared; shared="$(blocker_ask "$blocker")"
-    if [ -n "$shared" ] && { [ -z "$owner" ] || attach_session "$shared" "$owner"; }; then
-      add_context "$shared" "$context"
+    if [ -n "$shared" ] && join_blocker "$shared" "$owner" "$context"; then
       exec {blk}>&-
       joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
       return
@@ -865,6 +864,12 @@ add_context() {
     awk -v v="${cur:+$cur; }$text" 'BEGIN { done = 0 } /^context: / && !done { print "context: " v; done = 1; next } { print } END { if (!done) print "context: " v }' "$1" > "$tmp" && mv "$tmp" "$1"
   ) 9>"$(dirname "$1")/.lock"
   queue_changed
+}
+
+# join_blocker <file> <sid> <context>: a post on a blocker joins its pending ask: the session waits on
+# it (none to attach when empty) and its context joins the card's. Fails as attach_session does.
+join_blocker() {
+  { [ -z "$2" ] || attach_session "$1" "$2"; } && add_context "$1" "$3"
 }
 
 # detach_session <file> <sid>: the session no longer waits on the ask; when it was the asker, the
