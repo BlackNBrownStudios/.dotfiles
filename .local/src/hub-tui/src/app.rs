@@ -529,6 +529,36 @@ impl Read {
     }
 }
 
+/// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
+/// for the tick's refresh (`Polled::due`).
+pub struct Polled<T> {
+    pub data: Option<T>,
+    read: Read,
+    at: Option<std::time::Instant>,
+}
+
+impl<T> Default for Polled<T> {
+    fn default() -> Self {
+        Self {
+            data: None,
+            read: Read::default(),
+            at: None,
+        }
+    }
+}
+
+impl<T> Polled<T> {
+    /// True when no read is in flight and the last one is `every` old or there is none.
+    fn due(&self, every: Duration) -> bool {
+        !self.read.busy && self.at.is_none_or(|t| t.elapsed() >= every)
+    }
+    /// Keep a finished read and when it finished.
+    fn got(&mut self, v: T) -> &T {
+        self.at = Some(std::time::Instant::now());
+        self.data.insert(v)
+    }
+}
+
 pub struct App {
     pub tab: Tab,
     pub p: Palette,
@@ -580,10 +610,10 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read; None until the first.
-    pub stack: Option<hub_core::stack::Stack>,
-    /// The Settings tab's read; None until the first.
-    pub settings: Option<hub_core::settings_page::Page>,
+    /// The Stack tab's read, polled by `STACK_REFRESH`.
+    pub stack: Polled<hub_core::stack::Stack>,
+    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
+    pub settings: Polled<hub_core::settings_page::Page>,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
@@ -723,12 +753,6 @@ pub struct App {
     schedules_at: Option<std::time::Instant>,
     costs_read: Read,
     costs_at: Option<std::time::Instant>,
-    stack_read: Read,
-    /// When the last Stack read finished, for `STACK_REFRESH`.
-    stack_at: Option<std::time::Instant>,
-    settings_read: Read,
-    /// When the last Settings read finished, for `SETTINGS_REFRESH`.
-    settings_at: Option<std::time::Instant>,
     actions_read: Read,
     work_read: Read,
     fleet_read: Read,
@@ -800,8 +824,8 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: None,
-            settings: None,
+            stack: Polled::default(),
+            settings: Polled::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
@@ -880,10 +904,6 @@ impl App {
             schedules_at: None,
             costs_read: Read::default(),
             costs_at: None,
-            stack_read: Read::default(),
-            stack_at: None,
-            settings_read: Read::default(),
-            settings_at: None,
             actions_read: Read::default(),
             work_read: Read::default(),
             fleet_read: Read::default(),

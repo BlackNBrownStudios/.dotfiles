@@ -26,20 +26,7 @@ impl App {
                 {
                     self.read_costs();
                 }
-                if self.tab == Tab::Stack
-                    && !self.stack_read.busy
-                    && self.stack_at.is_none_or(|t| t.elapsed() >= STACK_REFRESH)
-                {
-                    self.read_stack();
-                }
-                if self.tab == Tab::Settings
-                    && !self.settings_read.busy
-                    && self
-                        .settings_at
-                        .is_none_or(|t| t.elapsed() >= SETTINGS_REFRESH)
-                {
-                    self.read_settings();
-                }
+                self.read_polled(self.tab, true);
                 if self.tab == Tab::Home {
                     self.read_night();
                     self.read_pipeline();
@@ -130,19 +117,14 @@ impl App {
                 }
             }
             Msg::Stack(s) => {
-                self.stack = Some(*s);
-                self.stack_at = Some(std::time::Instant::now());
-                if let Some(s) = &self.stack {
-                    self.stv.clamp(s);
-                }
-                if self.stack_read.done() && self.tab == Tab::Stack {
+                self.stv.clamp(self.stack.got(*s));
+                if self.stack.read.done() && self.tab == Tab::Stack {
                     self.read_stack();
                 }
             }
             Msg::Settings(s) => {
-                self.settings = Some(*s);
-                self.settings_at = Some(std::time::Instant::now());
-                if self.settings_read.done() && self.tab == Tab::Settings {
+                self.settings.got(*s);
+                if self.settings.read.done() && self.tab == Tab::Settings {
                     self.read_settings();
                 }
             }
@@ -531,7 +513,7 @@ impl App {
         if self.tab == Tab::Schedules && self.schedules_key(k) {
             return;
         }
-        if self.tab == Tab::Stack && self.stv.key(k, self.stack.as_ref(), self.page) {
+        if self.tab == Tab::Stack && self.stv.key(k, self.stack.data.as_ref(), self.page) {
             return;
         }
         if self.tab == Tab::Releases && self.releases_key(k) {
@@ -599,12 +581,7 @@ impl App {
                 if self.tab == Tab::Schedules {
                     self.read_schedules();
                 }
-                if self.tab == Tab::Stack {
-                    self.read_stack();
-                }
-                if self.tab == Tab::Settings {
-                    self.read_settings();
-                }
+                self.read_polled(self.tab, false);
                 if self.tab == Tab::Releases {
                     self.read_releases();
                 }

@@ -11,6 +11,15 @@ use crate::fit::{cell, clip_line, wrap, Table};
 use crate::fmt::Palette;
 use crate::innertabs;
 
+/// `--once --tab settings`: the page as plain lines; the exit code is the read's.
+pub fn print(p: Palette, w: usize, out: &mut impl std::io::Write) -> i32 {
+    let page = hub_core::settings_page::read(&hub_core::session_actions::System);
+    for l in lines(Some(&page), "", p, w) {
+        let _ = writeln!(out, "{}", crate::fit::plain(&l));
+    }
+    i32::from(page.error.is_some())
+}
+
 pub fn tab() -> &'static Tab {
     layout::resolve("settings").expect("hub_core::layout has a settings tab")
 }

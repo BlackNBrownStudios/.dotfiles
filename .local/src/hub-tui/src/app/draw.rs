@@ -201,9 +201,7 @@ impl App {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
         match self.tab {
-            Tab::Home if self.hv.typing() || self.prv.table.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
-            }
+            Tab::Home if self.hv.typing() || self.prv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Home if self.prv.open => format!(
                 "a accept  d reject  Enter record  / query  f state  s sort  S asc/desc  x clear  Esc back  r refresh  {tabs} tabs  q quit"
             ),
@@ -277,18 +275,14 @@ impl App {
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Settings => format!("j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
-            Tab::Stack if self.stv.typing() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
-            }
+            Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
             Tab::Stack if self.stv.open => {
                 "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
             }
             Tab::Stack => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs}/Tab pages  q quit"
             ),
-            Tab::Schedules if self.sv.table.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
-            }
+            Tab::Schedules if self.sv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Schedules if self.sv.open => {
                 "Esc close  J/K scroll pane  j/k move  o open newest run  q quit".into()
             }
@@ -317,9 +311,7 @@ impl App {
             Tab::Sessions => format!(
                 "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Costs if self.cv.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
-            }
+            Tab::Costs if self.cv.typing.is_some() => QUERY_HINT.into(),
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
@@ -347,9 +339,7 @@ impl App {
                 if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
             Tab::Queue if self.qv.confirm.is_some() => "y/Enter yes  n/Esc no".into(),
-            Tab::Queue if self.qv.table.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc cancels".into()
-            }
+            Tab::Queue if self.qv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Queue if self.qv.detail => format!(
                 "j/k another row  l link, Enter opens it  c cancel  +/- priority  Esc close  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
@@ -597,29 +587,11 @@ impl App {
             // One row per session (its controls, stage and ETA), the selected one's detail and
             // the asks, under the strip; the changes, the forecast and the ranked sessions are
             // Log's.
-            (Tab::Sessions, b, _) => {
-                let table = self.controls.lines(self.p, now, w);
-                let mut l = vec![self.sessions_strip(w)];
-                match b {
-                    None => {
-                        l.extend(reading("the board files").0);
-                        l.extend(table);
-                    }
-                    Some(b) => l.extend(fleet::page(&b.watch, table, self.p, now)),
-                }
-                // From the status line, two above, so an armed action's confirm stays on screen.
-                let at = self.controls.open.then(|| {
-                    l.iter().position(|x| {
-                        crate::fit::plain(x).starts_with(crate::controls::DETAIL_HEAD)
-                    })
-                });
-                let at = at.flatten().map(|at| (DETAIL, at.saturating_sub(2)));
-                (l, at.into_iter().collect())
-            }
+            (Tab::Sessions, b, _) => self.sessions_page(b.as_ref(), now, w),
             // Every operator-tunable value and where it came from (settingstab.rs, the same read
             // agent-web draws).
             (Tab::Settings, ..) => (
-                crate::settingstab::lines(self.settings.as_ref(), "", self.p, w),
+                crate::settingstab::lines(self.settings.data.as_ref(), "", self.p, w),
                 vec![],
             ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
@@ -795,6 +767,32 @@ impl App {
         l
     }
 
+    /// Sessions: the strip, one row per session and the selected one's detail and the asks; the
+    /// section marks where the detail starts when it is open.
+    fn sessions_page(
+        &self,
+        b: Option<&Boards>,
+        now: i64,
+        w: usize,
+    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        let table = self.controls.lines(self.p, now, w);
+        let mut l = vec![self.sessions_strip(w)];
+        match b {
+            None => {
+                l.push(Line::styled("Reading the board files...", self.p.dim()));
+                l.extend(table);
+            }
+            Some(b) => l.extend(fleet::page(&b.watch, table, self.p, now)),
+        }
+        // From the status line, two above, so an armed action's confirm stays on screen.
+        let at = self.controls.open.then(|| {
+            l.iter()
+                .position(|x| crate::fit::plain(x).starts_with(crate::controls::DETAIL_HEAD))
+        });
+        let at = at.flatten().map(|at| (DETAIL, at.saturating_sub(2)));
+        (l, at.into_iter().collect())
+    }
+
     /// Log: the inner tab strip, then the shown inner tab's sections in layout order (Work, the
     /// day and its history, or a `FOLDS` section, a heading with its count when it is known and
     /// its rows); the section names are hub_core::layout's.
@@ -950,8 +948,8 @@ impl App {
     /// when open (stacktab.rs; agent-web's Stack draws the same read).
     pub(super) fn draw_stack(&mut self, f: &mut Frame, area: Rect) {
         let w = area.width as usize;
-        let mut lines = vec![self.stv.strip(self.stack.as_ref(), self.p, w)];
-        let Some(s) = &self.stack else {
+        let mut lines = vec![self.stv.strip(self.stack.data.as_ref(), self.p, w)];
+        let Some(s) = &self.stack.data else {
             lines.push(Line::styled("Reading the stack...", self.p.dim()));
             f.render_widget(Paragraph::new(lines), area);
             return;
