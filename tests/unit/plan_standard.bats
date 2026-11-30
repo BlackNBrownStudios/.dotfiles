@@ -343,7 +343,24 @@ proposal() {
   epic_new '[{"id":"lb-1","percent":40,"text":"x","kind":"row","lane":"human"},{"id":"lb-2","percent":35,"text":"z","kind":"row","lane":"agent"}]'
   run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-1 is other work.'; echo; echo '- Existing: lb-2 is read here, not on Overlap.')"
   assert_output --partial 'plan-standard: 1 gap'
-  assert_output --partial 'Overlap: does not name lb-2'
+  assert_output --partial 'Overlap: under ## Reviewed does not name these rows'
+  # Each missing row is printed inline with its lane, percent and text, so Overlap: needs no lookup.
+  assert_output --partial 'lb-2 (agent, 35%): z'
+  refute_output --partial 'lb-1 (human'
+  refute_output --partial 'read each'
+}
+
+@test "an Overlap: line above ## Reviewed is not read, and the denial says where it goes; under ## Reviewed it passes" {
+  long=$(printf 'w%.0s' {1..130})
+  epic_new '[{"id":"lb-2","percent":35,"text":"'"$long"'","kind":"row","lane":"agent"}]'
+  run gate labbed "$(printf 'epic: new epic(ui): a lobby the player can open\n\nOverlap: lb-2 is other work.\n\n'; base)"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial 'Overlap: under ## Reviewed does not name'
+  assert_output --partial "lb-2 (agent, 35%): ${long:0:100}..."
+  refute_output --partial "${long:0:101}"
+  run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-2 is other work.')"
+  assert_success
+  assert_output ''
 }
 
 @test "the shortlist is the one notes ptask add shows: its rows, epics and plans all need naming" {
@@ -351,7 +368,8 @@ proposal() {
   run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-1, lb-2, lb-7 and lb-8 are other work.')"
   assert_output ''
   run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-1 and lb-2 are other work.')"
-  assert_output --partial 'does not name lb-7 lb-8'
+  assert_output --partial 'lb-7 (epic, 12%); lb-8 (plan, 14%): plan _live/p.md serves lb-8: lobby'
+  refute_output --partial 'lb-1 ('
 }
 
 @test "an epic: new proposal needs a listed system, no priority and a feature title" {
