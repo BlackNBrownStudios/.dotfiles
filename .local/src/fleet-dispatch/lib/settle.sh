@@ -714,19 +714,19 @@ settle_item() {
 }
 
 # branch_pr <item json> -> `<owner>/<repo>#<N>` of the newest open or merged PR whose head is exactly the item's
-# recorded branch and sha (`branch: <name>@<sha>`, push_item), read from the project's checkout. A PR at an older
+# recorded branch and sha (`branch: <name>@<sha>`, push_item), read from the project's checkout through
+# so_branch_prs (gh on GitHub, the API on a Forgejo-canonical checkout). A PR at an older
 # head (the run pushed more after it) or one closed unmerged is no proof for that work: takeover_branch owns it.
-# Fails when there is none, the item has no branch, or the checkout is a Forgejo repo (gh sees only its mirror,
-# which has no PRs). Only the project's primary checkout is read, as takeover_branch does.
+# Fails when there is none, the item has no branch, or the forge cannot be read. Only the project's primary
+# checkout is read, as takeover_branch does.
 branch_pr() {
   local br project dir
   IFS=$'\x1f' read -r br project < <(jq -r '[.branch // "", .project // ""] | join("\u001f")' <<<"$1")
   [[ "$br" == ?*@?* ]] || return 1
   dir=$(repo_dir "$project")
-  [ -n "$dir" ] && ! forge_canonical "$dir" || return 1
-  (cd "$dir" && gh pr list --head "${br%@*}" --state all --json number,url,state,headRefOid 2>/dev/null) |
-    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number)
-      | (.url | capture("github.com/(?<r>[^/]+/[^/]+)/pull/") | .r) + "#\(.number)"' 2>/dev/null
+  [ -n "$dir" ] || return 1
+  so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
+    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
 # item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item. An item with

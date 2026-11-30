@@ -4278,6 +4278,30 @@ SS
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-recent" ]
 }
 
+@test "label takes the short id the list views print: a unique prefix of 8 or more characters (2026-11-30)" {
+  export PANEL_SID=a34ec339-5fff-41cc-85f6-9332e1e799e0
+  landed_fixture
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339 +manual
+  assert_success; assert_output manual
+  [ -e "$FLEET_SHEPHERD_DIR/labels/$PANEL_SID" ]
+  # Negative control: a prefix under 8 characters is no id.
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec33 +x
+  assert_failure 2
+}
+
+@test "label names an id prefix that starts two live sessions as ambiguous" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "echo '{\"target\":\"lab/s1:1\",\"pane\":\"lab/%7\",\"session_id\":\"a34ec339-1\"}'" \
+    "echo '{\"target\":\"lab/s2:1\",\"pane\":\"lab/%8\",\"session_id\":\"a34ec339-2\"}'" > "$SANDBOX/bin/agent-panel"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339 +manual
+  assert_failure 2
+  [[ "$stderr" == *"'a34ec339' starts 2 live session ids"* ]]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label a34ec339-2 +manual
+  assert_success; assert_output manual
+}
+
 @test "label refuses an unknown session and a malformed op" {
   landed_fixture
   run "$REPO_ROOT/.local/bin/fleet-sessions" label nope +x

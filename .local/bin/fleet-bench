@@ -66,7 +66,7 @@
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;
-#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
+#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old and since SENTINEL_RECHECK_AT (its chain-<key> watch)
 #   fleet-bench prio-defaults [--json]
 #                                the open rows that rank by default (no priority tag or no #why/<reason>) that the last
 #                                priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI
@@ -448,7 +448,7 @@ CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe w
 # events before its fix; a row with no readable time still counts, so a watermark never hides it. The step
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check
 # pools keeps its whole window: it shares a watch with the stall check, and a sessions fix must not clear it.
-FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi
+FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi; RECHECK_AT=0; if [[ "${SENTINEL_RECHECK_AT:-}" =~ ^[0-9]+$ ]]; then RECHECK_AT=$SENTINEL_RECHECK_AT; fi
 : "${BENCH_LEAD_DAYS:=28}"            # request_to_live_h: days of done items read back, so a merge released this week counts
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
@@ -2323,7 +2323,7 @@ ledger_systems() {
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held); a daily cap's plans are left out (chain_capped).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -2452,6 +2452,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
+# shellcheck source=../src/fleet-bench/chain-plans.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-plans.sh"   # chain_plans, chain_capped: the plan KPIs
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -2472,7 +2474,7 @@ chain_notes() {
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
     (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few)),
     (.playtest // [] | select(. != []) | "playtest_waiting_d: oldest open check per game: " + (map("\(.project) \(.game) \(.days)d") | few))' 2>/dev/null
-  chain_held "$2"
+  chain_held "$2"; chain_capped
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
   prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
@@ -2659,25 +2661,6 @@ chain_local() {
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
   if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
-}
-
-# chain_plans -> plans_unqueued: the orphans with an open phase that no open row or filing record carries
-# (plan_carried), so the count is what reconcile_plans could not file, not the plans it already put on the
-# board (ar-6523). An orphan returned for its loose rows alone (a `loose` field, no open phase) is not one:
-# plan_rows_loose counts those rows until reconcile_plans gives each a phase. plan_rows_loose: the rows
-# plans_loose finds, over every approved plan, a plan with a session too
-chain_plans() {
-  local orphans rows c n=0 loose
-  # no orphan needs no board: 0 stands even when the board cannot be read
-  if orphans=$(plans_orphaned) && orphans=$(jq -c 'select(has("loose") | not)' <<<"$orphans") \
-    && { [ -z "$orphans" ] || rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null); }; then
-    while IFS= read -r c; do
-      [ -n "$c" ] && ! plan_carried "$(jq -r .plan <<<"$c")" "$rows" && n=$((n + 1))
-    done <<<"$orphans"
-    echo "plans_unqueued=$n"
-  else echo "plans_unqueued=?"; fi
-  if loose=$(plans_loose 2>/dev/null); then echo "plan_rows_loose=$(jq -s 'map(.row) | unique | length' <<<"$loose")"
-  else echo "plan_rows_loose=?"; fi
 }
 
 # chain_routes -> routes_unresolved
@@ -4599,19 +4582,19 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was
-# counted under CHAIN_SNAPSHOT_MAX_S before <now> and read a number for <key>, else counted now and
-# written there. Each chain KPI has its own watch probing one key, and one count takes about 3 min,
-# so under the lock the first probe of an hourly pass counts and the rest read it (ar-3966). Only the
-# counts are kept: the caller grades them (kpi_json), so a thresholds edit holds at once. The file is
-# per fix watermark (FIX_SINCE, from the watch's SENTINEL_SINCE), since the counts honor it, and a key
-# whose source could not be read (`<key>=?`) is counted again rather than read as clear for an hour.
+# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was counted under
+# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
+# daemon pass), and read a number for <key>, else counted now and written there. Each chain KPI has its own watch probing
+# one key, and one count takes about 3 min, so under the lock the first probe of a pass or recheck counts and the rest read
+# it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. The file is per fix watermark (FIX_SINCE, from
+# SENTINEL_SINCE), since the counts honor it, and a key it could not read (`<key>=?`) is counted again, never read as clear.
 chain_snapshot() {
   local f="$DIR/chain.$FIX_SINCE.counts" at counts
   command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
-    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
+    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
        && grep -qE "^$2=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f"; then
       tail -n +2 "$f"; return 0
     fi
@@ -5459,11 +5442,11 @@ system_note() {
 # files nor keeps a row for it.
 watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
 
-# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience
+# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience. A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
 watch_tripped_since() {
   local since
   ! watch_paused "$1" || return 1
-  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] || return 1
+  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" || return 1
   since=$(cat "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null) || return 1
   [[ "$since" =~ ^[0-9]+$ ]] && [ $(($2 - since)) -ge "$(watch_after "$(watch_severity "$TRIAGE_WATCHES/$1.yaml")")" ] || return 1
   printf '%s\n' "$since"

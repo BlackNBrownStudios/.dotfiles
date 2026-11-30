@@ -156,6 +156,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         rows: Vec::new(),
         done: Vec::new(),
         closed_of: Default::default(),
+        open_of: Default::default(),
         sprints: Vec::new(),
     };
     let layout = config::board_layout().unwrap_or_default();
@@ -193,6 +194,9 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
                 for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
                     *feed.closed_of.entry(e.to_lowercase()).or_default() += 1;
                 }
+            }
+            for e in open_parents(dir) {
+                *feed.open_of.entry(e).or_default() += 1;
             }
             fp.automation = automation;
             for r in rows.iter_mut().chain(done.iter_mut()) {
