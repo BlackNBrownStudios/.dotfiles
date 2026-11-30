@@ -73,15 +73,18 @@ const tblChips = (t) => t.states.map((c, i) => {
   return `<button class="${on ? "on" : ""}" data-ts="${i ? esc(c.name) : ""}">${esc(c.name)} <span class="n">${c.n}</span></button>`;
 }).join("");
 
-// The table's overview: each state but the first (the default view) as a tile with its count, in its hue (hub-core's
-// Chip.tone, rule 5) and with what it means on hover. A tap filters the table to it, a tap on the
-// one in force clears it. `extra` is a tab's own tiles after them. A table with
-// no state but `all` and no extra draws none.
+// The table's overview: each state as a tile with its count, in its hue (hub-core's Chip.tone,
+// rule 5) and with what it means on hover. A tap filters the table to it, a tap on the one in force
+// clears it back to the first, the view the table opens on. That first one is a tile too, lit when
+// no state is set, unless it is the plain `all`: a view that filters (Board's `mine`, the Queue's
+// `active`) is never in force unseen. `extra` is a tab's own tiles after them. A table with no
+// state but `all` and no extra draws none.
 function tblTiles(t, extra = "") {
-  const tiles = t.states.slice(1).map((c) => {
-    const on = c.name === t.state;
+  const shown = t.states.filter((c, i) => i || c.name !== "all");
+  const tiles = shown.map((c) => {
+    const on = c === t.states[0] ? !t.state : c.name === t.state;
     const cls = `tile${on ? " on" : ""}${c.n ? "" : " zero"}${c.tone ? ` t-${c.tone}` : ""}`;
-    return `<button class="${cls}" data-ts="${on ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
+    return `<button class="${cls}" data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
   return tiles || extra ? `<div class="tiles stiles">${tiles}${extra}</div>` : "";
 }
