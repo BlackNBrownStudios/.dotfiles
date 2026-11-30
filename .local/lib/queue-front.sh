@@ -7,7 +7,7 @@
 # projection of priority: it is on the item's GitHub PR (open_pr:, pr:) exactly while the item is urgent and not
 # done, and `front:` on the item lists the PRs it was put on, so an item that never was urgent costs no gh call.
 # A failed gh call leaves `front:` as it was, so the next sync retries, and it never fails the caller. A Forgejo PR
-# is no GitHub PR (ci-front P2 teaches it). Runs unlocked: it asks gh, and fm_set takes the file's own lock.
+# is no GitHub PR (ci-front P2 teaches it). Runs unlocked, since it asks gh; only its `front:` write takes the queue lock.
 FRONT_LABEL=ci-front
 front_sync() {
   local f ref refs="" kept="" want="" had had_refs
@@ -29,7 +29,11 @@ front_sync() {
     fi
   done
   kept="${kept% }"
-  [ "$kept" = "$had_refs" ] || { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
+  [ "$kept" != "$had_refs" ] || return 0
+  # The write takes the queue lock and finds the file again: the item may have moved while gh ran.
+  lock
+  f="$(find_item "$1" any)" && [ -n "$f" ] && { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
+  unlock
   return 0
 }
 
