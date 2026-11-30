@@ -186,9 +186,11 @@ hold_for() {
         [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; }
         [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
         [ -z "$HOLD" ] || return 0 ;;
-      rbw:*)
+      # The board form of a gate (at/..., rbw/...) is read by nothing on an item: it holds with the wrong shape of rbw:
+      # (ar-6837: ci-truth-p4 carried at/2026-11-30/0900 and started five times before its time).
+      at/* | rbw/* | ask/* | pr/* | hold/* | nightly/* | after/* | rbw:*)
         # A tag edited past check_tags into the wrong shape holds rather than starting before its key.
-        [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not rbw:<folder>/<name>, never releases)"; return; }
+        [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"; return; }
         # One rbw list a listing or gate call, however many rbw: tags it reads.
         memo rbw rbw_listing
         MEMO_V="$(rbw_pending "${tag#rbw:}" "$MEMO_V")"
@@ -764,7 +766,7 @@ own_pr() {
 # own PR is refused too: the item would wait on its own merge.
 # gate: aq-check-tags
 check_tags() {
-  local tag why opts rest opt
+  local tag why opts rest opt GQ
   for tag in $1; do
     case "$tag" in
       at:*) [[ "$tag" =~ ^at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
@@ -802,6 +804,10 @@ check_tags() {
         die "a desk tag is desk:<class>, one of: $("$AQ_HOLD" classes | cut -f1 | paste -sd' '), not $tag" ;;
       needs:*) [ "$tag" = needs:cluster ] || die "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not $tag" ;;
       rbw:*) [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || die "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not $tag" ;;
+      # A board gate (#at/..., #rbw/...) is the row's form, and nothing reads it on an item.
+      at/* | rbw/* | ask/* | pr/* | hold/* | nightly/* | after/*)
+        gate_queue_tag "$tag" && die "$tag is a board row's gate, and an item's hold is read in the queue form: use ${GQ// /,}" ||
+          die "$tag is a board row's gate form, which an item does not read" ;;
     esac
   done
 }
