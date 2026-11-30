@@ -838,8 +838,7 @@ enum PtaskCmd {
         /// Each open row gated #after/ on it is named on stderr, with the command that frees it
         #[arg(long, value_name = "WHY")]
         why: Option<String>,
-        /// It duplicates this row (its id, like ar-142); its open children move under that row.
-        /// Refused when that row's work was dropped or no row has the id: drop with --why instead
+        /// It duplicates this row (its id, like ar-142); its open children move under that row; refused on dead work
         #[arg(long, value_name = "ID")]
         dup: Option<String>,
         /// What happens to its open children: `drop` closes each with this row's stamp, an id

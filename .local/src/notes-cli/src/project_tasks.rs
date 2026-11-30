@@ -3089,8 +3089,7 @@ pub fn drop(
     lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
-    let stamp = drop_stamp(why, dup)?;
-    refuse_dup_of_dropped(p, dup)?;
+    let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
     // Read before any write, so the report cannot fail once the row is closed.
     let waiters = match (dup, sheet_and_content(p, name, lane)?) {
         (None, Some((_, content))) => {
@@ -3149,32 +3148,12 @@ fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String, Lane)>> {
     Ok(out)
 }
 
-/// Refuse `drop --dup <d>` when `d`'s work can never close done ([`crate::board::dead_work`]): `d`
-/// was dropped, folded on into a dropped row, or names no row. A dup says this row's work lives on
-/// in `d`, so one into dead work closes it as if delivered, and names none of the rows gated on it.
-/// Why: on 2026-11-29 a cleanup read `notes board --json`'s `state: done` on 119 dropped agent rows
-/// as finished and closed the open human-sheet copy each one's needs-person work had moved to as
-/// its dup, and the rows gated on those copies were left on gates that never clear (ar-5747).
-fn refuse_dup_of_dropped(p: &Profile, dup: Option<&str>) -> Result<()> {
-    let Some(d) = dup else {
-        return Ok(());
-    };
-    if let Some(dead) = crate::board::dead_work(p, d)? {
-        bail!(
-            "{dead}, so a dup of it would close this row's work undelivered: if that work is \
-             gone, drop it with --why \"<why>\" (which names the rows waiting on it); if it moved, \
-             --dup the row it moved to"
-        );
-    }
-    Ok(())
-}
-
 /// One line per open row in `rows` gated `#after/<id>`, for a `--why` drop of `id`: a dropped row
 /// never closes done, so that gate never clears, and only a person knows whether the waiter's work
 /// still stands. Each line names the command that frees it on its own lane. A dup needs none:
-/// `agent-queue gate` follows a dup-closed row to the row it was folded into, and that row's work
-/// is never a dropped one ([`refuse_dup_of_dropped`]). Why: ar-2856 was dropped on 2026-11-25 while
-/// ar-3032 waited on it, and queue-starved paged on the dead gate (ar-5747).
+/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: ar-2856 was
+/// dropped on 2026-11-25 while ar-3032 waited on it, and queue-starved paged on the dead gate
+/// (ar-5747).
 fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec<String> {
     let gate = format!("after/{id}");
     rows.iter()
@@ -6432,7 +6411,7 @@ Version: v0.0.1
 }
 
 #[cfg(test)]
-mod inbox_tests {
+pub(crate) mod inbox_tests {
     use super::*;
 
     /// [`super::near_twin`] for a line from no session (no `#from/` item to have siblings of).
@@ -6440,10 +6419,10 @@ mod inbox_tests {
         super::near_twin(content, text, None)
     }
 
-    struct Vault {
+    pub(crate) struct Vault {
         root: PathBuf,
-        p: Profile,
-        log: Logger,
+        pub(crate) p: Profile,
+        pub(crate) log: Logger,
     }
 
     impl Drop for Vault {
@@ -6848,7 +6827,7 @@ mod inbox_tests {
     }
 
     /// A vault with one project, `scratch`, whose sheet holds `inbox` and `tasks`.
-    fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
+    pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
         let root = std::env::temp_dir().join(format!("notes-inbox-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let dir = root.join("projects/scratch");
@@ -8257,7 +8236,7 @@ mod inbox_tests {
 
     /// The row carrying `id` on the sheet `v` reads, or in the agent
     /// versions note the sweep rolls a dropped row into.
-    fn row_of(v: &Vault, id: &str) -> String {
+    pub(crate) fn row_of(v: &Vault, id: &str) -> String {
         let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
         let text = v.read() + &fs::read_to_string(note).unwrap_or_default();
         text.lines()
@@ -8292,7 +8271,6 @@ mod inbox_tests {
         let before = v.read();
         let err = go("sc-3", None).unwrap_err().to_string();
         assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
-        // a missing id is refused before the children are read (refuse_dup_of_dropped, ar-5747)
         let err = go("sc-9", None).unwrap_err().to_string();
         assert!(err.contains("sc-9 has no row"), "{err}");
         assert_eq!(v.read(), before, "a refusal writes nothing");
@@ -8375,83 +8353,6 @@ mod inbox_tests {
         assert!(
             row_of(&v, "sc-5").contains("#after/sc-1"),
             "no row is retagged"
-        );
-    }
-
-    // ar-5747: a chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
-    // dup into its far end is refused; one hop shorter is followed to the open row and closes.
-    #[test]
-    fn a_dup_past_the_gates_hop_limit_is_refused() {
-        let sheet: String = (1..=7)
-            .map(|n| format!("- [ ] feat(ui): the menu, copy {n} #high <!-- id:hc-{n} -->\n"))
-            .collect();
-        let v = vault("dup-hops", "", &sheet);
-        let close = |id: &str, dup: &str| {
-            let pick = Pick::Id(id.into());
-            drop(
-                &v.p,
-                &v.log,
-                "scratch",
-                &pick,
-                None,
-                Some(dup),
-                Lane::Human,
-                None,
-            )
-        };
-        for n in (2..=5).rev() {
-            assert_eq!(
-                close(&format!("hc-{n}"), &format!("hc-{}", n + 1)).unwrap(),
-                0
-            );
-        }
-        // hc-2 -> hc-6 is four hops to the open row: the gate reads it, so the dup closes
-        assert_eq!(close("hc-1", "hc-2").unwrap(), 0);
-        // hc-1 -> hc-6 is five
-        let err = close("hc-7", "hc-1").unwrap_err().to_string();
-        assert!(err.contains("folded more than 4 times"), "{err}");
-    }
-
-    // ar-5747: a dup into a dropped row is refused and writes nothing, since it would close the
-    // row's work as if delivered (2026-11-29: 119 sheet copies dup-closed into their own dropped
-    // agent rows). The target is followed as `agent-queue gate` follows it.
-    #[test]
-    fn a_dup_into_a_dropped_row_is_refused_and_one_into_a_kept_row_closes() {
-        let v = vault(
-            "dup-dropped",
-            "",
-            "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
-             - [ ] feat(ui): the menu, a sheet copy #high <!-- id:sc-2 -->\n\
-             - [ ] feat(ui): the map #high <!-- id:sc-3 -->\n\
-             - [ ] feat(ui): the map, a sheet copy #high <!-- id:sc-4 -->\n\
-             - [ ] feat(ui): the map, a second copy #high <!-- id:sc-5 -->\n",
-        );
-        let close = |id: &str, why: Option<&str>, dup: Option<&str>| {
-            let pick = Pick::Id(id.into());
-            drop(&v.p, &v.log, "scratch", &pick, why, dup, Lane::Human, None)
-        };
-        assert_eq!(close("sc-1", Some("stale"), None).unwrap(), 0);
-        let err = close("sc-2", None, Some("sc-1")).unwrap_err().to_string();
-        assert!(
-            err.contains("sc-1 was dropped") && err.contains("--why"),
-            "{err}"
-        );
-        assert!(
-            row_of(&v, "sc-2").starts_with("- [ ]"),
-            "a refusal writes nothing"
-        );
-        let err = close("sc-2", None, Some("sc-9")).unwrap_err().to_string();
-        assert!(err.contains("sc-9 has no row"), "{err}");
-        // negative control: a dup into an open row closes, and the row folded into it keeps its work
-        assert_eq!(close("sc-4", None, Some("sc-3")).unwrap(), 0);
-        assert!(row_of(&v, "sc-4").contains("dup:sc-3"));
-        assert_eq!(crate::board::dead_work(&v.p, "sc-4").unwrap(), None);
-        // once sc-3 is dropped, a row folded into it has dead work too, and a dup of it is refused
-        assert_eq!(close("sc-3", Some("stale"), None).unwrap(), 0);
-        let err = close("sc-5", None, Some("sc-4")).unwrap_err().to_string();
-        assert!(
-            err.contains("sc-4 (folded into sc-3): sc-3 was dropped"),
-            "{err}"
         );
     }
 

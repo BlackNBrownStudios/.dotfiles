@@ -37,6 +37,8 @@ use chrono::Local;
 use std::fs;
 use std::path::PathBuf;
 
+pub(crate) mod id_rows;
+
 /// THE board — one file, one address, the same for every org.
 ///
 /// This used to derive from the profile's own `project_index`, which made a cross-org artifact
@@ -1728,108 +1730,10 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
     let today = Local::now().date_naive();
     let feed = IdFeed {
         today: today.format("%Y-%m-%d").to_string(),
-        rows: rows_with_ids(ids, today)?,
+        rows: id_rows::rows_with_ids(ids, today)?,
     };
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
-}
-
-/// The rows with these ids wherever they sit, in every profile in board order ([`rows_by_id`]).
-fn rows_with_ids(ids: &[String], today: chrono::NaiveDate) -> Result<Vec<FeedRow>> {
-    let mut rows = Vec::new();
-    let layout = config::board_layout().unwrap_or_default();
-    for name in layout.sort(config::all_profile_names()?) {
-        let Ok(p) = config::resolve(Some(&name)) else {
-            continue;
-        };
-        rows.extend(profile_rows(&p, ids, today));
-    }
-    Ok(rows)
-}
-
-/// The rows of one profile with these ids ([`rows_by_id`]), project by project.
-fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<FeedRow> {
-    let automation = config::automation(&p.name);
-    let mut rows = Vec::new();
-    for (proj, summary) in daily::discover_project_dirs(p) {
-        let Some(dir) = summary.parent() else {
-            continue;
-        };
-        for mut r in rows_by_id(&p.name, &proj, dir, today, ids) {
-            r.automation = automation;
-            rows.push(r);
-        }
-    }
-    rows
-}
-
-/// The most dup closes [`dead_work`] follows, as `agent-queue gate` does (AQ_GATE_DUP_HOPS).
-const DUP_HOPS: usize = 4;
-
-/// Why the work of row `id` can never close done, as `agent-queue gate` reads an `#after/<id>`
-/// dead: the row, followed through each dup close to the row it was folded into, was dropped, no
-/// row has the id, or the chain is longer than [`DUP_HOPS`]. `None` when it is open anywhere or
-/// closed done. Each id is looked for in `p` first, then in every profile (a row id is unique
-/// across them). Why: on 2026-11-29 a cleanup dup-closed 120 sheet copies into their own dropped
-/// agent rows, and the rows gated on the copies waited for good (ar-5747).
-pub(crate) fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
-    let today = Local::now().date_naive();
-    let first = id.trim().to_lowercase();
-    let mut id = first.clone();
-    let mut via = String::new();
-    for _ in 0..=DUP_HOPS {
-        let ids = std::slice::from_ref(&id);
-        let mut rows = profile_rows(p, ids, today);
-        if rows.is_empty() {
-            rows = rows_with_ids(ids, today)?;
-        }
-        let dead = match row_work(&rows) {
-            Work::Kept => return Ok(None),
-            Work::Dropped => "was dropped, and its work never delivered",
-            Work::Missing => "has no row",
-            Work::Dup(d) => {
-                via.push_str(&format!(" (folded into {d})"));
-                id = d;
-                continue;
-            }
-        };
-        return Ok(Some(match via.is_empty() {
-            true => format!("{first} {dead}"),
-            false => format!("{first}{via}: {id} {dead}"),
-        }));
-    }
-    Ok(Some(format!(
-        "{first}{via} is folded more than {DUP_HOPS} times"
-    )))
-}
-
-/// What one id's rows say of its work, read as `agent-queue gate` reads them (rows_state).
-enum Work {
-    Kept,
-    Dropped,
-    Missing,
-    Dup(String),
-}
-
-/// Each row is open (open or doing), else dropped by its `dropped:` stamp, else a dup, else done;
-/// the id is kept when any row is open or done, else the first dup, else dropped. No rows: missing.
-fn row_work(rows: &[FeedRow]) -> Work {
-    if rows.is_empty() {
-        return Work::Missing;
-    }
-    let mut dup = None;
-    for r in rows {
-        let dropped = r
-            .marker
-            .as_deref()
-            .is_some_and(|m| m.split_whitespace().any(|t| t == "dropped:"));
-        match (r.state, dropped, &r.dup) {
-            ("open" | "doing", _, _) | (_, false, None) => return Work::Kept,
-            (_, false, Some(d)) => dup = dup.or_else(|| Some(d.to_lowercase())),
-            (_, true, _) => {}
-        }
-    }
-    dup.map_or(Work::Dropped, Work::Dup)
 }
 
 /// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
