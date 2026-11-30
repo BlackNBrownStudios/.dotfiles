@@ -195,11 +195,10 @@ plan_epic_gate() {
   esac
 }
 
-# add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
-add_plan() {
+# add_plan's first step: the plan read, its project, its live items and the rows and ranks of its phases, into add_plan's locals.
+add_plan_load() {
   [ -f "$planf" ] || die "--plan $planf: no such file"
   planf="$(realpath "$planf")"
-  local groups
   groups="$(plan_groups "$planf")" || exit $?
   plan_epic_gate "$planf" "$dry"
   [ -n "$project" ] || project="$(project_of_cwd)"
@@ -207,25 +206,24 @@ add_plan() {
   project="$(project_resolve "$project")" || die "unknown project: $project (no checkout for it in $AQ_MAP)"
   # A plan is queued once: by its owner, or by hand. The calling session's own item does not count.
   # Its items already active are checked against the chain below, once their slugs are known.
-  local taken
   taken="$(plan_items_live "$planf")" || exit $?
   # A sub-phase line is no queue item: its number is not an integer, so no item's `phases:` can carry it.
-  local subs
   subs="$(plan_phase_list "$planf" | jq -r '[.[] | select(.state == "open" and (.n | type) == "string") | .n] | join(" ")')"
   [ -z "$subs" ] || echo "agent-queue: skipped open sub-phase(s) $subs of $planf: queue each as an item of its own" >&2
   [ "$(jq length <<<"$groups")" -gt 0 ] || die "--plan $planf: no unchecked phase in its ## Phases checklist$(plan_superseded "$planf" && echo ' (the plan is superseded: its phases are another plan'"'"'s)')"
-  local prefix
   prefix="$(slugify "${slug:-$(basename "$planf" .md)}" | cut -c1-32 | sed 's/-$//')"
   [ -n "$prefix" ] || die "could not derive a slug prefix; pass --slug"
-  local rows ranked
   rows="$(plan_item_rows "$prefix" "$planf" <<<"$groups")"
   ranked="$(plan_takes_rank "$rows" "$priority" "$planf")" || exit 1
+}
+
+# add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain.
+add_plan_scan() {
   # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
   # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line
   # added to a filed chain mid-flight is filed once. A gated row naming the plan with no phase number on it
   # (the plan's own row) refuses the add, as the chain is not filed yet.
-  local board mid
-  local -A rowof=() rowph=()
+  rowof=() rowph=()
   board="$(notes board --json 2>/dev/null)" || board=''
   mid="$(plan_gated_rows "$board" | jq -rs --arg p "$planf" "$PLAN_ITEMS_JQ"' .[] | select(names_plan($p)) | [.slug, (.task | gsub("[\t\n]"; " "))] | @tsv')"
   local mid_id mid_task mid_ph re='(^|[[:space:]])Phases? ([0-9]+( and [0-9]+)*) of the plan ' plain=''
@@ -242,7 +240,7 @@ add_plan() {
   # this add keeps each under the slug it would give it and queues the rest after them. An item of
   # the plan under any other slug, or a chain already whole, refuses it. The calling session's own
   # item (`own`: a phase session adding a line to its plan) and the phases on their rows are kept too.
-  local s d dep ph text prev="$after" wait left=" $taken " fresh=() own=''
+  prev="$after" left=" $taken " fresh=() own=''
   while IFS=$'\t' read -r s dep ph text _; do
     if [[ " $taken " == *" $s "* ]]; then
       left="${left/ $s / }"
@@ -259,16 +257,19 @@ add_plan() {
   [ -z "${left// /}" ] && [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf are already queued or filed: ${taken:-no item}${rowof[*]:+, rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
   check_after "$after"
+}
+
+# add_plan's third step: the phases another item landed, and the plan row put on the plan's rows: line.
+add_plan_landed() {
   # Promoted from its plan row: the row goes on the plan's `rows:` line before any phase is written, so
   # a chain this add leaves short still closes it with its last phase.
   # A plan whose every phase already landed queues nothing, so its row goes on no rows: line (promote
   # hands such a row back with a failed verdict).
   # A phase another item landed (plan_landed) counts as landed too: phases_landed_by names that item.
-  local -A landed=()
-  local ln lsl
+  landed=()
   [ -n "$repeat" ] || while IFS=$'\t' read -r ln lsl; do landed[$ln]="${landed[$ln]:-$lsl}"; done < <(plan_landed "$planf")
   if [ -n "${plan_row:-}" ]; then
-    local s0 ph0 open=''
+    open=''
     while IFS=$'\t' read -r s0 _ ph0 _; do
       if [ -n "$repeat" ] || { [ -z "$(finished_ok "$s0")" ] && ! phases_landed_by "$ph0" >/dev/null; }; then open=1; break; fi
     done <<<"$rows"
@@ -276,16 +277,19 @@ add_plan() {
     if [ -n "$dry" ]; then echo "would put row $plan_row on the rows: line of $planf"
     else plan_rows_add "$planf" "$plan_row" || die "could not put row $plan_row on the rows: line of $planf (nothing was added)"; fi
   fi
+}
+
+# add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
+add_plan_queue() {
   # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
   # twice, and the next phase still goes after it (an ok after: releases at once).
   # A phase that waits on one not yet landed is no queue item: cmd_add files it as its board row, gated
   # #after/<that phase's row> (add_gates), and each phase after it waits on that row id in turn (key).
-  local n=0 total why by skipped=0 added=() out rc held=0 pend=()
+  n=0 skipped=0 added=() held=0 pend=()
   # landed_as: a phase another item landed stands for that item in a later phase's after: (an ok after:
   # releases at once), since its chain slug has no item to wait on.
-  local -A key=() landed_as=()
+  key=() landed_as=()
   total="$(wc -l <<<"$rows")"
-  local at ptags pprio
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$tags" "$at")
     case "$dep" in
@@ -337,13 +341,28 @@ add_plan() {
     n=$((n + 1)); prev="${key[$s]:-$s}"
   done <<<"$rows"
   [ "$skipped" -lt "$total" ] || exit "$AQ_EX_FINISHED"
+}
+
+# add_plan's last step: the whole chain is written, so each phase whose wait is met starts.
+add_plan_start() {
   # The whole chain is written: each phase whose wait is met starts now (start_at_add).
   [ "${AGENT_QUEUE_START:-1}" = 1 ] && [ "${#added[@]}" -gt 0 ] && human_at_hand "$from" || return 0
   # Once per plan, not per phase: the priority and the dispatch hold are the same for every phase.
   takes_raised "$ranked" "$priority" || ! waits_turn "$(basename "$planf")" "$priority" || return 0
   ! dispatch_held "${added[*]}" || return 0
-  local f
   for s in "${added[@]}"; do f="$(find_item "$s")" && [ -n "$f" ] && start_at_add "$f" "$s" "$(takes_field "$ranked" "$s" 3 "$priority")"; done
+}
+
+# add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
+add_plan() {
+  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait left fresh own ln lsl s0 ph0 open
+  local n total why by skipped added out rc held pend at ptags pprio f
+  local -A rowof rowph landed key landed_as
+  add_plan_load
+  add_plan_scan
+  add_plan_landed
+  add_plan_queue
+  add_plan_start
 }
 
 # plan_gate_kept <slug> <row id> <slug>...: add_plan kept phase <slug> on its board row, below the phases
