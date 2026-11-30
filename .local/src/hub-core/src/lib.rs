@@ -28,6 +28,7 @@ pub mod departments;
 pub mod display;
 pub mod epics;
 pub mod fix_owner;
+pub mod flake;
 pub mod fleet;
 pub mod fleet_cost;
 pub mod flow;
