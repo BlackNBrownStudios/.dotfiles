@@ -17,7 +17,7 @@
 # checkout; a HEAD that is origin's tip of the PR branch is a fresh push, waited on until the PR reads it), fetch (a head behind origin/<base> is merged up to it, unless its own checks are already pending or green (head_checks_live), each clean submodule checkout on its old pin moved to the merged one (submodule_follow), and pushed, before the checks and again after them if the base moved on during them; a head pushed after them waits on its own checks before it merges, and on a GitHub base without strict checks a second move, or on any base a first that can affect no test the head's run ran (moved_misses_pick), lands that green head behind it unless the base's new commits change a file the head changes, within HUNK_NEAR lines of its own hunks (base_touches_head); before the checks, a GitHub base without strict checks gets no catch-up push for a move that misses the pick the same way, catch_up), item-line
 # (before the checks, the PR body gets the line "Item: <slug>" unless it has it, so a reader holding
 # only the PR finds its work item; a stale "Item:" line is rewritten, except on a merged PR where another queue item's line stays), review (a tier-3 item's body has a
-# "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function over 150 lines gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while a check the base requires is not listed on the head yet, a push's runs open one by one (required_unlisted), and while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level merges only on a second agent's pass verdict on this head, validate_gate), merge (--squash, or with --merge-commit a merge commit,
+# "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function or file over its cap gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while a check the base requires is not listed on the head yet, a push's runs open one by one (required_unlisted), and while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level merges only on a second agent's pass verdict on this head, validate_gate), merge (--squash, or with --merge-commit a merge commit,
 # for a landing train whose member PRs read MERGED only while their heads stay reachable; --admin adds gh's --admin, which skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks step above; --match-head-commit HEAD, then gh pr view must say MERGED), proof (the PR's merge commit is
 # on origin/<base>, by agent-merge-proof.sh), live (dotfiles-autopull --now --bg fast-forwards, in the background, the stowed
 # checkout when this repo is ~/.dotfiles or ~/.dotfiles-private, links what it added, rebuilds the
@@ -112,8 +112,7 @@ AFTER_MERGE_FILE=.agent-land/after-merge
 # (75, agent-queue's LOCK_BUSY) wrote nothing, so a retry is safe, and each attempt already waits
 # out agent-queue's own lock window, so there is no pause here. Without it one busy window left a
 # merged PR with no item record (#1074 needed 4 runs, 2026-11-14).
-# Only the last attempt's stderr is passed on: a caller that reads `2>&1` as one answer (show --json)
-# must not find a failed attempt's lock line in it.
+# Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
 QUEUE_BUSY=75
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}"
 aq_retry() {
@@ -126,6 +125,15 @@ aq_retry() {
   done
   [ -z "$err" ] || printf '%s\n' "$err" >&2
   return "$rc"
+}
+
+# land_item_json -> $item's JSON from agent-queue show on stdout; its stderr is read apart and passed
+# on to ours, so a warning it prints (a plan phase line that moved) never lands in the JSON jq reads.
+land_item_json() {
+  local err rc=0
+  { err=$(aq_retry show "$item" --json 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+  [ "$rc" -eq 0 ] || fail item "agent-queue show: $(lastline "$err")"
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
 }
 
 # Until a CI job starts, a PR reports no checks, and GitHub has no event for the first one: that
@@ -1303,7 +1311,7 @@ link_task_row() {
   [ -n "$hit" ] || { echo "item-row: Task: $task_id is not one open row on any board, left unlinked"; return 0; }
   IFS=$'\t' read -r prof proj lane <<<"$hit"
   out=$(aq_retry set "$item" "row=$proj:$task_id" "lane=$lane" "profile=$prof" 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
 }
@@ -1482,11 +1490,11 @@ covers() {
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
 }
 
-# shape_gate: shape-grow (its header holds the rules: no long function grows, no copy is added). A
+# shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a workflow at HEAD names it; dotfiles: the lint job, under gate) gets its
 # verdict from the checks wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
-# "Split: <row id> <function>..." or "Dup: <row id> <name>..." as covering what it lists, and only
+# "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
 # this script reads the boards: each such row must be open on a lab sheet and name every name on its
 # line, so a made-up or closed id, or a row about something else, is no escape.
 # gate: al-shape-gate
@@ -1840,7 +1848,7 @@ if [ "$dry" -eq 1 ]; then
   [ "$partial" -eq 1 ] || [ -z "$(jq -r '.plan // ""' <<<"$it")" ] ||
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
   [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files, then gh api -i user  (a PR that changes .github/workflows stops here when the token's X-OAuth-Scopes lack workflow)"
-  echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no long function grows and no copy is added; each \"Split:\" or \"Dup: <row id> <name>...\" line names an open row that names each one)"
+  echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Split:\" or \"Dup: <row id> <name>...\" line names an open row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES)"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them git merge origin/<base> && git push, then the checks again on that head)"
   [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
@@ -2034,7 +2042,7 @@ case "$done_as" in
   fi
   # Re-read so earlier partial landings survive, including a re-run of this PR.
   # closing_pr owns a failed board step even when it is the second PR in the list.
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
@@ -2073,7 +2081,7 @@ more)
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! out=$(aq_retry claim "$item" 2>&1); then
     echo "item: could not record this session on $item: $(lastline "$out")" >&2
   fi
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   landed_by
   out=$(aq_retry set "$item" "pr=$(jq -r .pr <<<"$it") $pr_ref" "merged=$(jq -r '.merged // ""' <<<"$it") $merged" "${lb[@]}" 2>&1) ||
     fail item "$(lastline "$out")"

@@ -465,16 +465,18 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
 }
 
 /// The jobs running now by kind and machine: each running job pod by the kind its runner reports
-/// (`Infra::job_kinds`; one with no job yet is no kind's), and each busy fixed slot by the kind
-/// of job it runs (`Slot::pool`). Needs the CI board built (`Infra::derive` builds it first).
+/// (`Infra::job_kinds`; one with no job yet is no kind's), each busy fixed slot by the kind
+/// of job it runs (`Slot::pool`), and GitHub's own runners' jobs by the kind the exporter gives
+/// them (`github_hosted_jobs_running{pool}`) on machine `ci::HOSTED`. Needs the CI board built
+/// (`Infra::derive` builds it first).
 pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>> {
     let kinds = infra.job_kinds();
     let mut by: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
-    let mut add = |kind: &str, host: &str| {
+    let mut add = |kind: &str, host: &str, n: u32| {
         *by.entry(kind.into())
             .or_default()
             .entry(host.into())
-            .or_default() += 1;
+            .or_default() += n;
     };
     // A job whose labels name no kind is `other`'s: it runs, so the table counts it as the head does.
     let busy = crate::ci::busy_runners(infra);
@@ -487,6 +489,7 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
         add(
             kinds.get(p.name.as_str()).map_or(OTHER_POOL, |k| k),
             &p.node,
+            1,
         );
     }
     for r in infra.ci.rows.iter().filter(|r| r.state == "busy" && !r.pod) {
@@ -497,7 +500,19 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
                 &r.pool
             },
             &r.host,
+            1,
         );
+    }
+    for s in infra.get("hosted") {
+        let n = s.value.unwrap_or(0.0).max(0.0).round() as u32;
+        if n > 0 {
+            let kind = s.label("pool");
+            add(
+                if kind.is_empty() { OTHER_POOL } else { kind },
+                crate::ci::HOSTED,
+                n,
+            );
+        }
     }
     by
 }
@@ -526,10 +541,11 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
     // is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
     // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
-    // 0 would be a guess, so the kinds read nothing.
+    // 0 would be a guess, so the kinds read nothing. So too with GitHub's own runners' jobs unread.
     let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
     let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
-        && (!pods_running || !infra.get("job_kind").is_empty());
+        && (!pods_running || !infra.get("job_kind").is_empty())
+        && !crate::ci::hosted_unread(infra);
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
     let mut out: Vec<Pool> = names
         .into_iter()

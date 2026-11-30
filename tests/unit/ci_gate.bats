@@ -157,7 +157,7 @@ off_pool() {
   local pool want
   pool=$(sed -nE 's/^    runs-on: &pool \$\{\{ fromJSON\((.*)\) \}\}$/\1/p' "$WF")
   [ -n "$pool" ] || fail "no expression read from the &pool anchor"
-  want="    runs-on: &job-pod \${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ($pool)) }}"
+  want="    runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ($pool))) }}"
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
@@ -167,6 +167,37 @@ off_pool() {
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "$want" "$BATS_TEST_TMPDIR/drift.yml"
   assert_output 0
+}
+
+# hosted_faults <wf>: what a fast shard the matrix names hosted still gets wrong: a runner other than
+# GitHub-hosted, a job container (the registry is the home LAN's), or no image load of its own
+hosted_faults() {
+  grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
+  grep -qF -- "image: \${{ matrix.runner != 'hosted' && needs.image.outputs.job-image || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
+  grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
+  # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
+  # sends every shard hosted whatever CI_POOL_SHARDS says.
+  grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
+  grep -qxF '      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}' "$1" || echo "weights: SHARD_POOL_MAX is not the CI_POOL_SHARDS variable"
+}
+
+@test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
+  run hosted_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: each part dropped is named.
+  sed "s/matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || //" "$WF" >"$BATS_TEST_TMPDIR/pool-only.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/pool-only.yml"
+  assert_output --partial "runs-on: a hosted shard"
+  sed "s/image: \${{ matrix.runner != 'hosted' \&\& needs.image.outputs.job-image || '' }}/image: \${{ needs.image.outputs.job-image }}/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/container.yml"
+  assert_output --partial "container: a hosted shard keeps"
+  sed "s/ || matrix.runner == 'hosted')/)/" "$WF" >"$BATS_TEST_TMPDIR/noload.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noload.yml"
+  assert_output --partial "test-image: a hosted shard loads no image"
+  sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
+  assert_output --partial "weights: no fork test"
 }
 
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
@@ -378,7 +409,7 @@ unseeded() {
   done
 }
 
-@test "the image job seeds every tmux version the weekly ui sweep loads" {
+@test "the image job seeds every tmux version the ui drift sweep loads" {
   run unseeded "$WF"
   assert_success
   assert_output ''
@@ -524,4 +555,142 @@ PY
   sed '/^  notes:$/,/^  [a-z]/ s/^    timeout-minutes: 10$/    timeout-minutes: 15/' "$WF" >"$BATS_TEST_TMPDIR/guard.yml"
   run notes_faults "$BATS_TEST_TMPDIR/guard.yml"
   assert_output 'timeout-minutes is 15, not 10'
+}
+
+# weights_step <wf> <id>: the run script of the weights job's step <id>
+weights_step() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
+}
+
+# run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh whose `run list` filters
+# STUB_RUNS (a JSON array, newest first) by -e and -s and applies the step's own --jq, as gh does, and
+# fails when STUB_LIST_RC is set; whose `run download <id>` writes one unit report.xml with a suite
+# for each file in STUB_SUITES_<id>, each taking <id> seconds (no such list, or STUB_DL_RC: it fails);
+# a stub git whose fetch exits STUB_FETCH_RC; and tests/pick.sh and shard.sh stubs, the real
+# shard.sh for the junit step. GITHUB_SHA is head0000. Every call is logged to calls.log.
+run_weights() {
+  local d=$BATS_TEST_TMPDIR/w
+  rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
+  cat >"$d/bin/gh" <<'EOF'
+#!/bin/bash
+echo "gh $*" >>"$W/calls.log"
+if [ "$1 $2" = "run download" ]; then
+  v=STUB_SUITES_$3 dir=${*: -1}
+  [ -z "${STUB_DL_RC:-}" ] && [ -n "${!v:-}" ] || exit 1
+  mkdir -p "$dir/junit-unit-0"
+  for f in ${!v}; do echo "<testsuite name=\"$f\" tests=\"1\" time=\"$3\">"; done >"$dir/junit-unit-0/report.xml"
+  exit 0
+fi
+[ "$1 $2" = "run list" ] || exit 1
+[ -z "${STUB_LIST_RC:-}" ] || exit "$STUB_LIST_RC"
+e= s= q=
+while [ $# -gt 0 ]; do
+  case $1 in -e) e=$2; shift ;; -s) s=$2; shift ;; --jq) q=$2; shift ;; esac
+  shift
+done
+jq --arg e "$e" --arg s "$s" \
+  '[.[] | select(($e == "" or .event == $e) and ($s == "" or $s == "completed" or .conclusion == $s))]' \
+  <<<"${STUB_RUNS:-[]}" | jq -r "$q"
+EOF
+  printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
+  printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; echo "$1/a.bats"' >"$d/tests/pick.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  [ "$2" != junit ] || cp "$BATS_TEST_DIRNAME/../shard.sh" "$d/tests/shard.sh"
+  chmod +x "$d/bin/"* "$d/tests/"*
+  weights_step "$1" "$2" >"$d/step.sh"
+  [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
+  : >"$d/calls.log"
+  (cd "$d" && PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$3 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
+    RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
+}
+
+@test "a push to main picks against the newest green main run's commit; the schedule runs every file" {
+  # Newest first: a green run of this same commit, a pull request's, a red push, then the base.
+  export STUB_RUNS='[{"event":"push","conclusion":"success","headSha":"head0000"},
+    {"event":"pull_request","conclusion":"success","headSha":"pr11111"},
+    {"event":"push","conclusion":"failure","headSha":"red2222"},
+    {"event":"schedule","conclusion":"success","headSha":"abc1234"}]'
+  run run_weights "$WF" plan push
+  assert_success
+  run grep -E '^(pick|git) ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'git fetch -q --no-tags --depth=1 --filter=blob:none origin abc1234' 'pick unit abc1234' 'pick integ abc1234')"
+  # No green run, a gh that fails, or a base the fetch cannot reach: the full tier, with a warning.
+  STUB_RUNS='[]' run run_weights "$WF" plan push
+  assert_success
+  assert_output --partial '::warning::no base for the pick; the full tier runs'
+  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  STUB_LIST_RC=1 run run_weights "$WF" plan push
+  assert_success
+  assert_output --partial '::warning::no base for the pick; the full tier runs'
+  STUB_FETCH_RC=1 run run_weights "$WF" plan push
+  assert_output --partial '(the fetch of abc1234 failed)'
+  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  # A pull request picks against its first parent; the schedule reads no run and picks every file.
+  run run_weights "$WF" plan pull_request
+  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
+  run run_weights "$WF" plan schedule
+  run grep -E '^(pick|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  # Negative controls: a step that gives a push no base runs the full tier on every merge, and one
+  # that takes this commit's own green run as the base diffs nothing.
+  sed 's/elif \[ "\$GITHUB_EVENT_NAME" = push \]; then/elif false; then/' "$WF" >"$BATS_TEST_TMPDIR/nobase.yml"
+  run run_weights "$BATS_TEST_TMPDIR/nobase.yml" plan push
+  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  sed 's/ and \.headSha != \\"\$GITHUB_SHA\\"//' "$WF" >"$BATS_TEST_TMPDIR/self.yml"
+  run run_weights "$BATS_TEST_TMPDIR/self.yml" plan push
+  run grep '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick unit head0000'
+}
+
+@test "the shard weights come from the newest full main run, red or green, with the newer push run's times laid over" {
+  # Newest first: a push, a cancelled manual run, a red manual run, a green schedule run. The red
+  # manual run is the newest full one, and the push run since then gives b its time and adds n.
+  export STUB_RUNS='[{"event":"push","conclusion":"success","databaseId":33,"createdAt":"2026-11-29T23:00:00Z"},
+    {"event":"workflow_dispatch","conclusion":"cancelled","databaseId":23,"createdAt":"2026-11-29T12:00:00Z"},
+    {"event":"workflow_dispatch","conclusion":"failure","databaseId":22,"createdAt":"2026-11-29T10:00:00Z"},
+    {"event":"schedule","conclusion":"success","databaseId":11,"createdAt":"2026-11-28T04:17:00Z"}]'
+  export STUB_SUITES_22='a.bats b.bats' STUB_SUITES_33='b.bats n.bats'
+  local w=$BATS_TEST_TMPDIR/w
+  run run_weights "$WF" junit push
+  assert_success
+  assert_output --partial 'Shard weights: 3 files from main run 22, newer times from push run 33'
+  run grep -v '^#' "$w/weights.tsv"
+  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats\n33.0\tunit/n.bats')"
+  # A push run with no JUnit leaves the full run's table; no full run's JUnit, no table.
+  STUB_SUITES_33= run run_weights "$WF" junit push
+  assert_output --partial 'Shard weights: 2 files from main run 22'
+  STUB_DL_RC=1 run run_weights "$WF" junit push
+  assert_success
+  assert_output --partial '::warning::no JUnit from a full main run (run 22)'
+  # A gh that cannot list the runs says so, and the shards weigh by @test count.
+  STUB_LIST_RC=1 run run_weights "$WF" junit push
+  assert_success
+  assert_output --partial '::warning::could not list the schedule runs on main'
+  assert_output --partial '::warning::no JUnit from a full main run; every shard'
+  # Negative controls: a step that takes the push run as the full one reads its partial table,
+  # and one that lays no push run over the full one weighs n, added since, at the median.
+  sed 's/^          newest schedule workflow_dispatch$/          newest push/' "$WF" >"$BATS_TEST_TMPDIR/push.yml"
+  STUB_DL_RC=1 run run_weights "$BATS_TEST_TMPDIR/push.yml" junit push
+  assert_output --partial '(run 33)'
+  sed 's/^            newest push$/            found=/' "$WF" >"$BATS_TEST_TMPDIR/nolay.yml"
+  run run_weights "$BATS_TEST_TMPDIR/nolay.yml" junit push
+  run grep -c 'unit/n.bats' "$w/weights.tsv"
+  assert_output 0
+}
+
+@test "main's full suite runs daily, and a push cannot cancel the pending schedule run" {
+  run grep -E "^    - cron: '[0-9]+ [0-9]+ \* \* \*'" "$WF"
+  assert_success
+  run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
+  assert_output --partial '${{ github.event_name }}'
+  # Negative control: a group without the event, as before, is caught.
+  sed 's/^  group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}$/  group: shell-tests-${{ github.ref }}/' "$WF" >"$BATS_TEST_TMPDIR/group.yml"
+  run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$BATS_TEST_TMPDIR/group.yml"
+  refute_output --partial 'event_name'
 }

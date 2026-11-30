@@ -136,7 +136,8 @@ fi
 if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows":[]}'; exit 0; fi
 [ "$1 $2 $3" = "ptask agent-runtime --agent" ] || exit 9
 case "$4" in
-  list) cat "$B" ;;
+  # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
+  list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   add) [ -z "$ADD_RC" ] || exit "$ADD_RC"
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 ))

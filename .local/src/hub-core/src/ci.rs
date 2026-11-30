@@ -31,8 +31,9 @@ const LONG_RUN_SECS: i64 = 3600;
 
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
-/// The pool the exporter files a job GitHub runs on its own runners under.
-const HOSTED: &str = "github-hosted";
+/// The machine GitHub's own runners are in the CI tables: a place a job runs, never a kind. The
+/// exporter files a job there under the kind it would have on ours, with `hosted="true"`.
+pub const HOSTED: &str = "github-hosted";
 
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
@@ -116,7 +117,11 @@ pub struct Queued {
     pub missing: Vec<String>,
     /// No online runner can take it: a label none of them holds, or no one runner holding all.
     pub stuck: bool,
-    /// Where it starts first (`starts`' slot), else the first host that can take it.
+    /// GitHub runs it on its own runners (the exporter's `hosted="true"`), so none of ours can
+    /// take it and none need to.
+    pub hosted: bool,
+    /// Where it starts first (`starts`' slot), else the first host that can take it; `HOSTED`
+    /// for a job GitHub runs on its own runners.
     pub at: String,
     /// Seconds until a fitting slot frees: 0 with one idle, else the soonest busy one's usual
     /// time (the exporter median, `Slot::usual`) less what it has run. None: no fitting slot
@@ -125,11 +130,6 @@ pub struct Queued {
 }
 
 impl Queued {
-    /// GitHub runs it on its own runners, so none of ours can take it and none need to.
-    pub fn hosted(&self) -> bool {
-        self.pool == HOSTED
-    }
-
     /// The red line for a job nobody can take.
     pub fn problem(&self) -> String {
         let what = if self.repo.is_empty() {
@@ -158,8 +158,9 @@ pub struct Ci {
     pub oldest: i64,
     pub rows: Vec<Slot>,
     pub queue: Vec<Queued>,
-    /// The last day's local Unity gate failures, one row per branch and platform, newest first.
-    pub local: Vec<LocalFail>,
+    /// The last day's local Unity gate failures as a linked count: the jobs ledger holds them
+    /// (`jobs::unity_failed_line`), so `infra::gather` sets it and `build` leaves it None.
+    pub local: Option<crate::count_line::CountLine>,
     /// One red line per kind of job no online runner can take (`Queued::problem`), oldest first,
     /// with the count of waiting jobs when more than one. Both surfaces draw these as they are.
     pub red: Vec<String>,
@@ -231,8 +232,9 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
     }
 }
 
-/// One kind of CI job: unity, unity-build, light, heavy, forgejo, macos, gates (the local Unity
-/// gates) or github-hosted, with its jobs running, its queue and its last day.
+/// One kind of CI job: unity, unity-build, light, heavy, personal, forgejo, macos or gates (the
+/// local Unity gates), with its jobs running, its queue and its last day. A job on GitHub's own
+/// runners counts in its kind.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct JobKind {
     pub kind: String,
@@ -606,8 +608,8 @@ impl Glance {
     pub fn head(&self, dur: impl Fn(i64) -> String) -> String {
         let mut s = match self.runs {
             Some(r) => format!(
-                "{} jobs running in {} runs, {} runs ({} jobs) waiting",
-                self.busy, r.running, r.waiting, self.queued
+                "{} jobs running, {} runs ({} jobs) waiting",
+                self.busy, r.waiting, self.queued
             ),
             None => format!("{} running, {} queued", self.busy, self.queued),
         };
@@ -616,7 +618,12 @@ impl Glance {
         }
         if let Some(d) = &self.drain {
             s += &match (d.secs, &d.why) {
-                (Some(t), _) => format!(", drains in ~{} at {} jobs/h", dur(t), d.per_hour),
+                (Some(t), _) => format!(
+                    ", drains in ~{} at {} jobs/h ({} last)",
+                    dur(t),
+                    d.per_hour,
+                    d.pool
+                ),
                 (None, why) => format!(", drain - ({})", why.as_deref().unwrap_or("no pace")),
             };
         }
@@ -664,6 +671,8 @@ pub struct Drain {
     pub secs: Option<i64>,
     /// Jobs per hour the pool that drains last finished in the last hour (all queued pools when none has a pace).
     pub per_hour: u32,
+    /// The pool that drains last, whose pace `per_hour` is; empty when no pool has a pace.
+    pub pool: String,
     pub why: Option<String>,
 }
 
@@ -730,6 +739,19 @@ fn unread_rows(infra: &Infra, g: &mut Glance) {
 }
 
 /// The glance, from the board `infra` has built (`Infra::derive`): its machines and pools.
+/// Jobs running by the machine rows, the local gates and GitHub's own runners (which no machine
+/// row holds): the head's count when a kind cannot read its own.
+fn machine_busy(infra: &Infra) -> u32 {
+    let gates = infra
+        .pools
+        .iter()
+        .find(|p| p.pool == crate::machines::LOCAL_POOL)
+        .and_then(|p| p.running)
+        .unwrap_or(0.0) as u32;
+    let hosted = hosted_running(infra).unwrap_or(0);
+    infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates + hosted
+}
+
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
     let mut g = Glance {
@@ -774,13 +796,7 @@ pub fn glance(infra: &Infra) -> Glance {
     // A kind that cannot read its jobs (pods running and no `job_kind` read) leaves the machine
     // rows' own count, beside the local gates, so the head never reads 0 over rows that show jobs.
     g.busy = if infra.pools.iter().any(|p| p.running.is_none()) {
-        let gates = infra
-            .pools
-            .iter()
-            .find(|p| p.pool == crate::machines::LOCAL_POOL)
-            .and_then(|p| p.running)
-            .unwrap_or(0.0) as u32;
-        infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates
+        machine_busy(infra)
     } else {
         infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
     };
@@ -912,6 +928,18 @@ pub fn forgejo_running(infra: &Infra) -> Option<u32> {
     (!rows.is_empty()).then(|| rows.iter().filter_map(|s| s.value).sum::<f64>() as u32)
 }
 
+/// The `hosted` query failed: GitHub's own runners' jobs are unknown, never 0.
+pub fn hosted_unread(infra: &Infra) -> bool {
+    infra.unread.iter().any(|(q, _)| *q == "hosted")
+}
+
+/// The jobs GitHub's own runners run now, every repo's (`hosted`), which no machine row holds, so
+/// the head adds them. None while Prometheus or that query is unread: the query keeps only repos
+/// above 0, so an empty answer is 0 only once it was read.
+pub fn hosted_running(infra: &Infra) -> Option<u32> {
+    (infra.ok && !hosted_unread(infra)).then(|| hosted(infra).iter().map(|h| h.n).sum())
+}
+
 /// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
 /// None while either is unread, so a pod is never called idle on a guess.
 fn idle(infra: &Infra) -> Option<u32> {
@@ -977,17 +1005,25 @@ fn drain(infra: &Infra) -> Option<Drain> {
         return Some(Drain {
             secs: None,
             per_hour,
+            pool: String::new(),
             why: Some(why.join("; ")),
         });
     }
     // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
-    let (secs, per_hour) = queued
+    let (secs, per_hour, pool) = queued
         .iter()
-        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?)))
-        .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+        .filter_map(|p| {
+            Some((
+                p.waiting? / p.done_1h? * HOUR_SECS,
+                p.done_1h?,
+                p.pool.as_str(),
+            ))
+        })
+        .fold((0.0, 0.0, ""), |a, b| if b.0 > a.0 { b } else { a });
     Some(Drain {
         secs: Some(secs as i64),
         per_hour: per_hour as u32,
+        pool: pool.into(),
         why: None,
     })
 }
@@ -1485,7 +1521,6 @@ pub fn build(infra: &Infra) -> Ci {
     ci.queued = ci.queue.iter().map(|q| q.n).sum();
     ci.oldest = ci.queue.iter().map(|q| q.wait).max().unwrap_or(0);
     ci.red = ci.red_lines();
-    ci.local = local(infra);
     ci.day = day(infra, crate::text::local_day_start(infra.at as i64));
     ci
 }
@@ -1510,8 +1545,18 @@ fn shared<'a>(vals: impl Iterator<Item = &'a str>) -> String {
 
 /// Waiting jobs grouped by repo, workflow and kind (`Queued`), oldest first. A stuck run (queued
 /// with no jobs) is RED NOW's, so it cannot pass for the queue's age.
+/// A job's labels less `COMMON`, as it names them.
+fn needs_of(labels: &str) -> Vec<String> {
+    labels
+        .split(',')
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !COMMON.contains(&l.to_lowercase().as_str()))
+        .map(String::from)
+        .collect()
+}
+
 fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
-    let mut by: BTreeMap<[String; 6], (Queued, Vec<&Series>)> = BTreeMap::new();
+    let mut by: BTreeMap<[String; 7], (Queued, Vec<&Series>)> = BTreeMap::new();
     for s in infra.get("waiting") {
         if s.label("stuck") == "true" {
             continue;
@@ -1531,6 +1576,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                 s.label("forge").into(),
                 owner_of(s.label("url")).into(),
                 s.label("pool").into(),
+                s.label("hosted").into(),
                 labels.join(","),
             ])
             .or_insert_with(|| {
@@ -1541,15 +1587,8 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                         repo: s.label("repo").into(),
                         owner: owner_of(s.label("url")).into(),
                         forge: s.label("forge").into(),
-                        needs: s
-                            .label("labels")
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|l| {
-                                !l.is_empty() && !COMMON.contains(&l.to_lowercase().as_str())
-                            })
-                            .map(String::from)
-                            .collect(),
+                        hosted: s.label("hosted") == "true",
+                        needs: needs_of(s.label("labels")),
                         ..Default::default()
                     },
                     vec![],
@@ -1568,7 +1607,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         q.pr = shared(members.iter().map(|s| s.label("pr")));
         q.branch = shared(members.iter().map(|s| s.label("branch")));
     }
-    let by: BTreeMap<[String; 6], Queued> = by.into_iter().map(|(k, (q, _))| (k, q)).collect();
+    let by: BTreeMap<[String; 7], Queued> = by.into_iter().map(|(k, (q, _))| (k, q)).collect();
     let online: Vec<&Runner> = all
         .iter()
         .filter(|r| matches!(r.s.label("state"), "running" | "idle"))
@@ -1579,7 +1618,9 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         .into_iter()
         .map(|([.., labels], mut q)| {
             let need = lower(&labels);
-            if !need.is_empty() {
+            if q.hosted {
+                q.at = HOSTED.into();
+            } else if !need.is_empty() {
                 q.can = fits(all, &serving(&pools, &q.forge, &q.owner, &q.repo), &need);
                 (q.at, q.starts) = starts(all, &usual, &need);
                 if q.at.is_empty() {
@@ -1591,7 +1632,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         .collect();
     for q in &mut out {
         // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, never stuck.
-        q.stuck = !q.hosted() && q.can.is_empty() && !q.needs.is_empty();
+        q.stuck = !q.hosted && q.can.is_empty() && !q.needs.is_empty();
         if q.stuck {
             // The labels no online runner or pool of its own holds; empty when each is held but
             // never together.
@@ -1705,7 +1746,7 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
         if s.label("stuck") != "true"
             && s.value.is_some_and(|v| v as i64 >= min_wait)
             && !s.label("pool").is_empty()
-            && s.label("pool") != HOSTED
+            && s.label("hosted") != "true"
             && !labels.is_empty()
             && !serving(
                 &pools,
@@ -1762,44 +1803,6 @@ pub fn pool_match_rows(infra: &Infra, min_wait: i64) -> String {
         })
         .map(|l| l + "\n")
         .collect()
-}
-
-/// A local Unity gate's failures (`fleet_local_gate_failed`) over the ledger's last day: GitHub's
-/// runs are the Runs tab's, but a gate run on a workstation never reaches GitHub, so this is the
-/// one place a red one shows.
-#[derive(Serialize, Default, Clone, Debug, PartialEq)]
-pub struct LocalFail {
-    pub repo: String,
-    pub branch: String,
-    pub platform: String,
-    pub result: String,
-    pub n: u32,
-    /// The start (unix seconds) of the last hour one failed in.
-    pub last: i64,
-}
-
-/// The ledger counts per hour, so a day folds one branch's runs into one row: the newest first,
-/// then the most.
-fn local(infra: &Infra) -> Vec<LocalFail> {
-    let mut by: BTreeMap<[String; 4], LocalFail> = BTreeMap::new();
-    for s in infra.get("local_failed") {
-        let key = ["repo", "branch", "platform", "result"].map(|k| s.label(k).to_string());
-        let f = by.entry(key.clone()).or_insert_with(|| {
-            let [repo, branch, platform, result] = key;
-            LocalFail {
-                repo,
-                branch,
-                platform,
-                result,
-                ..Default::default()
-            }
-        });
-        f.n += s.value.unwrap_or(0.0).round().max(0.0) as u32;
-        f.last = f.last.max(s.label("hour").parse().unwrap_or(0));
-    }
-    let mut out: Vec<LocalFail> = by.into_values().filter(|f| f.n > 0).collect();
-    out.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| b.n.cmp(&a.n)));
-    out
 }
 
 fn opt(v: Option<i64>) -> Val {
@@ -1938,35 +1941,13 @@ impl Row for Queued {
     }
 }
 
-/// The local Unity failures on both surfaces, under Runners.
-impl Row for LocalFail {
-    const COLUMNS: &'static [&'static str] =
-        &["last", "repo", "branch", "platform", "result", "failed"];
-    const STATES: &'static [&'static str] = &["all"];
-    const FACETS: &'static [&'static str] = &["repo", "platform", "result"];
-    const LEAD: &'static str = "branch";
-    const GLANCE: &'static [&'static str] = &["last", "failed"];
-
-    fn val(&self, col: &str) -> Val {
-        match col {
-            "last" => Val::Num(self.last as f64),
-            "repo" => Val::Text(self.repo.clone()),
-            "branch" => Val::Text(self.branch.clone()),
-            "platform" => Val::Text(self.platform.clone()),
-            "result" => Val::Text(self.result.clone()),
-            "failed" => Val::Num(self.n as f64),
-            _ => Val::None,
-        }
-    }
-    fn in_state(&self, _: &str) -> bool {
-        false
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    /// GitHub's own runners: a place a job runs, never a kind.
+    mod hosted;
 
     fn series(rows: Vec<(Value, &str)>) -> Vec<Series> {
         let res: Vec<Value> = rows
@@ -2319,35 +2300,6 @@ mod tests {
         );
     }
 
-    /// GitHub's own runners hold their label, not ours: a hosted job that waits is queued on
-    /// GitHub, never stuck (2026-11-25: `hub ci` flagged every .dotfiles check).
-    #[test]
-    fn a_github_hosted_job_waits_but_is_never_stuck() {
-        let mut i = board();
-        i.instant.insert(
-            "waiting",
-            series(vec![
-                (
-                    json!({"pool": "github-hosted", "repo": ".dotfiles", "job_name": "gate",
-                        "labels": "ubuntu-24.04", "stuck": "false"}),
-                    "300",
-                ),
-                waiting("Soak", "self-hosted,no-such-label", "10"),
-            ]),
-        );
-        let ci = build(&i);
-        let hosted = ci.queue.iter().find(|q| q.job == "gate").unwrap();
-        assert!(!hosted.stuck);
-        assert_eq!(ci.queued, 2);
-        let stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
-        assert_eq!(
-            stuck,
-            ["Soak"],
-            "an unheld label on our own pool still reads stuck"
-        );
-        assert!(ci.red.iter().all(|l| !l.contains("gate")), "{:?}", ci.red);
-    }
-
     #[test]
     fn each_label_held_but_never_together_says_so() {
         let mut i = board();
@@ -2425,35 +2377,6 @@ mod tests {
         assert!(ci.rows.iter().any(|r| r.host == "workstation"));
         assert!(!ci.rows.iter().any(|r| r.host == "cachyos-x8664-main"));
         assert_eq!(ci.hosts, 4);
-    }
-
-    #[test]
-    fn local_failures_fold_by_branch_and_platform_newest_first() {
-        let mut i = board();
-        let fail = |branch: &str, platform: &str, hour: &str, v: &'static str| {
-            (
-                json!({"repo": "game", "branch": branch, "platform": platform,
-                    "result": "fail", "hour": hour}),
-                v,
-            )
-        };
-        i.instant.insert(
-            "local_failed",
-            series(vec![
-                fail("feat/a", "linux", "7200", "2"),
-                fail("feat/a", "linux", "3600", "1"),
-                fail("feat/b", "android", "3600", "4"),
-                fail("feat/c", "linux", "10800", "-1"),
-            ]),
-        );
-        let ci = build(&i);
-        let got: Vec<(&str, u32, i64)> = ci
-            .local
-            .iter()
-            .map(|f| (f.branch.as_str(), f.n, f.last))
-            .collect();
-        // feat/c counted nothing, so it is no row.
-        assert_eq!(got, [("feat/a", 3, 7200), ("feat/b", 4, 3600)]);
     }
 
     #[test]
@@ -2811,7 +2734,7 @@ mod tests {
         assert_eq!((g.done_1h, g.done_5h, g.done), (Some(2), Some(10), 24));
         assert_eq!(
             g.head(dur),
-            "1 running, 2 queued (oldest 15m), drains in ~60m at 2 jobs/h, 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), drains in ~60m at 2 jobs/h (unity last), 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
         );
         let unity = g.kinds.iter().find(|k| k.kind == "unity").unwrap();
         assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
@@ -3228,7 +3151,9 @@ mod tests {
         // 2 waiting at 4 an hour: half an hour.
         assert_eq!((d.secs, d.per_hour, d.why), (Some(1800), 4, None));
         assert!(
-            i.ci.glance.head.contains("drains in ~30m at 4 jobs/h"),
+            i.ci.glance
+                .head
+                .contains("drains in ~30m at 4 jobs/h (unity last)"),
             "{}",
             i.ci.glance.head
         );
@@ -3288,7 +3213,10 @@ mod tests {
         i.derive();
         let d = i.ci.glance.drain.clone().unwrap();
         // unity: 2 waiting at 1 an hour is 2h; macos: 10 at 100 an hour is 6m.
-        assert_eq!((d.secs, d.per_hour), (Some(7200), 1));
+        assert_eq!(
+            (d.secs, d.per_hour, d.pool.as_str()),
+            (Some(7200), 1, "unity")
+        );
     }
 
     /// Runs come from the exporter's own count over every repo, and the head words runs and jobs.
@@ -3316,7 +3244,7 @@ mod tests {
         );
         assert!(
             g.head
-                .starts_with("1 jobs running in 9 runs, 32 runs (2 jobs) waiting"),
+                .starts_with("1 jobs running, 32 runs (2 jobs) waiting"),
             "{}",
             g.head
         );
@@ -3555,23 +3483,6 @@ mod tests {
         assert_eq!(sets, [("build", 1, 7), ("test", 2, 11)]);
         assert_eq!((u.running, u.max), (3, 18));
         assert!(Infra::default().ci.glance.unity.is_none());
-    }
-
-    #[test]
-    fn github_hosted_jobs_running_are_by_repo_the_most_first() {
-        let mut i = Infra {
-            ok: true,
-            ..Default::default()
-        };
-        i.instant.insert(
-            "hosted",
-            series(vec![
-                (json!({"repo": "platform"}), "1"),
-                (json!({"repo": "web"}), "3"),
-            ]),
-        );
-        let h: Vec<(String, u32)> = hosted(&i).into_iter().map(|h| (h.repo, h.n)).collect();
-        assert_eq!(h, [("web".into(), 3), ("platform".into(), 1)]);
     }
 
     /// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
