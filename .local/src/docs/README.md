@@ -2,7 +2,7 @@
 
 This directory, deployed as `~/.local/src/docs/`, holds the rules that span more than one repo, one doc per subject. A repo's own doc keeps only its specifics (where its picker lives, its runners, its store accounts) and links to the doc here for the rest, never restating a rule. The knowledge base (`~/.notes/knowledge/`) holds hubs that link to these docs plus what we learned that they do not say.
 
-The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: the map of every plane, flow and instrument. Start there for a question about the fleet. Start here for a rule a change must meet.
+The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: the map of every plane, flow and instrument, whose Layers section places each piece on the four layers of an agentic system ([agent-layers.svg](agent-layers.svg) is its picture). Start there for a question about the fleet. Start here for a rule a change must meet.
 
 | Doc | Its one job |
 | --- | --- |

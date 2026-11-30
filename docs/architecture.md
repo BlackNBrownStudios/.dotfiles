@@ -71,7 +71,7 @@ Three tiers in `tests/` (`tests/Makefile` is the entry point, `.github/workflows
 
 # agent-runtime
 
-The map of the whole agentic system, every plane with its one producer, document and views, plus its flows and instruments, is `~/.config/agentctl/ARCHITECTURE.md` (private overlay). Start there; this page is only the code that lives in this repo. Cross-repo doctrine: `.local/src/docs/README.md`.
+The map of the whole agentic system, every plane with its one producer, document and views, plus its flows and instruments, is `~/.config/agentctl/ARCHITECTURE.md` (private overlay). Start there; its Layers section places each piece on the four layers of an agentic system, from the model to the infrastructure (picture: `.local/src/docs/agent-layers.svg`). This page is only the code that lives in this repo. Cross-repo doctrine: `.local/src/docs/README.md`.
 
 ## One model call
 
