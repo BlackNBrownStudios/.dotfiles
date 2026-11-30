@@ -465,6 +465,9 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
   run "$AGENT_ASK" show "$first"
   assert_line 'blocker: kblack0610/fleet:gh-workflow-scope'
+  # A question that only mentions the scope, and a post the human floor makes an approval, stay their own ask.
+  id="$(scope sid-8 demo 'Should the release workflow scope cover the docs job?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-9 demo 'Run gh auth refresh -s workflow and raise the DELAY_RULES limit?' 2>/dev/null)"; [ "$id" != "$first" ]
   assert_line 'claude_session: sid-2'
   # Negative controls: another action, one ask naming two actions, a post with its own resume,
   # and an unrelated question each stay their own ask.
@@ -867,9 +870,12 @@ SH
   waiting_item live sid-6 sid-8
   waiting_item history sid-8 sid-4
   waiting_item tasked sid-5
+  # A session a shared blocker attached to the task ask goes back with it (join_blocker's line).
+  printf 'claude_session: sid-10\n' >> "$(ask_file "$task")"
+  waiting_item joined sid-10
   "$AGENT_ASK" answer "$id" go 2>/dev/null; "$AGENT_ASK" answer "$task" left 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
-  for s in asker:"$id" named:"$task"; do
+  for s in asker:"$id" named:"$task" joined:"$task"; do
     run "$AQ" show "${s%%:*}" --json
     assert_equal "${s%%:*} $(jq -r .state <<<"$output")" "${s%%:*} queued"
     [[ " $(jq -r .tags <<<"$output") " == *" ask:${s#*:} "* ]] || fail "${s%%:*} went back without the ask:${s#*:} tag its brief reads the decision from"

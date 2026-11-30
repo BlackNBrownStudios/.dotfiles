@@ -123,7 +123,7 @@ cmd_post() {
       return 2
     fi
   fi
-  blocker="$(derive_blocker "$blocker" "$resume$audit_of" "$kind" "$question ${option_notes//|/ }")" # a known human-only action joins its pending ask
+  blocker="$(derive_blocker "$blocker" "$resume$audit_of" "$kind" "$question ${option_notes//|/ }" "$task $question $context $options $option_notes $why")" # a known human-only action joins its pending ask
   # A term the human reads before the context (the question, each option's meaning, the why)
   # that --context never names is a warning, not a refusal (the human released that gate,
   # 2026-11-22: it refused 318 posts). 2026-11-09: YVyqvq led with scale.net.botsPredicted, its
@@ -323,19 +323,19 @@ blocker_key() {
     sed -E 's#^((https?://)?(www\.)?github\.com/|git@github\.com:)##; s#/*:#:#; s#\.git:#:#'
 }
 
-# derive_blocker <blocker> <resume or audit> <kind> <text>: the post's blocker. One it was given stays; a
-# post with its own resume, an audit or an approval gets none; else the one human-only action in
-# human-actions.conf the text names, as a key, and nothing when it names none or several (a post that
-# asks two things is its own ask).
+# derive_blocker <blocker> <resume or audit> <kind> <text> <floor text>: the post's blocker. One it was given
+# stays; a post with its own resume, an audit, an approval or one the human floor makes an approval
+# gets none; else the one human-only action in human-actions.conf the text names, as its key, and
+# nothing when it names none or several (a post that asks two things is its own ask).
 derive_blocker() {
-  local row hits=0 cause=""
+  local row hits=0 key=""
   if [ -n "$1$2" ] || [ "$3" = approval ] || [ ! -r "$AGENT_ASK_ACTIONS_CONF" ]; then printf '%s\n' "$1"; return 0; fi
   while IFS= read -r row; do
     case "$row" in ''|'#'*) continue ;; esac
     grep -Eiq -- "${row#*=}" <<<"$4" 2>/dev/null || continue
-    hits=$((hits + 1)); cause="${row%%=*}"
+    hits=$((hits + 1)); key="${row%%=*}"
   done < "$AGENT_ASK_ACTIONS_CONF"
-  if [ "$hits" -eq 1 ]; then printf 'kblack0610/fleet:%s\n' "$cause"; fi
+  if [ "$hits" -eq 1 ] && ! human_floor "$5" >/dev/null; then printf '%s\n' "$key"; fi
   return 0
 }
 
@@ -383,17 +383,19 @@ joined_reply() {
 # add_context <file> <text>: a post that joined a blocker ask adds its context to that ask's, so one
 # ask lists every case its blocker holds (agent-land's gate-change ask lists each held PR on one card
 # instead of an ask per PR; 28 of those by 2026-11-29, ar-6743). The context is entries split by
-# "; ", each keyed by its text before ": " (agent-land's "<owner/repo>#<n>: <what to do>"): a new
-# entry replaces the one with its key, so a PR is listed once with its latest instruction.
+# "; ", each keyed by its text before ": " when that ends in "#<n>" (agent-land's "<owner/repo>#<n>:
+# <what to do>"), else by its whole text: a new entry replaces the one with its key, so a PR is listed
+# once with its latest instruction, and two sessions' plain-words lines both stay.
+context_key() { if [[ "${1%%: *}" =~ \#[0-9]+$ ]]; then printf '%s' "${1%%: *}"; else printf '%s' "$1"; fi; }
 add_context() {
   local text; text="$(oneline "$2")"
   [ -n "$text" ] || return 0
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    local cur e out='' key="${text%%: *}"
+    local cur e out='' key; key="$(context_key "$text")"
     cur="$(field "$1" context)"
     while IFS= read -r e; do
-      [ -z "$e" ] || [ "${e%%: *}" = "$key" ] || out+="${out:+; }$e"
+      [ -z "$e" ] || [ "$(context_key "$e")" = "$key" ] || out+="${out:+; }$e"
     done < <(printf '%s\n' "${cur//; /$'\n'}")
     out+="${out:+; }$text"
     [ "$out" = "$cur" ] || FM_LOCKED=1 fm_set "$1" context "$out"
