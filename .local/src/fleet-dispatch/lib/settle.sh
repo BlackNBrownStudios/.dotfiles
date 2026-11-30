@@ -887,7 +887,7 @@ reap_replays() {
     IFS=$'\t' read -r server sess host < "$f" && [ -n "$sess" ] || { rm -f "$f"; continue; }
     # An item is never deleted (done/ keeps it), so no answer is a queue that could not be read: keep it.
     it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || continue
-    jq -e --arg s "$server:$sess" '(.state | IN("running", "waiting", "review")) and .session == $s' <<<"$it" >/dev/null 2>&1 && continue
+    jq -e --arg s "$server:$sess" '.state != "done" and .state != "queued" and .session == $s' <<<"$it" >/dev/null 2>&1 && continue
     if [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ]; then
       on_host "$host" tmux-close -L "$server" session "$sess" >/dev/null 2>&1 || continue
       logline "closed $sess: the headless run of queue item $slug left its run ($(jq -r .state <<<"$it"))"

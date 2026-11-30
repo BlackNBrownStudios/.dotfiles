@@ -13,6 +13,9 @@
 #                        .config/agent-panel/harness-prefixes.conf (a harness notice, not the
 #                        human); 1 when not; 2 when that table is missing or empty, said on stderr
 #
+#   harness_prefixes_json  that table as a JSON array on stdout, for a jq reader; 1 when it is
+#                        missing or empty
+#
 # TYPED_PREFIXES and HARNESS_PREFIXES name the tables; the default is the copy beside this
 # checkout's lib.
 
@@ -49,4 +52,10 @@ harness_text() {
   fi
   [ "$n" -gt 0 ] || { echo "typed-prefixes: no entries in $HARNESS_PREFIXES" >&2; return 2; }
   return 1
+}
+
+harness_prefixes_json() {
+  [ -r "$HARNESS_PREFIXES" ] || return 1
+  jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(length > 0 and (startswith("#") | not))] | select(length > 0)' \
+    < "$HARNESS_PREFIXES" | grep .
 }

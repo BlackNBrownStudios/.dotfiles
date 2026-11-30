@@ -191,7 +191,7 @@ collect_item() {
             | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
       irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
   esac
-  # A done item's merged PRs are the session's landed ones when its transcript names no merged PR, none
+  # A landed item's (outcome landed) merged PRs are the session's landed ones when its transcript names no merged PR, none
   # open and every state known. A landing train merges a member's commits through its own train/* PR and
   # closes the member, so the transcript names only the closed member while agent-land records the train
   # PR on the item (ar-1324: ucp-342 #2166 closed, train #2178 merged, 2026-11-10, read STALLED). The item
@@ -200,7 +200,7 @@ collect_item() {
   if [ "$landed" = - ] && [ "$irel" = moved ] \
      && jq -e 'all(.state != null and .state != "OPEN")' <<<"$prs" >/dev/null 2>&1; then
     landed="$(jq -rn --arg s "$islug" --arg sid "$sid" --arg me "${target%%/*}:$tsess" '
-      [inputs | select(.slug == $s and .state == "done" and (.status // "") == "ok")
+      [inputs | select(.slug == $s and .outcome == "landed")
         | (.sessions // "" | split(" ") | map(select(. != ""))) as $ss
         | select(($ss | any(. == $sid)) or ($ss == [] and (.session // "") == $me))
         | (.pr // "" | split(" ") | map(select(. != ""))) as $p | (.merged // "" | split(" ") | map(select(. != ""))) as $m

@@ -286,10 +286,9 @@ CLOSE_NUDGE_JQ='def close_nudge:
 # A NEEDS row reaches a close verdict of now only on its own ask (CLOSE_JQ keeps a dialog). Since
 # #2377 nothing else holds it open, so close_sample closes its window (WINDOW) rather than escalating it to the
 # human every day (2026-11-18: hub/dotfiles:3 turned down its close on a retired coordinator
-# keep, and the shepherd paged "close its window" instead).
+# keep, and the shepherd paged "close its window" instead). Every bucket but WORKING counts.
 CLOSE_REFUSED_JQ='def close_refused:
-  .close_sent and (.close.verdict // "") == "now"
-  and (finished or (.bucket | IN("STALLED","CHAT","NEEDS","PARKED")));'
+  .close_sent and (.close.verdict // "") == "now" and .bucket != "WORKING";'
 # KEPT_JQ: kept -> true for a row held open on the human's word (`manual` label or mode, or `stay`; the one definition is
 # .local/lib/kept.jq, which fleet-bench reads too). The shepherd sends such a row no nudge, overdue,
 # landing, critical, limit, park or budget line, and takes none over; whether it closes is its close
