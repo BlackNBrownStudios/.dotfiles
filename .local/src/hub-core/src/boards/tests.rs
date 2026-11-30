@@ -730,6 +730,12 @@ fn parses_ask_rows() {
     let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
     assert_eq!(back.title, a.title);
     assert!(back.batchable());
+    // A title long enough to be cut is written with its `full`, and reads back with it.
+    let mut long = a.clone();
+    long.title = crate::display::Shown::name(&"word ".repeat(80));
+    assert_ne!(long.title.text(), long.title.full());
+    let back: Ask = serde_json::from_value(serde_json::to_value(&long).unwrap()).unwrap();
+    assert_eq!(back.title, long.title);
 }
 
 #[test]
