@@ -568,6 +568,10 @@ struct FeedRow {
     go: bool,
     /// The row carries an `#ask/<id>` gate: it waits on that ask (the id is in `tags_cased`).
     ask: bool,
+    /// `YYYY-MM-DDTHH:MM` (local) while an open row's `#at/` gate is still ahead: dispatch will
+    /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
+    /// Derived from the tag on each read, never written.
+    held_until: Option<String>,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -822,7 +826,7 @@ fn cut_of<'a>(
             || names_word(&r.text.to_lowercase(), &name)
     };
     let found = |r: &'a FeedRow| {
-        let at = project_sweep::at_dated(&r.raw)?;
+        let at = crate::at_gate::dated(&r.raw)?;
         (r.profile == fp.profile
             && r.r#type.as_deref() == Some("release")
             && named(r)
@@ -969,7 +973,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let points = crate::projects::points_of(line);
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
@@ -1010,11 +1013,12 @@ fn feed_row(
         mode,
         go,
         ask,
+        held_until: crate::at_gate::feed_label(line, today),
         id: md::row_id(line),
         r#type: ty,
         area,
         size,
-        points,
+        points: crate::projects::points_of(line),
         text: md::task_text(line),
         tags,
         tags_cased,

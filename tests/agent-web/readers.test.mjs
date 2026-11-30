@@ -16,10 +16,11 @@ const dir = new URL("../../.local/src/agent-web/src/", import.meta.url);
 const SITE = /\bCommand::new\b|\bfs::(?:read\w*|metadata|write|copy|File|OpenOptions)\b|\bFile::open\b|\bOpenOptions\b|\b(?:serde_json|serde_yaml|toml)::from_\w+/;
 
 // Whole files that are plumbing, not readers of a fleet store: login and the Forgejo call, the
-// cache and its change feed, web push, and the phone widget's own feed and token.
+// cache and its change feed, web push, the phone section's `notes phone` runs, and the phone widget's own feed and token.
 const PLUMBING_FILES = {
   "auth.rs": "login, credentials and the Forgejo OAuth call",
   "cache.rs": "the TTL cache and its change feed",
+  "phone.rs": "the daily note's phone section, read and written only through `notes phone`",
   "push.rs": "web push registrations and delivery",
   "widget.rs": "the phone widget's own feed and token",
 };

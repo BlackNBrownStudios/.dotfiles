@@ -12,7 +12,7 @@ pub(super) fn refuse_playtest_flags(game: Option<&String>, pr: Option<&u64>) -> 
     Ok(())
 }
 
-/// The five verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
+/// The four verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
 /// does not have, so it is refused rather than run against the sheet.
 pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest::Op> {
     Ok(match sub {
@@ -62,9 +62,8 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
             stamp: project_tasks::drop_stamp(why.as_deref(), dup.as_deref())?,
             pick: Pick::new(&query.join(" "), exact)?,
         },
-        Some(PtaskCmd::Pass { build, game }) => playtest::Op::Pass { build, game },
         _ => bail!(
-            "--playtest takes list, add, done, drop and pass only (no releases or details: no --to, --version, --all or --detail)"
+            "--playtest takes list, add, done and drop only (no releases or details: no --to, --version, --all or --detail)"
         ),
     })
 }
