@@ -1294,6 +1294,15 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   assert_output 0
 }
 
+@test "shape: a Forgejo repo whose checks run shape-grow (home-config) leaves it to the checks too" {
+  echo .forgejo/workflows >"$NOTES_FIXTURE/ci.shape"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
+  run grep -c '^shape-grow' "$LOG"
+  assert_output 0
+}
+
 @test "shape: a grown function or a copy stops the landing before the checks, naming it" {
   printf 'a.py:10 decide 247->269\nb.sh:3 copy function run_it, also c.sh:9\nshape-grow: fix each line above in this change.\n' >"$NOTES_FIXTURE/shape.out"
   printf '1\n' >"$NOTES_FIXTURE/shape.rc"
