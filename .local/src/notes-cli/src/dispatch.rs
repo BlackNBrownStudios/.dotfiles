@@ -284,6 +284,7 @@ fn cmd_ptask(
         None
         | Some(
             PtaskCmd::List { .. }
+            | PtaskCmd::Epics
             | PtaskCmd::Inbox { .. }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
@@ -326,6 +327,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move { to, project, query } => {
             ptask_move(prof, log, name, &pick(&query)?, to, project, lane, writer)

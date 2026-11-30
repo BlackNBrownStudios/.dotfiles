@@ -718,8 +718,8 @@ struct TagArgs {
 /// `notes ptask <name> ...` verbs - the project analog of `FocusCmd`, on the sheet's `## Tasks`.
 #[derive(clap::Subcommand)]
 enum PtaskCmd {
-    /// List the open version's rows (TSV: `path<TAB>line<TAB>key<TAB>text`;
-    /// with --version/--all a fifth `version` column is appended)
+    /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
+    /// with --version/--all a fifth `version` column is appended). Epics are `epics`'
     List {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
@@ -933,6 +933,8 @@ enum PtaskCmd {
     },
     /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
     Split,
+    /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
+    Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead
