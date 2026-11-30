@@ -25,7 +25,7 @@ Decisions (taste, a private fact, an approval, anything external) are a differen
 | Key | Action | What holds it to the human |
 | --- | --- | --- |
 | `sudo-workstation` | `sudo` or `su` on the workstation | `.claude/settings.json` `permissions.deny` |
-| `gate-label` | apply (or re-apply) the `gate-change` label on a PR that loosens a gate | `.local/bin/gate-guard` counts only the human's labeling event; skip-guard refuses an agent |
+| `gate-label` | apply (or re-apply) the `gate-change` label on a PR that loosens a gate, in a repo whose gate-guard caller passes `--hold` (none since 2026-11-29) | `.local/bin/gate-guard` counts only the human's labeling event; skip-guard refuses an agent |
 | `pay` | pay anything: a card, a top-up, a paid plan, a store fee | the Gates of `agent-machine`, `store-console`, `vendor-accounts` |
 | `release-button` | a public store release button (submit for review, release, start rollout, publish) | `store-console` Gates |
 | `rotate-credential` | revoke or rotate a credential something already uses; change an account's own login, password, 2FA or billing | `agent-machine` and `vendor-accounts` Gates |

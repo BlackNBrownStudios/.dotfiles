@@ -402,6 +402,19 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
     --options 'fix=fix billing|wait=wait for the runners' "$@" 'GitHub billing blocks the private checks: fix it?'
 }
 
+@test "post --blocker: a joined post adds its context to the ask once, so one card lists every held case" {
+  local first
+  first="$(blocked sid-1 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' 2>/dev/null)"
+  blocked sid-2 demo kblack0610/fleet:gate-change --context 'platform#2: label it' >/dev/null 2>&1
+  blocked sid-3 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' >/dev/null 2>&1
+  # A ref that only ends like a listed one is its own entry; one with a listed key replaces it.
+  blocked sid-4 demo kblack0610/fleet:gate-change --context 'x/dotfiles#1: label it' >/dev/null 2>&1
+  blocked sid-5 demo kblack0610/fleet:gate-change --context 'platform#2: re-add it' >/dev/null 2>&1
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
+  run "$AGENT_ASK" show "$first"
+  assert_line 'context: dotfiles#1: label it; x/dotfiles#1: label it; platform#2: re-add it'
+}
+
 @test "post --blocker: a second session on the same blocker is recorded on the first ask, not a new one" {
   local first id
   first="$(blocked sid-1 demo Kblack0610/.dotfiles-private:billing 2>/dev/null)"
@@ -2572,6 +2585,33 @@ ASK-JUDGE-END'
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
   assert_line 'judge_rule: ci_capacity_ops'
+}
+
+@test "judge: the hour-gate rule is in the policy; a repo-level ci_capacity_ops ask is answered, a fleet-level one is not" {
+  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
+  unset AGENT_ASK_NO_JUDGE
+  local policy="$REPO_ROOT/.config/agent-ask/policy.md"
+  # the model reads this text, so the test pins only its anchors: the hour, the cause fix, the doc, the young and unstated gate
+  run grep -E '^- A merge gate the ask states has queued or run past about an hour' "$policy"
+  assert_success
+  assert_output --partial 'investigate and fix its cause'
+  assert_output --partial '~/.local/src/docs/ci.md'
+  assert_output --partial 'only minutes old, or one with no age stated, is not this rule'
+  refute_output --regexp '[^ -~]'
+  # a gate past an hour, grounded and reversible at repo level: the judge answers the recommendation
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=repo score ci_capacity_ops)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the gate queued over an hour' --recommend investigate 'PR 12 gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+  assert_line 'answer: investigate'
+  assert_line 'judge_type: ci_capacity_ops'
+  # negative control: the same gate scored fleet-wide is not answered, since only repo is live
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
+  id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the pool queued over an hour' --recommend investigate 'every gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge_type: ci_capacity_ops'
 }
 
 @test "judge: other is never live, even when DELAY_RULES names it" {
