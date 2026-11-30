@@ -252,10 +252,10 @@ fn costs() -> Costs {
             landed: 9,
             landed_n: 10,
             redo: 1,
-            reverts: 0,
             cost_usd: 45.0,
             priced: 9,
             source: "list".into(),
+            ..Eval::default()
         }],
         calls: vec![
             Call {
