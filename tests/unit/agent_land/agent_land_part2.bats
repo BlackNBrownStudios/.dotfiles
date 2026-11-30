@@ -2088,7 +2088,7 @@ EOF
   printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_failure 6
-  assert_output --partial 'agent-land: #42 changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged: ship waits in review on it'
+  assert_output --partial 'agent-land: #42 changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: ship waits in review on it, and reap closes it on the merge'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
   run agent-queue show ship --json
