@@ -49,7 +49,7 @@ To set Tilecast up on a phone: open agent-web on the phone, sign in with Forgejo
 
 ## Hub layout
 
-The tabs, their groups and order, the retired names that still resolve (`RETIRED`, `PROJECT_RETIRED`) and the card aliases (`hub_core::cards::ALIASES`) are in `hub-core/src/layout.rs`, which owns them. The TUI's `the_tabs_are_the_layout_and_each_digit_its_place`, agent-web's `tab_names_are_the_layout` and each surface's `log_folds_are_the_layout` fail when a surface drifts from it. What a tab shows is its hub-core reader; why one moved is in `git log`. TUI digits follow the bar, which is the order less Daily: 1 for the first, 0 for the tenth; a tab past the tenth has no digit.
+The tabs, their groups and order, the retired names that still resolve (`RETIRED`, `PROJECT_RETIRED`) and the card aliases (`hub_core::cards::ALIASES`) are in `hub-core/src/layout.rs`, which owns them. The TUI's `the_tabs_are_the_layout_and_each_digit_its_place`, agent-web's `the_mirrored_declarations_are_what_hub_core_writes` and each surface's `log_folds_are_the_layout` fail when a surface drifts from it. What a tab shows is its hub-core reader; why one moved is in `git log`. TUI digits follow the bar, which is the order less Daily: 1 for the first, 0 for the tenth; a tab past the tenth has no digit.
 
 ### Projects
 

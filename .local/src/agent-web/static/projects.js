@@ -195,7 +195,7 @@ const pTimeline = (t) => pLines(t.notes, "muted") + t.lines.map((l) => {
 
 // A project card's count line from a releases::Badge: its words link to the page that holds the fact
 // in full (the badge's `link`, a hub_core::links address), hued by its level.
-const badgeLine = (label, b) => (b ? `<div class="cline">${label}: <a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link || "")}">${esc(b.says)}</a></div>` : "");
+const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(b.says)}</a>` : esc(b.says)}</div>` : "");
 
 // The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
 // gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the

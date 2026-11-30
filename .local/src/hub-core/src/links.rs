@@ -306,6 +306,7 @@ impl Link {
             Kind::Note => ("daily", String::new()),
             Kind::CostBy | Kind::SkillCost => ("costs", "spend".to_string()),
             Kind::SourceRules => ("stack", "rules".to_string()),
+            // The project filter is the web's `q=project:<name>`; the hub opens the whole tab.
             Kind::ProjectReleases => ("releases", String::new()),
             Kind::ProjectAlerts => ("alerts", String::new()),
             // The project's key, then `sprint/<version>`, as the web's hash after the project.
