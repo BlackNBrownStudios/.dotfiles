@@ -131,7 +131,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_failure 2
   assert_output --partial 'unreadable: the fleet state document'
-  # Stale: at the target and all idle, but older than DISPATCH_STATE_FRESH_MIN.
+  # Stale: at the target and all idle, but older than FLEET_STATE_STALE_SECS.
   fleet_state 0 30
   add_sessions '[range(6) | {target: "lab/s\(.)", bucket: "STALLED"}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap

@@ -5,6 +5,8 @@
 //! command (`/one-shot ucp-2697: ...`) and backticks go too: a session prompt is no title. An id it takes out
 //! is a column of its own (the board's `id`, the queue's `row`), never part of a title.
 
+use std::sync::OnceLock;
+
 /// The longest title a view shows, in chars.
 pub const TITLE_MAX: usize = 100;
 
@@ -13,13 +15,30 @@ const TITLE_WORDS: usize = 8;
 /// Words past TITLE_WORDS a title may keep rather than cut: a summary of one word reads as noise.
 const TITLE_SLACK: usize = 3;
 
-/// The row types a bare `type: ` prefix names (notes' row types, as the boards use them); a
-/// `word(area): ` prefix is a type whatever its word.
-const KINDS: &[&str] = &[
-    "feat", "fix", "chore", "check", "run", "decide", "epic", "refactor", "docs", "perf",
-    "research", "test", "ci", "verify", "spike", "build", "style", "revert", "deps", "release",
-    "hotfix", "wip",
+/// The words a bare `type: ` prefix names besides the row kinds: the commit types a PR title or
+/// a session prompt may lead with. A `word(area): ` prefix is a type whatever its word.
+const COMMIT_TYPES: &[&str] = &[
+    "verify", "spike", "build", "style", "revert", "deps", "hotfix", "wip",
 ];
+
+/// fleet-dispatch's `kinds.json`, the home of the row kinds: its keys are every row type.
+const KINDS_JSON: &str = include_str!("../../../../.config/fleet-dispatch/kinds.json");
+
+/// A word a bare `type: ` prefix names: a row kind (a `kinds.json` key) or a commit type.
+fn is_kind(word: &str) -> bool {
+    static ROW_KINDS: OnceLock<Vec<String>> = OnceLock::new();
+    COMMIT_TYPES.contains(&word)
+        || ROW_KINDS
+            .get_or_init(|| {
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(KINDS_JSON)
+                    .expect("kinds.json is a JSON object")
+                    .into_iter()
+                    .map(|(k, _)| k)
+                    .collect()
+            })
+            .iter()
+            .any(|k| k == word)
+}
 
 /// A text with everything that is not its words taken out, and what came out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -111,7 +130,7 @@ fn kind_of(head: &str) -> Option<(String, Option<String>)> {
             && !area.contains(['(', ')']);
         return ok.then(|| (k.to_string(), Some(area.to_string())));
     }
-    KINDS.contains(&head).then(|| (head.to_string(), None))
+    is_kind(head).then(|| (head.to_string(), None))
 }
 
 /// `text` without the `type(area): ` labels it leads with, nothing else taken out: what a

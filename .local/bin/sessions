@@ -44,6 +44,8 @@ command -v jq >/dev/null 2>&1 || { echo "sessions: jq is required" >&2; exit 1; 
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/tmux/panel-lib.sh" || exit 1
 # shellcheck source=../lib/live-sessions.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh" || exit 1   # live_session_files: live_lines
+# shellcheck source=../lib/typed-prefixes.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/typed-prefixes.sh" || exit 1   # HARNESS_PREFIXES
 
 _age() {
   # epoch -> compact relative age ("now", "9m", "3h", "2d", "5w")
@@ -716,11 +718,12 @@ prompt_rows() {
   # The needle is the prompt's first line cut to 40 characters, trailing ";" and space dropped
   # (tmux reads a trailing ";" as a command separator), which `_jump` searches the pane's
   # scrollback for; a pane narrower than the needle wraps it and the search misses. Tool
-  # results, sidechains, meta records, compaction summaries and the harness wrappers seen in
-  # real transcripts (task-notification, local-command-*, bash-stdout/stderr, system-reminder)
-  # are skipped. A slash command shows as its name and arguments, wherever the harness put
+  # results, sidechains, meta records, compaction summaries, harness notices (harness_text's table)
+  # and bash-stdout/stderr are skipped. A slash command shows as its name and arguments, wherever the harness put
   # <command-name>; a `!cmd` as "! cmd"; a paste as its text. Any other prompt, `<div>` too, shows.
-  jq -r 'select(.type == "user" and (.isSidechain | not) and (.isMeta | not)
+  local hp
+  hp=$(harness_prefixes_json) || { echo "sessions: no harness notices in $HARNESS_PREFIXES" >&2; return 1; }
+  jq -r --argjson hp "$hp" 'select(.type == "user" and (.isSidechain | not) and (.isMeta | not)
                 and (.isCompactSummary | not) and .timestamp != null)
     | .message.content as $c
     | (if ($c | type) == "string" then $c
@@ -729,8 +732,8 @@ prompt_rows() {
     | (if ($t | test("<command-name>"))
          then ([($t | capture("<command-name>(?<n>[^<]*)</command-name>")? | .n) // "",
                 ($t | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>")? | .a) // ""] | join(" "))
-       elif ($t | test("^\\s*<(task-notification|local-command-|bash-std|system-reminder)"))
-         or ($t | startswith("[Request interrupted")) then ""
+       elif ($t | test("^\\s*<bash-std")) or ($t | sub("^\\s+"; "") as $s | [$hp[] as $h | $s | startswith($h)] | any)
+         then ""
        elif ($t | test("^\\s*<bash-input>")) then "! " + ($t | gsub("</?bash-input>"; ""))
        else ($t | gsub("</?pasted_content[^>]*>"; "")) end) as $p
     | select(($p | gsub("\\s"; "")) != "")
