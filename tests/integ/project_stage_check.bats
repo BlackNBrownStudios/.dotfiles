@@ -290,6 +290,21 @@ EOF2
   assert_line --regexp '^FAIL +dev +A doc on origin$'
 }
 
+@test "systems.md: a secret scan in a Forgejo workflow gates PRs, as one in a GitHub workflow does" {
+  write_systems_doc
+  { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
+    grep -F '| security | base | A secret scan gates' "$REPO_ROOT/.local/src/docs/systems.md"; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
+  mkdir -p "$REPO/.forgejo/workflows"
+  printf 'on: push
+' > "$REPO/.forgejo/workflows/checks.yaml"
+  run "$CHECK" shooter --system security
+  # NEGATIVE CONTROL: a workflow that runs no scan does not pass.
+  assert_line --regexp '^FAIL +security +A secret scan gates'
+  printf 'jobs:\n  scan:\n    steps:\n      - run: gitleaks git\n' > "$REPO/.forgejo/workflows/checks.yaml"
+  run "$CHECK" shooter --system security
+  assert_line --regexp '^PASS +security +A secret scan gates'
+}
+
 @test "systems.md: the docs index passes only when it names each doc and each subdirectory of the docs tree" {
   write_systems_doc
   { sed -n '1,/^## Criteria/p' "$SYSTEMS_DOC"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
