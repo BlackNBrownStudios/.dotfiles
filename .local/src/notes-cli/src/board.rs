@@ -41,7 +41,10 @@ mod release;
 pub use release::*;
 
 mod ids;
+// The open rows by their #of/ parent in any release: the feed's `open_of`.
+mod open_of;
 pub use ids::*;
+use open_of::open_parents;
 
 pub(crate) mod id_rows;
 
@@ -758,6 +761,11 @@ struct Feed {
     /// and every rolled `versions/` note, never windowed: `done` is a window, so a count of an
     /// epic's closed rows reads this. Epics and dropped rows are not counted.
     closed_of: std::collections::BTreeMap<String, usize>,
+    /// Every open row by the parent its `of/<id>` tag names (lower-cased id), on every sheet and
+    /// in any release ([`open_parents`]), so a parent whose children were all aimed at a later
+    /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
+    /// with its children.
+    open_of: std::collections::BTreeMap<String, usize>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
