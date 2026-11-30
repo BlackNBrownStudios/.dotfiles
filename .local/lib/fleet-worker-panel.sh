@@ -126,7 +126,7 @@ submodule_pin() {
   base="$("$read_base" "$sup")"
   [ -n "$base" ] || return 0
   pin="$(git -C "$sup" ls-tree "$base" -- "$rel" 2>/dev/null | awk '$2 == "commit" { print $3; exit }')"
-  [ -n "$pin" ] && git -C "$d" cat-file -e "$pin^{commit}" 2>/dev/null && echo "$pin"
+  [ -n "$pin" ] && GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file -e "$pin^{commit}" 2>/dev/null && echo "$pin"
   return 0
 }
 

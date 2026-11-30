@@ -1133,7 +1133,8 @@ cmd_merged() {
 # released <project> <sha>... -> one JSON object a commit: {sha, tag, at}, the oldest tag of the
 # project's line that contains it (git_first_tag) and its creatordate epoch, a lower bound for a
 # lightweight tag; tag and at null when no tag holds it yet. A commit the checkout lacks carries an error instead: an unfetched merge is
-# unknown, never unreleased.
+# unknown, never unreleased. GIT_NO_LAZY_FETCH keeps that lookup local: in a partial clone a missing object is otherwise fetched
+# from the promisor remote, 6.7 s and a network round trip a sha, and seven of these at once held load at 25 (2026-11-29).
 cmd_released() {
   local proj="${1:-}" repo sha hit err
   [ -n "$proj" ] && [ $# -gt 1 ] || usage
@@ -1143,7 +1144,7 @@ cmd_released() {
   for sha in "$@"; do
     hit="" err=""
     if ! [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then err="not a commit sha"
-    elif ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then err="commit not in the checkout"
+    elif ! GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then err="commit not in the checkout"
     else hit="$(git_first_tag "$repo" "$proj" "$_PTS_SCOPED" "$_PTS_GLOB" "$sha")" || err="tag lookup failed"; fi
     jq -nc --arg s "$sha" --arg h "$hit" --arg e "$err" '($h | split(" ")) as $f
       | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)'
