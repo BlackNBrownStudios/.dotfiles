@@ -76,7 +76,7 @@ def power_action(head, argv):
     return None
 
 
-def check(head, argv, env, cwd):
+def ssh_power(head, argv, env, cwd):
     if head != "ssh":
         return None
     host, rest = ssh_target(argv)
@@ -89,7 +89,7 @@ def check(head, argv, env, cwd):
         if hit:
             found.append(hit)
             return "hit"
-        return check(h, a, e, c)
+        return ssh_power(h, a, e, c)
 
     r = FORGE.reason(" ".join(rest), cwd, inner)
     if found:
@@ -105,13 +105,11 @@ def check(head, argv, env, cwd):
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if "ssh" not in cmd:
+    tool, cmd = data.get("tool_name", "Bash"), (data.get("tool_input") or {}).get("command") or ""
+    if tool != "Bash" or "ssh" not in cmd:
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), check)
+    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), ssh_power)
 
 
 if __name__ == "__main__":
