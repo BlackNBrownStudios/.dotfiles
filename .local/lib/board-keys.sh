@@ -15,6 +15,18 @@
 # fleet-bench triage's route (ar-6265). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
+#
+#   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
+#                   version column cut), so a keyed row aimed at a later release is still its key's
+#                   row. Read without --all it was missing, board_upsert's add of the key was refused
+#                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
+#                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
 # shellcheck disable=SC2034 # read by the scripts that source this file
 BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+
+board_key_rows() {
+  local rows
+  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
+  cut -f1-4 <<<"$rows"
+}
