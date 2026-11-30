@@ -56,7 +56,9 @@ SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 export DAYLOG_DIR DAYLOG_BENCH_CMD DAYLOG_USAGE_CMD DAYLOG_OUTCOMES_DIR DAYLOG_QUEUE_CMD DAYLOG_NOTES_DIR SCHEDULES_SYNC DAYLOG_FLEET_CMD
 export DAYLOG_RUNS DAYLOG_CALLS DAYLOG_AGENTS_DIR DAYLOG_JUDGE_CMD DAYLOG_HUB_CMD DAYLOG_NOTES_CMD
 
-say() { printf 'day-log: %s\n' "$*" >&2; }
+SAY_PREFIX='day-log'
+# shellcheck source=../lib/say.sh
+. "$HERE/../lib/say.sh"
 now() { printf '%s' "${DAYLOG_NOW:-$(date +%s)}"; }
 today() { date -d "@$(now)" +%F; }
 valid_day() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; }

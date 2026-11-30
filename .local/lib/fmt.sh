@@ -8,6 +8,7 @@
 #   json_esc <text>            backslash and double quote escaped, for a JSON string built by hand
 #   oneline <text>             the text on one physical line: each run of newlines, tabs or spaces as one space, trimmed
 #   field <file> <key>         the first value of a flat `key: value` file (the text after "key: ")
+#   uri_enc <text>             the text percent-encoded for one URL query value or path segment (jq @uri)
 #
 # A project is resolve_project in project-name.sh; a path to the registry is project_map_file.
 
@@ -20,3 +21,4 @@ now_utc() {
 json_esc() { local v="${1//\\/\\\\}"; printf '%s' "${v//\"/\\\"}"; }
 oneline() { printf '%s' "$1" | tr '\n\t' '  ' | sed -E 's/  +/ /g; s/^ +//; s/ +$//'; }
 field() { sed -n "/^$2: /{s///p;q;}" "$1" 2>/dev/null; }
+uri_enc() { jq -rn --arg s "$1" '$s|@uri'; }

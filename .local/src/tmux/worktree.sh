@@ -98,6 +98,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
+# shellcheck source=../../lib/fmt.sh
+. "${SELF%/*}/../../lib/fmt.sh" || exit 1                 # uri_enc, for wt_merged_pr_heads
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
@@ -386,7 +388,7 @@ wt_work_reason_fetched() {
 # so asking gh held its trees merged on Forgejo (2026-11-18). Fails closed: no jq, gh or token,
 # an unlisted host, a network error or an oid that is not hex print nothing, which keeps a tree.
 wt_merged_pr_heads() {
-  local fj rc main def slug
+  local fj rc main def slug head
   panel_have jq || return 1
   fj=$(so_forge_remote "$1")
   rc=$?
@@ -397,7 +399,8 @@ wt_merged_pr_heads() {
     # than one may read as not merged, which only keeps it). Base and branch are percent-encoded;
     # the branch keeps its slashes, which the API reads as part of the head.
     # One try: a proxy that refuses with a plain 403 would otherwise sleep ~35 s per tree.
-    SO_FORGEJO_GATE_TRIES=1 so_forgejo_get "${fj#* }" "pulls/$(jq -rn --arg x "$def" '$x|@uri')/$(jq -rn --arg x "$2" '$x|@uri|gsub("%2F";"/")')" 2>/dev/null |
+    head=$(uri_enc "$2")
+    SO_FORGEJO_GATE_TRIES=1 so_forgejo_get "${fj#* }" "pulls/$(uri_enc "$def")/${head//'%2F'//}" 2>/dev/null |
       jq -r 'select(.merged == true) | .head.sha // empty' 2>/dev/null | grep -E '^[0-9a-f]{40,64}$'
     return 0
   fi

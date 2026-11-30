@@ -42,7 +42,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-say() { printf '%s\n' "$*"; }
+# shellcheck source=../lib/say.sh
+. "$here/../lib/say.sh"
 fail() { say "FAIL: $*"; exit 1; }
 pass() { say "PASS: $*"; }
 on_taker() { fleet_host_run "$taker" "$@"; }

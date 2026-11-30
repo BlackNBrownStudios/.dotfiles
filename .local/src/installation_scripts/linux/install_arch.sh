@@ -31,7 +31,7 @@ install_aur_package() {
     if paru -S --noconfirm "$package" &>/dev/null; then
         log_info "✓ $package installed"
     else
-        log_warning "✗ Failed to install $package"
+        log_warn "✗ Failed to install $package"
     fi
 }
 
@@ -63,7 +63,7 @@ update_system() {
 install_gui() {
     log_section "Installing GUI applications"
     install_catalog GUI
-    sudo systemctl enable --now bluetooth || log_warning "bluetooth.service not enabled (no bluez or no systemd?)"
+    sudo systemctl enable --now bluetooth || log_warn "bluetooth.service not enabled (no bluez or no systemd?)"
 }
 
 # Override: Install language runtimes
@@ -237,7 +237,7 @@ setup_printing() {
             log_info "Discovered printers:"
             echo "$printers"
         else
-            log_warning "No network printers discovered (they may appear later)"
+            log_warn "No network printers discovered (they may appear later)"
         fi
     fi
 
@@ -339,7 +339,7 @@ setup_sunshine() {
         log_info "Generating Sunshine configuration..."
         "$HOME/.local/bin/sunshine-configure"
     else
-        log_warning "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
+        log_warn "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
     fi
 
     # Add user to input group for input passthrough
@@ -368,7 +368,7 @@ install_sunshine_gpu_drivers_arch() {
     if [[ -x "$HOME/.local/bin/detect-gpu" ]]; then
         gpu_info=$("$HOME/.local/bin/detect-gpu" 2>/dev/null || echo "TYPE=unknown")
     else
-        log_warning "detect-gpu not available, installing common packages"
+        log_warn "detect-gpu not available, installing common packages"
         gpu_info="TYPE=unknown"
     fi
 
@@ -393,7 +393,7 @@ install_sunshine_gpu_drivers_arch() {
                 log_info "NVIDIA driver already installed"
             fi
             # Optional: VAAPI support via NVIDIA
-            install_aur_package "libva-nvidia-driver" || log_warning "libva-nvidia-driver not installed (optional)"
+            install_aur_package "libva-nvidia-driver" || log_warn "libva-nvidia-driver not installed (optional)"
             ;;
         intel)
             log_info "Installing Intel VAAPI drivers..."
@@ -402,7 +402,7 @@ install_sunshine_gpu_drivers_arch() {
             install_pacman_package "mesa"
             ;;
         *)
-            log_warning "Unknown GPU type ($gpu_type), installing common VA-API packages..."
+            log_warn "Unknown GPU type ($gpu_type), installing common VA-API packages..."
             install_pacman_package "libva"
             install_pacman_package "mesa"
             ;;
@@ -426,7 +426,7 @@ install_moonlight() {
         log_info "Pair with Sunshine host using: moonlight pair <host-ip>"
         log_info "Stream games with: moonlight stream <host-ip>"
     else
-        log_warning "Moonlight installation failed"
+        log_warn "Moonlight installation failed"
     fi
 }
 
@@ -439,7 +439,7 @@ setup_power_key() {
     local dst="/etc/systemd/logind.conf.d/50-power-key.conf"
 
     if [[ ! -f "$src" ]]; then
-        log_warning "logind drop-in not found at $src - skipping"
+        log_warn "logind drop-in not found at $src - skipping"
         return 0
     fi
 
@@ -458,7 +458,7 @@ setup_journal() {
     local dst="/etc/systemd/journald.conf.d/50-journal-size.conf"
 
     if [[ ! -f "$src" ]]; then
-        log_warning "journald drop-in not found at $src - skipping"
+        log_warn "journald drop-in not found at $src - skipping"
         return 0
     fi
 
@@ -481,7 +481,7 @@ setup_kernel_modules_hook() {
     pacman -Q kernel-modules-hook &>/dev/null || return 0
 
     if ! sudo systemctl enable linux-modules-cleanup.service; then
-        log_warning "Could not enable linux-modules-cleanup.service - old module trees will pile up in /usr/lib/modules"
+        log_warn "Could not enable linux-modules-cleanup.service - old module trees will pile up in /usr/lib/modules"
         return 0
     fi
     log_info "kernel-modules-hook installed, linux-modules-cleanup.service enabled - see .config/kernel-modules-hook/README.md"
@@ -522,8 +522,8 @@ setup_fingerprint() {
     if fprintd-list "$USER" 2>/dev/null | grep -q "Fingerprints for user"; then
         log_info "Fingerprint(s) already enrolled for $USER"
     else
-        log_warning "No fingerprint enrolled. Run: fprintd-enroll"
-        log_warning "(press and lift your finger repeatedly until enroll-completed)"
+        log_warn "No fingerprint enrolled. Run: fprintd-enroll"
+        log_warn "(press and lift your finger repeatedly until enroll-completed)"
     fi
 
     log_info "Fingerprint setup complete — see .config/fprintd/README.md"
@@ -567,7 +567,7 @@ install_music() {
     if id -nG "$USER" | grep -qw audio; then
         log_info "$USER already in audio group"
     elif [[ -n "${NO_SUDO:-}" ]]; then
-        log_warning "--no-sudo: run 'sudo usermod -aG audio $USER' for realtime audio"
+        log_warn "--no-sudo: run 'sudo usermod -aG audio $USER' for realtime audio"
     else
         sudo usermod -aG audio "$USER"
         log_info "Added $USER to audio group (log out and back in)"
@@ -583,14 +583,14 @@ setup_profile() {
 
     # Check if profile-switch exists
     if [[ ! -x "$profile_switch" ]]; then
-        log_warning "profile-switch not found - skipping profile setup"
+        log_warn "profile-switch not found - skipping profile setup"
         log_info "Run 'profile-switch <profile>' manually after installation"
         return 0
     fi
 
     # Check if profiles exist
     if [[ ! -d "$profiles_dir" ]]; then
-        log_warning "Profiles directory not found - skipping profile setup"
+        log_warn "Profiles directory not found - skipping profile setup"
         return 0
     fi
 
@@ -653,7 +653,7 @@ setup_rbw() {
     log_section "Setting up rbw (Bitwarden CLI -> self-hosted Vaultwarden)"
 
     if ! command -v rbw &>/dev/null; then
-        log_warning "rbw not installed, skipping (expected in PACKAGES_DEV_ARCH)"
+        log_warn "rbw not installed, skipping (expected in PACKAGES_DEV_ARCH)"
         return 0
     fi
 
@@ -663,8 +663,8 @@ setup_rbw() {
         vault_url="$(sed -n "s/^export VAULTWARDEN_URL=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$private_env" | tail -n 1)"
     fi
     if [[ -z "$vault_url" ]]; then
-        log_warning "VAULTWARDEN_URL is unset and $private_env does not export it; rbw left unconfigured"
-        log_warning "Attach the private overlay (setup_dotfiles_private) and re-run: ./install.sh --only secrets"
+        log_warn "VAULTWARDEN_URL is unset and $private_env does not export it; rbw left unconfigured"
+        log_warn "Attach the private overlay (setup_dotfiles_private) and re-run: ./install.sh --only secrets"
         return 0
     fi
     local vault_email="${RBW_EMAIL:-kblack0610@gmail.com}"
@@ -679,9 +679,9 @@ setup_rbw() {
     if rbw unlocked &>/dev/null; then
         log_info "rbw already logged in + unlocked"
     else
-        log_warning "rbw not logged in. Run:  rbw login   (Vaultwarden master password)"
-        log_warning "Then source secrets in shells, e.g.:"
-        log_warning "  export CLOUDFLARE_API_TOKEN=\$(rbw get 'Cloudflare API Token')"
+        log_warn "rbw not logged in. Run:  rbw login   (Vaultwarden master password)"
+        log_warn "Then source secrets in shells, e.g.:"
+        log_warn "  export CLOUDFLARE_API_TOKEN=\$(rbw get 'Cloudflare API Token')"
     fi
 
     log_info "rbw setup complete — see .config/rbw/README.md"
@@ -707,7 +707,7 @@ setup_aerc() {
     log_section "Securing aerc account credentials"
 
     if ! command -v aerc &>/dev/null; then
-        log_warning "aerc not installed — skipping"
+        log_warn "aerc not installed — skipping"
         return 0
     fi
 
@@ -717,7 +717,7 @@ setup_aerc() {
     accounts="$(readlink -f "$HOME/.config/aerc/accounts.conf" 2>/dev/null)"
 
     if [[ ! -f "$accounts" ]]; then
-        log_warning "No aerc accounts.conf found — skipping (needs the private overlay + apply_dotfiles)"
+        log_warn "No aerc accounts.conf found — skipping (needs the private overlay + apply_dotfiles)"
         return 0
     fi
 
@@ -751,12 +751,12 @@ setup_freerdp_avd() {
         log_info "Building FreeRDP with WITH_WEBVIEW=ON (a few minutes)..."
         "$HOME/.local/bin/freerdp-avd-build"
     else
-        log_warning "freerdp-avd-build not found - run 'stow .local' first, then 'freerdp-avd-build'"
+        log_warn "freerdp-avd-build not found - run 'stow .local' first, then 'freerdp-avd-build'"
     fi
 
     # Per-deployment connection file + first-time Entra ID login cannot be automated.
-    log_warning "Manual step: generate your AVD .rdp from the web portal - see ~/.config/freerdp-avd/README.md"
-    log_warning "Manual step: first 'vdi' launch does an interactive Entra ID + MFA login"
+    log_warn "Manual step: generate your AVD .rdp from the web portal - see ~/.config/freerdp-avd/README.md"
+    log_warn "Manual step: first 'vdi' launch does an interactive Entra ID + MFA login"
     log_info "FreeRDP AVD setup complete - launch with: vdi"
 }
 

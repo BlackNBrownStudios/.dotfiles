@@ -104,7 +104,9 @@ OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0
 FLAG=""; RECORD=""; OUTBOX=""
 STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 PAUSED="$STATE/PAUSED"
-say() { printf 'inbox-triage: %s\n' "$*" >&2; }
+SAY_PREFIX='inbox-triage'
+# shellcheck source=../lib/say.sh
+. "$HERE/../lib/say.sh"
 # clean <width>: model text as one printable ASCII line, punctuation folded rather than dropped.
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 

@@ -3,25 +3,18 @@
 # Base Installation Functions
 # These can be overridden by OS-specific implementations
 
-# Color codes for output
+# Color codes for output, for the installers that source this
+# shellcheck disable=SC2034
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# Logging functions
-log_info() {
-    echo -e "${GREEN}[INFO]${NC} $1"
-}
-
-log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
-
-log_warning() {
-    echo -e "${YELLOW}[WARNING]${NC} $1"
-}
+# log_info, log_ok, log_warn and log_error: the clone's .local/lib/say.sh, which bootstrap.sh has
+# cloned before any installer sources this.
+# shellcheck source=../../lib/say.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../lib/say.sh"
 
 log_section() {
     echo ""
@@ -117,7 +110,7 @@ create_directories() {
             if [[ -z "$(ls -A "$dir" 2>/dev/null)" ]]; then
                 rmdir "$dir" 2>/dev/null && log_info "Removed empty $dir"
             else
-                log_warning "$dir is not empty, skipping removal"
+                log_warn "$dir is not empty, skipping removal"
             fi
         fi
     done
@@ -190,7 +183,7 @@ install_pacman_package() {
     if $SUDO pacman -S --noconfirm "$package" &>/dev/null; then
         log_info "✓ $package installed"
     else
-        log_warning "✗ Failed to install $package"
+        log_warn "✗ Failed to install $package"
     fi
 }
 
@@ -257,7 +250,7 @@ install_fonts() {
     log_section "Installing Nerd Fonts"
 
     if [[ -z "${NERD_FONTS:-}" ]]; then
-        log_warning "NERD_FONTS not defined in packages.conf - skipping"
+        log_warn "NERD_FONTS not defined in packages.conf - skipping"
         return 0
     fi
     local fonts
@@ -277,7 +270,7 @@ install_fonts() {
             unzip -o -q "/tmp/${zip_file}" -d "$fonts_dir" && rm "/tmp/${zip_file}"
             log_info "✓ $font installed"
         else
-            log_warning "✗ Failed to download $font"
+            log_warn "✗ Failed to download $font"
         fi
     done
     
@@ -384,9 +377,9 @@ install_rust() {
     # A distro rust stays: other packages may depend on it. ~/.cargo/env puts rustup's
     # proxies first on PATH; removing the package is the human's call.
     if command -v pacman &>/dev/null && pacman -Q rust &>/dev/null; then
-        log_warning "Distro package rust is installed; rustup's toolchain shadows it. Remove it with: sudo pacman -R rust"
+        log_warn "Distro package rust is installed; rustup's toolchain shadows it. Remove it with: sudo pacman -R rust"
     elif command -v dpkg &>/dev/null && dpkg -s rustc &>/dev/null; then
-        log_warning "Distro package rustc is installed; rustup's toolchain shadows it. Remove it with: sudo apt remove rustc cargo"
+        log_warn "Distro package rustc is installed; rustup's toolchain shadows it. Remove it with: sudo apt remove rustc cargo"
     fi
 
     log_info "Downloading and installing rustup..."
@@ -408,7 +401,7 @@ build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
 
     if ! command -v cargo &>/dev/null; then
-        log_warning "cargo not found — skipping local Rust tools (install rustup first)"
+        log_warn "cargo not found — skipping local Rust tools (install rustup first)"
         return 0
     fi
 
@@ -426,7 +419,7 @@ build_local_rust_tools() {
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
-            log_warning "$name build failed; existing binary (if any) left in place."
+            log_warn "$name build failed; existing binary (if any) left in place."
         fi
     done
 }
@@ -490,7 +483,7 @@ install_agent_harnesses() {
         for claude_try in 1 2 3; do
             (set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash) && break
             [[ $claude_try -eq 3 ]] && { log_error "claude install failed"; return 1; }
-            log_warning "claude install failed, try $claude_try of 3"
+            log_warn "claude install failed, try $claude_try of 3"
             sleep $((claude_try * ${HARNESS_NPM_BACKOFF_S:-15}))
         done
     fi
@@ -506,13 +499,13 @@ install_agent_harnesses() {
             got=0
             for try in 1 2 3; do
                 if out=$(npm install -g --prefix "$HOME/.local" "$pkg" 2>&1); then got=1; break; fi
-                [[ $try -eq 3 ]] || { log_warning "$bin install failed (npm $pkg), try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
+                [[ $try -eq 3 ]] || { log_warn "$bin install failed (npm $pkg), try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
             done
             # The others still install: the failure is the step's return, after agy.
             [[ $got -eq 1 ]] || { log_error "$bin install failed (npm $pkg): $(tail -n 3 <<<"$out")"; failed=1; continue; }
             log_info "$bin installed"
         else
-            log_warning "npm not found, skipping $bin"
+            log_warn "npm not found, skipping $bin"
         fi
     done
     # agy, Google's Antigravity CLI; one already there is brought up to date (it also self-updates
@@ -522,7 +515,7 @@ install_agent_harnesses() {
     bin="$HOME/.local/bin"
     if [[ -x "$bin/agy" ]]; then
         "$bin/agy" update &>/dev/null && log_info "agy up to date ($("$bin/agy" --version 2>/dev/null))" ||
-            log_warning "agy update failed"
+            log_warn "agy update failed"
         return "$failed"
     fi
     # An if, not a bare command: under the installer's set -e a failed download would end the run.
@@ -532,7 +525,7 @@ install_agent_harnesses() {
         [[ -x "$bin/agy" ]]; then
         log_info "agy installed ($("$bin/agy" --version 2>/dev/null))"
     else
-        log_warning "agy install failed"
+        log_warn "agy install failed"
     fi
     rm -rf "$scratch"
     return "$failed"
@@ -564,7 +557,7 @@ install_fleet_build_tools() {
                 uv) out=$( (set -o pipefail; curl -LsSf https://astral.sh/uv/install.sh |
                     UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh) 2>&1) ;;
             esac && [[ -x "$HOME/.local/bin/$bin" ]] && break
-            [[ $try -eq 3 ]] || { log_warning "$bin install failed, try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
+            [[ $try -eq 3 ]] || { log_warn "$bin install failed, try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
         done
         if [[ -x "$HOME/.local/bin/$bin" ]]; then
             log_info "$bin installed ($("$HOME/.local/bin/$bin" --version 2>/dev/null))"
@@ -605,7 +598,7 @@ apply_dotfiles() {
     log_section "Applying dotfiles"
 
     if ! command -v stow &>/dev/null; then
-        log_warning "stow not installed, skipping dotfiles"
+        log_warn "stow not installed, skipping dotfiles"
         return 0
     fi
 
@@ -628,7 +621,7 @@ apply_dotfiles() {
         # (the submodule .gitmodules URLs are git@github.com:), cap the time, fail-soft.
         timeout 120 git -c url."https://github.com/".insteadOf="git@github.com:" \
             submodule update --init --recursive 2>/dev/null \
-            || log_warning "submodule update failed/skipped; run 'git submodule update --init' manually"
+            || log_warn "submodule update failed/skipped; run 'git submodule update --init' manually"
 
         # Configure git to use custom hooks directory (for auto-commit of claude history, etc.)
         git config core.hooksPath .githooks
@@ -664,7 +657,7 @@ deploy_skills() {
     # still owned .claude/skills. It only ever touches a directory whose every
     # entry is a symlink into one of the two repos; a real skill directory still
     # reports CONFLICT. Non-fatal: a conflict must not abort an install.
-    "$sd" --adopt --quiet || log_warning "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
+    "$sd" --adopt --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
 
 # Clone + stow the PRIVATE overlay (~/.dotfiles-private) on top of the public repo.
@@ -674,7 +667,7 @@ setup_dotfiles_private() {
     log_section "Applying private dotfiles overlay (optional)"
 
     if ! command -v stow &>/dev/null; then
-        log_warning "stow not installed, skipping private overlay"
+        log_warn "stow not installed, skipping private overlay"
         return 0
     fi
 
@@ -685,13 +678,13 @@ setup_dotfiles_private() {
         if gh auth status &>/dev/null; then
             log_info "Cloning private overlay -> $PRV"
             gh repo clone Kblack0610/.dotfiles-private "$PRV" \
-                || { log_warning "Private overlay clone failed; continuing public-only"; return 0; }
+                || { log_warn "Private overlay clone failed; continuing public-only"; return 0; }
         elif ssh -T -o BatchMode=yes -o ConnectTimeout=5 git@github.com 2>&1 | grep -qiE 'success|authenticat'; then
             log_info "Cloning private overlay -> $PRV"
             git clone git@github.com:Kblack0610/.dotfiles-private.git "$PRV" \
-                || { log_warning "Private overlay clone failed; continuing public-only"; return 0; }
+                || { log_warn "Private overlay clone failed; continuing public-only"; return 0; }
         else
-            log_warning "No GitHub auth; skipping private overlay (public-only machine)"
+            log_warn "No GitHub auth; skipping private overlay (public-only machine)"
             return 0
         fi
     fi
@@ -699,25 +692,25 @@ setup_dotfiles_private() {
     # GitHub and the overlay's own script points origin at that forge, keeping GitHub as `github`.
     if [ -x "$PRV/.local/bin/dotfiles-private-remotes" ]; then
         "$PRV/.local/bin/dotfiles-private-remotes" "$PRV" >/dev/null ||
-            log_warning "Could not point $PRV at its canonical forge (dotfiles-private-remotes)"
+            log_warn "Could not point $PRV at its canonical forge (dotfiles-private-remotes)"
     fi
     ( cd "$PRV" && git pull --ff-only 2>/dev/null || true )
 
     # The overlay's pre-commit is its secret scan; a clone does not carry this setting.
     git -C "$PRV" config core.hooksPath .githooks \
-        || log_warning "Could not wire the overlay's hooks; its secret scan is off"
+        || log_warn "Could not wire the overlay's hooks; its secret scan is off"
 
     if ( cd "$PRV" && stow --no-folding --target="$HOME" . ); then
         log_info "Private overlay applied"
     else
-        log_warning "Private overlay stow reported conflicts (expected on a folded box); reconciling links directly"
+        log_warn "Private overlay stow reported conflicts (expected on a folded box); reconciling links directly"
     fi
 
     # stow silently skips any overlay path that a pre-existing (public-pointing)
     # symlink already occupies, so on a folded box it attaches nothing. Link whatever
     # still resolves to nothing - idempotent, a file in $HOME is never replaced.
     "$HOME/.dotfiles/.local/bin/dotfiles-deploy" --apply --missing \
-        || log_warning "dotfiles-deploy could not attach every overlay path; run it to see which"
+        || log_warn "dotfiles-deploy could not attach every overlay path; run it to see which"
 
     # Again, now that the private half exists: apply_dotfiles ran before the
     # overlay was cloned, so its pass linked only the public skills.
@@ -734,14 +727,14 @@ setup_ai_memory() {
 # Install NPM packages — reads NPM_PACKAGES from packages.conf
 install_npm_packages() {
     if ! command -v npm &>/dev/null; then
-        log_warning "npm not found, skipping npm packages"
+        log_warn "npm not found, skipping npm packages"
         return 0
     fi
 
     log_section "Installing NPM global packages"
 
     if [[ -z "$NPM_PACKAGES" ]]; then
-        log_warning "NPM_PACKAGES not defined in packages.conf — skipping"
+        log_warn "NPM_PACKAGES not defined in packages.conf — skipping"
         return 0
     fi
 
@@ -750,7 +743,7 @@ install_npm_packages() {
         if npm install -g "$package" &>/dev/null; then
             log_info "✓ $package installed"
         else
-            log_warning "✗ Failed to install $package"
+            log_warn "✗ Failed to install $package"
         fi
     done
 }
@@ -768,7 +761,7 @@ setup_keyd() {
 
     [[ -n "$PKG_INSTALL" ]] && "$PKG_INSTALL" "keyd"
     if ! command -v keyd &>/dev/null; then
-        log_warning "keyd not available from the package manager - install from source: https://github.com/rvaiya/keyd"
+        log_warn "keyd not available from the package manager - install from source: https://github.com/rvaiya/keyd"
         return 0
     fi
 
@@ -776,7 +769,7 @@ setup_keyd() {
     local dst="/etc/keyd/default.conf"
 
     if [[ ! -f "$src" ]]; then
-        log_warning "keyd source config not found at $src - skipping"
+        log_warn "keyd source config not found at $src - skipping"
         return 0
     fi
 
@@ -802,13 +795,13 @@ setup_theme() {
     local targets_var="THEME_TARGETS_${PKG_OS^^}"
     local targets="${!targets_var:-}"
     if [[ -z "$targets" ]]; then
-        log_warning "$targets_var not defined in packages.conf - skipping"
+        log_warn "$targets_var not defined in packages.conf - skipping"
         return 0
     fi
 
     local theme_switch="$HOME/.local/bin/theme-switch"
     if [[ ! -x "$theme_switch" ]]; then
-        log_warning "theme-switch not found at $theme_switch - skipping"
+        log_warn "theme-switch not found at $theme_switch - skipping"
         log_info "Render later with:  theme-switch <theme> --only $targets"
         return 0
     fi
@@ -974,7 +967,7 @@ install_all() {
 }
 
 # Export all functions for overriding
-export -f log_info log_error log_warning log_section
+export -f log_info log_error log_warn log_section
 export -f create_directories update_system
 export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
