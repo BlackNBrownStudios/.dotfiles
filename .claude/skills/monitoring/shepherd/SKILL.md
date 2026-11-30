@@ -78,7 +78,7 @@ When the human gives the shepherd a task, plan it with them in the chat until th
 
 The fleet-wide list is in `fleet-lead`; these are this role's own.
 
-- Close, kill, or `/wind-down` a session yourself (`claude-acct move` is not a close: the same conversation carries on in the same pane). The shepherd asks: `close_sample` types `/wind-down auto`, which the session runs and refuses unless its close verdict is now (`fleet-sessions close --self`) or when its last message is an open question to the human.
+- Close, kill, or `/wind-down` a session yourself (`claude-acct move` is not a close: the same conversation carries on in the same pane). The shepherd asks: `close_sample` types `/wind-down quiet` into a CHAT row and `/wind-down auto` into any other, which the session runs and refuses unless its close verdict is now (`fleet-sessions close --self`) or when its last message is an open question to the human.
 - Message a NEEDS, WORKING or CHAT session, send a close by message (`close_sample` types every close), or repeat a fact the ledger already holds. The exceptions are a `nudge NEEDS:` line, an `overdue:` line and `fleet-pace`'s line to a session whose search was killed.
 
 ## Related
@@ -87,4 +87,4 @@ The fleet-wide list is in `fleet-lead`; these are this role's own.
 - `fleet-comms`: message wording.
 - `fleet-bench`: the phase estimates fleet-sessions measures the `overdue` verdict against, and the board's eta column.
 - `one-shot`: the delivery tail (gate, PR, merge, board done, pull, wind-down) a nudge points a session along.
-- `wind-down`: what a DONE or CLOSE session runs as `/wind-down auto`; it checks `fleet-sessions close --self` reads `now`, that no question to the human is open, and that the human did not order the window kept open (then it labels itself `stay`) before closing. A human-asked wind-down skips all three checks.
+- `wind-down`: what a DONE or CLOSE session runs as `/wind-down auto`; it checks `fleet-sessions close --self` reads `now`, that no question to the human is open, and that the human did not order the window kept open (then it labels itself `stay`) before closing. A CHAT row's `/wind-down quiet` runs only the last check, and a human-asked wind-down skips all three.
