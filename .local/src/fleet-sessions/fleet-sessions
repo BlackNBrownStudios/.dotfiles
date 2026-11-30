@@ -26,7 +26,9 @@
 #                                     last tick appended to watch.log (fleet-state.service, every
 #                                     minute and on each ask change); the hub Sessions tab. Only
 #                                     the fleet lease holder ticks; elsewhere it skips, exit 0.
-#                                     A write that lowers the live count wakes a fleet-dispatch kick
+#                                     A write that lowers the live count wakes a fleet-dispatch kick.
+#                                     It then closes the agent's Playwright browsers idle over 1h and
+#                                     any beyond the 4 most recent (lib/browsers.sh)
 #   fleet-sessions explain <who>      one session from the state document: its task, plan, PRs,
 #                                     where its time went, and what it is doing
 #   fleet-sessions close [--json]     the close analysis from the state document: each session's
@@ -56,6 +58,8 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/bucket.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/browsers.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/state.sh"
 # shellcheck source=/dev/null
