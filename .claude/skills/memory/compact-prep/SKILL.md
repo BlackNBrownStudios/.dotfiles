@@ -70,7 +70,7 @@ Read what is already persisted, so the diff in step 3 is accurate:
 - **Lessons** - `LESSONS` (`~/.agent/lessons/{project}.md`).
 - **Memory** - the project `memory/MEMORY.md` index + `memory/*.md`.
 - **Git / PR state** - `git status --short`, unpushed commits (`git log @{u}.. --oneline`, guard
-  for no upstream), and open PRs (`gh pr list --state open` if `gh` is available).
+  for no upstream), and open PRs (`schedules-sync prs <owner/repo> --state open`, the PR store).
 
 ### 3. Diff against this session's Compact-Handoff items
 
