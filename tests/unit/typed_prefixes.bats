@@ -21,7 +21,7 @@ writer_texts() {
   sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$b/fleet-dispatch"
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$b/fleet-dispatch" | sort -u
   sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$b/fleet-shepherd"
-  sed -n 's/^SAY_PREFIX="\([^"]*\)".*/\1/p' "$b/fleet-shepherd"
+  sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$b/fleet-shepherd"
   sed -n 's/.*"\(Answer to ask \)\$.*/\1/p' "$b/agent-ask" | sort -u
   sed -n 's/.*p="\(This session was [a-z]*\) .*/\1/p' "$b/claude-acct"
 }

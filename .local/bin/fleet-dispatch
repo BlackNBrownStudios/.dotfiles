@@ -177,6 +177,8 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
+# shellcheck source=../lib/pr-slug.sh
+. "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
@@ -6613,15 +6615,7 @@ cmd_adopt_prs() {
     [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
     # An off project gets no session from a probe either: its PR waits for the human or the project's return.
     [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
-    # Owner and repo in the slug, so two repos' PR #N never share one.
-    slug=$(tr 'A-Z' 'a-z' <<<"pr-${repo%%/*}-${repo#*/}-${ref##*#}" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
-    # agent-queue cuts a slug at 40 (slugify), which would give every PR of a long repo one slug: past 40,
-    # the repo part is cut and a hash of the whole repo name keeps the PR number and the repo apart.
-    if [ ${#slug} -gt 40 ]; then
-      slug="${slug:0:$((40 - ${#ref##*#} - 7))}"
-      slug="${slug%-}-$(cksum <<<"$repo" | cut -c1-5)-${ref##*#}"
-    fi
-    [ -z "$(item_state "$slug")" ] || continue
+    slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
     if [ -n "$dry" ]; then
       [ "$room" -gt 0 ] || { echo "would stop at $ref: the queue is at its cap"; break; }
       room=$((room - 1)); echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue

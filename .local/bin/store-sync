@@ -293,9 +293,9 @@ cmd_merge_item() {
 
 # cmd_merge_ask <base> <ours> <theirs> <path>: the driver for an ask (`key: value` lines, no `---`),
 # leaving the result in <ours>. A clean text merge stands. Otherwise a side that settled the ask
-# (its `status:` is no longer pending) wins whole over a side that still holds it pending: what the
+# (`status:` answered or cancelled, agent-ask's lifecycle) wins whole over a side still pending: what the
 # pending side wrote, a judge pass or a delivery try, was about a question already answered or
-# cancelled. Two settles, or two pending edits, that clash keep this side and the other as a lost
+# cancelled. Any other clash (two settles, two pending edits, a status it does not know) keeps this side and the other as a lost
 # file (keep_ours), which store-sync-age reads as red, so the store goes on syncing.
 cmd_merge_ask() {
   [ $# -eq 4 ] || die "merge-ask needs <base> <ours> <theirs> <path>"
@@ -306,8 +306,10 @@ cmd_merge_ask() {
   fi
   rm -f "$tmp"
   o=$(sed -n 's/^status: //p' "$2" | head -n 1); t=$(sed -n 's/^status: //p' "$3" | head -n 1)
-  if [ -n "$o" ] && [ "$o" != pending ] && [ "$t" = pending ]; then return 0; fi
-  if [ -n "$t" ] && [ "$t" != pending ] && [ "$o" = pending ]; then cat "$3" > "$2"; return 0; fi
+  case "$o:$t" in
+    answered:pending|cancelled:pending) return 0 ;;
+    pending:answered|pending:cancelled) cat "$3" > "$2"; return 0 ;;
+  esac
   keep_ours "$3" "$4"
 }
 

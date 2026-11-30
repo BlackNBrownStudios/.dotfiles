@@ -119,10 +119,6 @@ set -uo pipefail
 # child starts (a pass, a tmux server it makes) inherits it and skips the lock.
 RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
 NAME="${AGENTCTL_NAME:-shepherd}"
-# The first words of every nudge `say` types: a typed prompt reads as the human unless a line of
-# .config/agent-panel/typed-prefixes.conf starts it, and agent-ask settle-session took a worker's
-# nudge for the human's answer and dropped the session from its ask (ar-6756, razer 2026-11-29).
-SAY_PREFIX="Shepherd nudge:"
 LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 LEASE="$LEDGER/.lease"
@@ -1302,9 +1298,9 @@ cmd_say() {
   [ -n "$server" ] && [[ "$pane" == %* ]] || die "say: $target has no tmux pane to type into"
   [ "$host" = - ] || pane_lib || die "say: cannot load the fleet hosts library"
   mkdir -p "$LEDGER" || die "cannot create $LEDGER"
-  # One say at a time, and the ledger (not the state document, a minute old) read under that lock, so
-  # a retry or a second call before the document refreshes types nothing twice.
-  ( flock 9; say_send "$sid" "$target" "$pane" "$host" "$server" "$fact" "$SAY_PREFIX $text" ) 9>"$LEDGER/say.lock"
+  # One say at a time, and the ledger (not the state document, a minute old) read under that lock, so a retry or a second call before the document refreshes types nothing twice.
+  # The nudge starts with its typed-prefixes.conf line, or it reads as the human: agent-ask settle-session took one for the human's answer and dropped the session from its ask (ar-6756).
+  ( flock 9; say_send "$sid" "$target" "$pane" "$host" "$server" "$fact" "Shepherd nudge: $text" ) 9>"$LEDGER/say.lock"
 }
 
 # say_send <sid> <target> <pane> <host|-> <server> <fact> <text>: cmd_say's send and mark, under its lock.
