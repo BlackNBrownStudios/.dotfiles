@@ -434,6 +434,14 @@ pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
         .ok_or_else(|| format!("`{s}` is neither an RFC 3339 time nor a YYYY-MM-DD day"))
 }
 
+/// Run a parsed `notes log --steps`, which `cmd_dispatch` matched on `Cmd::Log { steps: true }`.
+pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
+    let crate::Cmd::Log { json, window, .. } = cmd else {
+        unreachable!("dispatched on Cmd::Log")
+    };
+    print(p, json, window)
+}
+
 /// `notes log --steps`: one line per step, or with `--json` one object,
 /// `{since, items_since, from, to, steps}`. The window is (`from`, `to`], `to` defaulting to now
 /// and `from` to 24 hours before `to`; a `from` after `to` exits 2.

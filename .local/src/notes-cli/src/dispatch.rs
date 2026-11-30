@@ -82,12 +82,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             weigh: _,
         } => cmd_board(log, json, done_days, agent, version, &projects, &ids)?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
-        Cmd::Log {
-            steps: true,
-            json,
-            window,
-            ..
-        } => steps::print(prof, json, window)?,
+        cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
         Cmd::Log {
             trace: Some(words),
             json,
