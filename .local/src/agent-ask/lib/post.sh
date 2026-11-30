@@ -328,14 +328,14 @@ blocker_key() {
 # gets none; else the one human-only action in human-actions.conf the text names, as its key, and
 # nothing when it names none or several (a post that asks two things is its own ask).
 derive_blocker() {
-  local row hits=0 key=""
+  local row keys=()
   if [ -n "$1$2" ] || [ "$3" = approval ] || [ ! -r "$AGENT_ASK_ACTIONS_CONF" ]; then printf '%s\n' "$1"; return 0; fi
   while IFS= read -r row; do
     case "$row" in ''|'#'*) continue ;; esac
     grep -Eiq -- "${row#*=}" <<<"$4" 2>/dev/null || continue
-    hits=$((hits + 1)); key="${row%%=*}"
+    keys+=("${row%%=*}")
   done < "$AGENT_ASK_ACTIONS_CONF"
-  if [ "$hits" -eq 1 ] && ! human_floor "$5" >/dev/null; then printf '%s\n' "$key"; fi
+  if [ "${#keys[@]}" -eq 1 ] && ! human_floor "$5" >/dev/null; then printf '%s\n' "${keys[0]}"; fi
   return 0
 }
 

@@ -452,6 +452,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
 
 @test "post: two sessions asking for the same human-only action share one ask, with no --blocker" {
   export AGENT_ASK_ACTIONS_CONF="$REPO_ROOT/.config/agent-ask/human-actions.conf"
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
   local first id
   scope() { # <sid> <project> [more post flags...] <question>: the same action, worded two ways
     local sid="$1" project="$2"; shift 2
