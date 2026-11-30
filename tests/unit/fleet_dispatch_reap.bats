@@ -325,6 +325,21 @@ esac; exit 0'
   assert_equal "$output" ''
 }
 
+# 2026-11-29: one find a reap reads every transcript written inside PLAN_QUIET_MIN, where one a plan ran 106 times (ar-6530).
+@test "plans_orphaned skips a plan whose session wrote its transcript inside PLAN_QUIET_MIN, and reports it once the transcript is older" {
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'true'
+  approved_plan orphan quiet-session
+  mkdir -p "$HOME/.claude-x/projects/p"
+  touch "$HOME/.claude-x/projects/p/quiet-session.jsonl"
+  PLAN_QUIET_MIN=30 run plans_orphaned
+  assert_success; assert_output ''
+  touch -d '-2 hours' "$HOME/.claude-x/projects/p/quiet-session.jsonl"
+  PLAN_QUIET_MIN=30 run plans_orphaned
+  assert_success
+  assert_equal "$(jq -r .session <<<"$output")" quiet-session
+}
+
 @test "reap files nothing when the board cannot be read (ar-4900)" {
   plan_reconcile_fixture
   stub notes 'exit 1'
