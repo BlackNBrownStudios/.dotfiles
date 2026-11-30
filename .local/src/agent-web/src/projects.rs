@@ -15,7 +15,6 @@
 
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
-use axum::routing::{post, Router};
 use axum::Json;
 use hub_core::projects::{Card, Projects};
 use hub_core::session_actions::System;
@@ -56,13 +55,6 @@ pub async fn get(Query(q): Query<TableQuery>) -> ApiResult<Json<Value>> {
         .await
         .map(|p| Json(shown(&p, &q)))
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-/// The two writes a project card makes, focus and intake.
-pub fn writes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    Router::new()
-        .route("/api/projects/prio", post(set_prio))
-        .route("/api/projects/intake", post(set_intake))
 }
 
 #[derive(Deserialize)]
