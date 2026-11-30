@@ -611,39 +611,47 @@ renumbered_rows() {
 # follow_renumbered <merge>...: each active queue item on a row a merge renumbered follows it to the new id
 # (agent-queue rehome --to), when the item's words share more with this side's row than with the other
 # host's row on the old id: both hosts' items can name the old id, and only this side's row moved.
+# rc 1 when the queue could not be read or a rehome failed, so follow_merges reads those merges again.
 follow_renumbered() {
-  local m p x y ours theirs slug out
-  command -v agent-queue >/dev/null || return 0
+  local m p x y ours theirs slug out aq rc=0 hint
+  # Under systemd the login PATH is absent, as for notify.
+  aq=$(command -v agent-queue 2>/dev/null) || aq="$HOME/.local/bin/agent-queue"
+  [ -x "$aq" ] || { log "renumber: no agent-queue here, so no queue item followed a renumbered row"; return 0; }
   for m in "$@"; do
     while IFS=$'\t' read -r p x y ours theirs; do
       [ -n "$y" ] || continue
-      out=$(agent-queue list --json --state active 2>/dev/null | jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
+      hint="agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"
+      out=$("$aq" list --json --state active 2>/dev/null | jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
         def words: ascii_downcase | [scan("[a-z0-9]{3,}")] | unique;
         def shared($w): . - (. - $w) | length;
         select((.row // ((.from // "") | ltrimstr("board:")) | ascii_downcase) == ($r | ascii_downcase))
         | ("\(.title // "") \(.task // "" | split("\n")[0])" | words) as $i
         | select(($i | shared($o | words)) > ($i | shared($t | words))) | .slug') ||
-        { log "renumber: $p:$x is now $y, and the queue could not be read; its item needs agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"; continue; }
+        { log "renumber: $p:$x is now $y, and the queue could not be read; its item needs $hint"; rc=1; continue; }
+      [ -n "$out" ] || log "renumber: $p:$x is now $y, and no active item followed it; an item that works it needs $hint"
       while IFS= read -r slug; do
         [ -n "$slug" ] || continue
-        agent-queue rehome "$x" --from "$p" --board "$p" --to "$y" --slug "$slug" >/dev/null 2>&1 &&
-          log "renumber: $slug follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))" ||
-          log "renumber: $slug works $p:$x, now $y, and rehome failed; run agent-queue rehome $x --from $p --board $p --to $y --slug $slug"
+        if [[ "$("$aq" rehome "$x" --from "$p" --board "$p" --to "$y" --slug "$slug" 2>&1)" == *"$slug: row $p:$y"* ]]; then
+          log "renumber: $slug follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))"
+        else
+          log "renumber: $slug works $p:$x, now $y, and rehome failed; run ${hint/<slug>/$slug}"; rc=1
+        fi
       done <<<"$out"
     done < <(renumbered_rows "$m")
   done
+  return "$rc"
 }
 
 # follow_merges: follow_renumbered over each merge on HEAD's first-parent line since the last sync read
 # (RENUMBER_SEEN), so a merge made by hand in the store is followed too. A first run, or a seen commit HEAD
-# no longer holds, only records HEAD.
+# no longer holds, only records HEAD; a follow that failed records nothing, so the next sync tries again.
 follow_merges() {
   local seen ms=()
   [ "$STORE_NAME" = notes ] || return 0
   seen=$(cat "$RENUMBER_SEEN" 2>/dev/null)
   if [ -n "$seen" ] && g merge-base --is-ancestor "$seen" HEAD 2>/dev/null; then
     mapfile -t ms < <(g rev-list --merges --first-parent --reverse "$seen..HEAD")
-    [ "${#ms[@]}" -eq 0 ] || follow_renumbered "${ms[@]}"
+    [ "${#ms[@]}" -eq 0 ] || follow_renumbered "${ms[@]}" || return 0
   fi
   mkdir -p "$SYNC_DIR" && g rev-parse HEAD > "$RENUMBER_SEEN"
 }

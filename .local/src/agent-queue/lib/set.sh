@@ -199,7 +199,8 @@ cmd_rehome() {
   [ -n "$board" ] && [ -n "$from" ] || die "rehome needs --from <project> and --board <project>"
   case "$lane" in '' | agent | human) ;; *) die "rehome --lane is agent or human, not $lane" ;; esac
   # A new id is one item's: every item on the old id would take the other host's items with it.
-  [ -z "$to" ] || { [[ "$to" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] && [ -n "$only" ]; } || die "rehome --to needs a row id and --slug <slug>"
+  [ -z "$to" ] || { [[ "$to" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] && [ -n "$only" ] && [ "$to" != "$id" ]; } || die "rehome --to needs a row id and --slug <slug>"
+  [ -z "$only" ] || [ -n "$to" ] || die "rehome --slug goes with --to: a row that moved boards takes every item on it"
   [ -n "$to" ] || to=$id
   lock
   rows="$(collect_rows $ACTIVE)" || die "could not read the queue"

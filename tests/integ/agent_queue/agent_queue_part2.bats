@@ -1557,6 +1557,10 @@ notes --profile bnb ptask level --agent start lv-4'
   assert_failure; assert_output --partial "needs a row id and --slug"
   run "$AQ" rehome lv-9 --from level --board level --to nope --slug ours
   assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board level --to lv-12 --slug ours
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board arena --slug ours
+  assert_failure; assert_output --partial "--slug goes with --to"
 }
 
 # ar-1597: an item re-pointed with set row= left its first row started with no item, which read as
