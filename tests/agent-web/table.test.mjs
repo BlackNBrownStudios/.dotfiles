@@ -445,3 +445,12 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
 });
+
+test("a first state that filters is a tile, lit when no state is set, so the view in force is never unseen", () => {
+  const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
+  ctx.t = { ...summary, state: "", states };
+  // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
+  assert.match(run(`tblTiles(t)`), /^<div class="tiles stiles"><button class="tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="tile" data-ts="agents">/);
+  ctx.t = { ...summary, state: "agents", states };
+  assert.match(run(`tblTiles(t)`), /<button class="tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+});
