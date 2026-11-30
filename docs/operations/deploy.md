@@ -58,7 +58,7 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 
 ## Stop and roll back
 
-- Stop everything: `agentctl pause [reason]` (no oneshot starts until `agentctl resume`; `sentinel` keeps watching). One runner: `agentctl disable <name>`.
+- Stop everything: `agentctl pause [reason]` (a reason that starts with a dash goes after `--`; no oneshot starts until `agentctl resume`; `sentinel` keeps watching). One runner: `agentctl disable <name>`.
 - Caps: a runner over its budget exits 75 and pages once; `agentctl budget <name> raise <usd>` lifts it until midnight.
 - Roll back by reverting the PR on `main` (a new revert PR, never a rewrite of pushed history), pulling in the checkout, and running `agentctl reload`.
 
