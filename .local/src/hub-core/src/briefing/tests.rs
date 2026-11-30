@@ -475,10 +475,10 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         "{:?}",
         b.decisions
     );
-    // The one count still counts every row, and says how many are the day's decisions.
+    // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
         b.overview.starts_with(&format!(
-            "As of {}: 5 things need you, 3 of them daily decisions.",
+            "As of {}: 2 things need you, plus 3 daily decisions.",
             day_clock(i.now)
         )),
         "{}",
@@ -509,7 +509,7 @@ fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     let lines = decisions(&rows, NOW);
     assert_eq!(lines.len(), DECISIONS_SHOWN + 2, "{lines:?}");
     assert!(
-        lines[DECISIONS_SHOWN].starts_with("3 more decisions on Home"),
+        lines[DECISIONS_SHOWN].starts_with("3 more decisions: hub needs --json"),
         "{lines:?}"
     );
     assert!(lines.last().unwrap().starts_with("Reply once"));
