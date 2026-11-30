@@ -789,9 +789,13 @@ pub fn glance(infra: &Infra) -> Glance {
             .find(|p| p.pool == crate::machines::LOCAL_POOL)
             .and_then(|p| p.running)
             .unwrap_or(0.0) as u32;
-        infra.machines.iter().map(|m| m.busy).sum::<u32>()
+        infra
+            .machines
+            .iter()
+            .map(|m| m.busy)
+            .chain(hosted_running(infra))
+            .sum::<u32>()
             + gates
-            + hosted_running(infra).unwrap_or(0)
     } else {
         infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
     };
@@ -1540,6 +1544,16 @@ fn shared<'a>(vals: impl Iterator<Item = &'a str>) -> String {
 
 /// Waiting jobs grouped by repo, workflow and kind (`Queued`), oldest first. A stuck run (queued
 /// with no jobs) is RED NOW's, so it cannot pass for the queue's age.
+/// A job's labels less `COMMON`, as it names them.
+fn needs_of(labels: &str) -> Vec<String> {
+    labels
+        .split(',')
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !COMMON.contains(&l.to_lowercase().as_str()))
+        .map(String::from)
+        .collect()
+}
+
 fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
     let mut by: BTreeMap<[String; 7], (Queued, Vec<&Series>)> = BTreeMap::new();
     for s in infra.get("waiting") {
@@ -1573,15 +1587,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                         owner: owner_of(s.label("url")).into(),
                         forge: s.label("forge").into(),
                         hosted: s.label("hosted") == "true",
-                        needs: s
-                            .label("labels")
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|l| {
-                                !l.is_empty() && !COMMON.contains(&l.to_lowercase().as_str())
-                            })
-                            .map(String::from)
-                            .collect(),
+                        needs: needs_of(s.label("labels")),
                         ..Default::default()
                     },
                     vec![],
@@ -1939,6 +1945,9 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
+    /// GitHub's own runners: a place a job runs, never a kind.
+    mod hosted;
+
     fn series(rows: Vec<(Value, &str)>) -> Vec<Series> {
         let res: Vec<Value> = rows
             .into_iter()
@@ -2288,44 +2297,6 @@ mod tests {
             m[0].labels,
             "light/arc-repo-dotfiles,self-hosted | docker | heavy"
         );
-    }
-
-    /// GitHub's own runners hold their label, not ours: a hosted job that waits is queued on
-    /// GitHub, never stuck (2026-11-25: `hub ci` flagged every .dotfiles check). It keeps its
-    /// kind; `hosted="true"` alone says where it runs.
-    #[test]
-    fn a_github_hosted_job_waits_but_is_never_stuck() {
-        let mut i = board();
-        let job = |name: &str, hosted: &str| {
-            json!({"pool": "personal", "repo": ".dotfiles", "job_name": name, "hosted": hosted,
-                "labels": "ubuntu-24.04", "stuck": "false"})
-        };
-        i.instant.insert(
-            "waiting",
-            series(vec![
-                (job("gate", "true"), "300"),
-                // Negative control: the same job off GitHub's runners is one nobody holds.
-                (job("own", "false"), "300"),
-                waiting("Soak", "self-hosted,no-such-label", "10"),
-            ]),
-        );
-        let ci = build(&i);
-        let hosted = ci.queue.iter().find(|q| q.job == "gate").unwrap();
-        assert!(!hosted.stuck);
-        assert!(hosted.hosted);
-        assert_eq!(
-            (hosted.pool.as_str(), hosted.at.as_str()),
-            ("personal", HOSTED)
-        );
-        assert_eq!(ci.queued, 3);
-        let mut stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
-        stuck.sort();
-        assert_eq!(
-            stuck,
-            ["Soak", "own"],
-            "an unheld label on our own pool still reads stuck"
-        );
-        assert!(ci.red.iter().all(|l| !l.contains("gate")), "{:?}", ci.red);
     }
 
     #[test]
@@ -3118,32 +3089,6 @@ mod tests {
         );
     }
 
-    /// An unread `hosted` query leaves every kind's running unread, never a guessed count that
-    /// misses GitHub's runners; read again, the kind reads its own, and no row is github-hosted.
-    #[test]
-    fn an_unread_hosted_query_leaves_the_kinds_running_unread() {
-        let mut i = crate::machines::tests::fleet();
-        i.instant.get_mut("cc").unwrap().extend(series(vec![(
-            json!({"__name__": "cc:pool_waiting", "pool": "personal"}),
-            "5",
-        )]));
-        i.unread.push(("hosted", "timeout".into()));
-        i.derive();
-        let row = |i: &Infra| {
-            i.pools
-                .iter()
-                .find(|p| p.pool == "personal")
-                .cloned()
-                .expect("personal row")
-        };
-        assert_eq!(row(&i).running, None);
-        assert!(i.pools.iter().all(|p| p.pool != HOSTED));
-        // Negative control: read, the same row counts its jobs, 0 here.
-        i.unread.clear();
-        i.derive();
-        assert_eq!(row(&i).running, Some(0.0));
-    }
-
     fn running_of(g: &Glance, kind: &str) -> u32 {
         g.kinds
             .iter()
@@ -3188,47 +3133,6 @@ mod tests {
         assert_eq!(running_of(g, "forgejo"), 0);
         assert_eq!(g.busy, running_of(g, "unity") + running_of(g, "other"));
         assert_eq!(g.busy, 2);
-    }
-
-    /// GitHub's own runners' jobs running count in their own kind's RUNNING, seated on machine
-    /// `HOSTED`, and so in the head, which still equals the KIND column summed. No kind row is
-    /// named github-hosted: it is a place, not a kind.
-    #[test]
-    fn hosted_jobs_running_count_in_their_kind_on_the_github_hosted_seat() {
-        let mut i = crate::machines::tests::fleet();
-        i.instant.insert(
-            "hosted",
-            series(vec![
-                (json!({"repo": ".dotfiles", "pool": "personal"}), "32"),
-                (json!({"repo": "web", "pool": "other"}), "8"),
-                (json!({"repo": "quiet", "pool": "personal"}), "0"),
-            ]),
-        );
-        i.derive();
-        let g = &i.ci.glance;
-        assert!(g.kinds.iter().all(|k| k.kind != HOSTED), "{:?}", g.kinds);
-        assert_eq!(running_of(g, "personal"), 32);
-        let kinds: u32 = g.kinds.iter().filter_map(|k| k.running).sum::<f64>() as u32;
-        assert_eq!(g.busy, kinds);
-        assert_eq!(g.busy, 41);
-        assert!(g.head.starts_with("41 running"), "{}", g.head);
-        let personal = i.pools.iter().find(|p| p.pool == "personal").unwrap();
-        let seats: Vec<(&str, u32)> = personal
-            .machines
-            .iter()
-            .map(|m| (m.host.as_str(), m.running))
-            .collect();
-        assert_eq!(seats, [(HOSTED, 32)]);
-        // Negative control: no hosted job running, no kind gains one and no seat is GitHub's.
-        let mut n = crate::machines::tests::fleet();
-        n.derive();
-        assert_eq!(running_of(&n.ci.glance, "personal"), 0);
-        assert_eq!(n.ci.glance.busy, 1);
-        assert!(n
-            .pools
-            .iter()
-            .flat_map(|p| &p.machines)
-            .all(|m| m.host != HOSTED));
     }
 
     /// The drain ETA is the queue over the last hour's finished jobs, `-` with the reason when
@@ -3578,23 +3482,6 @@ mod tests {
         assert_eq!(sets, [("build", 1, 7), ("test", 2, 11)]);
         assert_eq!((u.running, u.max), (3, 18));
         assert!(Infra::default().ci.glance.unity.is_none());
-    }
-
-    #[test]
-    fn github_hosted_jobs_running_are_by_repo_the_most_first() {
-        let mut i = Infra {
-            ok: true,
-            ..Default::default()
-        };
-        i.instant.insert(
-            "hosted",
-            series(vec![
-                (json!({"repo": "platform"}), "1"),
-                (json!({"repo": "web"}), "3"),
-            ]),
-        );
-        let h: Vec<(String, u32)> = hosted(&i).into_iter().map(|h| (h.repo, h.n)).collect();
-        assert_eq!(h, [("web".into(), 3), ("platform".into(), 1)]);
     }
 
     /// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
