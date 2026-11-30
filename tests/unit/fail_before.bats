@@ -63,7 +63,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial '"sum2 adds": fails on base from a missing piece, which does not count:'
   assert_output --partial 'command not found'
   # Negative control: with that pattern gone from the list, the same failure counts.
-  sed -i '/^command not found$/d' "$FIX/tests/fail-before.patterns"
+  sed -i '/command not found/d' "$FIX/tests/fail-before.patterns"
   run fail_before
   assert_success
   assert_output --partial '"sum2 adds": fails on base for the bug'
@@ -93,6 +93,26 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   run fail_before
   assert_success
   assert_output --partial '"an old case that fails on base": fails on base for the bug'
+}
+
+@test "a one-line case counts, and a failure that only quotes a structural phrase is the bug" {
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  printf '@test "sum adds, on one line" { run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2; [ "$output" = 3 ]; }\n' >"$FIX/tests/unit/one.bats"
+  printf '@test "sum adds, said in words" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  echo "want 3, not a command not found or a wrong sum: $output"\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/words.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial '"sum adds, on one line": fails on base for the bug'
+  assert_output --partial '"sum adds, said in words": fails on base for the bug'
+}
+
+@test "a diff that only deletes a case is nothing to check" {
+  printf '@test "an old case" {\n  true\n}\n' >"$FIX/tests/unit/old.bats"
+  commit "drop a case"
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/old.bats: no new or changed case'
+  assert_output --partial 'fail-before: no new or changed case: nothing to check'
 }
 
 @test "no new or changed test file is nothing to check, and --files lists the files" {

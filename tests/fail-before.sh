@@ -6,12 +6,15 @@
 #
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
-# (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
+# but adds or changes a line outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
 # the merge base, so the test meets the code before the fix. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
-# not that it has the bug. A case that passes, skips, or never runs on the base does not count.
-# Exit 0 when one counts or no test file changed, 1 when none counts, 2 on a usage or git error.
+# not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
+# limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
+# check of the output the fix changes. It reads commits only (HEAD against the base), never the working
+# tree, and runs on the host as well as in the test image.
+# Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
 # ~/.local/src/docs/ci.md); borrowed from the Agentless reproduction-test filter (ar-6674).
@@ -36,20 +39,24 @@ grep -qvE '^(#|$)' "$PATTERNS" || { echo "fail-before: no pattern read from $PAT
 BATS="$TESTS/vendor/bats-core/bin/bats"
 [ -x "$BATS" ] || "$TESTS/bootstrap.sh" >&2
 
-# cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches; every
-# block when the diff touches none. A hunk that only deletes lines touches the block it deleted from.
-# raw is the description as written, what bats --filter matches; name is it unescaped, as TAP prints it.
+# cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
+# only deletes lines touches the block it deleted from. When no block is touched but an added or changed
+# line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
+# outside blocks, or changes only the mode, counts none. raw is the description as written, what bats
+# --filter matches; name is it unescaped, as TAP prints it. A one-line block (@test "x" { true; }) counts.
 cases() {
-  awk 'NR == FNR { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
-    /^@test[ \t]/ { name = $0; sub(/^@test[ \t]+/, "", name); sub(/[ \t]*\{[ \t]*$/, "", name)
-      q = substr(name, 1, 1)
-      if (q == "\"" || q == "\047") name = substr(name, 2, length(name) - 2)
+  awk 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
+    /^@test[ \t]/ { rest = $0; sub(/^@test[ \t]+/, "", rest); q = substr(rest, 1, 1)
+      if (q == "\"" && match(rest, /^"([^"\\]|\\.)*"/)) name = substr(rest, 2, RLENGTH - 2)
+      else if (q == "\047" && match(rest, /^\047[^\047]*\047/)) name = substr(rest, 2, RLENGTH - 2)
+      else { name = rest; sub(/[ \t]*\{.*$/, "", name) }
       raw = name
       if (q == "\"") gsub(/\\"/, "\"", name)
-      start = FNR; hit = 0; open = 1; all[++n] = raw "\t" name }
+      start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
+    !open && (FNR in ch) { outside = 1 }
     open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
-    open && /^\}/ { open = 0; if (hit) { print all[n]; any = 1 } }
-    END { if (!any) for (i = 1; i <= n; i++) print all[i] }' \
+    open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
+    END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
     <(git -C "$ROOT" diff -U0 "$mb" HEAD -- "$1" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' | awk '{ print $1, ($2 == "" ? 1 : $2) }') \
     <(git -C "$ROOT" show "HEAD:$1")
 }
@@ -64,7 +71,8 @@ case_verdicts() {
       skip = !bad && sub(/ # skip( .*)?$/, "", name)
       if (name in want && !(name in v)) { cur = name; v[name] = bad ? "real" : (skip ? "skipped" : "passed") }
       next }
-    cur != "" && /^# / && v[cur] == "real" { for (i = 1; i <= np; i++) if ($0 ~ pat[i]) { v[cur] = "structural"; why[cur] = substr($0, 3); break } }
+    cur != "" && /^# / && v[cur] == "real" { line = substr($0, 3)
+      for (i = 1; i <= np; i++) if (line ~ pat[i]) { v[cur] = "structural"; why[cur] = line; break } }
     END { for (i = 1; i <= nw; i++) { n = order[i]; printf "%s\t%s%s\n", (n in v ? v[n] : "absent"), n, (n in why ? "\t" why[n] : "") } }
   ' "$1" "$2"
 }
@@ -78,7 +86,7 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 total=0 real=0
 while read -r f; do
   cases "$f" >"$tree/names"
-  [ -s "$tree/names" ] || { echo "fail-before: $f: no @test read"; continue; }
+  [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
   mkdir -p "$tree/base/${f%/*}"
   git -C "$ROOT" show "HEAD:$f" >"$tree/base/$f"
   # One bats run per file over its cases, matched by exact name.
@@ -99,6 +107,10 @@ while read -r f; do
   done < <(case_verdicts "$tree/names" "$tree/tap")
 done <<<"$files"
 
+if [ "$total" -eq 0 ]; then
+  echo "fail-before: no new or changed case: nothing to check"
+  exit 0
+fi
 if [ "$real" -gt 0 ]; then
   echo "fail-before: ok, $real of $total new or changed tests fail on base $short for the bug's reason"
   exit 0
