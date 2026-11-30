@@ -970,9 +970,29 @@ J
   jq -e '.last_run_start_epoch != null' <<<"$output"
   # The whole queue rides along, as agent-queue counts it: 3 queued, and no hold count: gated work is a board row.
   assert_equal "$(jq -c '[.queued, .running, .waiting, has("held"), has("held_after")]' <<<"$output")" '[3,0,0,false,false]'
-  jq -e '.done_6h == 0 and .added_6h == 3' <<<"$output"
   # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
+}
+
+# ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
+@test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    [ "$*" = "log --steps --json" ] || { command notes "$@"; return; }
+    jq -nc '{steps: [{step: "queued", in_1h: 1, in_6h: 2, in_24h: 3}, {step: "running", in_1h: 4, in_6h: 5, in_24h: 6},
+      {step: "done", in_1h: 7, in_6h: 8, in_24h: 9, done_ok: 6, done_failed: 2, done_cancelled: 1}]}'
+  }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '[.added_1h, .added_6h, .added_24h, .started_1h, .started_6h, .started_24h, .done_1h, .done_6h, .done_24h, .failed_24h]' <<<"$output")" '[1,2,3,4,5,6,7,8,9,2]'
+  # The queue's own counts still ride along beside it.
+  assert_equal "$(jq -r .queued <<<"$output")" 1
+  # NEGATIVE CONTROL: no record, no flow keys, and the rest of stats still reads.
+  notes() { [ "$*" = "log --steps --json" ] && return 1; command notes "$@"; }
+  run cmd_stats
+  assert_success
+  assert_equal "$(jq -c '[has("done_1h"), has("added_24h"), has("failed_24h"), .runnable]' <<<"$output")" '[false,false,false,1]'
 }
 
 @test "stats: a queue bigger than one argument may be still reads (the real one was 361 KB)" {
