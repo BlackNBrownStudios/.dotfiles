@@ -16,13 +16,11 @@ admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; 
 # token whose scopes GitHub does not list (fine-grained, app) passes, as do a file list or a user call
 # that cannot be read: the merge itself still says what it lacks. Forgejo has no such scope.
 workflow_gate() {
-  [ -z "$fj" ] || return 0
+  pr_scoped_tokens || return 0
   local files scopes
   files=$(pr_files 2>/dev/null) || return 0
   grep -q '^\.github/workflows/' <<<"$files" || return 0
-  scopes=$(gh api -i user 2>/dev/null) || return 0
-  scopes=$(tr -d '\r' <<<"$scopes" | grep -i -m 1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || return 0
-  [ -n "$scopes" ] || return 0
+  scopes=$(pr_token_scopes) || return 0
   [[ ",$scopes," != *,workflow,* ]] || return 0
   # gate: al-workflow-gate
   fail workflow "#$pr changes .github/workflows and this gh token's scopes ($scopes) have no workflow, so GitHub would refuse its merge after the checks: run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} from a host whose gh token has the scope, or ask the human to run gh auth refresh -s workflow here and re-run it"
@@ -180,9 +178,7 @@ review_why() {
 # (Forgejo's own list, not so_forgejo_checks, which reads a warning as a pass), nothing when none.
 review_status() {
   local raw
-  # every page: CI statuses posted after the verdict would push it off the first one
-  if [ -n "$fj" ]; then raw=$(so_forgejo_statuses "$fj" "$1") || return 1
-  else raw=$(gh api "repos/${pr_ref%#*}/commits/$1/statuses?per_page=100" --paginate | jq -cs 'add // []') || return 1; fi
+  raw=$(pr_statuses "$1") || return 1
   # newest by id; a stable sort keeps the forge's newest-first order among entries without one
   jq -r --arg c "$REVIEW_CONTEXT" '[.[] | select(.context == $c)] | sort_by(-(.id // 0)) | first // empty
     | [.state // .status, .description // ""] | @tsv' <<<"$raw"
@@ -218,11 +214,7 @@ review_verdict() {
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
   desc="$vslug: $vnote"; desc=${desc:0:140}
-  if [ -n "$fj" ]; then
-    out=$(fj_send POST "statuses/$sha" "$(jq -nc --arg s "$state" --arg c "$REVIEW_CONTEXT" --arg d "$desc" '{state: $s, context: $c, description: $d}')" 2>&1)
-  else
-    out=$(gh api "repos/${pr_ref%#*}/statuses/$sha" -X POST -f "state=$state" -f "context=$REVIEW_CONTEXT" -f "description=$desc" 2>&1 >/dev/null)
-  fi || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
+  out=$(pr_post_status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
   # The item keeps the verdict too, the record fleet-sessions' validate_hold reads; the gate reads only the status.
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
@@ -245,7 +237,7 @@ covers() {
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
-# copies) gets its verdict from the checks wait_checks reads, so it does not run here; elsewhere it runs here, from
+# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
 # this script reads the boards: each such row must be open on a lab sheet and name every name on its
@@ -331,10 +323,10 @@ unlisted_repo() {
 # Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
 # GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
 split_gate() {
-  [ "$partial" -eq 0 ] && [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  [ "$partial" -eq 0 ] && [[ "$pr_ref" == */*#* ]] || return 0
   local hits open ref
   # gate: al-split-gate
-  hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $item" 2>&1) ||
+  hits=$(pr_open_naming "$item") ||
     die "split: gh search prs for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" '.[]
     | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
