@@ -651,11 +651,21 @@ EOS
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
-@test "after-merge: a {role} step names every role the merge changed in one item, and a queued one carries only the roles it names (ar-5918)" {
-  local tpl='apply ansible to the hosts that run roles: {role}' sha s
+# hc-1185: one item a role, each naming the hosts and tags its apply runs.
+@test "after-merge: a {role} step adds one item per changed role with its role-targets command, and a queued one carries only the roles it names (ar-5918, hc-1185)" {
+  local tpl='apply ansible role {role}' sha
   sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
-  s=after-merge-$sha-42-r
+  s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
   printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
+  # role-targets runs in the merged commit's tree with the merge's files on stdin
+  mkdir -p "$NOTES_FIXTURE/tree"
+  cat >"$NOTES_FIXTURE/tree/targets.sh" <<'EOS'
+sed -n 's|^ansible/roles/\([^/]*\)/.*|\1|p' | sort -u | while read -r r; do
+  case "$r" in ghost) echo "# $r: no site.yml play applies it to an inventory host" ;;
+  *) echo "ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
+done
+EOS
+  printf '%s\n' '# the targets command' 'bash targets.sh' >"$NOTES_FIXTURE/role-targets"
   aq_add_stub
   # NEGATIVE CONTROL: a merge that touches no role and no other named path adds nothing
   printf '%s\n' ansible/README.md docs/roles/x.md >"$NOTES_FIXTURE/files"
@@ -663,50 +673,79 @@ EOS
   assert_success
   refute_output --partial 'after-merge: added'
   [ ! -e "$SANDBOX/aq.add" ]
-  # two roles changed in one PR are both named, sorted and once each, in one item whose task says them
-  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml >"$NOTES_FIXTURE/files"
+  # two roles changed in one PR file two items, one each, each task naming its role and its command
+  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: ci-host time-sync"
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  assert_line "after-merge: added $(s time-sync): apply ansible role time-sync"
+  # a role no play runs files no item: there is nothing to apply
+  assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
-  run grep -cx 'Roles: ci-host time-sync' "$SANDBOX/aq.task"
-  assert_output 1
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(after-merge): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(after-merge): apply ansible role time-sync (left by o/r#42)"
+  for r in ci-host time-sync; do
+    run grep -cx "Roles: $r" "$SANDBOX/aq.task"
+    assert_output 1
+    run grep -cx "Command: ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
+    assert_output 1
+  done
+  # a second run on the same merge files nothing new
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $(s ci-host) already queued: apply ansible role ci-host"
+  run grep -c . "$SANDBOX/aq.add"
+  assert_output 2
+  # a role-targets command that fails is said, and the items still go out, with no command
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' 'echo broken >&2; exit 3' >"$NOTES_FIXTURE/role-targets"
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: .agent-land/role-targets exited 3 (broken), so its roles' items carry no command"
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  run grep -c '^Command:' "$SANDBOX/aq.task"
+  assert_output 0
+  # with no role-targets file the role items still go out, one each, with no command
+  rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(after-merge): earlier\n\nRoles: ci-host time-sync' >/dev/null
   printf '%s\n' ansible/roles/ci-host/handlers/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible to the hosts that run roles: ci-host"
+  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
   [ ! -s "$SANDBOX/aq.add" ]
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: fleet-worker"
+  assert_line "after-merge: added $(s fleet-worker): apply ansible role fleet-worker"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
-  # a change outside a role directory (the inventory) can reach any role's hosts: all, which the queued item does not cover
+  # a change outside a role directory (the inventory) can reach any role's hosts: one item for all, which the queued item does not cover
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   printf '%s\n' ansible/inventory.yml ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: all"
+  assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
+  run grep -c . "$SANDBOX/aq.add"
+  assert_output 1
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(after-merge): by hand' >/dev/null
   printf '%s\n' ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: fleet-worker"
+  assert_line "after-merge: added $(s fleet-worker): apply ansible role fleet-worker"
   # a line naming one role's directory gives that role, and a role name with a quote passes whole
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   printf '%s\n' "ansible/roles/it's/ $tpl" >"$NOTES_FIXTURE/after-merge"
   printf '%s\n' "ansible/roles/it's/tasks/main.yml" >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: it's"
+  assert_line --partial "after-merge: added after-merge-"
+  assert_line --partial ": apply ansible role it's"
 }
 
 @test "partial landing holds after items and the board until the other repo lands" {
