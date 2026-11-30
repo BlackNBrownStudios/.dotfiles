@@ -23,6 +23,9 @@ pub const LEGEND: &str =
 /// The track word of an epic whose every task has landed and waits on proof of its outcome.
 pub const VERIFY: &str = "verify";
 
+/// The chain steps in order, which is how the STEP column sorts (progress, not the alphabet).
+const STEPS: [&str; 6] = ["epic", "brief", "plan", "rows", "landed", "verified"];
+
 /// One open feature epic.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Deliverable {
@@ -107,12 +110,11 @@ impl Row for Deliverable {
 
     fn text(&self) -> String {
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             self.project,
             self.id,
             self.title.full(),
             self.system,
-            self.step,
             self.track
         )
         .to_lowercase()
@@ -121,6 +123,12 @@ impl Row for Deliverable {
     fn rank(&self, col: &str) -> Val {
         match col {
             "track" => Val::Num(f64::from(self.track_rank())),
+            "step" => Val::Num(
+                STEPS
+                    .iter()
+                    .position(|s| *s == self.step)
+                    .map_or(-1.0, |i| i as f64),
+            ),
             _ => self.val(col),
         }
     }
@@ -410,6 +418,13 @@ mod tests {
             v.apply(&d.rows).len(),
             1,
             "the step is a column a query can name"
+        );
+        let v = View::new::<Deliverable>("", "", "step", "asc");
+        let ids: Vec<_> = v.apply(&d.rows).iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            ids,
+            ["db-230", "u-2", "u-1"],
+            "rows before landed, not alphabetical"
         );
         let v = View::new::<Deliverable>("", "", "prs", "desc");
         assert_eq!(v.apply(&d.rows)[0].id, "db-230", "PRs sort as numbers");

@@ -68,10 +68,10 @@ const dShown = () => st.tab === "projects" && (pst.open ? pst.inner === "deliver
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
   `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
-  `<td title="derived from the epic's artifacts: epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${esc(r.brief_says)}</td>` +
+  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(r.brief_says)}</td>` +
   `<td class="n" title="plan phases ticked of all">${pDash(r.plan_says)}</td>` +
   `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
-  `<td class="n" title="PRs on the epic's rows">${r.prs}</td>` +
+  `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
 // The rows (or why there are none), then the coverage line.
