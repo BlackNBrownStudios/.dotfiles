@@ -34,7 +34,7 @@
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
 # file at the top of ~/.cache whose text is the merged body (the --body-file a session wrote) is deleted. Each "After deploy: <step>"
 # line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step.
-# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} in the step becomes the roles the merge changed, or all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
+# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} step adds one item per role the merge changed, carrying the command the repo's .agent-land/role-targets prints for it (role_targets), or one item for all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
 # The item is --item, else $AGENT_QUEUE_ITEM (set in a session fleet-dispatch started), else the
 # one this session added or claimed (`agent-queue mine`). No item, no landing: every merged PR
 # is a unit of work on the work ledger, so add one first (`agent-queue add --running`). An item
@@ -102,6 +102,10 @@ pr_landed=''
 
 # The repo file naming the steps a merge that changes its paths leaves (after_merge_steps).
 AFTER_MERGE_FILE=.agent-land/after-merge
+# The repo file naming the command that maps a merge's changed roles to the hosts to apply them on (role_targets).
+ROLE_TARGETS_FILE=.agent-land/role-targets
+# A guard on that command, so a hung one cannot hold a landing that already merged; seconds.
+ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}"
 # aq_retry <agent-queue args...>: agent-queue, taken again when its lock wait ran out. That exit
 # (75, agent-queue's LOCK_BUSY) wrote nothing, so a retry is safe, and each attempt already waits
 # out agent-queue's own lock window, so there is no pause here. Without it one busy window left a

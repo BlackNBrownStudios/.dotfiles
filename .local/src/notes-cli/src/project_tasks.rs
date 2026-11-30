@@ -336,6 +336,23 @@ impl std::fmt::Display for Pick {
     }
 }
 
+/// `notes ptask <name> epics`: the open epics on the human sheet, the only sheet that holds one,
+/// in every release, as `list` prints a row. `list` leaves them out.
+pub fn list_epics(p: &Profile, name: &str) -> Result<i32> {
+    let dir = lane_dir(p, name, Lane::Human)?;
+    let Some(path) = task_sheet(&dir) else {
+        return Ok(0);
+    };
+    let content = fs::read_to_string(&path)?;
+    let file = path.display();
+    for (n, l) in sheet::open_rows(&content) {
+        if crate::epics::is_epic(l) {
+            println!("{file}\t{n}\t{}\t{}", md::task_key(l), l.trim_end());
+        }
+    }
+    Ok(0)
+}
+
 /// `notes ptask <name> list [--version vX.Y.Z | --all]` - TSV of OPEN tasks.
 ///
 /// Bare `list` is the open version and emits exactly the four columns it always has -
@@ -351,8 +368,12 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
     let file = path.display();
     let cur = version_in(&dir, &content);
 
+    // Tasks only: an epic is a deliverable, listed by `list_epics`.
     if !all && version.is_none() {
         for (n, l) in sheet::current_rows(&content, cur) {
+            if crate::epics::is_epic(l) {
+                continue;
+            }
             println!("{file}\t{n}\t{}\t{}", md::task_key(l), l.trim_end());
         }
         return Ok(0);
@@ -360,6 +381,9 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 
     let want = version.map(parse_to).transpose()?;
     for (n, l) in sheet::open_rows(&content) {
+        if crate::epics::is_epic(l) {
+            continue;
+        }
         let v = sheet::version_of(l, cur);
         if want.is_some() && v != want {
             continue;
