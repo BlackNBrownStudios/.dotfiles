@@ -10,8 +10,9 @@
 #   sessions plans <topic>                   the plans on a topic, found by title (Phases, Results, epic)
 #
 # Registry: ~/.agent/sessions/{project}/sessions.jsonl (one JSON line/session).
-# Live state: ~/.claude/sessions/<pid>.json, written by the Claude CLI itself -
-# gives sessionId, cwd, name and busy/idle without any hook of ours.
+# Live state: ~/.claude*/sessions/<pid>.json of every account, written by the Claude CLI itself -
+# gives sessionId, cwd, name and busy/idle without any hook of ours. Which files are running
+# sessions is live-sessions.sh's rule (live_session_files).
 # Agent axis only - nothing here touches ~/.notes/captures.
 
 set -uo pipefail
@@ -21,7 +22,6 @@ set -uo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 SESS_ROOT="$HOME/.agent/sessions"
-LIVE_ROOT="$HOME/.claude/sessions"
 # Every Claude account's transcript dirs, as claude-recall (by path beside this script) reads them.
 projects_roots() { "$(dirname "$SELF")/claude-recall" roots | cut -f1; }
 # find_transcripts <name glob> [find actions] -> the matching transcripts across those dirs, one find
@@ -42,6 +42,8 @@ command -v jq >/dev/null 2>&1 || { echo "sessions: jq is required" >&2; exit 1; 
 . "${PROJECT_NAME_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../src/tmux/panel-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/tmux/panel-lib.sh" || exit 1
+# shellcheck source=../lib/live-sessions.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh" || exit 1   # live_session_files: live_lines
 
 _age() {
   # epoch -> compact relative age ("now", "9m", "3h", "2d", "5w")
@@ -87,7 +89,7 @@ live_lines() {
   # "interactive" for both, so a wave scoping in the background used to render as the
   # same dim idle row an abandoned session gets - which is how a running wave looked
   # like nothing happening.
-  find "$LIVE_ROOT" -maxdepth 1 -name '*.json' -print0 2>/dev/null \
+  live_session_files | tr '\n' '\0' \
     | xargs -0 -r jq -rc '
         select(.sessionId != null)
         | [ .sessionId,
@@ -993,7 +995,7 @@ are read from the transcript, so closed sessions have them too.
 summary, `sessions compact <id>` is the explicit LLM escalation.
 
 Registry:    ~/.agent/sessions/{project}/sessions.jsonl
-Live state:  ~/.claude/sessions/<pid>.json
+Live state:  ~/.claude*/sessions/<pid>.json (every account, running pids only)
 Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
 Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of ~/.agent/plans/*/*.md, for `plans`)
 EOF
