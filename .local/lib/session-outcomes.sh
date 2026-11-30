@@ -594,8 +594,8 @@ so_forgejo_statuses() {
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
 # prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
 # The one forge rule for reading a recorded PR
-# (fleet-dispatch item_pr_state, agent-queue pr_state). A checkout whose canonical forge is Forgejo
-# (forge_canonical; home-config) is read from that forge's API in gh's shape (so_forgejo_pr,
+# (fleet-dispatch item_pr_state, agent-queue pr_state). A checkout that lands on Forgejo (so_forgejo_repo:
+# home-config, or personal-sites before it committed the marker) is read from that forge's API in gh's shape (so_forgejo_pr,
 # so_forgejo_checks): gh sees only its GitHub mirror, which has no PRs, so fix-traefik's reap logged
 # "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
 # holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
@@ -603,10 +603,12 @@ so_forgejo_statuses() {
 # The PR is the number on the checkout's own Forgejo remote: the ref names the GitHub mirror, whose
 # owner may differ. Else gh reads the repo the ref names, or a bare number from the checkout.
 so_pr_view() {
-  local n=${1##*#} repo pr ci
-  if forge_canonical "$2"; then
+  local n=${1##*#} repo pr ci rc=0
+  repo=$(so_forgejo_repo "$2") || rc=$?
+  if [ "$rc" -eq 2 ]; then return 1
+  elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
-    repo=$(so_forgejo_repo "$2") && so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
+    so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
     [[ ",$3," == *,statusCheckRollup,* ]] || { jq -r "$4" <<<"$pr"; return; }
     ci=$(so_forgejo_checks "$repo" "$(jq -r .headRefOid <<<"$pr")" 2>/dev/null) || return 1
     jq -r --argjson ci "$ci" ".statusCheckRollup = \$ci | $4" <<<"$pr"
@@ -616,17 +618,19 @@ so_pr_view() {
 }
 
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
-# state, oldest first) whose head is <branch>, read as so_pr_view reads: a Forgejo-canonical checkout from its
-# forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
+# state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo
+# (so_forgejo_repo) from its forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
 # a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
 # pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
 # fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
-  local repo prs page=1 got all=''
-  if forge_canonical "$1"; then
-    repo=$(so_forgejo_repo "$1") && so_forgejo_auth "$repo" || return 1
+  local repo prs page=1 got all='' rc=0
+  repo=$(so_forgejo_repo "$1") || rc=$?
+  if [ "$rc" -eq 2 ]; then return 1
+  elif [ "$rc" -eq 0 ]; then
+    so_forgejo_auth "$repo" || return 1
     while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
       got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
       all+="$got"$'\n'
@@ -691,11 +695,16 @@ so_pr_dir() {
 # ledger_repo and fleet-bench pr_ci read the ledger through it.
 so_ledger_repo() { [[ "$1" == */*/* ]] || return 1; printf 'forgejo:%s\n' "${1#*/}"; }
 
-# so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of so_forgejo_remote (home-config's remote is `forgejo`,
-# its origin the GitHub mirror); rc 1 when no remote is on a listed host.
+# so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote,
+# the rule agent-land opens and lands PRs by (home-config's remote is `forgejo`, its origin the GitHub
+# mirror). rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on a
+# listed host. The PR readers once asked forge_canonical alone, the marker: personal-sites, whose origin was
+# Forgejo before it committed one, had its PRs read on GitHub, which holds only #1-#3, so open_pr #15 read
+# empty and agent-land's validate item was held as gated (2026-11-30, ar-6900).
 so_forgejo_repo() {
   local r
-  r="$(so_forgejo_remote "$1")" || return 1
+  [ -n "$1" ] || return 1
+  r="$(so_forge_remote "$1")" || return
   printf '%s\n' "${r#* }"
 }
 
