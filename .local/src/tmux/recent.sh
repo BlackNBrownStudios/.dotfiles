@@ -99,14 +99,14 @@ cmd_recent() {
       [ -n "$choice" ] || return 0
       IFS=$'\t' read -r t srv sess dir _ <<<"$choice" ;;
     *)
-      local n=0 first=""
+      local more="" first=""
       while IFS=$'\t' read -r t srv sess dir; do
         [ "$sess" = "$arg" ] || [ "$srv/$sess" = "$arg" ] || continue
-        n=$(( n + 1 ))
-        [ -n "$first" ] || first="$t"$'\t'"$srv"$'\t'"$sess"$'\t'"$dir"
+        [ -z "$first" ] || { more=1; continue; }
+        first="$t"$'\t'"$srv"$'\t'"$sess"$'\t'"$dir"
       done <<<"$rows"
       [ -z "$first" ] || IFS=$'\t' read -r t srv sess dir <<<"$first"
-      [ "$n" -lt 2 ] || echo "tmx: $n sessions named '$arg' closed; taking the newest, $srv/$sess (name one as <server>/<session>)" >&2
+      [ -z "$more" ] || echo "tmx: more than one session named '$arg' closed; taking the newest, $srv/$sess (name one as <server>/<session>)" >&2
       [ -n "$first" ] || die "no session '$arg' closed in the last $RECENT_DAYS days (tmx recent --list)" ;;
   esac
   _reopen "$srv" "$sess" "$dir"

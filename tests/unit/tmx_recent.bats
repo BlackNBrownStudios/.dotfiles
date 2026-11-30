@@ -140,7 +140,7 @@ seen() {
   run --separate-stderr cmd_recent api
   assert_success
   assert_called "tmux -L lab new-session -d -s api"
-  [[ "$stderr" == *"2 sessions named 'api'"* ]]
+  [[ "$stderr" == *"more than one session named 'api'"* ]]
   : > "$NOTES_FIXTURE/calls.log"
   run --separate-stderr cmd_recent hub/api
   assert_called "tmux -L hub new-session -d -s api"
