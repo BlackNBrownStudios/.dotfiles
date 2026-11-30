@@ -3499,7 +3499,7 @@ EOS
   # A done file that is a fifo: the read of every file blocks at it until this test writes, so the test knows where the
   # reader is and never sleeps. The writer is its own bounded process, so a backfill that never reaches the fifo fails
   # the test at the timeout, not the CI job. It feeds the reader after the check, so a failed check still lets it exit.
-  # The feed ends at "---", as the listing test's does: a line after it can meet a reader that has closed the file.
+  # The feed ends at "---", as the listing test's does; backfill-outcome reads to EOF, so the body line was only unneeded.
   d="$AGENT_QUEUE_DIR/done/$(date +%F)"
   mkdir -p "$d"
   mkfifo "$d/20261107-000000-old.md"
