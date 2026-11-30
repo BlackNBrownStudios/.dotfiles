@@ -523,6 +523,12 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
         (4, 2),
         "every project's, summed"
     );
+    // NEGATIVE CONTROL: at HEAD the open epics counted as rows on the board.
+    assert_eq!(
+        (t.open, t.human, t.agent),
+        (2, 1, 1),
+        "the board counts tasks: dm-6 and dm-8, never an epic"
+    );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
         "Today 2 | Epics 2 | Epic backlog 1",
