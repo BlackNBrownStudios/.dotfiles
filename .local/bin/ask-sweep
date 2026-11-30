@@ -46,7 +46,9 @@ DRY=0; FILED=0; OVER=0; ASKED=0; FAULT=0; STOPPED=0
 READ=0; UNREAD=0; MSGS=0
 declare -A NO_BOARD=()
 
-say() { printf 'ask-sweep: %s\n' "$*" >&2; }
+SAY_PREFIX='ask-sweep'
+# shellcheck source=../lib/say.sh
+. "$HERE/../lib/say.sh"
 ascii() { tr -cd ' -~' | tr -d '#' | cut -c1-"${1:-200}"; }
 
 # file_row [--sheet] <board> <text>: one row within the run's cap. Returns 1 when not filed;

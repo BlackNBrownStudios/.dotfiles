@@ -73,21 +73,9 @@ harness_exec() {
   flags+=(--skip-git-repo-check --color never)
 
   # Callers speak claude's dialect (-p "<prompt>"): -p only marks a print call, and the prompt,
-  # with the headless rule claude.sh appends as a system prompt, goes in on stdin (an argument
-  # is capped at 128 KiB).
-  local a input="" rest=() i args=("$@")
-  for ((i = 0; i < ${#args[@]}; i++)); do
-    a="${args[i]}"
-    case "$a" in
-      -p|--print)
-        if [ $((i + 1)) -lt ${#args[@]} ] && [ "${args[i + 1]:0:1}" != - ]; then input="${args[i + 1]}"; i=$((i + 1)); fi ;;
-      *) if [ -z "$input" ] && [ "${a:0:1}" != - ]; then input="$a"; else rest+=("$a"); fi ;;
-    esac
-  done
-  [ -n "$input" ] || [ -t 0 ] || input="$(cat)"
-  input="You are running headless with no human present. Never ask for approval or wait on anyone: execute the task directly and report what you did.
-
-$input"
+  # under lib/harness.sh's headless rule, goes in on stdin (an argument is capped at 128 KiB).
+  harness_prompt "$@"
+  local input="$HARNESS_INPUT" rest=("${HARNESS_REST[@]+"${HARNESS_REST[@]}"}")
 
   if [ -n "${AGENTCTL_EXPLAIN:-}" ]; then
     printf 'harness:     codex\nflags:      '

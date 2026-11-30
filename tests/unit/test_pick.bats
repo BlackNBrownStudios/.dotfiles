@@ -223,7 +223,7 @@ setup() {
   done
   run test_picked "$ch" tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
   assert_failure
-  run test_picked .local/src/notes-cli/src/projects.rs tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
+  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch.bats"
   assert_success
 }
 

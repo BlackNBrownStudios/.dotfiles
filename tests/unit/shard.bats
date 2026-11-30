@@ -12,6 +12,7 @@ setup() {
   export SHARD_DIR="$BATS_TEST_TMPDIR/t"
   export SHARD_WEIGHTS="$SHARD_DIR/w.tsv"
   mkdir -p "$SHARD_DIR/unit" "$SHARD_DIR/integ"
+  : > "$SHARD_DIR/editors.txt"
 }
 
 # fixture <file> <test name>...: a bats file with those @test names
@@ -30,8 +31,8 @@ fast_shards() {
 
 @test "every real file of each tier is in exactly one shard, for 1 to the CI's most shards" {
   unset SHARD_DIR SHARD_WEIGHTS
-  local tests="$BATS_TEST_DIRNAME/.." top
-  for tier in unit integ; do
+  local tests="$BATS_TEST_DIRNAME/.." top want
+  for tier in unit integ editors; do
     top=$(fast_shards "$tests/../.github/workflows/tests.yml" | awk -v t="$tier" '$1 == t { print $2 }')
     [[ $top =~ ^[0-9]+$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
     for ((n = 1; n <= top; n++)); do
@@ -41,7 +42,13 @@ fast_shards() {
         assert_success
         mapfile -t -O "${#all[@]}" all <<< "$output"
       done
-      [ "$(printf '%s\n' "${all[@]}" | sort)" = "$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | sort)" ]
+      # unit and integ are their directory's files (a tool folder's too) but editors.txt's; editors is exactly those.
+      if [ "$tier" = editors ]; then
+        want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
+      else
+        want=$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | sort | grep -vxFf <(grep -vE '^#|^$' editors.txt))
+      fi
+      [ "$(printf '%s\n' "${all[@]}" | sort)" = "$want" ]
     done
   done
 }
@@ -118,7 +125,10 @@ whole() {
 # runners <matrix json>: the runner of each shard in order, space separated
 runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
 
-@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, the first N pool and the rest hosted when set, all hosted for a fork" {
+# pools <matrix json>: each shard's pool_shards, space separated
+pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
+
+@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, N seats to the tiers with the most hosted shards when set, all hosted for a fork or a ci-front PR (the workflow sets SHARD_FORK for both)" {
   export SHARD_SECONDS=100
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   fixture integ/x.bats tx
@@ -129,30 +139,83 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
   run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_success
   assert_equal "$(runners "$output")" "pool pool pool pool"
+  assert_equal "$(pools "$output")" "3 3 3 1"
   SHARD_POOL_MAX= run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"
+  # Two seats both go to unit, the tier with more hosted shards left, and take its last shards;
+  # the first N shards of the run on the pool (unit 1/3 holds the 250 s file) is the regression.
   SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
-  assert_equal "$(runners "$output")" "pool pool hosted hosted"
+  assert_equal "$(runners "$output")" "hosted pool pool hosted"
+  assert_equal "$(pools "$output")" "2 2 2 0"
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
+  # The third seat ties unit (1 hosted left) with integ (1): the earlier tier takes it.
+  SHARD_POOL_MAX=3 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool pool hosted"
+  SHARD_POOL_MAX=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted pool hosted"
   # N past the matrix is all pool; 0 is all hosted.
   SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"
+  assert_equal "$(pools "$output")" "3 3 3 1"
   SHARD_POOL_MAX=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
-  # A fork: every shard hosted, whatever N says, and with N unset.
+  assert_equal "$(pools "$output")" "0 0 0 0"
+  # A fork, or a PR labeled ci-front (tests.yml sets SHARD_FORK for both): every shard hosted, whatever N says, and with N unset.
   SHARD_FORK=1 SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   SHARD_FORK=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  assert_equal "$(pools "$output")" "0 0 0 0"
   # Not a number: refused, never read as 0 (all hosted) or unset (all pool).
   for bad in two -1 1.5; do
     SHARD_POOL_MAX=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
     assert_failure 2
   done
-  # Every shard names a runner, "pool" or "hosted"; negative control: one with no field fails the check.
-  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
-  jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<"$output" >/dev/null || fail "a shard has no runner"
+  # Every shard names a runner, "pool" or "hosted", and its tier's pool count is its pool shards;
+  # negative control: one with no field fails the check.
+  for n in "" 0 1 2 3 9; do
+    SHARD_POOL_MAX=$n run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<"$output" >/dev/null || fail "a shard has no runner"
+    jq -e 'group_by(.tier) | all(.[]; (map(select(.runner == "pool")) | length) as $p | all(.[]; .pool_shards == $p))' <<<"$output" >/dev/null ||
+      fail "N=$n: a tier's pool_shards is not its pool count"
+  done
   ! jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<'[{"tier":"unit","shard":"1/1"}]' >/dev/null || fail "a shard with no runner passed"
+}
+
+@test "the split loads a pool shard at 1/SHARD_HOSTED_SPEED of a hosted one, every file still in exactly one shard" {
+  for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
+  printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
+  # Shard 2 of 2 is the pool's, hosted 1 runs twice as fast. Each file goes where it would end
+  # soonest: a on hosted (300/2 against 300), b on the pool (100 against 400/2), c on hosted (a
+  # tie at 200, to the lower shard), d on the pool (200 against 500/2), e on hosted (250 against 300).
+  SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=2 run --separate-stderr "$SUBJECT" unit 2/2
+  assert_success
+  assert_equal "$(tr '\n' ' ' <<<"$output")" "unit/b.bats unit/d.bats "
+  assert_equal "$stderr" "shard.sh: unit 2/2: 2 files, predicted 200s of 700s, a pool shard"
+  SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=2 run --separate-stderr "$SUBJECT" unit 1/2
+  assert_equal "$(sort <<<"$output" | tr '\n' ' ')" "unit/a.bats unit/c.bats unit/e.bats "
+  assert_equal "$stderr" "shard.sh: unit 1/2: 3 files, predicted 500s of 700s, a hosted shard"
+  # One speed for every shard is the plain split: no pool count, all pool, none pool, or no speed.
+  run --separate-stderr "$SUBJECT" unit 2/2
+  local plain=$output
+  assert_equal "$(sort <<<"$plain" | tr '\n' ' ')" "unit/b.bats unit/c.bats unit/d.bats "
+  for env in "SHARD_POOL_SHARDS=2 SHARD_HOSTED_SPEED=2" "SHARD_POOL_SHARDS=0 SHARD_HOSTED_SPEED=2" "SHARD_POOL_SHARDS=1" "SHARD_POOL_SHARDS=5 SHARD_HOSTED_SPEED=3"; do
+    run --separate-stderr env $env "$SUBJECT" unit 2/2
+    assert_equal "$output" "$plain"
+  done
+  # Every file in exactly one shard, at each pool count and speed.
+  local k h i all
+  for h in 1 2 3.5; do
+    for k in 0 1 2 3; do
+      all=$(for i in 1 2 3; do SHARD_POOL_SHARDS=$k SHARD_HOSTED_SPEED=$h "$SUBJECT" unit "$i/3" 2>/dev/null; done | sort)
+      assert_equal "$all" "$(printf 'unit/%s.bats\n' a b c d e)"
+    done
+  done
+  # A bad pool count or speed fails the split instead of running some other one.
+  for env in SHARD_POOL_SHARDS=two SHARD_POOL_SHARDS=-1 "SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=0" "SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=fast"; do
+    run --separate-stderr env $env "$SUBJECT" unit 1/2
+    assert_failure 2
+  done
 }
 
 @test "--matrix fails without SHARD_SECONDS, on a bad <tier>=<max> and on an unknown tier" {
@@ -170,11 +233,13 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
   assert_success
 }
 
-@test "CI sizes the fast matrix with --matrix from the weights job, for both tiers" {
+@test "CI sizes the fast matrix with --matrix from the weights job, for each tier" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  assert_equal "$(fast_shards "$wf" | awk '{ print $1 }' | sort | tr '\n' ' ')" "integ unit "
+  assert_equal "$(fast_shards "$wf" | awk '{ print $1 }' | sort | tr '\n' ' ')" "editors integ unit "
   grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
   grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
+  grep -qxF '          SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}' "$wf" || fail "the split does not read the matrix's pool count"
+  grep -qE '^          SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split has no hosted speed"
   ! grep -qE '^ *- *\{ *tier: *[a-z]+, *shard:' "$wf" || fail "a hand-listed shard is back in the matrix"
 }
 
@@ -339,4 +404,82 @@ XML
   run --separate-stderr "$SUBJECT" unit 1/1 - <<<'integ/x.bats'
   assert_success
   assert_output ''
+}
+
+@test "the editors tier takes the files editors.txt names from both tiers, and unit and integ leave them out" {
+  printf '# why\nunit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  fixture unit/h.bats th
+  fixture integ/n.bats tn
+  fixture integ/y.bats ty
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/h.bats\ninteg/n.bats\ninteg/y.bats\n' > "$list"
+  unset SHARD_WEIGHTS
+  run --separate-stderr "$SUBJECT" unit 1/1 "$list"
+  assert_output 'unit/a.bats'
+  run --separate-stderr "$SUBJECT" integ 1/1 "$list"
+  assert_output 'integ/y.bats'
+  run --separate-stderr "$SUBJECT" editors 1/1 "$list"
+  assert_output --regexp '^(unit/h.bats|integ/n.bats)'
+  [ "$(sort <<<"$output")" = "$(printf 'integ/n.bats\nunit/h.bats')" ] || fail "editors: $output"
+  # With no list, each tier is its directory's files minus the editors', editors the listed ones.
+  run --separate-stderr "$SUBJECT" unit 1/1
+  assert_output 'unit/a.bats'
+  run --separate-stderr "$SUBJECT" editors 1/1
+  [ "$(sort <<<"$output")" = "$(printf 'integ/n.bats\nunit/h.bats')" ] || fail "editors whole: $output"
+  # A list holding none of the tier's files gives an empty shard.
+  printf 'unit/a.bats\n' > "$list"
+  run --separate-stderr "$SUBJECT" editors 1/1 "$list"
+  assert_success
+  assert_output ''
+}
+
+@test "--matrix names each shard's image kind: editors for the editors tier, lean for the others, and the editors files weigh by the table" {
+  export SHARD_SECONDS=100
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  fixture unit/h.bats th
+  fixture integ/n.bats tn
+  printf '150\tunit/a.bats\n90\tunit/h.bats\n130\tinteg/n.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/h.bats\ninteg/n.bats\n' > "$list"
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2 editors=3
+  assert_success
+  # unit: a alone, 150 s is 2; integ: nothing left, 1 empty shard; editors: 90 + 130 = 220 s is 3.
+  assert_equal "$(jq -c 'map([.tier, .shard, .kind])' <<<"$output")" '[["unit","1/2","lean"],["unit","2/2","lean"],["integ","1/1","lean"],["editors","1/3","editors"],["editors","2/3","editors"],["editors","3/3","editors"]]'
+  [[ $stderr == *"editors: 3 of at most 3 shards for 220s predicted"* ]] || fail "stderr: $stderr"
+  # The editors tier's weights come from the whole table: no file of its own prefix, so a table of
+  # integ times only still sizes it by those, and a header-only table gives it its max.
+  printf '# header only\n' > "$SHARD_WEIGHTS"
+  run --separate-stderr "$SUBJECT" --matrix "$list" editors=2
+  assert_equal "$(jq -c 'map(.shard)' <<<"$output")" '["1/2","2/2"]'
+}
+
+@test "--junit editors maps a suite's basename to its editors.txt path, and leaves out a file the list does not name" {
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  mkdir -p "$BATS_TEST_TMPDIR/j"
+  printf '<testsuite name="h.bats" tests="1" time="2.5">\n<testsuite name="n.bats" tests="1" time="4.0">\n<testsuite name="z.bats" tests="1" time="9.0">\n' > "$BATS_TEST_TMPDIR/j/report.xml"
+  run --separate-stderr "$SUBJECT" --junit editors "$BATS_TEST_TMPDIR/j"
+  assert_success
+  assert_line --index 1 $'4.0\tinteg/n.bats'
+  assert_line --index 2 $'2.5\tunit/h.bats'
+  refute_output --partial z.bats
+}
+
+@test "a pick with no editors file gets no editors shard, and a basename two editors.txt lines share is refused" {
+  export SHARD_SECONDS=100
+  printf 'unit/h.bats\ninteg/n.bats\n' > "$SHARD_DIR/editors.txt"
+  fixture unit/a.bats ta
+  printf 'unit/a.bats\n' > "$BATS_TEST_TMPDIR/list"
+  unset SHARD_WEIGHTS
+  run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/list" unit=2 editors=2
+  assert_success
+  assert_equal "$(jq -c 'map(.tier) | unique' <<<"$output")" '["unit"]'
+  # Two paths with one basename cannot be told apart in JUnit.
+  printf 'unit/h.bats\ninteg/h.bats\n' > "$SHARD_DIR/editors.txt"
+  mkdir -p "$BATS_TEST_TMPDIR/j"
+  printf '<testsuite name="h.bats" tests="1" time="2.5">\n' > "$BATS_TEST_TMPDIR/j/report.xml"
+  run --separate-stderr "$SUBJECT" --junit editors "$BATS_TEST_TMPDIR/j"
+  assert_failure 2
+  [[ $stderr == *"two files named h.bats"* ]] || fail "stderr: $stderr"
 }

@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 # brew-audit — PATH entrypoint; logic lives with the provisioning scripts.
-exec "${DOTFILES_ROOT:-$HOME/.dotfiles}/.local/src/installation_scripts/brew-audit.sh" "$@"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+exec "$PUB/.local/src/installation_scripts/brew-audit.sh" "$@"

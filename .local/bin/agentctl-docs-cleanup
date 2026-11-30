@@ -37,6 +37,8 @@ INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/docs-cleanup}"
 LESSONS="${DOCS_CLEANUP_LESSONS:-$HOME/.agent/lessons}"
 # Tools by path beside this script, so a worktree run counts with the worktree's copy.
 HERE="$(dirname "$(readlink -f "$0")")"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$HERE/../lib/dotfiles-repos.sh"
 DRIFT="$HERE/skill-drift"
 stamp="$(date +%Y%m%d)"
 dir="$INBOX/$stamp"
@@ -69,8 +71,8 @@ snap dups --dups --check --json
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
 stock_dirs=
 [ -r "$STOCK_REPOS" ] && stock_dirs="$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s#^~/#$HOME/#" "$STOCK_REPOS" | grep .)"
-[ -n "$stock_dirs" ] || stock_dirs="$HOME/.dotfiles
-$HOME/.dotfiles-private"
+[ -n "$stock_dirs" ] || stock_dirs="$PUB
+$PRIV"
 mapfile -t stock_args <<<"$stock_dirs"
 timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check "${stock_args[@]}" > "$dir/stock.txt" 2>"$dir/stock.err"
 [ $? -le 1 ] || rm -f "$dir/stock.txt"

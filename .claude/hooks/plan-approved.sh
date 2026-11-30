@@ -27,7 +27,7 @@ jq -nc --arg plan "$plan" --arg project "$project" --arg cwd "$cwd" \
 
 # Every notice goes out as one JSON document at exit: the hook's stdout is parsed as one.
 said=()
-say() { said+=("$1"); }
+tell() { said+=("$1"); }
 trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"'{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $c}}'"'"'' EXIT
 
 # An approval grants nothing on a hold: a grant on a hold the human set takes the human's answered
@@ -42,11 +42,11 @@ title=$(plan_epic_new "$plan")
 [ -n "$title" ] || exit 0
 case "$(plan_epic_verdict "$plan")" in
   none) ;;
-  unknown) say "epic: new $title was not proposed: notes log --trace could not read whether it already was. Check notes, then file it with notes ptask <board> add."; exit 0 ;;
+  unknown) tell "epic: new $title was not proposed: notes log --trace could not read whether it already was. Check notes, then file it with notes ptask <board> add."; exit 0 ;;
   *) exit 0 ;;
 esac
 board=$(project_board "$project")
-[ -n "$board" ] || { say "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; exit 0; }
+[ -n "$board" ] || { tell "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; exit 0; }
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
 tag=$(plan_epic_tag "$plan")
 text="$title $tag"
@@ -63,5 +63,5 @@ case "$rc" in
   4) msg="epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
   *) msg="epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line, or the shortlist ids on Overlap:), then run: notes ptask $board add --checked <ids> -- \"$text\", and write its id on the epic: line. Output: $out" ;;
 esac
-say "$msg"
+tell "$msg"
 exit 0

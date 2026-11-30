@@ -40,7 +40,7 @@ USAGE="usage: notes-roll [--tag vX.Y.Z] <profile> <project> [auto|patch|minor|ma
 RENUMBER_TO=""  # set by roll_now: the version a --renumber roll opens
 TAG=""          # --tag: the release tag closing the version
 FAMILY=""       # set by the guard for --tag: the family's release tags, `vX.Y.Z<TAB>tag` a line
-# The marker notes writes on a tag's note that holds no planned rows (projects.rs NO_PLANNED_ROWS).
+# The marker notes writes on a tag's note that holds no planned rows (projects/release.rs NO_PLANNED_ROWS).
 NO_PLANNED_ROWS='<!-- no-planned-rows -->'
 
 # ver_above A B: A strictly above B (git_version_ge, the one compare).
