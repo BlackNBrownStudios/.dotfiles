@@ -127,7 +127,7 @@ setup() {
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue, copied (never linked: a test that restubs it must not write through).
-  cp "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  sandbox_split_tool agent-queue
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -158,7 +158,9 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+# The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
+# made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
 # can assert the whole command line.
 mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }

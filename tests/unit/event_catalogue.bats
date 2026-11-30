@@ -1,7 +1,18 @@
 #!/usr/bin/env bats
 # event-catalogue: the events each product sends, read from the analytics rows of the department
 # catalog. The fixture is a tiny platform checkout (a types.ts with a product-scoped group and a
-# group that carries a property) and a playground doc with a Usage events table.
+# group that carries a property) and a playground doc with a Usage events table, each a git clone
+# whose origin/main holds the sources: the build reads that branch, so a test that edits a source
+# publishes it.
+
+# publish <dir>...: commit the checkout's tree and push it, which moves its origin/main.
+publish() {
+  local d
+  for d in "$@"; do
+    git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -qm fixture --allow-empty \
+      && git -C "$d" push -q origin HEAD:main || return 1
+  done
+}
 
 setup() {
   load '../vendor/bats-support/load'
@@ -45,6 +56,11 @@ TS
 
 | `not_in_table` | x | y |
 MD
+  local d
+  for d in "$plat" "$play"; do
+    git init -q --bare -b main "$d.git" && git init -q -b main "$d" && git -C "$d" remote add origin "$d.git"
+  done
+  publish "$plat" "$play"
   cat > "$PROJECT_MAP_FILE" <<EOF2
 {"paths": {"$plat": "fixture-platform", "$play": "fixture-playground"}, "trackers": {}}
 EOF2
@@ -85,6 +101,42 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
   assert_output '["fixture-playground:docs/online.md"]'
 }
 
+@test "a source is read as merged on the default branch, never from a stale or edited checkout (ar-2940)" {
+  # The live platform checkout sat detached 83 commits behind develop, so a source merged since then
+  # read as missing and the runner turned fleet-liveness red.
+  local plat="$SANDBOX/platform"
+  mkdir -p "$plat/docs" && cp "$SANDBOX/playground/docs/online.md" "$plat/docs/usage.md"
+  publish "$plat"
+  git -C "$plat" checkout -q --detach HEAD~1
+  [ ! -e "$plat/docs/usage.md" ]
+  : > "$plat/analytics/types.ts"
+  printf 'analytics\tfixture-platform:docs/usage.md\tfile\tgamma\tx\n' >> "$DEPARTMENTS_TSV"
+  run "$EC" build
+  assert_success
+  assert_equal "$(names gamma)" 'join_failed,session_end,session_start'
+  assert_equal "$(names alpha)" 'app_banner_shown,homecare_viewed,user_logged_in,user_signed_up'
+}
+
+@test "build fetches each source repo first, so a source merged upstream since the last fetch is read" {
+  local up="$SANDBOX/upstream"
+  git clone -q "$SANDBOX/platform.git" "$up"
+  mkdir -p "$up/docs" && cp "$SANDBOX/playground/docs/online.md" "$up/docs/usage.md"
+  publish "$up"
+  ! git -C "$SANDBOX/platform" cat-file -e origin/main:docs/usage.md
+  printf 'analytics\tfixture-platform:docs/usage.md\tfile\tgamma\tx\n' >> "$DEPARTMENTS_TSV"
+  run "$EC" build
+  assert_success
+  assert_equal "$(names gamma)" 'join_failed,session_end,session_start'
+}
+
+@test "a failed fetch is said, and the build reads the branch as last fetched" {
+  git -C "$SANDBOX/platform" remote set-url origin "$SANDBOX/no-such-remote.git"
+  run "$EC" build
+  assert_success
+  assert_output --partial 'fixture-platform: fetch of origin/main failed; reading it as last fetched'
+  assert_equal "$(names alpha)" 'app_banner_shown,homecare_viewed,user_logged_in,user_signed_up'
+}
+
 @test "check passes for a product with a catalogue and fails for one without" {
   "$EC" build
   run "$EC" check alpha
@@ -101,6 +153,8 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
   assert_failure
   assert_output --partial 'ghost: cannot read fixture-platform:analytics/gone.ts'
   assert_output --partial 'ghost2: cannot read uncloned-repo:a.ts'
+  assert_output --partial 'fixture-platform: analytics/gone.ts is not on origin/main'
+  assert_output --partial 'uncloned-repo: no checkout in the project map'
   [ ! -e "$EVENT_CATALOGUE_DIR/ghost.json" ]
   [ ! -e "$EVENT_CATALOGUE_DIR/ghost2.json" ]
   [ -f "$EVENT_CATALOGUE_DIR/alpha.json" ]
@@ -131,6 +185,7 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
 
 @test "a types.ts with no AnalyticsEvents const is an error, not an empty catalogue" {
   : > "$SANDBOX/platform/analytics/types.ts"
+  publish "$SANDBOX/platform"
   run "$EC" build
   assert_failure
   assert_output --partial 'no events in fixture-platform:analytics/types.ts'
@@ -159,6 +214,7 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
 
 @test "a note comment inside a group does not change the group or its scope" {
   sed -i 's|^  HOMECARE_VIEWED|  // TODO: rename this one\n  HOMECARE_VIEWED|' "$SANDBOX/platform/analytics/types.ts"
+  publish "$SANDBOX/platform"
   "$EC" build
   assert_equal "$(names beta)" 'app_banner_shown,user_logged_in,user_signed_up'
   run jq -r '.events[] | select(.name == "homecare_viewed") | .group' "$EVENT_CATALOGUE_DIR/alpha.json"
@@ -168,6 +224,7 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
 @test "a value with a backslash and quotes stays valid JSON" {
   sed -i "s|^  USER_SIGNED_UP: 'user_signed_up',|  USER_SIGNED_UP: 'user\\\\\\\\up\"x',|" "$SANDBOX/platform/analytics/types.ts"
   grep -q 'USER_SIGNED_UP' "$SANDBOX/platform/analytics/types.ts"
+  publish "$SANDBOX/platform"
   run "$EC" build
   assert_success
   run jq -r '.events[] | select(.name | startswith("user\\")) | .name' "$EVENT_CATALOGUE_DIR/alpha.json"

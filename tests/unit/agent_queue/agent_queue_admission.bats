@@ -11,13 +11,13 @@
 # Each check takes its files or roots as arguments, so the negative controls run it on a planted copy.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/private'
-  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  AQ="$REPO_ROOT/.local/bin/agent-queue"
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/private'
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
+  AQ="$REPO_ROOT/.local/src/agent-queue/lib/admission.sh"
   HLIB="$REPO_ROOT/.local/lib/human-ask.sh"
-  DRIFT="$REPO_ROOT/.local/bin/skill-drift"
+  DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   QDOC="$PRIVATE/.config/agentctl/QUEUE.md"
 }

@@ -170,7 +170,8 @@ def tool_folder_files(path):
 
 
 def writer_files(r):
-    """The real paths of every file the writer cell names a function in: a writer and its twin."""
+    """The real paths of every file the writer cell names a function in: a writer and its twin. A writer in a
+    split tool's lib (.local/src/<tool>/lib/x.sh) brings the tool's entry point, which holds its top-level constants."""
     out = set()
     for s in spans(r["writer"]):
         root, p = root_of(s)

@@ -1,0 +1,563 @@
+# shellcheck shell=bash
+# agent-queue lib/move.sh: claim, move, requeue, handoff and reopen: moving an item between queue states and done/, closing its board row, and stamping its outcome (also backfill-outcome).
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# move_to <file> <state> -> the new path. done/ is dated by today, and a name that is already
+# there (the same slug finished twice in a day) gets a numeric suffix.
+move_to() {
+  local f="$1" to="$2" dir name dest n=2
+  item_write_ok "$f"
+  if [ "$to" = "done" ]; then dir="$AQ_DIR/done/$(date +%F)"; else dir="$AQ_DIR/$to"; fi
+  mkdir -p "$dir"
+  name="$(basename "$f" .md)"; dest="$dir/$name.md"
+  while [ -e "$dest" ]; do dest="$dir/$name-$n.md"; n=$((n + 1)); done
+  mv -- "$f" "$dest" && printf '%s\n' "$dest"
+}
+
+# claim <slug> [--sid id] -- add a Claude session to the sessions that worked this item, done or not. Run by
+# fleet-dispatch start for the id it launches with, and by agent-land; adding one already there is a no-op.
+# The caller's own claim of a queued item also starts it: running, with its tmux session and window.
+cmd_claim() {
+  local slug="${1:?usage: agent-queue claim <slug> [--sid id]}" sid f cur own=''
+  shift
+  case "${1:-}" in --sid) sid="${2:?--sid needs a value}" ;; '') sid="$(claude_sid)" || die "no Claude session: pass --sid"; own=1 ;; *) die "usage: agent-queue claim <slug> [--sid id]" ;; esac
+  case "$sid" in *[!A-Za-z0-9_-]*) die "not a session id: $sid" ;; esac
+  lock
+  # `any`: a task split across repos lands its second PR on a done item, from another session.
+  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  # The caller's own session names its account when the item has none; a --sid caller (fleet-dispatch
+  # start) records the account it launched on itself. An item another harness worked (agent: codex,
+  # claude-cloud) keeps none: a Claude session landing it did not do its work.
+  case "$(fm_get "$f" agent)" in ''|claude)
+    [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
+  esac
+  cur="$(fm_get "$f" sessions)"
+  case " $cur " in
+    *" $sid "*) echo "$slug: $sid already claimed" ;;
+    *) fm_set "$f" sessions "${cur:+$cur }$sid"
+      item_event item-claimed "$f" --why "$sid"
+      echo "$slug: claimed by $sid" ;;
+  esac
+  # A session that claims a queued item for itself works it, so it runs, recorded as add --running
+  # records a hand start: a queued item is dispatch's to start, and it started a second session on one
+  # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
+  [ -n "$own" ] && [ "$(state_of "$f")" = queued ] || return 0
+  area_held "$(fm_get "$f" project)" "$(fm_get "$f" area)" "$slug"
+  local AQ_LOCKED=1
+  cmd_move "$slug" running || return
+  unset AQ_LOCKED
+  local session='' window=''
+  IFS=$'\t' read -r session window < <(hand_start)
+  f="$(find_item "$slug")"
+  [ -z "$session" ] || fm_set "$f" session "$session"
+  [ -z "$window" ] || fm_set "$f" window "$window"
+  [ -z "$session" ] || set_hand_host "$f" "$session"
+  unlock
+  [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
+}
+
+# set_hand_host <file> <session> -- host: goes with session:, so a stale one from an earlier run never pairs with this machine's session.
+set_hand_host() {
+  local host; host="$(hand_host "$2")"
+  if [ -n "$host" ]; then fm_set "$1" host "$host"; else header_del "$1" host; fi
+}
+
+watch_close_check() {
+  local f w t out r rc=0
+  f="$(find_item "$1")"; [ -n "$f" ] || return 0
+  t="$(fm_get "$f" title)"; [ -n "$t" ] || t="$(fm_body "$f" | awk 'NR==1')"
+  w="$(item_watch "$(fm_get "$f" tags)" "$t")"
+  [ -n "$w" ] || return 0
+  if r="$(watch_route_owned "$w")"; then echo "agent-queue: watch $w routes to $r, so its close is not probed" >&2; return 0; fi
+  out="$(watch_probe recheck "$w")" || rc=$?
+  [ "$rc" != 75 ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
+  [[ "$rc" != 0 || "$out" == *" OK" ]] || echo "agent-queue: $out" >&2
+  [ "$rc" != 0 ] || return 0
+  echo "agent-queue: $1 is a red item for watch $w, and done ok would say that red is gone: $out. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move $1 review) until the watch reads OK" >&2
+  # gate: aq-watch-close
+  exit "$AQ_EX_WATCH_OPEN"
+}
+
+# move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
+# (end_reason:); --if is the compare in a compare-and-set: the
+# move happens only while the item is still in the state the caller read, so a pass that read it a
+# moment ago never undoes a move made since (a requeue, the session's own close).
+cmd_move() {
+  local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
+  local status="" end="" cause="" expect="" why="" ask="" f from dest run tags
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status) status="${2:?--status needs a value}"; shift 2 ;;
+      --end) end="${2:?--end needs a reason}"; check_end "$end"; shift 2 ;;
+      --if) expect="${2:?--if needs a state}"; shift 2 ;;
+      --cause) cause="${2:?--cause needs a cause}"; shift 2
+        case " $MOVE_CAUSES " in *" $cause "*) ;; *) die "--cause is one of $MOVE_CAUSES (lib/end-reasons.sh), not $cause" ;; esac ;;
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--ask id] [--if state]" ;;
+    esac
+  done
+  case "$to" in queued | running | waiting | review | done) ;; *) die "state is queued, running, waiting, review or done, not $to" ;; esac
+  [ -z "$cause" ] || [ "$to" = queued ] || die "--cause says why a started item goes back to the queue: use it with move <slug> queued"
+  if [ "$to" = "done" ]; then
+    case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
+  fi
+  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why"
+  elif [ -n "$why$ask" ]; then die "--why and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
+  # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
+  if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
+    lock_read; f="$(find_item "$slug")"; unlock_read
+    [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
+    watch_close_check "$slug"
+  fi
+  [ -n "${AQ_LOCKED-}" ] || lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  from="$(state_of "$f")"
+  [ -z "$expect" ] || [ "$from" = "$expect" ] || { echo "agent-queue: $slug is $from, not $expect: left as it is" >&2; return 3; }
+  [ "$from" != "$to" ] || { echo "$slug already $to"; return 0; }
+  # The queue holds only work that can start (cmd_add): an item that still waits goes back to its row
+  # with that gate, as a set does (cmd_set), so fleet-dispatch reap's requeue of a gone session's item
+  # does not leave it stranded where it was.
+  if [ "$to" = queued ]; then
+    local HOLD HOLD_DEAD
+    hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"
+    if [ -n "$HOLD" ]; then
+      [ -n "$(item_row "$f")" ] && [ -z "${AQ_LOCKED-}" ] ||
+        die "$slug waits on $HOLD, and the queue holds only work that can start: give it a board row (agent-queue set $slug row=<board>:<id>) and return it (agent-queue return $slug --why <why>)"
+      unlock
+      ( cmd_return "$slug" --why "moved to queued while it waits on $HOLD: its board row waits on it" ) ||
+        die "$slug waits on $HOLD and could not go back to its board row: agent-queue return $slug --why <why>"
+      return 0
+    fi
+  fi
+  # A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or
+  # whose tag gate is not clear, is not started by hand ahead of it (ar-3260). A waiting or review item
+  # already started, so its move back to running is a resume and reads no gate. Nor does a queued item
+  # that records a session: fleet-dispatch start set it after the launch, and judged the hold before it,
+  # so a gh or rbw blip read here would leave that live session on an item still queued.
+  if [ "$to" = running ] && [ "$from" = queued ] && [ -z "$(fm_get "$f" session)" ]; then
+    start_gate "$slug" "$(fm_get "$f" after)" "$(fm_get "$f" tags)" start "dispatch starts it once that clears, or clear it first (agent-queue set $slug after= or tags= without it)" "$f"
+  fi
+  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; why="$(cancel_why "$why" "$ask")"; fi
+  if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
+    die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
+  fi
+  # Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
+  # reads that item again and its after: items start on work that never landed (#1145, #1146).
+  if [ "$to" = done ] && [ "$status" = ok ] && [ -n "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" merged)" ]; then
+    die "$slug has pr:$(fm_get "$f" pr) and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
+  fi
+  run="$(fm_get "$f" lane_run)"
+  case "$to" in
+    # Back in the queue, the item runs nowhere: the next start launches a fresh session and
+    # records it, and until then a stale `session:` points shepherd and fleet-sessions at a window
+    # that no longer works it. `sessions:` stays: it is the history of who worked the item.
+    # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
+    # may run it here, and share_door, as the next start records the door it goes through (fleet-dispatch SHARE_JQ).
+    # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
+    # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
+    # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
+    queued) local st; st="$(fm_get "$f" started)"
+      if [ -n "$st" ]; then
+        fm_set "$f" requeued "$(now_utc)"
+        [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
+      fi
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
+    running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
+      phases_resolve "$f"
+      # A new run has not ended yet: the last run's reason goes.
+      header_del "$f" end_reason
+      # A hold: tag gates one start: once running, the item's own session may claim that resource,
+      # and a tag left on would hold the item behind its own claim if it is ever requeued.
+      tags="$(fm_get "$f" tags)"
+      # Its desk_start keeps the next waiter off the resource until this session claims it; its
+      # desk: class stays, so a later requeue keeps its rank.
+      case " $tags " in *" hold:"*)
+        fm_set "$f" desk_start "$(tr ' ' '\n' <<<"$tags" | sed -n 's/^hold://p' | awk 'NR==1')"
+        tags="$(tr ' ' '\n' <<<"$tags" | grep -v '^hold:' | paste -sd' ')"
+        if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi ;;
+      esac ;;
+    waiting) fm_set "$f" waiting "$(now_utc)" ;;
+    review) fm_set "$f" review "$(now_utc)" ;;
+    # A run that landed or was cancelled has no end to report: a reason left from a wait on its PR goes.
+    done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
+      [ "$status" != cancelled ] || cancel_stamp "$f" "$why"
+      case "$status" in ok | cancelled) header_del "$f" end_reason; end="" ;; esac ;;
+  esac
+  [ -z "$end" ] || fm_set "$f" end_reason "$end"
+  [ "$to" != done ] || stamp_outcome "$f"
+  dest="$(move_to "$f" "$to")" || die "could not move $f"
+  item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
+  # The item is written. What follows is model-lane's and notes' (the board mark, the row close, the pull),
+  # and notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held
+  # every writer behind a board write: 195 lock misses on 2026-11-25 05:25Z, .lock held by a `notes ptask start` child (ar-3025). A caller under AQ_LOCKED (claim, handoff) holds the lock for writes of its own:
+  # it gets the board mark in AQ_MARK and makes it once it lets the lock go. Unlocked, the item may move on,
+  # so the rest reads it where it is now.
+  local mark='' cur
+  if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
+  echo "$slug: $from -> $to"
+  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  [ "$to" != done ] || [ -n "${AQ_LOCKED-}" ] || front_sync "$slug"
+  # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
+  # the queue. waiting and review keep the mark: the item started.
+  case "$to" in running) mark=run ;; queued) mark=start ;; esac
+  if [ -n "${AQ_LOCKED-}" ]; then AQ_MARK=$mark; elif [ -n "$mark" ]; then mark_row "$dest" "$mark"; fi
+  # A failed close settles the items after it (settle-after), with the lock already gone: it may post an
+  # ask. A settle that does not finish never fails the move; dispatch's reap runs settle-after --all again.
+  if [ "$to" = done ] && [ "$status" = failed ] && [ -z "${AQ_LOCKED-}" ]; then
+    ( cmd_settle_after "$slug" ) || echo "agent-queue: the items after $slug were not settled; fleet-dispatch reap runs agent-queue settle-after --all again" >&2
+    return 0
+  fi
+  [ "$to" = done ] && [ "$status" = ok ] || return 0
+  close_row_on_item "$slug" "$dest"
+  pull_after "$slug" "$dest"
+}
+
+# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
+# session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
+# when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
+# closes its own with doc: proof) is left as it is; a parent with open children is un-started (row_parent_unstart);
+# any other failed close warns unless the board shows the row closed. A row another active item names closes with the
+# last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
+# applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
+close_row_on_item() {
+  local slug=$1 row prof lane pr flag=() out key board other
+  IFS=$'\x1f' read -r row prof lane pr < <(item_json "$2" |
+    jq -r '[.row // "", .profile // "", .lane // "", .pr // ""] | join("\u001f")')
+  [ -n "$row" ] && [ -z "$pr" ] || return 0
+  case "$lane" in '' | agent) flag=(--agent) ;; esac
+  key="${row#*:}"
+  # The item is in done/ by now, so every active item naming the row is another one, a --repeat rerun under
+  # the same slug included (fleet-dispatch close_row tells that by file).
+  other="$(collect_rows $ACTIVE | jq -r --arg r "${row,,}" \
+    'first(.[] | select((.row // "" | ascii_downcase) == $r) | .slug) // empty')" ||
+    { echo "agent-queue: $slug is done, but the queue could not be read, so its board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done $key --proof item:$slug" >&2; return 0; }
+  if [ -n "$other" ]; then
+    echo "$slug: board row $key left open, $other still works it"
+    return 0
+  fi
+  if out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" done "$key" --proof "item:$slug" 2>&1)"; then
+    echo "$slug: board row $key closed"
+    return 0
+  fi
+  row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
+  # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
+  [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
+  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
+    return 0
+  fi
+  echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
+}
+
+# story_row_for <slug> <file> -- file the story row of an item that has none, from its title, priority and
+# brief (file_story, started with the item), and link it with `set row=`. Fails when no row was filed or linked.
+# Called without the lock: file_story runs notes, and set takes the lock itself.
+story_row_for() {
+  local slug=$1 f=$2 title prio proj board prof id
+  title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(fm_body "$f" | awk 'NR==1')"
+  prio="$(fm_get "$f" priority)"; proj="$(fm_get "$f" project)"
+  IFS=$'\t' read -r board prof id < <(AQ_STORY_OWED=1 file_story "$proj" "$title" "${prio:-high}" "" "" "$(fm_body "$f")" "" "" "$(fm_get "$f" tags)" </dev/null)
+  [ -n "$id" ] || return 1
+  "$0" set "$slug" row="$board:$id" lane=agent profile="$prof" </dev/null >/dev/null ||
+    { echo "agent-queue: row $board:$id filed but not linked to $slug; link it with agent-queue set $slug row=$board:$id" >&2; return 2; }
+}
+
+# requeue <slug> --hold <resource> | --ask <id>[=<option>] -- send an active item back to its board row,
+# gated on an agent-hold resource or on an agent-ask the human has not answered. --hold is for a session that
+# finds a resource it needs held by another (`agent-hold claim` said busy); --ask for a headless run
+# (Codex) that needs the human, whose run ends when it stops: the answer starts it again and its brief
+# carries the decision (fleet-dispatch ask_decisions), where a run left waiting would have no session to
+# hear it. Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to
+# model-lane, as a cancel is.
+cmd_requeue() {
+  local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>] | --ask <id>[=<option>[+<option>]]"
+  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hold) res="${2:?--hold needs a resource}"; shift 2 ;;
+      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      --class) cls="${2:?--class needs a class (agent-hold classes)}"; shift 2 ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [ -n "$res$ask" ] && { [ -z "$res" ] || [ -z "$ask" ]; } || die "$usage"
+  [ -z "$cls" ] || [ -n "$res" ] || die "$usage"
+  [ -z "$cls" ] || check_tags "desk:$cls"
+  if [ -n "$res" ]; then
+    hold_resource "$res" || die "not an agent-hold resource: $res (letters, digits, . _ -)"
+    # A free resource would restart the item at once: the caller claims it instead.
+    [ -n "$(hold_pending "$res")" ] || die "$res is not held: claim it (agent-hold claim $res) instead of requeueing"
+    tag="hold:$res"
+  else
+    tag="ask:$ask"
+    # An answered or missing ask would release it at once, or never: check_tags says which.
+    check_tags "$tag"
+    [ -n "$(ask_pending "$ask")" ] || die "ask ${ask%%=*} is already answered: read the answer and go on instead of requeueing"
+  fi
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  # The wait is the board row's (cmd_add). A hand-queued item may have none (add --running filed no row,
+  # or its story row was refused): file one from the item, as backfill-briefs does, so the return has a
+  # row to gate. notes writes it and may call agent-queue, so the lock goes first.
+  if [ -z "$(item_row "$f")" ]; then
+    local rc=0
+    unlock
+    story_row_for "$slug" "$f" || rc=$?
+    case "$rc" in
+      0) ;;
+      2) die "$slug has a filed row it is not linked to (above): link it, then requeue again" ;;
+      *) die "$slug has no board row to wait on $tag, and none could be filed for it: give it one (agent-queue set $slug row=<board>:<id>) and requeue again" ;;
+    esac
+    lock
+    f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+    # The filing took a while with the lock off: the gate may have cleared since the checks above.
+    if [ -n "$res" ]; then [ -n "$(hold_pending "$res")" ] || die "$res was released while the row was filed: claim it (agent-hold claim $res) instead of requeueing"
+    else [ -n "$(ask_pending "$ask")" ] || die "ask ${ask%%=*} was answered while the row was filed: read the answer and go on instead of requeueing"; fi
+  fi
+  tags="$(fm_get "$f" tags)"
+  local want="$tags"
+  case " $want " in *" $tag "*) ;; *) want="${want:+$want }$tag" ;; esac
+  # One class per item: a new --class replaces the last.
+  [ -z "$cls" ] || want="$(tr ' ' '\n' <<<"$want" | grep -v '^desk:' | paste -sd' ') desk:$cls"
+  want="${want# }"
+  [ "$want" = "$tags" ] || { fm_set "$f" tags "$want"; item_event item-set "$f" --why "tags=$want"; }
+  header_del "$f" lane_run
+  unlock
+  # Its row takes the gate (#ask/<id>, #hold/<res>, with #desk/<class>) and the item closes returned:
+  # the row is promoted once the gate clears, and the answer reaches the new item's brief
+  # (fleet-dispatch ask_decisions). The session that asked is not closed: it is the caller, and stops.
+  AQ_RETURN_KEEP_SESSION=1 cmd_return "$slug" --why "requeued behind $tag: its row waits on it"
+}
+
+# handoff <slug> --note <file> [--dir <checkout>] -- a running item's session passes the item to a fresh
+# session, so the work goes on without the context the long run carries (lever 2 of plan
+# lets-do-a-thoruoghou-abundant-teapot, P4; the long-session-handoff hook says when). The work must be on
+# origin first: a checkout with uncommitted changes, or a head with work the trunk lacks that origin does not
+# have, is refused, so nothing is lost with the old window. That head becomes `salvage:` (salvage_line in the
+# next brief), unless the item has a PR, which the next brief continues (pr_line). The note becomes `handoff:`,
+# which the next brief names first (handoff_line). The item goes back to queued with end_reason: handoff, an
+# unrated end (lib/end-reasons.sh), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2) per item, so a run that
+# keeps handing off finishes where it is instead.
+cmd_handoff() {
+  local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>]"
+  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv=""
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --note) note="${2:?--note needs a file}"; shift 2 ;;
+      --dir) dir="${2:?--dir needs a checkout}"; shift 2 ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [ -n "$note" ] || die "$usage"
+  [ -s "$note" ] || die "--note $note is missing or empty: write what is done, what is next and what you learned there first"
+  note="$(realpath "$note")"
+  # Under HOME, which outlives a reboot: /tmp is tmpfs, and the next run may start after one.
+  case "$note" in "$(realpath "$HOME")"/*) ;; *) die "--note $note is outside \$HOME, where it can be gone before the next run reads it: put it in your plan file (~/.claude/plans/)" ;; esac
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a git checkout: pass --dir <the item's worktree>"
+  [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] ||
+    die "$dir has uncommitted changes: commit and push them first, so the next session starts from them"
+  sha="$(git -C "$dir" rev-parse HEAD)"
+  trunk="$(merge_proof_ref "$dir")" ||
+    die "$dir has no origin default branch (merge_proof_ref) to tell its work from the trunk's"
+  # A head the trunk already holds has no work to carry: the next session starts from the trunk.
+  if ! git -C "$dir" merge-base --is-ancestor "$sha" "$trunk" 2>/dev/null; then
+    br="$(git -C "$dir" symbolic-ref --short -q HEAD)" || die "$dir is on a detached head: put the work on a branch and push it first"
+    remote="$(git -C "$dir" ls-remote origin "refs/heads/$br" 2>/dev/null | cut -f1)"
+    [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on origin${remote:+ (origin has ${remote:0:12})}: push it first (git push origin $br), so the next session starts from it"
+    sv="$br@$sha"
+  fi
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  [ "$(state_of "$f")" = running ] || die "$slug is $(state_of "$f"), not running: only a running item hands off"
+  n="$(fm_get "$f" handoffs)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  [ "$n" -lt "$max" ] || die "$slug has handed off $n times (AGENT_HANDOFF_MAX $max): finish it in this session"
+  [ -z "$(fm_get "$f" pr)" ] || sv=""
+  # The move first: one that is refused leaves the item as it was, its handoffs unspent.
+  local AQ_LOCKED=1
+  cmd_move "$slug" queued --end handoff --if running || return
+  unset AQ_LOCKED
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "$slug left the queue on its move to queued: nothing to hand off to"
+  # An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
+  if [ -n "$sv" ]; then fm_set "$f" salvage "$sv"; else header_del "$f" salvage; fi
+  fm_set "$f" handoff "$note"
+  fm_set "$f" handoffs "$((n + 1))"
+  item_event item-set "$f" --why "handoff $((n + 1)) of $max: $note${sv:+, from $sv}"
+  unlock
+  [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
+  echo "$slug: handed off ($((n + 1)) of $max); end this session now (/wind-down auto): the next start reads $note"
+}
+
+# reopen <slug> [--to running|waiting] [--why <text>] -- put back an item a false close finished,
+# such as a reap that read a live session as gone (ar-900, 2026-11-07: the shepherd had to move the
+# file under the lock by hand). The latest done item with the slug goes to running (or waiting) with
+# its session: and sessions: as they were, so the next reap reads it live again; status: and
+# finished: go, note: says why and keeps the close's own note. Its board row, which the close
+# un-started, is started again, after the queue lock is let go. Only a failed close is reopened: an ok
+# one may have started the items after: it (pull_after) and a cancel closed its session, so either is
+# new work under the slug. A reap that parked a live item in waiting/ needs none: the next reap that
+# lists its Claude moves it back to running.
+cmd_reopen() {
+  local usage="usage: agent-queue reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]"
+  local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof flag=() refs=() oids=() kr=() ko=() i cp
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) to="${2:?--to needs a state}"; shift 2 ;;
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      --unland) unland="${2:?--unland needs <owner>/<repo>#<N>}"; shift 2 ;;
+      *) die "$usage" ;;
+    esac
+  done
+  case "$to" in running | waiting) ;; *) die "reopen goes to running or waiting, not $to" ;; esac
+  case "$why" in *$'\n'*) die "--why is one line" ;; esac
+  [ -z "$unland" ] || [[ "$unland" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--unland takes <owner>/<repo>#<N>, not $unland"
+  lock
+  [ -z "$(find_item "$slug")" ] || die "$slug is still active: nothing to reopen"
+  f="$(latest_done "$slug")"; [ -n "$f" ] || die "no finished item: $slug"
+  set_owners "$slug" "$f" "tags=$(fm_get "$f" tags)" "plan=$(fm_get "$f" plan)" "phases=$(fm_get "$f" phases)"
+  status="$(fm_get "$f" status)" note="$(fm_get "$f" note)"
+  if [ -n "$unland" ]; then
+    # A false ok close (agent-land took a side PR from another repo, 2026-11-07): that PR comes
+    # off the item, its merge commit with it, so the item's own PR lands on it as its first.
+    [ "$status" = ok ] || die "--unland undoes an ok close, and $slug closed ${status:-with no status}"
+    read -ra refs <<<"$(fm_get "$f" pr)"
+    read -ra oids <<<"$(fm_get "$f" merged)"
+    # The lists are kept in step (set clears merged: with pr:); one out of step names no commit by index.
+    [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -eq "${#refs[@]}" ] ||
+      die "$slug records ${#refs[@]} pr: and ${#oids[@]} merged: entries, not in step: agent-queue set $slug pr=<refs> merged=<shas> first"
+    for i in "${!refs[@]}"; do
+      # A bare ref is the PR by its number, as once_done reads it.
+      [ "${refs[i],,}" = "${unland,,}" ] || [ "${refs[i]}" = "${unland##*#}" ] || kr+=("${refs[i]}") ko+=("${oids[i]:-}")
+    done
+    [ "${#kr[@]}" -lt "${#refs[@]}" ] || die "$slug records pr:${refs[*]:-nothing}, not $unland"
+    fm_set "$f" pr "${kr[*]}"
+    fm_set "$f" merged "${ko[*]}"
+    cp="$(fm_get "$f" closing_pr)"
+    [ "${cp,,}" != "${unland,,}" ] || header_del "$f" closing_pr
+  else
+    [ "$status" = failed ] || die "$slug closed $status, not failed: that is new work under the slug (agent-queue add${status:+ --repeat})${status:+, or --unland <owner>/<repo>#<N> when it closed on a PR that was not its work}"
+  fi
+  header_del "$f" status finished outcome
+  [ "$to" = running ] || fm_set "$f" waiting "$(now_utc)"
+  fm_set "$f" note "reopened from done ($status${unland:+, unlanded $unland}${note:+: $note})${why:+: $why}"
+  dest="$(move_to "$f" "$to")" || die "could not move $f"
+  item_event item-moved "$dest" --to "$to" --why "done ($status) -> $to: reopened${why:+: $why}"
+  echo "$slug: done -> $to (reopened, was $status)"
+  # The row, through notes, the rows' one writer (it leaves a row already started as it is), read as
+  # fleet-dispatch's settle_row un-started it: no profile is notes' default, no lane is the agent lane.
+  row="$(item_row "$dest")" prof="$(fm_get "$dest" profile)"
+  [ -n "$row" ] || return 0
+  case "$(fm_get "$dest" lane)" in '' | agent) flag=(--agent) ;; esac
+  unlock
+  # An ok close closed the row too: it opens again, its proof off, before it is started. A row
+  # that is not closed (the close never reached it) has nothing to reopen, so start still runs.
+  if [ -n "$unland" ]; then
+    notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" reopen "${row#*:}" --why "closed on $unland, not its work${why:+: $why}" >/dev/null 2>&1 ||
+      echo "agent-queue: $slug: board row ${row#*:} on ${row%%:*} was not reopened; if it is closed: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} reopen ${row#*:} --why <why>" >&2
+  fi
+  notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" start "${row#*:}" >/dev/null 2>&1 ||
+    die "$slug is $to, but its board row ${row#*:} on ${row%%:*} could not be started again: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} start ${row#*:}"
+  mark_row "$dest" run
+  echo "$slug: board row ${row#*:} started again"
+}
+
+# kind_exits -> kinds.json (fleet-dispatch's DISPATCH_KINDS) as {kind: exit}; {} when it is unreadable,
+# so every kind reads as ending in a PR.
+kind_exits() {
+  local x
+  x="$(jq -c 'with_entries(.value |= (.exit // "pr"))' "${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}" 2>/dev/null)" && [ -n "$x" ] || x='{}'
+  printf '%s\n' "$x"
+}
+
+# outcome_writes <file>... -> "<file> US <outcome> US <slug>" for each item whose outcome: is not the one
+# OUTCOME_JQ gives from its header ("" to delete), so an unchanged item is never rewritten. US (\x1f), not
+# a tab: read collapses an empty field between tabs, which would read the slug as the outcome.
+outcome_writes() {
+  items_json --rows "$OUTCOME_JQ"' map((outcome('"$(kind_exits)"'; '"$(unrated_json)"') // "") as $o
+    | select((.outcome // "") != $o) | [.file, $o, .slug // ""] | join("\u001f"))' "$@" | jq -r '.[]'
+}
+
+# stamp_outcome <file> -- write the done item's outcome: (OUTCOME_JQ) from its own header. Every close calls
+# it (move done, cancel_close), and so does a set on a done item, since status, pr, type or from can change.
+stamp_outcome() {
+  local f o
+  while IFS=$'\x1f' read -r f o _; do
+    if [ -n "$o" ]; then fm_set "$f" outcome "$o"; else header_del "$f" outcome; fi
+  done < <(outcome_writes "$1")
+}
+
+lane_outcome() {
+  local o='' c=${6:-} why=''
+  local -a w=()
+  [ -n "$1" ] || return 0
+  case "$3:$4" in
+    done:ok) o=ok c=close ;;
+    done:failed) o=failed c=close ;;
+    done:cancelled) o=unrated c=cancel ;;
+    queued:) case "$2" in running | waiting | review) o=redo c=${c:-requeue} ;; *) return 0 ;; esac ;;
+    *) return 0 ;;
+  esac
+  if unrated_end "${5:-}"; then o=unrated c=$5; elif unrated_cause "$c"; then o=unrated; fi
+  [ "$o:${5:-}:${8:-}" != failed::canary ] || o=unrated   # no end: canary-close's verdict, not a reaped run
+  if [ "$o" = failed ]; then
+    if [ -n "${5:-}" ]; then why="the run ended before it closed the item (end $5)"; else why="${7:0:200}"; fi
+    [ -z "$why" ] || w=(--why "$why")
+  fi
+  model-lane outcome "$1" "$o" "${w[@]}" --cause "$c" >/dev/null 2>&1 || echo "agent-queue: model-lane outcome $1 $o --cause $c failed" >&2
+}
+
+# pull_after <slug> <file> -- an item that closed ok pulls the board rows gated #after/<its row> now
+# (fleet-dispatch pull-after: promoted behind the same gates and room a pass checks, the urgent and high
+# ones started), so a plan's next phase takes the slot the closing session frees and waits for no
+# dispatch pass. An item with no row has nothing waiting on it there. A failed pull leaves the rows for
+# the next pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
+# fleet-dispatch pull-after --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind
+# ar-4356, which the shepherd closed with the pull skipped and the fleet share cap, now DISPATCH_PROJECT_SHARE, kept a pass from filling it).
+pull_after() {
+  local row rc=0
+  row="$(item_row "$2")"
+  [ -n "$row" ] || return 0
+  # fleet-dispatch adds through this script, so it runs with the lock gone and fd 8 out of tmux: cmd_move let it go.
+  if [ "${AGENT_QUEUE_START:-1}" = 1 ]; then fleet-dispatch pull-after "${row#*:}" || rc=$?
+  else fleet-dispatch pull-after --queue-only "${row#*:}" || rc=$?; fi
+  [ "$rc" = 0 ] ||
+    echo "agent-queue: the rows after ${row#*:} were not pulled now, so the next dispatch pass promotes them" >&2
+  return 0
+}
+
+# backfill-outcome [--days N] [--dry-run] -- stamp outcome: (OUTCOME_JQ) on the done items of the last N days (30)
+# whose outcome is missing or no longer what their header says: the items closed before the close path
+# stamped one, or closed by a checkout that does not yet. The read of every file takes no lock: holding
+# .lock for it held every writer off for 10 s and 12 missed (2026-11-29 18:23, ar-5532). Each change is
+# then stamped under its own short lock from the item's header as it is by then (stamp_outcome, as a
+# close does), so a set or reopen that ran in between wins and a writer waits for one file at most.
+cmd_backfill_outcome() {
+  local days=30 dry="" since d f o slug n=0
+  local -a files=() stale=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --days) days="${2:?--days needs a number}"; shift 2; [[ "$days" =~ ^[0-9]+$ ]] || die "--days is a whole number of days" ;;
+      --dry-run) dry=1; shift ;;
+      *) die "usage: agent-queue backfill-outcome [--days N] [--dry-run]" ;;
+    esac
+  done
+  since="$(date -d "$days days ago" +%F)"
+  for d in "$AQ_DIR"/done/*/; do
+    [ -d "$d" ] && [[ ! "$(basename "$d")" < "$since" ]] || continue
+    for f in "$d"*.md; do [ -e "$f" ] && files+=("$f"); done
+  done
+  while IFS=$'\x1f' read -r f o slug; do
+    n=$((n + 1))
+    if [ -n "$dry" ]; then echo "$slug: ${o:-no outcome}"; else stale+=("$f"); fi
+  done < <([ ${#files[@]} -eq 0 ] || outcome_writes "${files[@]}")
+  for f in ${stale[@]+"${stale[@]}"}; do
+    lock
+    [ ! -e "$f" ] || stamp_outcome "$f"   # a reopen in between moved it out of done/
+    unlock
+  done
+  echo "$([ -n "$dry" ] && echo would stamp || echo stamped) $n of ${#files[@]} done items since $since"
+}

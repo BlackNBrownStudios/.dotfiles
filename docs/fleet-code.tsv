@@ -19,7 +19,7 @@ agent-queue	since_day	.local/src/agent-queue/lib/core.sh
 agent-queue	header_del	.local/src/agent-queue/lib/core.sh
 agent-queue	project_resolve	.local/src/agent-queue/lib/core.sh
 agent-queue	project_of_cwd	.local/src/agent-queue/lib/core.sh
-agent-queue	project_board	.local/src/agent-queue/lib/core.sh
+agent-queue	aq_project_board	.local/src/agent-queue/lib/core.sh
 agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
@@ -590,7 +590,6 @@ claude-acct	cmd_move	.local/src/claude-acct/lib/park.sh
 claude-acct	window_ledgers	.local/src/claude-acct/lib/park.sh
 claude-acct	cmd_unpark	.local/src/claude-acct/lib/park.sh
 fleet-dispatch	dispatch_conf_load	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	say	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	logline	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	stage_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatchable	.local/src/fleet-dispatch/lib/core.sh
