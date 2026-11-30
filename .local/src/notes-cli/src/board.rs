@@ -769,6 +769,10 @@ struct Feed {
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
+    /// Every project's open window, focus or not ([`window_lines`]), in `sprints`' shape: what
+    /// `agentctl-release-cut` cuts, since a window is cut on its due day whether or not it is a
+    /// sprint (stages.md, Release windows, Cut).
+    windows: Vec<FeedSprint>,
 }
 
 /// One focus window as the feed carries it: its counts and cut for a reader that sorts or
@@ -885,17 +889,12 @@ fn sprint_lines(
         .filter(|fp| fp.runs_sprints)
         .flat_map(|fp| {
             let dir = std::path::Path::new(&fp.dir);
-            let Some(cur) = fp
+            let queued = fp
                 .version
                 .as_deref()
                 .and_then(crate::projects::parse_version)
-            else {
-                return Vec::new();
-            };
-            let open = fp.sprint.zip(crate::window::frame(dir, cur)).map(|(s, f)| {
-                feed_sprint(fp, (cur, s, &f, (&fp.tasks, &fp.uncommitted)), rows, now)
-            });
-            let queued = crate::window::queued_chain(dir, cur)
+                .map(|cur| crate::window::queued_chain(dir, cur))
+                .unwrap_or_default()
                 .into_iter()
                 .filter_map(|next| {
                     let f = crate::window::frame(dir, next)?;
@@ -903,9 +902,45 @@ fn sprint_lines(
                     let s = crate::window::Sprint::of(&tasks);
                     Some(feed_sprint(fp, (next, s, &f, (&tasks, &[])), rows, now))
                 });
-            open.into_iter().chain(queued).collect()
+            open_window(fp, rows, now)
+                .into_iter()
+                .chain(queued)
+                .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The open window of every project, focus or not, in feed order: `.windows`, which release-cut
+/// reads. Queued sprints are left out: only the open window is ever cut.
+fn window_lines(
+    projects: &[FeedProject],
+    rows: (&[FeedRow], &[FeedRow]),
+    now: chrono::NaiveDateTime,
+) -> Vec<FeedSprint> {
+    projects
+        .iter()
+        .filter_map(|fp| open_window(fp, rows, now))
+        .collect()
+}
+
+/// Project `fp`'s open window as a [`FeedSprint`], `None` when its open version has none.
+fn open_window(
+    fp: &FeedProject,
+    rows: (&[FeedRow], &[FeedRow]),
+    now: chrono::NaiveDateTime,
+) -> Option<FeedSprint> {
+    let cur = fp
+        .version
+        .as_deref()
+        .and_then(crate::projects::parse_version)?;
+    let f = crate::window::frame(std::path::Path::new(&fp.dir), cur)?;
+    let s = fp.sprint?;
+    Some(feed_sprint(
+        fp,
+        (cur, s, &f, (&fp.tasks, &fp.uncommitted)),
+        rows,
+        now,
+    ))
 }
 
 /// One window's [`FeedSprint`]: version `v` of project `fp`, its count, frame, tasks and the

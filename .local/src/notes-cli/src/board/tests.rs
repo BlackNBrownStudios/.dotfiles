@@ -236,8 +236,17 @@ fn only_a_focus_project_shows_sprints() {
         "not focus: no sprint"
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
-    let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
+    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert!(proj.tiers().starts_with("Sprint "), "{}", proj.tiers());
+    // `.windows` still lists the open window, never the queued one: release-cut cuts it on its
+    // due day, focus or not (ar-6978: the playground lost focus and its window went uncut).
+    let w = window_lines(std::slice::from_ref(&proj), (&rows, &[]), now);
+    assert_eq!(
+        w.iter().map(|s| s.version.as_str()).collect::<Vec<_>>(),
+        ["v0.2.0"],
+        "not focus: the open window is still listed for the cut"
+    );
+    assert!(!w[0].tasks.is_empty(), "with the rows it holds");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

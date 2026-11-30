@@ -313,10 +313,12 @@ while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
   cfg="$(jq -c --arg n "$name" '.[$n]' "$CONF")"
   repo="$(repo_of "$name")" || { fail "$name: no GitHub origin for its checkout"; continue; }
-  profile="$(jq -r --arg p "$name" 'first(.sprints[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
-  [ -n "$profile" ] || { say "$name: no sprint on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
+  # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
+  # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
+  profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
+  [ -n "$profile" ] || { say "$name: no window on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
-  sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.sprints[] | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
+  sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.windows[] | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
   if [ -z "$sp" ]; then
     say "$name: open version ${ver:-?} has no window, nothing to cut"
     promote "$name" "$repo" "$cfg"; continue
