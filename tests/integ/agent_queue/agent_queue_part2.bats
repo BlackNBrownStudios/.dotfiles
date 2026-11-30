@@ -3,7 +3,7 @@
 # The setup and fixtures both use are in agent_queue/common.bash.
 # shard-seconds: 133 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
-load 'agent_queue/common'
+load 'common'
 
 @test "add --plan refuses a plan another active item names; the calling session's own item does not count" {
   plan_fixture
@@ -1217,7 +1217,7 @@ EOF
   # position 5 would now be "4. Fourth" and 6 would be "5. Fifth", ticked: p6 would close, never worked.
   sed -i 's/^- \[x\] 1\. Landed thing: details/&\n- [x] 1b. Follow-up of phase 1 (#7)/; s/^- \[ \] 5\. Fifth/- [x] 5. Fifth/' "$SANDBOX/my-plan.md"
   # NEGATIVE CONTROL: by position this list would be [1,2,3,4,5,6,7] and p6 would read ticked.
-  source "$BATS_TEST_DIRNAME/../../.local/lib/plan-phases.sh"
+  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   [ "$(plan_phase_list "$SANDBOX/my-plan.md" | jq -c 'map(.n)')" = '[1,"1b",2,3,4,5,6]' ]
   # An open 1b is no queue item (no integer for `phases:`): it is named on stderr and skipped, and
   # phase 2 keeps its number and its place in the chain.
@@ -2547,7 +2547,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
   story_notes
   unset AGENT_QUEUE_PULL
-  source "$BATS_TEST_DIRNAME/../../.local/lib/plan-phases.sh"
+  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   printf '# P\n\n## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/proj-plan.md"
   local own="$HOME/.claude/plans/sess-1.md" canon
   canon="$(realpath "$SANDBOX/proj-plan.md")"

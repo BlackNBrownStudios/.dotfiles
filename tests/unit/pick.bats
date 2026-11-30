@@ -67,12 +67,12 @@ setup() {
     assert_line "unit/$f.bats"
   done
   # A lib a lib sources: agent-queue sources session-outcomes.sh, which sources origin-repo.sh,
-  # and agent_queue_admission.bats names agent-queue only.
-  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue_admission.bats"
+  # and agent_queue/agent_queue_admission.bats names agent-queue only.
+  run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue/agent_queue_admission.bats"
   assert_output 0
   PICK_CHANGED=.local/lib/origin-repo.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/agent_queue_admission.bats
+  assert_line unit/agent_queue/agent_queue_admission.bats
   # A test that names neither the lib nor a script that sources it stays out.
   PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
   refute_line unit/fleet_dispatch.bats

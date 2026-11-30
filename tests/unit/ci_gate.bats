@@ -435,9 +435,9 @@ notes_bin_unlisted() {
   assert_success
   assert_output ''
   # Negative control: a NOTES_BIN file dropped from its step is named.
-  sed 's# integ/agent_queue_part2.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  sed 's# integ/agent_queue/agent_queue_part2.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
-  assert_output 'integ/agent_queue_part2.bats'
+  assert_output 'integ/agent_queue/agent_queue_part2.bats'
 }
 
 # waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)

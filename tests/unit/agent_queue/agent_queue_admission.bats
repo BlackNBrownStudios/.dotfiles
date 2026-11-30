@@ -11,10 +11,10 @@
 # Each check takes its files or roots as arguments, so the negative controls run it on a planted copy.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/private'
-  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/private'
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   HLIB="$REPO_ROOT/.local/lib/human-ask.sh"
   DRIFT="$REPO_ROOT/.local/bin/skill-drift"

@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/integ/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/integ/agent_queue/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
   AQ="$REPO_ROOT/.local/bin/agent-queue"
