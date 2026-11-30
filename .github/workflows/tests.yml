@@ -842,8 +842,8 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - name: lint
         run: tests/docker.sh lint
-      # No long function grows and no copy is added (.local/bin/shape-grow, whose header holds the
-      # rules; .config/shape-grow/copy.conf at the base tunes the copy checks). A pull request
+      # No long function or file grows and no copy is added (.local/bin/shape-grow, whose header holds
+      # the rules; .config/shape-grow/copy.conf and size.conf at the base tune them). A pull request
       # only: it measures what the merge adds to the base tip. The body comes from the API when the
       # step runs, not from the event, so a re-run after adding a "Split:" or "Dup:" line sees it;
       # agent-land checks that each such row is open and names what it covers. A body that cannot

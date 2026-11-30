@@ -1,6 +1,5 @@
 //! The CI runs table: Infra's CI runs (every run of the last 30 days from
-//! `hub_core::builds::read`) and Releases' Release runs (the same rows scoped by
-//! `Scope::Release`), on the shared data table (`datatable`), with the selected run's detail
+//! `hub_core::builds::read`), on the shared data table (`datatable`), with the selected run's detail
 //! (header, jobs and their cost, from `hub_core::builds::detail`) and failed-job log under it,
 //! both read when the row is opened. Each workflow's usual time is Infra's Pipelines
 //! (`pipetab`); money is Costs', not this table's. The
@@ -28,8 +27,6 @@ const HEADER: [&str; 10] = [
 
 #[derive(Default)]
 pub struct BuildsView {
-    /// Which runs the table lists: every run (Infra's CI) or the ones tied to a release.
-    pub scope: Scope,
     /// The query, state chip and sort, applied by `hub_core::table::View` as agent-web does.
     pub table: DataTable,
     /// The opened run's log, read in a worker. `Esc` closes it.
@@ -41,23 +38,9 @@ pub struct BuildsView {
 use crate::releases::level;
 
 impl BuildsView {
-    pub fn of(scope: Scope) -> BuildsView {
-        BuildsView {
-            scope,
-            ..Default::default()
-        }
-    }
-
     /// The scope's rows the query and chip keep, in its sort or the ledger's newest-first order.
     fn kept<'a>(&self, b: &'a Builds) -> Vec<&'a Run> {
-        match self.scope {
-            // Every run: the view over the read itself, no list of references to build first.
-            Scope::All => self.table.view.apply(&b.rows),
-            scope => {
-                let rows = b.rows_in(scope);
-                self.table.view.apply(&rows).into_iter().copied().collect()
-            }
-        }
+        self.table.view.apply(&b.rows)
     }
 
     /// The rows the view keeps, capped as the page is.
@@ -79,7 +62,7 @@ impl BuildsView {
     /// The section's heading (`title`) with how the runs divide, the view and what stopped a
     /// read.
     pub fn status(&self, title: &str, b: &Builds, p: Palette, now: i64) -> Vec<Line<'static>> {
-        let s = b.scoped(self.scope);
+        let s = b.scoped(Scope::All);
         let mut head = vec![
             Span::styled(format!("{title}  "), p.head()),
             Span::styled(s.summary(), level(s.counts.level(), p)),
@@ -163,8 +146,6 @@ impl BuildsView {
             return vec![Line::styled(
                 if b.rows.is_empty() {
                     "no runs in the ledger"
-                } else if !b.rows.iter().any(|r| self.scope.keeps(r)) {
-                    "no run in the ledger is tied to a release"
                 } else {
                     "no run matches (/ query, f state, x clears)"
                 },
@@ -714,17 +695,6 @@ pub mod tests {
         let p = Palette { no_color: true };
         let (out, all) = BuildsView::default().preview(&b, 2, p, 100, 1300);
         assert_eq!((out.len(), all), (3, 3), "a header and 2 of 3 runs");
-        // The release scope keeps the one tied run: a preview of it, and its table.
-        let rel = BuildsView::of(Scope::Release);
-        let (out, all) = rel.preview(&b, 2, p, 100, 1300);
-        assert_eq!((out.len(), all), (2, 1));
-        assert_eq!(rel.shown(&b).len(), 1);
-        assert!(plain(&out[1]).contains("v1.2.0"));
-        // A ledger with no run tied to a release says so, not that the ledger is empty.
-        b.rows[0].release = None;
-        let (out, all) = rel.preview(&b, 2, p, 100, 1300);
-        assert_eq!(all, 0);
-        assert_eq!(plain(&out[0]), "no run in the ledger is tied to a release");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 "use strict";
-// Infra's Runs, Pipelines and Tests inner tabs, and the run table Releases' Release runs reuses.
-// Runs: CI runs of the last 30 days from /api/builds (hub_core::builds); Releases reads the same
-// with scope=release (Scope::Release).
+// Infra's Runs, Pipelines and Tests inner tabs.
+// Runs: CI runs of the last 30 days from /api/builds (hub_core::builds). The release facet
+// (`release:*`) is every run tied to a release: Releases' footer count links to it.
 // Pipelines: one row per workflow of each repo from /api/pipelines (hub_core::pipelines): its
 // state and why, triggers, night membership, next start, last run and times; an opened row reads
 // /api/pipelines/detail.
@@ -25,13 +25,11 @@ const runEta = (t) => (!t ? "-" : t * 1e3 < Date.now() ? `+${secs(Date.now() / 1
 const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
 
 // One run table. `o.tab` and `o.el` are where it draws; `o.render` is the tab's own render when
-// it draws inside the tab's page (Releases), else it paints `o.el`. `o.scope` is the read's cut,
-// `o.title` its heading, `o.folds` the map its folds keep their state in.
+// it draws inside a page, else it paints `o.el`. `o.title` is its heading, `o.folds` the map its folds keep their state in.
 function runsTable(o) {
   const folds = o.folds || CI_OPEN, id = o.id;
   const t = tblTab({
     tab: o.tab, id, pre: RUNS_PRE, el: o.el, api: "/api/builds", hint: RUNS_HINT, state: { log: null, detail: null, jobLog: null },
-    params: (p) => { if (o.scope) p.set("scope", o.scope); },
     open: () => folds, head: () => head(t.data), body: () => body(t.data),
     render: o.render || (() => ciPaint(o.el, t)),
     after: o.after,
