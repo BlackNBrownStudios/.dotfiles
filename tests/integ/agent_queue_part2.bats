@@ -3493,6 +3493,23 @@ EOS
   assert_output live,shown
 }
 
+@test "backfill-outcome reads the done files without the queue lock, so a writer is not held off while it reads (ar-5532)" {
+  # A done file that is a fifo: the read of every file blocks at it until this test writes, so the test knows where the
+  # reader is and never sleeps. The writer is its own bounded process, so a backfill that never reaches the fifo fails
+  # the test at the timeout, not the CI job. It feeds the reader after the check, so a failed check still lets it exit.
+  d="$AGENT_QUEUE_DIR/done/$(date +%F)"
+  mkdir -p "$d"
+  mkfifo "$d/20261107-000000-old.md"
+  "$AQ" backfill-outcome > "$SANDBOX/bf.out" &
+  backfill=$!
+  timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\noutcome: no-pr\n---\nold\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state" || kill "$backfill"
+  wait "$backfill" || true
+  [ "$(cat "$SANDBOX/lock-state" 2>/dev/null)" = free ] || fail "the queue lock was held while backfill-outcome read the done files (or it never reached them)"
+  assert_equal "$(cat "$SANDBOX/bf.out")" "$(sed -n 1p "$SANDBOX/bf.out")"
+  grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
+}
+
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
   # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.

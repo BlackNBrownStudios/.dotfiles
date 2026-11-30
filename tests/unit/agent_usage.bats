@@ -422,6 +422,64 @@ burn_sorted() {
   assert_equal "$(burn '.by_session | keys_unsorted[0]')" '"s1"'
 }
 
+# hand_rec <role> <id or prompt> [extra json]: one transcript line on 2026-01-01 at 05:00; an
+# assistant line with id <id> has 100 context unless the extra fields replace its message.
+hand_rec() {
+  local x=${3:-}
+  if [ "$1" = user ]; then
+    jq -nc --arg p "$2" "{type: \"user\", timestamp: \"2026-01-01T05:00:00.000Z\", cwd: \"/home/demo\", entrypoint: \"cli\", message: {content: \$p}}${x:+ + $x}"
+  else
+    jq -nc --arg m "$2" "{type: \"assistant\", timestamp: \"2026-01-01T05:00:01.000Z\", message: {id: \$m, model: \"claude-opus-5-5\", content: [],
+      usage: {input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 99}}}${x:+ * $x}"
+  fi
+}
+hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T06:00:00.000Z"}'; }
+
+@test "burn: hand sessions count the human prompts and responses before their first compaction" {
+  burn_home
+  local d="$HOME/.claude/projects/-home-demo-hand"; mkdir -p "$d"
+  # hA: 3 typed prompts (one a text block beside an image) and 3 responses before the boundary. Not
+  # counted: a meta string, a command, a task notification, a peer message, a ! command, an interrupt, a tool result, a streamed repeat, a synthetic and a
+  # zero-context response, a sidechain prompt and response, and everything after the boundary.
+  { hand_rec user 'fix the thing'
+    hand_rec user '<local-command-caveat>x</local-command-caveat>' '{isMeta: true}'
+    hand_rec assistant a1; hand_rec assistant a1
+    hand_rec user '<command-message>rigor</command-message>'
+    hand_rec user '<task-notification>done</task-notification>'
+    hand_rec user 'Another Claude session sent a message: hi'
+    hand_rec user '<bash-input>git status</bash-input>'; hand_rec user '[Request interrupted by user]'
+    hand_rec user x '{message: {content: [{type: "text", text: "see this"}, {type: "image"}]}}'
+    hand_rec user x '{message: {content: [{type: "tool_result", tool_use_id: "t", content: "ok"}]}}'
+    hand_rec assistant a2
+    hand_rec assistant a3 '{message: {model: "<synthetic>"}}'
+    hand_rec assistant a4 '{message: {usage: {input_tokens: 0, cache_read_input_tokens: 0}}}'
+    hand_rec user 'side prompt' '{isSidechain: true}'
+    hand_rec assistant a5 '{isSidechain: true}'
+    hand_rec user 'and this'
+    hand_rec assistant a6
+    hand_compact; hand_compact
+    hand_rec user 'This session is being continued from a previous conversation.'
+    hand_rec user 'after the compaction'
+    hand_rec assistant a7; } > "$d/hA.jsonl"
+  # hB: a continuation (it opens with a compaction summary), so it is left out however it compacts.
+  { hand_rec user 'This session is being continued from a previous conversation.'
+    hand_rec user 'go on'
+    hand_rec assistant b1; hand_compact; hand_rec assistant b2; } > "$d/hB.jsonl"
+  # hC: a hand session that never compacted: in sessions, not in compacted.
+  { hand_rec user 'quick question'; hand_rec assistant c1; } > "$d/hC.jsonl"
+  # dD: a /one-shot run is dispatched (claude-recall session_kind), not hand, though it compacts.
+  { hand_rec user '<command-message>one-shot</command-message> <command-name>/one-shot</command-name>'
+    hand_rec user 'one more'; hand_rec assistant d1; hand_compact; hand_rec assistant d2; } > "$d/dD.jsonl"
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC and dD add no list entry.
+  assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
+    '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+  # Negative control: with hA's first boundary before the window, its first compaction is not in it.
+  sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
+  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
+}
+
 @test "burn: origin joins a session to the queue item that ran in its worktree, with model and size" {
   # s1 ran in demo-agent-1 while demo-task (origin run, #size/s) did; old-task used the same
   # tmux name a day earlier and does not claim it. h1 is headless and no item names it.
