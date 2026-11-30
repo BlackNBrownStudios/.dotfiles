@@ -42,8 +42,10 @@ def job_key(r):
 def repo_run_costs(classes, last, rows, forge, repo, jlast):
     """-> the run rows of one repo to write, each with its cost from the job records as they stand now:
     this pass's `rows` over the ledger's `last`, so an older run whose jobs just landed is priced too."""
-    mine = [r for r in {**last, **{run_key(r): r for r in rows}}.values() if (r["forge"], r["repo"]) == (forge, repo)]
-    return classes.price_runs(mine, jlast, job_key)
+    of_repo = lambda r: (r["forge"], r["repo"].lower()) == (forge, repo.lower())  # GitHub names are case-blind
+    mine = {run_key(r): r for r in last.values() if of_repo(r)}
+    mine.update({run_key(r): r for r in rows})
+    return classes.price_runs(mine.values(), jlast, job_key)
 
 
 def read_ledger(repo=None, path=None, key=run_key, stale=None):

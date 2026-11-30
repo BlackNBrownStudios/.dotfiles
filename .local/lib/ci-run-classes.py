@@ -18,8 +18,8 @@ declared together, or the pass exits 2. A rate is
 the file's, so a price change is an edit there and the next pass reprices every record on disk.
 
 A run row carries `cost_min` and `cost_usd`, the sums of `billed_min` and `cost_usd` over the jobs of its
-complete job record. Both are none while the run is not completed, its job record is missing or not
-complete, or any one job of it has no minutes (or, for the dollars, no price): a partial sum would read
+complete job record. Both are none while the run is not completed, its job record is missing, not
+complete or empty, or any one job of it has no minutes (or, for the dollars, no price): a partial sum would read
 as a whole one.
 """
 import fnmatch
@@ -151,7 +151,7 @@ class RunClasses:
 
     def cost(self, run, rec):
         """-> {cost_min, cost_usd} of a run row from its job record (None when the record is not the whole run)."""
-        if run.get("status") != "completed" or not rec or not rec.get("complete"):
+        if run.get("status") != "completed" or not rec or not rec.get("complete") or not rec.get("jobs"):  # no jobs is no answer, not a free run
             return {"cost_min": None, "cost_usd": None}
         total = lambda k: None if any(j.get(k) is None for j in rec.get("jobs") or []) else sum(j[k] for j in rec.get("jobs") or [])
         usd = total("cost_usd")

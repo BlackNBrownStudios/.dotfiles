@@ -2343,7 +2343,7 @@ assert c.cost(run, rec(job(["some-other"]))) == {"cost_min": 3, "cost_usd": None
 assert c.cost(run, rec(job(["ubuntu-24.04"]), complete=False)) == {"cost_min": None, "cost_usd": None}
 assert c.cost(run, None) == {"cost_min": None, "cost_usd": None}
 assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost_usd": None}
-assert c.cost(run, rec()) == {"cost_min": 0, "cost_usd": 0}
+assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
 assert got == [{**run, "cost_min": 7, "cost_usd": 0.032}], got
