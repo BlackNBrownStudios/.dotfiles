@@ -395,7 +395,7 @@ cmd_headroom() {
   slots=$(( TARGET - live ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
   read -r starts pend < <(pending_load)
