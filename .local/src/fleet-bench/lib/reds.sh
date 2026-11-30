@@ -67,7 +67,7 @@ triage_alert_rows() {
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local c name sd v detail u res load f n since sev what why t unc qowner
+  local c name sd v detail u res load f n since sev what why t unc qowner title
   t=$(now)
   proof_lib && sd=$(proof_state_dir)
   for c in "$LEDGER_CONF_DIR"/*.conf; do
@@ -112,8 +112,8 @@ triage_rows() {
     # normalized, so a new pid or timestamp in it does not edit the row every pass.
     why=$({ [ -n "$unc" ] && printf '%s\n' "$unc" || watch_red_lines "$TRIAGE_WATCH_STATE/$n.out"; } | awk 'NR == 1' | log_norm | tr -d '#' | cut -c1-100)
     [ -z "$unc" ] || why+=" (not covered by the quarantine $qowner holds)"
-    printf 'check(watch): %s tripped since\tcheck(watch): %s tripped since %s, expected: %s%s\t%s\n' "$n" "$n" \
-      "$(date -d "@$since" +%Y-%m-%d)" "${what:-no manifest}" \
+    title=$(watch_title "$n" "$since")
+    printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
       "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
       "$(case "$sev" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)"
   done
@@ -404,16 +404,18 @@ reds_live() {
   watch_keys TRIP
 }
 
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
 watch_keys() {
-  local f
+  local f since
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
     f=${f##*/}
     ! watch_paused "${f%.state}" || continue
     # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
     [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
-    printf 'check(watch): %s tripped since\n' "${f%.state}"
+    # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since
+    since=$(watch_since "${f%.state}")
+    watch_key "$(watch_title "${f%.state}" "${since:-0}")"
   done
 }
 

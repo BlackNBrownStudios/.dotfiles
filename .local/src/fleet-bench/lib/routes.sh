@@ -10,6 +10,33 @@ watch_system_ids() {
   echo $ids
 }
 
+# watch_row <watch> -> its manifest's `row: <type>(<area>)`, the row its trip files in place of a
+# check(watch) row (sentinel SKILL.md, "How other agents register watches"); nothing when it has none
+# or one watch_row_ok refuses (not a row type and area by `notes row parse`, or a prefix another row
+# kind owns), as `sentinel-manifest validate --strict` does, so a typo files the plain row, never a
+# key no reader parses.
+watch_row() {
+  local r
+  r=$(awk '/^row:/ { sub(/^row:[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); gsub(/["'"'"']/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
+  [ -n "$r" ] || return 0
+  watch_row_ok "$r" && { printf '%s\n' "$r"; return 0; }
+  [ $? = 1 ] || say "triage: notes row parse could not read $1's row: $r, so it files the check(watch) row"
+  return 0
+}
+
+# watch_title <watch> <since epoch> -> its red row's title up to the expected state: with a `row:`,
+# `<row>: <watch> flipped red <day it tripped>`, which is also its key (lib/board-keys.sh
+# WATCH_KEY_ERE), so a pass on the same trip refreshes the one row and a new trip files a new one
+# (ar-6249); else `check(watch): <watch> tripped since <day>`, keyed without the day.
+# watch_key <title> -> the key of that title.
+watch_title() {
+  local row
+  row=$(watch_row "$1")
+  if [ -n "$row" ]; then printf '%s: %s flipped red %s\n' "$row" "$1" "$(date -d "@$2" +%Y-%m-%d)"
+  else printf 'check(watch): %s tripped since %s\n' "$1" "$(date -d "@$2" +%Y-%m-%d)"; fi
+}
+watch_key() { if [[ "$1" == 'check(watch): '* ]]; then printf '%s\n' "${1% *}"; else printf '%s\n' "$1"; fi; }
+
 # alert_system_ids <alertname> -> the ids the alert's rule names in its `system` label, read off the
 # alert watch's `systems: <alertname>=<id>[,<id>] ...` evidence line (its probe prints one), so an
 # alert's red loads its own system's skills, not the watch's. Nothing when no line names it; an id
@@ -44,7 +71,7 @@ system_note() {
 # its date and cause as stand-ins: the shape the route table matches on.
 triage_shape() {
   case "$1" in
-    watch) text="check(watch): $2 tripped since 2026-01-01, expected: -" ;;
+    watch) text="$(watch_title "$2" 1767268800), expected: -" ;;
     alert) text="check(alert): $2 firing, $TRIAGE_ALERT_WATCH tripped since 2026-01-01, expected: -" ;;
     runner) text="fix(runner): $2 is FAILED: -" ;;
     unit) text="fix(unit): $2 failed: failed" ;;
@@ -80,9 +107,7 @@ triage_route() {
     if [ "$hit" = 0 ]; then
       # An unrouted watch is still queued (triage_queues), so it is a cause of its own, named as a
       # capture-group line names it, so a line added for it later keeps its tries.
-      if [[ "$key" == 'check(watch): '* ]]; then
-        cause=${key#'check(watch): '}; cause=$(printf 'check(watch):%s' "${cause%% *}" | sha256sum | cut -c1-8)
-      fi
+      if n=$(key_watch "$key"); then cause=$(printf 'check(watch):%s' "$n" | sha256sum | cut -c1-8); fi
       printf '%s\t%s\t%s\t-\t%s\t\n' "$key" "$text" "$pri" "$cause"
       continue
     fi
@@ -90,7 +115,7 @@ triage_route() {
       if [[ "$text" == *:* ]]; then re="${text%%:*}:${BASH_REMATCH[1]}"; else re+=${BASH_REMATCH[1]}; fi
     fi
     cause=$(printf '%s' "$re" | sha256sum | cut -c1-8)
-    if [[ "$key" == 'check(watch): '* ]]; then
+    if key_watch "$key" >/dev/null; then
       case "$route" in
         alert) note="the human decides: $fix; own it: file that decision as one agent-ask with a recommendation, and fix what is not theirs" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
@@ -101,7 +126,7 @@ triage_route() {
       # a watch's red loads its manifest's system; an alert's its rule's `system` label, else the
       # watch's. A note is kept per ids and skill, so many alerts of one system scan the skills once.
       ids=
-      if [[ "$key" == 'check(watch): '* ]]; then n=${key#'check(watch): '}; ids=$(watch_system_ids "${n%% *}")
+      if n=$(key_watch "$key"); then ids=$(watch_system_ids "$n")
       elif [[ "$key" == 'check(alert): '* ]]; then
         n=${key#'check(alert): '}; ids=$(alert_system_ids "${n%% *}")
         [ -n "$ids" ] || ids=$(watch_system_ids "$TRIAGE_ALERT_WATCH")

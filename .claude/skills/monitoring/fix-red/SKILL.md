@@ -25,7 +25,7 @@ Start from what the red wrote down, not from the row title, which stays stable o
 
 | Red | Row starts | Evidence |
 | --- | --- | --- |
-| Watch | `check(watch): <name> tripped` | `~/.local/state/watch-companion/<name>.out` (redacted probe tail), `watch-companion-loop list --long <name>`, and the `what`, `why`, `where` and `action` fields of `~/.agent/watches/<name>.yaml` |
+| Watch | `check(watch): <name> tripped`, or `<row>: <name> flipped red <day>` for a manifest with `row:` | `~/.local/state/watch-companion/<name>.out` (redacted probe tail), `watch-companion-loop list --long <name>`, and the `what`, `why`, `where` and `action` fields of `~/.agent/watches/<name>.yaml` |
 | Alert | `check(alert): <name> <host> firing` | one line of `~/.local/state/watch-companion/alertmanager-fleet.out` (the alert and its host or other label), and the rule in home-config `apps/monitoring/prometheus-rules-*.yaml` it names: `curl -s "$SENTINEL_ALERTMANAGER_URL/api/v2/alerts?filter=alertname%3D%22<name>%22"` reads its labels and annotations. The row's `system <ids>` is the rule's `system` label, else the alert watch's `system:`, and names the skills to load beside this one. |
 | Runner | `fix(runner): <name> is` | `~/.config/agentctl/agents/<name>.conf`, then the `fleet-runners` skill |
 | Unit | `fix(unit): <name> failed` | `systemctl --user status <name>`, `journalctl --user -u <name> -n 50`; a row ending "the unit file is gone" or "a hand systemd-run with no --collect" (an auto-named `run-u<N>` or `run-p<pid>-i<id>` service) means triage could not reset-failed it |

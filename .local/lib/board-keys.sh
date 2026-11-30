@@ -8,6 +8,21 @@
 #                   finds a row by its key to refresh or reopen it; triage_retire closes the watch,
 #                   alert, hold, logs and unit rows by theirs once their red is gone, and leaves the
 #                   red, runner and lesson ones to board_upsert.
+#   WATCH_ROW_ERE   where a key holds a manifest's `row:`: one `x(y)` word. Whether that word is a row
+#                   type and area is `notes row parse`'s to say (the grammar's one home,
+#                   tests/unit/row_grammar_pin.bats), once, when watch_row_ok admits the value.
+#                   WATCH_ROW_RESERVED_ERE: the prefixes other row kinds own (triage_retire closes each
+#                   on its own signal), which a `row:` may not take.
+#   WATCH_KEY_ERE   a watch red's title, in either shape: `check(watch): <name> ...` (triage files
+#                   `tripped since`; items and fixtures carry shorter ones), or, for a manifest with a
+#                   `row:`, `<type>(<area>): <name> flipped red <day>`, whose day makes each trip its own
+#                   row (ar-6249). Group 2 or 3 is the name.
+#   watch_row_ok <row>  true when <row> may be a manifest's `row:`: no reserved prefix, and `notes row
+#                   parse` reads `<row>: x` back as that type and area. Status 1 when it may not, 2 when
+#                   notes could not answer. fleet-triage's watch_row and sentinel-manifest --strict ask it.
+#   key_watch <text>  the watch a row key or title names, by WATCH_KEY_ERE; status 1 for any other.
+#                   The one parser: fleet-bench, lib/watch-item.sh, fleet-dispatch and fleet-shepherd
+#                   read a red's watch through it.
 #
 # Readers: fleet-bench; agentctl-inbox-triage, whose plain --backlog pass leaves these rows
 # alone, since a rewritten prefix is a row fleet-bench can neither refresh nor close (ar-2482: 54
@@ -22,8 +37,25 @@
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
+WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
-BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
+# shellcheck disable=SC2034 # read by the scripts that source this file
+BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+WATCH_KEY_ERE='^(check\(watch\): ([A-Za-z0-9._-]+)|'"$WATCH_ROW_ERE"': ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})'
+
+watch_row_ok() {
+  [[ ! "$1" =~ $WATCH_ROW_RESERVED_ERE ]] || return 1
+  local p t a title ok
+  p=$(printf '%s: x\n' "$1" | "${BENCH_NOTES_CMD:-notes}" row parse) || return 2
+  IFS=$'\t' read -r t a title ok <<<"$p" || return 2
+  [ "$ok" = 1 ] && [ "$title" = x ] && [ "$t($a)" = "$1" ]
+}
+
+key_watch() {
+  [[ "$1" =~ $WATCH_KEY_ERE ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
+}
 
 board_key_rows() {
   local rows

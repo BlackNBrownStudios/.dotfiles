@@ -214,7 +214,7 @@ log_recent() {
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
 # watch on any route but a human's, so every tripped watch has an owner (TRIAGE_WATCH_AFTER): an
 # alert or owned watch's session files the decision or chases the owner.
-triage_queues() { [ "$2" = agent ] || { [[ "$1" == 'check(watch): '* ]] && [[ "$2" != human:* ]]; }; }
+triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != human:* ]]; }; }
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
@@ -301,10 +301,12 @@ cause_tries() {
 # only a trip that outlasts watch_after is a red, which bounds how often that can be. On an alert route the
 # owner of a later trip can be the ask an earlier trip's item recorded (triage_ask_stands), not a new item.
 watch_trip() {
-  [[ "$1" == 'check(watch): '* ]] || return 0
-  local n=${1#'check(watch): '}
-  sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/${n%% *}.since" 2>/dev/null
+  local n
+  n=$(key_watch "$1") || return 0
+  watch_since "$n"
 }
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
+watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
 # other row, or when the state dir cannot be read.
@@ -343,7 +345,7 @@ triage_items() {
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
 # for one firing alert's red, tagged `alert`: both are outside the daily cap, bounded by what is red (a
 # watch, an alert), and only a watch's widens the red floor. Nothing for any other red.
-triage_kind() { case "$1" in 'check(watch): '*) echo ' watch' ;; 'check(alert): '*) echo ' alert' ;; esac; }
+triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
 
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
 # merges itself at any hour (policy.md Tier-3 gate), so each guard here keeps that from running away: a
@@ -604,7 +606,7 @@ row_in_hand() {
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
 # Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read
+  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -627,10 +629,14 @@ triage_retire() {
     [[ $title =~ $BOARD_KEY_ERE ]] || continue
     key=${BASH_REMATCH[1]}
     # only these kinds close on recovery; a red, runner or lesson row is board_upsert's alone
-    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '*) ;; *) continue ;; esac
+    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
+    # a row: watch still red with no readable since has no key to keep its row by: it stays
+    if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
+      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
+    fi
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
     [[ $key == 'check(alert): '* ]] && [ "$alerts_read" = 0 ] && continue
@@ -695,7 +701,9 @@ cmd_triage() {
   gone=$(grep -c . <<<"$TRIAGE_GONE")
   rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
-  grep -q '^fix(hold): liveness-' <<<"$rows" && rows=$(grep -v '^check(watch): fleet-liveness tripped since' <<<"$rows")
+  if grep -q '^fix(hold): liveness-' <<<"$rows"; then
+    rows=$(while IFS= read -r r; do [ "$(key_watch "$r")" = fleet-liveness ] || printf '%s\n' "$r"; done <<<"$rows")
+  fi
   [ -n "$rows" ] && rows=$(triage_route "$rows")
   if [ -n "$causes" ]; then
     # The tags triage_promote files each red it queues with, once per cause, less its retry: tag.

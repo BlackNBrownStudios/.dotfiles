@@ -66,6 +66,10 @@ Verbs
 its shape, for the same reason it never checks `flows:` names. `fleet-triage triage` reads it to name the
 skills of that system in a tripped watch's red item.
 
+`row: <type>(<area>)` is optional: `fleet-triage triage` then files the watch's red as a
+`<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
+`validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
+
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
@@ -555,6 +559,29 @@ def legibility_errors(doc):
     return errors
 
 
+# `row:` names the row a trip files in place of `check(watch)`: a `<type>(<area>)` prefix, lowercase,
+BOARD_KEYS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "board-keys.sh")
+
+
+def row_errors(doc):
+    """--strict only: `row:`, when present, is one prefix lib/board-keys.sh watch_row_ok admits.
+
+    That is a type and area `notes row parse` (the grammar's home) reads back, and not a check(...)
+    or fix(hold|logs|unit|runner) prefix that triage_retire closes on that kind's own signal.
+    fleet-triage files a refused value as a plain check(watch) row, so a typo costs the fix row,
+    never a key no reader parses; this lint says so when writing.
+    """
+    if "row" not in doc:
+        return []
+    row = scalar(doc.get("row")).strip()
+    rc = subprocess.run(["bash", "-c", '. "$1" && watch_row_ok "$2"', "watch_row_ok", BOARD_KEYS, row]).returncode
+    if rc == 0:
+        return []
+    if rc == 1:
+        return [f"row {row!r} is not a <type>(<area>) prefix `notes row parse` reads, or is one another row kind owns (check(...), fix(hold|logs|unit|runner)); use one such as fix(tests)"]
+    return [f"row {row!r} could not be checked: lib/board-keys.sh watch_row_ok exited {rc} (is notes on PATH?)"]
+
+
 def expiry_errors(path, doc):
     """--strict only: expiry is the literal `null` (standing) or a value.
 
@@ -611,9 +638,8 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc))
-        errors.extend(pagination_errors(doc))
-        errors.extend(prom_series_errors(doc))
-        errors.extend(flows_name_errors(doc))
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
+            errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
 

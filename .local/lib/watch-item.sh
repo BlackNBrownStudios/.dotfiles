@@ -3,12 +3,15 @@
 # watch_gate and agent-queue's move to done --status ok both read it (ar-5414), so a close by hand
 # cannot claim a red is gone while its watch still trips.
 
+# shellcheck source=board-keys.sh
+. "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
+
 # item_watch <tags> <title> -> the watch name when the item is a `red` item for a Sentinel watch
-# (title `check(watch): <name> ...`), empty otherwise.
+# (title `check(watch): <name> ...`, or a `row:` watch's `<row>: <name> flipped red <day>`; key_watch),
+# empty otherwise.
 item_watch() {
   [[ " $1 " == *" red "* ]] || return 0
-  [[ "$2" =~ ^check\(watch\):\ ([A-Za-z0-9._-]+) ]] || return 0
-  printf '%s\n' "${BASH_REMATCH[1]}"
+  key_watch "$2" || return 0
 }
 
 # watch_quarantine <watch>: prints "<owner> <until>" and returns 0 while a quarantine on the watch is in force (`watch-companion-loop quarantined` lists only those: name, until, owner, why). Its owner took the red on, so a PR that fixed a side fault does not say the red is gone, and the owner or the quarantine's lapse ends it. 1 when none, when the owner is `-`, and when the loop cannot say, so the probe's red stands. It reads no `.covers` file: a red beyond the quarantined one is the rollup's and triage's to count red and file its own item, and this close is only the item whose own red is the quarantined one.
