@@ -569,7 +569,10 @@ mod tests {
         );
         assert_eq!(line.n, Some(listed));
         assert_eq!(line.says, "Local Unity: 2 failed in 24h");
-        assert_eq!(line.href, "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror");
+        assert_eq!(
+            line.href,
+            "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror"
+        );
         assert_eq!(line.level, crate::vocab::Level::Bad);
     }
 
