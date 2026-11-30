@@ -146,7 +146,7 @@ lane_sandbox() {
   fi
   # lib/sandbox.sh refuses through role_die (agentctl-run's, which exits). It is defined inside this
   # subshell so the exit ends the load and never the dispatcher, and no global copy of it can drift.
-  json=$(role_die() { say "$*"; exit 78; }
+  json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
     { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
   sbx_flags=" --settings $(printf '%q' "$json")"

@@ -165,6 +165,10 @@ AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
 . "${PROJECT_NAME_LIB:-$AQ_BIN/../../.config/shared-hooks/project-name.sh}"
 AQ_MAP="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
 PROJECT_MAP_FILE="$AQ_MAP"
+# shellcheck source=../lib/exit-codes.sh
+. "$AQ_BIN/../lib/exit-codes.sh"
+# shellcheck source=../lib/priority.sh
+. "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -247,7 +251,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # already in.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
-LOCK_BUSY=75
+LOCK_BUSY=$EX_TEMPFAIL
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
@@ -644,7 +648,8 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  stats) shift; queue_stats "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

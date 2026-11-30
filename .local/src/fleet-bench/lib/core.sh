@@ -233,7 +233,7 @@ main() {
     headline) cmd_headline ;;
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;
-    stats) shift; cmd_stats "$@" ;;
+    stats) shift; bench_stats "$@" ;;
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;

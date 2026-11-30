@@ -313,12 +313,11 @@ impl crate::table::Row for QueueRow<'_> {
         match col {
             "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "priority" => match self.item.priority.trim() {
-                "urgent" => Val::Num(3.0),
-                "high" => Val::Num(2.0),
-                "normal" => Val::Num(1.0),
                 "" => Val::None,
-                "low" => Val::Num(0.0),
-                _ => Val::Num(0.5),
+                p => Val::Num(
+                    crate::priority::rank(p)
+                        .map_or(0.5, |i| (crate::priority::words().len() - 1 - i) as f64),
+                ),
             },
             c => self.val(c),
         }

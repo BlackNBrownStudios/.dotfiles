@@ -76,6 +76,8 @@ LIB="$HERE/../lib"
 . "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
+# shellcheck source=../lib/priority.sh
+. "$LIB/priority.sh"   # prio_sort_rank, prio_text_word: rank 0 is the most urgent
 # shellcheck source=../lib/door-allowance.sh
 . "$LIB/door-allowance.sh"   # door_load, door_room: the rows this door may file a day, by its ship rate
 # shellcheck source=../src/inbox-triage/lib/held.sh

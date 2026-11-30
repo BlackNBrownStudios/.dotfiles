@@ -160,7 +160,7 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
         "add" => Verb::Add {
             text: b.text,
             priority: if b.priority.is_empty() {
-                tasks::DEFAULT_PRIORITY.into()
+                hub_core::priority::row_default().into()
             } else {
                 b.priority
             },

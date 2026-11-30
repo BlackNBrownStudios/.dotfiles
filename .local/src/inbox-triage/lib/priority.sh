@@ -44,12 +44,12 @@ priority_batch() {
     if [ "$REASONS" = 1 ] && [ -n "${cur[n - 1]}" ] && [ "$prio" != "${cur[n - 1]}" ]; then
       if [ "${cur[n - 1]}" != "$RETAG" ]; then
         say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority"; continue
-      elif [ "$lane" = human ] && [ "$(prio_rank "$prio")" -lt "$(prio_rank "${cur[n - 1]}")" ]; then
+      elif [ "$lane" = human ] && [ "$(prio_sort_rank "$prio")" -gt "$(prio_sort_rank "${cur[n - 1]}")" ]; then
         say "$p (human): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): lowering a person's row needs the person"; continue
       fi
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
-    [ "${st[n - 1]}" = open ] || [ "$(prio_rank "$prio")" -ge "$(prio_rank "${cur[n - 1]:-normal}")" ] || continue
+    [ "${st[n - 1]}" = open ] || [ "$(prio_sort_rank "$prio")" -le "$(prio_sort_rank "${cur[n - 1]:-normal}")" ] || continue
     # The ingest record names the writer inbox-priority: judge-eval scores these tags as that lane's
     # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
     # machine (agent-panel caller), so the record carries the runner, not a session or queue item.

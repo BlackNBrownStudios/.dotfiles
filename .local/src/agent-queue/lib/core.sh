@@ -119,9 +119,6 @@ slugify() {
     | sed 's/^-//; s/-$//' | cut -c1-40 | sed 's/-$//'
 }
 
-# urgent|high|normal|low, as on the sheets (priority.md). A bare add by hand is high: the human's own, so it is not demoted.
-prio_rank() { case "$1" in urgent) echo 0 ;; high) echo 1 ;; normal) echo 2 ;; low) echo 3 ;; *) return 1 ;; esac; }
-
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
 # (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
 # and each project's weight once. Without one it just runs the command, so a check after a

@@ -691,7 +691,7 @@ t3_rows() {
         planned=${x%%$'\t'*} dj=${x#*$'\t'}
         detail_sig_set "$dj"; dsig=$DSIG
         held "$name" agent "$key" "$line" "$dsig" && continue
-        prio_rank_set "$text"; prio=$PRIO
+        prio_text_rank_set "$text"; prio=$PRIO
         cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
         prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
         row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED

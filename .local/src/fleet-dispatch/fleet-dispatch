@@ -144,6 +144,9 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
   DISPATCH_REGATE_HOURS
 )
+# EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
+# shellcheck source=../lib/exit-codes.sh
+. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/exit-codes.sh"
 # The verbs a worker runs for the dispatching machine (probe_hosts, start --host, on_workers) are
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
@@ -209,6 +212,8 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
 . "$HERE/../lib/claude-end.sh"
+# shellcheck source=../lib/priority.sh
+. "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
 # shellcheck source=../lib/wake-pace.sh
 . "$HERE/../lib/wake-pace.sh"
 # shellcheck source=../lib/fleet-live.sh
@@ -217,7 +222,7 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
 # The settle window is the start-load window too (pending_load): pace_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here.
-[[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit 78; }
+[[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.

@@ -86,7 +86,7 @@ host_start_why() {
 # builds under the lane sandbox, loaded from the item's repo, to <out>; rc 1, said, when it cannot be applied.
 prep_srt() {
   local sbx="$1" cwd="$2" h="$3" out="$4"; shift 4
-  (role_die() { say "$*"; exit 78; }
+  (role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$cwd" && SANDBOX_PROFILE=$sbx GH_TOKEN_FILE='' && sandbox_load && "$@" >"$out") ||
     { say "start: lane sandbox '$sbx' cannot be applied to $h; nothing started"; return 1; }
 }

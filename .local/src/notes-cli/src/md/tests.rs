@@ -8,6 +8,28 @@ fn the_default_indices_name_their_levels() {
 }
 
 #[test]
+fn the_levels_are_the_priority_table() {
+    // The words and the default are `.config/priority/priorities.json`, which the shell and
+    // hub-core read: this table adds the tag and the lane heading, never a word of its own.
+    let t: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../.config/priority/priorities.json"
+    ))
+    .unwrap();
+    let words: Vec<&str> = t["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap())
+        .collect();
+    let ours: Vec<&str> = PRIORITIES.iter().map(|(w, _, _)| *w).collect();
+    assert_eq!(ours, words);
+    assert_eq!(
+        PRIORITIES[DEFAULT_PRIORITY].0,
+        t["row_default"].as_str().unwrap()
+    );
+}
+
+#[test]
 fn a_task_has_a_one_character_box_and_a_link_bullet_does_not() {
     for l in ["- [ ] a", "- [x] a", "  - [/] a", "- [~] a", "- [ ]"] {
         assert!(is_task(l), "{l}");

@@ -1,0 +1,5 @@
+{
+  "why": "The one home of the four priority words and their order (docs priority.md, 'The four meanings'). Read by .local/lib/priority.sh (shell) and compiled into hub-core (include_str). A rank is the index in `words`: 0 is the most urgent, everywhere. A scale with its own words (watch severity, runner PRIORITY) is not this table.",
+  "words": ["urgent", "high", "normal", "low"],
+  "row_default": "normal"
+}

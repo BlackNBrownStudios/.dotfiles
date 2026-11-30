@@ -13,7 +13,7 @@ dispatch_conf_load() {
   if [ "${#missing[@]}" -gt 0 ]; then
     printf 'fleet-dispatch: %s does not set %s (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default\n' \
       "$DISPATCH_CONF" "${missing[*]}" >&2
-    exit 78
+    exit "$EX_CONFIG"
   fi
   # The project share table (share_state) is <project>:<percent> words, one per project; a malformed or
   # repeated one stops loud, as a missing key does, never a cap read as off.
@@ -21,11 +21,11 @@ dispatch_conf_load() {
   for t in $DISPATCH_PROJECT_SHARE; do
     if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
       printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE has "%s", not a <project>:<percent> word\n' "$t" >&2
-      exit 78
+      exit "$EX_CONFIG"
     fi
     if [[ "$seen" == *" ${t%%:*} "* ]]; then
       printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE names %s twice\n' "${t%%:*}" >&2
-      exit 78
+      exit "$EX_CONFIG"
     fi
     seen+="${t%%:*} "
   done
@@ -108,7 +108,7 @@ load_tier3_policy() {
     : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
   fi
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
-    { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit 78; }
+    { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
 
 row_kind_set() {
@@ -267,11 +267,11 @@ note_add() {
   agent-queue set "$1" "note=$3${was:+; was: $was}" >/dev/null
 }
 
-# item_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
+# item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-item_row() {
+item_board_row() {
   jq -r 'select((.row // "") != "") | .row as $r
     | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")' <<<"$1"
 }

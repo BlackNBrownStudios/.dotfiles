@@ -475,7 +475,7 @@ cmd_direct_land() {
   [ -z "$bad" ] || { direct_back "its diff touches hook or CI paths ($bad), which a direct run may not"; return; }
   # The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
   title=$(item_headline "$it" | sed -E 's/([[:space:]]+#[^[:space:]]+)+[[:space:]]*$//')
-  key=$(cut -d$'\x1f' -f4 <<<"$(item_row "$it")")
+  key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
   # The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
   git commit -q -m "$title" -m "Direct: $drc" || { direct_back "the commit failed (the repo's hooks)"; return; }
   git push -q -u origin "$branch" || { direct_back "the push of $branch failed"; return; }

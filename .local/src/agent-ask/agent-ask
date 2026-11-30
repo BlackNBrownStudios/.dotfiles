@@ -244,6 +244,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_JUDGE_BOARD:=agent-runtime}"
 # PARK_DAYS: how long `park` with no --until keeps an ask off the boards, by the held item's priority.
 : "${AGENT_ASK_PARK_CONF:=$HOME/.config/agent-ask/park.conf}"
+# shellcheck source=../lib/exit-codes.sh
+. "$ASK_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a pane another send holds
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
 # shellcheck source=../lib/fmt.sh

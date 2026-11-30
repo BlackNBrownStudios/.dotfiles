@@ -9,12 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::session_actions::Runner;
 use crate::table::Val;
 
-/// A board row's priorities, most urgent first: notes-cli `md::PRIORITIES`, whose default is
-/// `normal`, so an untagged row reads normal in the feed. A queue item's are `queue::PRIORITIES`.
-pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
-
-/// The priority an untagged row reads as (notes-cli `md::DEFAULT_PRIORITY`).
-pub const DEFAULT_PRIORITY: &str = "normal";
+// A board row's priorities are `priority::words()`, whose default is `priority::row_default()`:
+// notes-cli `md::PRIORITIES` is its twin, and a test there pins the two to the one table.
 
 /// The lanes a board can write. The feed's `focus` rows are counted into `Feed::focus` and
 /// left out of `rows`: a profile's Focus is the Daily tab's (`crate::focus`), and a board shows
@@ -428,13 +424,13 @@ impl crate::table::Row for Row {
                 .as_deref()
                 .or(self.closed.as_deref())
                 .map_or(Val::None, |d| Val::Text(d.to_string())),
-            // Ascending sorts low first: the reverse of `PRIORITIES`, most urgent first. An epic
-            // with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
-            "priority" => PRIORITIES
-                .iter()
-                .position(|p| *p == self.priority)
-                .or((self.priority == "empty").then_some(PRIORITIES.len() - 1))
-                .map_or(Val::None, |i| Val::Num((PRIORITIES.len() - 1 - i) as f64)),
+            // Ascending sorts low first: the reverse of the priority rank, most urgent first. An
+            // epic with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
+            "priority" => crate::priority::rank(&self.priority)
+                .or((self.priority == "empty").then_some(crate::priority::words().len() - 1))
+                .map_or(Val::None, |i| {
+                    Val::Num((crate::priority::words().len() - 1 - i) as f64)
+                }),
             "size" => self
                 .size
                 .as_deref()
@@ -1038,10 +1034,10 @@ pub enum Verb {
 }
 
 /// The write that sets a row's one priority: a `Tag` add of the level, which `ptask tag` swaps
-/// for the tag the row had. None when `level` is not one of `PRIORITIES`.
+/// for the tag the row had. None when `level` is not a priority word.
 pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
     let level = level.trim().trim_start_matches('#');
-    PRIORITIES.contains(&level).then(|| Verb::Tag {
+    crate::priority::is_word(level).then(|| Verb::Tag {
         raw: raw.into(),
         add: vec![level.into()],
         remove: vec![],
@@ -1097,7 +1093,7 @@ pub(crate) fn is_version(s: &str) -> bool {
 fn with_priority(text: &str, priority: &str) -> String {
     let text = text.trim();
     let tag = format!("#{priority}");
-    if priority == DEFAULT_PRIORITY || text.split_whitespace().any(|w| w == tag) {
+    if priority == crate::priority::row_default() || text.split_whitespace().any(|w| w == tag) {
         text.to_string()
     } else {
         format!("{text} {tag}")
@@ -1137,7 +1133,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
-            if !PRIORITIES.contains(&priority.as_str()) {
+            if !crate::priority::is_word(priority.as_str()) {
                 return Err("priority is urgent, high, normal or low".into());
             }
             a.push("add".into());

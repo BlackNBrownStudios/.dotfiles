@@ -70,7 +70,7 @@ watch_close_check() {
   [ -n "$w" ] || return 0
   if r="$(watch_route_owned "$w")"; then echo "agent-queue: watch $w routes to $r, so its close is not probed" >&2; return 0; fi
   out="$(watch_probe recheck "$w")" || rc=$?
-  [ "$rc" != 75 ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
+  [ "$rc" != "$EX_TEMPFAIL" ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
   [[ "$rc" != 0 || "$out" == *" OK" ]] || echo "agent-queue: $out" >&2
   [ "$rc" != 0 ] || return 0
   echo "agent-queue: $1 is a red item for watch $w, and done ok would say that red is gone: $out. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move $1 review) until the watch reads OK" >&2

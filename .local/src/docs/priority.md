@@ -19,6 +19,8 @@ Why: nine scales grew apart, so "high" meant a page on one, a default on another
 - A level earns its place only by changing what a reader does. The "Reader and effect" column says what; an empty cell means the scale is a candidate for deletion.
 - An agent never raises a label it set to urgent because its parent was urgent. Urgent comes from the human's own words or from a red; a plan phase an agent wrote is high at most.
 
+The words, their rank order (0 is the most urgent, `urgent` 0 to `low` 3) and the default of an untagged row (`normal`) are data: `.config/priority/priorities.json`. Shell reads it through `.local/lib/priority.sh` (`prio_rank`, `prio_sort_rank`, `prio_text_rank`, `prio_text_word`) and Rust through `hub_core::priority`, which embeds the same file. A caller that wants the other order compares the other way; it never re-codes the words. Why: five tools each coded the words and two of them inverted the order (ar-6694).
+
 ## The scales
 
 | Scale | Where | Levels | Maps to the four | Set by | Reader and effect |
