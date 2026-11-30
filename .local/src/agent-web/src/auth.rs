@@ -26,6 +26,9 @@ use tokio::io::AsyncWriteExt;
 
 pub const SESSION_COOKIE: &str = "agent_web";
 pub const STATE_COOKIE: &str = "agent_web_state";
+/// The page a Forgejo sign-in returns to, kept beside the state cookie for the same TTL.
+pub const NEXT_COOKIE: &str = "agent_web_next";
+const NEXT_MAX: usize = 512;
 const SESSION_TTL_SECS: u64 = 90 * 24 * 3600;
 const STATE_TTL_SECS: u64 = 600;
 const DEFAULT_ALLOWED: &str = "kblack0610";
@@ -138,6 +141,29 @@ pub fn session_cookie(id: &str) -> String {
 
 pub fn state_cookie(state: &str) -> String {
     set_cookie(STATE_COOKIE, state, STATE_TTL_SECS)
+}
+
+pub fn next_cookie(next: &str) -> String {
+    set_cookie(NEXT_COOKIE, next_path(Some(next)), STATE_TTL_SECS)
+}
+
+/// Where a sign-in sends the browser after it: `raw` when it is a path on this site, else `/`.
+/// Only a path that starts with one `/` and holds URL-safe bytes passes, so `//host`, a scheme
+/// (no `:`) and a backslash never leave the site, and what passes is safe as a cookie value, a
+/// `Location` and, with `&` escaped, an HTML attribute.
+pub fn next_path(raw: Option<&str>) -> &str {
+    match raw {
+        Some(p)
+            if p.len() <= NEXT_MAX
+                && p.starts_with('/')
+                && !p.starts_with("//")
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/-._~%?=&+".contains(&b)) =>
+        {
+            p
+        }
+        _ => "/",
+    }
 }
 
 pub fn clear_cookie(name: &str) -> String {
@@ -361,6 +387,36 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_path_keeps_a_path_on_this_site_and_sends_anything_else_home() {
+        for keep in ["/widget/setup", "/", "/?next=%2Fx&y=1", "/a-b_c.d~e+f"] {
+            assert_eq!(next_path(Some(keep)), keep);
+        }
+        let long = format!("/{}", "a".repeat(NEXT_MAX));
+        for bad in [
+            None,
+            Some(""),
+            Some("widget/setup"),
+            Some("//evil.com"),
+            Some("https://evil.com"),
+            Some("javascript:alert(1)"),
+            Some("/\\evil.com"),
+            Some("/a\r\nSet-Cookie: x=1"),
+            Some("/a\"b"),
+            Some("/a;b"),
+            Some("/a b"),
+            Some(long.as_str()),
+        ] {
+            assert_eq!(next_path(bad), "/", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_next_cookie_holds_only_a_checked_path() {
+        assert!(next_cookie("/widget/setup").starts_with("agent_web_next=/widget/setup;"));
+        assert!(next_cookie("//evil.com").starts_with("agent_web_next=/;"));
+    }
 
     fn oauth() -> OAuth {
         OAuth {
