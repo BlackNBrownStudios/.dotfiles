@@ -4205,14 +4205,16 @@ STUB
   rm tests/vendor; mkdir -p tests/vendor; echo 'echo hello' > greet.sh
   AGENT_QUEUE_ITEM=canary-greet-v2 run "$SUBJECT" canary score greet
   assert_output --partial 'canary greet: pass (exit 0)'
-  # No bats anywhere to carry: the oracle could not run, so nothing is scored against the run.
+  # No bats anywhere to carry: the oracle could not run, so the run reads instrument, in no rate (ar-5878).
   mv "$CREPO/tests/vendor" "$SANDBOX/vendor.off"; rm tests/vendor
   AGENT_QUEUE_ITEM=canary-greet-v3 run "$SUBJECT" canary score greet
-  assert_failure 1
-  assert_output --partial 'or its script or runner was not found'
+  assert_success
+  assert_output --partial 'or its script or runner was not found, so the run reads instrument'
   grep -q 'tests/vendor/bats-core/bin/bats is missing, so the oracle could not run' "$FLEET_BENCH_DIR/canary/canary-greet-v3.log" || fail "the log does not say the oracle could not run"
   run jq -r .run "$FLEET_BENCH_DIR/canary.jsonl"
-  assert_output $'canary-greet-v1\ncanary-greet-v2'
+  assert_output $'canary-greet-v1\ncanary-greet-v2\ncanary-greet-v3'
+  run "$SUBJECT" canary verdict canary-greet-v3
+  assert_output instrument
   # A fake bats the run commits is replaced too: tracked means tracked at the task's base, not at HEAD.
   mv "$SANDBOX/vendor.off" "$CREPO/tests/vendor"
   git reset -q --hard "$CBASE"; git clean -qfd; mkdir -p tests/vendor/bats-core/bin
@@ -4240,6 +4242,38 @@ STUB
   AGENT_QUEUE_ITEM=canary-greet-v6 run "$SUBJECT" canary score greet
   assert_output --partial 'canary greet: pass (exit 0)'
   [ -d "$CREPO/tests/vendor" ] && [ ! -L "$CREPO/tests/vendor" ] || fail "the main checkout's own tests/vendor was touched"
+}
+
+@test "canary score: an oracle path missing at the task's merge is a row that reads instrument, so canary-close can close the item; a path that is there scores the run" {
+  # ar-5878: a test-folder move rewrote canary oracle paths to names their merge commit never had, so the overlay
+  # failed, score wrote no row, canary-close kept the item open, and each run sat STALLED for hours.
+  canary_fixture
+  git -C "$CREPO" worktree add -q --detach "$SANDBOX/wm" main
+  cd "$SANDBOX/wm"
+  run "$SUBJECT" canary start greet
+  assert_success
+  echo 'echo hello' > greet.sh
+  jq '.oracle.paths = ["tests/moved/check.sh"]' "$BENCH_CANARY_DIR/greet.json" > "$SANDBOX/g" && mv "$SANDBOX/g" "$BENCH_CANARY_DIR/greet.json"
+  AGENT_QUEUE_ITEM=canary-greet-m1 run "$SUBJECT" canary score greet
+  assert_success
+  assert_output --partial 'canary greet: instrument (exit 98)'
+  grep -q "pathspec 'tests/moved/check.sh' did not match" "$FLEET_BENCH_DIR/canary/canary-greet-m1.log" || fail "the log does not keep git's reason"
+  [ -s "$FLEET_BENCH_DIR/canary/canary-greet-m1.patch" ] || fail "the run's diff was not kept"
+  run "$SUBJECT" canary verdict canary-greet-m1
+  assert_success
+  assert_output instrument
+  # The row is pass null, so the run may score again once the task names its real path.
+  run jq -r 'select(.run == "canary-greet-m1") | .pass' "$FLEET_BENCH_DIR/canary.jsonl"
+  assert_output null
+  # Negative control: the path the merge commit holds lays and scores the same work as a pass.
+  jq '.oracle.paths = ["tests/check.sh"]' "$BENCH_CANARY_DIR/greet.json" > "$SANDBOX/g" && mv "$SANDBOX/g" "$BENCH_CANARY_DIR/greet.json"
+  run "$SUBJECT" canary start greet
+  assert_success
+  echo 'echo hello' > greet.sh
+  AGENT_QUEUE_ITEM=canary-greet-m1 run "$SUBJECT" canary score greet
+  assert_output --partial 'canary greet: pass (exit 0)'
+  run "$SUBJECT" canary verdict canary-greet-m1
+  assert_output pass
 }
 
 @test "canary queue: one canary item per task a week, from canary with its own brief; a second pass queues nothing" {
