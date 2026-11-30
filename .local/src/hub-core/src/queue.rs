@@ -218,6 +218,10 @@ pub struct Item {
     /// `<project>:<id>`: the board row this item works, the ledger's one link to the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<String>,
+    /// `<project>:<id>`, space-separated as the store writes them: the further board rows the
+    /// item works and its landing closes (`takes:`); `takes_list` splits them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<String>,
     /// `<server>:<tmux session>`, or a bare tmux session on agent-queue's server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -377,6 +381,15 @@ pub const TRAINEE_SESSION_PREFIX: &str = "ses_";
 impl Item {
     pub fn tag_list(&self) -> impl Iterator<Item = &str> {
         self.tags.split_whitespace()
+    }
+
+    /// The rows it takes (`<project>:<id>`, its `takes:` header, space- or comma-separated).
+    pub fn takes_list(&self) -> impl Iterator<Item = &str> {
+        self.takes
+            .as_deref()
+            .unwrap_or("")
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty())
     }
 
     /// The session ids it ran in, oldest first (its `sessions:` header, space- or comma-separated):
