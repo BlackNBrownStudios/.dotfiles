@@ -376,7 +376,7 @@ pane_takes_keys() {
     [ "$h" = - ] || return 1
     [ "${att:-1}" = 0 ] || [ "${wa:-1}" != 1 ] || return 1
     leave_mode "$s" "$p" || return 1
-    # Not the verb "takeover": cmd_stats counts that verb, and this line is no takeover (ar-4619).
+    # Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
     cmd_log "mode-left: $s/$p: left its tmux mode on an unwatched pane" >/dev/null
   fi
   idle_prompt "$(pane_tmux "$h" "$s" capture-pane -p -t "$p" 2>/dev/null)"
@@ -656,7 +656,7 @@ shared_sample() {
 
 # Nothing to move and nothing working is the settled fleet: page that once, as the skill's
 # settled rule does, so a quiet fleet still says it is quiet.
-settle() {
+shepherd_settle() {
   local working
   # The Sessions card's Working part (hub_core::cards::sessions), every host and less the fleet's own
   # sessions such as this one: counted in hub-core, not over the state document here. A figure that

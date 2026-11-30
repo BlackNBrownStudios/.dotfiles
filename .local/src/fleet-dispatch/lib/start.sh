@@ -463,7 +463,7 @@ item_brief() {
   fi
   if [ -n "$(harness_sandbox "$harness")" ]; then trainee_brief "$it"; return 0; fi
   if [ "$harness" = claude-cloud ]; then
-    key=$(cut -d$'\x1f' -f4 <<<"$(item_row "$it")")
+    key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
     jq -r .task <<<"$it"
     echo
     ask_decisions "$tags"
@@ -511,7 +511,7 @@ item_brief() {
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
   [[ "$tags" != *" final "* ]] || final_line "$slug" "$tags"
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
-  row=$(item_row "$it")
+  row=$(item_board_row "$it")
   key=$(cut -d$'\x1f' -f4 <<<"$row")
   if [ "$exit_" = doc+ask ]; then
     doc_ask_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")"
@@ -701,7 +701,7 @@ ask_rule() {
   echo "$rule"
 }
 
-# proof_brief <slug> <kind> <item_row> <project> <harness> -- how a proof kind (kinds.json `exit`:
+# proof_brief <slug> <kind> <item_board_row> <project> <harness> -- how a proof kind (kinds.json `exit`:
 # release) closes: the live proof its entry skill names, recorded on the item, its row closed on that
 # proof, never a PR or agent-land. fleet-sessions reads the session DONE once the item moves on; a
 # session gone before the close is settled failed and its row stays started, for a human to look.
@@ -717,7 +717,7 @@ proof_brief() {
   if headless "$5"; then no_human "$slug"; else ask_rule "$key"; fi
 }
 
-# doc_ask_brief <slug> <kind> <item_row> <project> -- how a doc+ask kind (kinds.json `exit`, the
+# doc_ask_brief <slug> <kind> <item_board_row> <project> -- how a doc+ask kind (kinds.json `exit`, the
 # propose rung) closes: a doc in the project's lab docs/ and one ask, recorded on the item, its row
 # closed on the doc, never a PR, a merge or a publish. fleet-sessions reads the session DONE once
 # the item holds both (handoff_of), so the ask is handed over, not waited on.
@@ -754,7 +754,7 @@ start_merged() {
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
   agent-queue set "$1" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
-  if [ "$rc" = 75 ]; then
+  if [ "$rc" = "$EX_TEMPFAIL" ]; then
     agent-queue set "$1" merged= >/dev/null; REAP_WATCH_BUSY=0
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0

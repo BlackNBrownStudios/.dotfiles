@@ -27,8 +27,11 @@
 # files" could not have been executed as written. A machine with no private
 # overlay therefore resolves `subscription` and REFUSES `client` by name, rather
 # than silently doing something.
+# shellcheck source=../../../lib/exit-codes.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/exit-codes.sh"   # EX_CONFIG, EX_TEMPFAIL
 
-route_die() { printf 'agentctl-run: %s\n' "$*" >&2; exit 78; }
+
+route_die() { printf 'agentctl-run: %s\n' "$*" >&2; exit "$EX_CONFIG"; }
 
 route_dirs() {
   [ -n "${AGENTCTL_ROUTES:-}" ] && { printf '%s\n' "$AGENTCTL_ROUTES"; return 0; }

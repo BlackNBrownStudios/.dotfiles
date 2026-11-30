@@ -17,8 +17,10 @@ CALLS_RAW_MAX=4096
 # error_max_budget_usd) exits this, so a caller can shrink its batch on the code, never on text.
 CALLS_RC_CAPPED=76
 # A call budget_stop refused exits this: it was not made at all.
+# shellcheck source=../../../lib/exit-codes.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/exit-codes.sh"   # EX_CONFIG, EX_TEMPFAIL
 # shellcheck disable=SC2034 # read by budget.sh and each caller of a named call
-EX_BUDGET=75
+EX_BUDGET=$EX_TEMPFAIL
 
 # calls_name -> the name a call is recorded (and budgeted) under, empty for a hand run
 calls_name() { printf '%s' "${AGENTCTL_AGENT:-${AGENTCTL_NAME:-}}"; }

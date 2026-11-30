@@ -2,7 +2,7 @@
 # fleet-sessions lib/prs.sh: PR and CI facts per session: the PR store and its refresh, merge trains and queues, gate CI and refused slots, PR waits and holds, and the sessions' PR cells.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, queue_depth). It names the
+# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, pr_queue_depth). It names the
 # forge remote as well as origin: clones of one origin URL may not land on one forge.
 prs_key() {
   local slug
@@ -141,9 +141,9 @@ queued_in() {
   [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
 }
 
-# queue_depth <dir> -> how many open PRs of <dir>'s repo carry FLEET_QUEUE_LABEL in the PR store, or nothing
+# pr_queue_depth <dir> -> how many open PRs of <dir>'s repo carry FLEET_QUEUE_LABEL in the PR store, or nothing
 # when the store could not say.
-queue_depth() {
+pr_queue_depth() {
   local key
   key="$(prs_key "$1")" || return 0
   prs_for "$1" > /dev/null

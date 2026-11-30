@@ -39,9 +39,6 @@ mod candidates;
 pub use candidates::*;
 pub use sessions::{sessions, Health};
 
-/// A queue item's priorities, as `agent-queue` takes them. A board row's are `tasks::PRIORITIES`.
-pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
-
 /// The harness of an item, or a session, that names none.
 pub const HARNESS_DEFAULT: &str = "claude";
 
@@ -739,9 +736,9 @@ impl Item {
     /// The priority one step up (`up`) or down, or None at the end of the scale or for a
     /// priority agent-queue does not know.
     pub fn bumped(&self, up: bool) -> Option<&'static str> {
-        let i = PRIORITIES.iter().position(|p| *p == self.priority)?;
+        let i = crate::priority::rank(&self.priority)?;
         let j = if up { i.checked_sub(1)? } else { i + 1 };
-        PRIORITIES.get(j).copied()
+        crate::priority::words().get(j).copied()
     }
 }
 

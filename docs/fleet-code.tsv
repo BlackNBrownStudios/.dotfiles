@@ -13,7 +13,6 @@ agent-queue	fm_body	.local/src/agent-queue/lib/core.sh
 agent-queue	item_row	.local/src/agent-queue/lib/core.sh
 agent-queue	item_event	.local/src/agent-queue/lib/core.sh
 agent-queue	slugify	.local/src/agent-queue/lib/core.sh
-agent-queue	prio_rank	.local/src/agent-queue/lib/core.sh
 agent-queue	memo	.local/src/agent-queue/lib/core.sh
 agent-queue	since_day	.local/src/agent-queue/lib/core.sh
 agent-queue	header_del	.local/src/agent-queue/lib/core.sh
@@ -189,7 +188,7 @@ agent-queue	cmd_mine	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_ask_holds	.local/src/agent-queue/lib/list.sh
 agent-queue	resume_takes	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_human_work	.local/src/agent-queue/lib/list.sh
-agent-queue	cmd_stats	.local/src/agent-queue/lib/list.sh
+agent-queue	queue_stats	.local/src/agent-queue/lib/list.sh
 agent-queue	move_to	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_claim	.local/src/agent-queue/lib/move.sh
 agent-queue	set_hand_host	.local/src/agent-queue/lib/move.sh
@@ -639,7 +638,7 @@ fleet-dispatch	is_canary	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	harness_sandbox	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_state	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	note_add	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	item_row	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	item_board_row	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	next_items	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	lease_guard	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_repo	.local/src/fleet-dispatch/lib/core.sh
@@ -650,8 +649,6 @@ fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	queue_headroom	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	prio_rank_set	.local/src/fleet-dispatch/lib/row-facts.sh
-fleet-dispatch	prio_rank	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_tier_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_kinds_load	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	kind_off_set	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -1213,7 +1210,7 @@ fleet-shepherd	shared_fold	.local/src/fleet-shepherd/lib/samples.sh
 fleet-shepherd	shared_owner_name	.local/src/fleet-shepherd/lib/samples.sh
 fleet-shepherd	shared_board_owner	.local/src/fleet-shepherd/lib/samples.sh
 fleet-shepherd	shared_sample	.local/src/fleet-shepherd/lib/samples.sh
-fleet-shepherd	settle	.local/src/fleet-shepherd/lib/samples.sh
+fleet-shepherd	shepherd_settle	.local/src/fleet-shepherd/lib/samples.sh
 fleet-shepherd	cmd_budget	.local/src/fleet-shepherd/lib/samples.sh
 fleet-shepherd	publish	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	pass_entry	.local/src/fleet-shepherd/lib/pass.sh
@@ -1248,7 +1245,7 @@ fleet-shepherd	cmd_run	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_open	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
-fleet-shepherd	cmd_stats	.local/src/fleet-shepherd/lib/pass.sh
+fleet-shepherd	shepherd_stats	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_stuck	.local/src/fleet-shepherd/lib/pass.sh
 fleet-bench	proof_lib	.local/src/fleet-bench/lib/core.sh
 fleet-bench	report_outcome	.local/src/fleet-bench/lib/core.sh
@@ -1306,7 +1303,7 @@ fleet-bench	spend_by_session	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	fleet_cost_figure	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	session_rows	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	cmd_sessions	.local/src/fleet-bench/lib/scorecard.sh
-fleet-bench	cmd_stats	.local/src/fleet-bench/lib/scorecard.sh
+fleet-bench	bench_stats	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	cmd_scorecard	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	forecast_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	windows_section	.local/src/fleet-bench/lib/scorecard.sh
@@ -1466,7 +1463,7 @@ fleet-bench	triage_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_lines	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_sig	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	red_items	.local/src/fleet-bench/lib/reds.sh
+fleet-bench	bench_red_items	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_red_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_line	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	reds_spent	.local/src/fleet-bench/lib/reds.sh
@@ -1607,7 +1604,7 @@ fleet-bench	canary_title	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_known_load	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_known	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_lane_queue	.local/src/fleet-triage/lib/canary-queue.sh
-fleet-bench	canary_top_up	.local/src/fleet-triage/lib/canary-queue.sh
+fleet-bench	canary_queue_top_up	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-sessions	repo_slug	.local/src/fleet-sessions/lib/core.sh
 fleet-sessions	unreadable	.local/src/fleet-sessions/lib/core.sh
 fleet-sessions	blind_row	.local/src/fleet-sessions/lib/core.sh
@@ -1706,7 +1703,7 @@ fleet-sessions	train_of	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_landing	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_lapse	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	queued_in	.local/src/fleet-sessions/lib/prs.sh
-fleet-sessions	queue_depth	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	pr_queue_depth	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	queue_place	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	board_feed	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	critical_rows	.local/src/fleet-sessions/lib/prs.sh
