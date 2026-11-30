@@ -16,14 +16,9 @@ pub(super) fn later_rows(
 ) -> Vec<FeedRow> {
     let mut out = Vec::new();
     for (lane, name) in [(Lane::Human, "human"), (Lane::Agent, "agent")] {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let lines: Vec<&str> = content.lines().collect();
         for (n, l) in crate::sheet::open_rows(&content) {
             if !crate::sheet::is_later(l, cur) || crate::epics::is_epic(l) {

@@ -1260,6 +1260,14 @@ enum Closed {
     Rolled,
 }
 
+/// One lane's task sheet as read: its path, its text and its open version; `None` when the lane
+/// has no sheet or it cannot be read.
+fn read_sheet(ldir: &std::path::Path) -> Option<(PathBuf, String, Option<V>)> {
+    let path = project_tasks::task_sheet(ldir)?;
+    let content = fs::read_to_string(&path).ok()?;
+    Some((path, content, project_tasks::open_version_for(ldir)))
+}
+
 /// The closed rows of one project dir, both lanes, newest first: each sheet's `### Done` rows
 /// (one aimed at a later version filed under that version), and with `days`, also the rows
 /// rolled into `agent/versions/*.md`, all closed in the last `days` days. Dropped rows never:
@@ -1297,14 +1305,9 @@ fn done_for_dir(
         _ => &[(Lane::Human, "human"), (Lane::Agent, "agent")],
     };
     for &(lane, name) in sheets {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let version = crate::projects::version_or_default(cur);
         let o = Origin {
             profile,

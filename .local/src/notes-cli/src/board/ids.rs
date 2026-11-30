@@ -42,14 +42,9 @@ pub(super) fn rows_by_id(
     }
     let mut out = Vec::new();
     for lane in [Lane::Human, Lane::Agent] {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let lines: Vec<&str> = content.lines().collect();
         let open = crate::sheet::open_rows(&content)
             .into_iter()
