@@ -193,6 +193,12 @@ apply_merge_drivers() {
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
   # this still merges by that union line until it updates.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('sessions/*/*-wind-down.md merge=note')
+  # A lesson file merge=union (ar-6684): every session appends a bullet to its project's file, so two
+  # hosts' appends clash at the end of it, and settle_closes settles queue items only, so the sync
+  # stopped on the conflict (CONFLICT file, a page) until a person resolved it. The builtin union driver
+  # keeps both sides' lines; a bullet both sides edited in place stays as two copies, never a loss.
+  # Set here, as the lines above are, so no peer waits on another's tracked .gitattributes.
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=union')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
     grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done

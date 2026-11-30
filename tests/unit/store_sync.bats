@@ -19,8 +19,10 @@ setup() {
   git init -q --bare -b master "$BACKUP"
   local seed="$SANDBOX/seed"
   git init -q -b master "$seed"
-  mkdir -p "$seed/queue" "$seed/bench" "$seed/daylog" "$seed/anchors" "$seed/shepherd" "$seed/dispatch"
+  mkdir -p "$seed/lessons/_archive" "$seed/queue" "$seed/bench" "$seed/daylog" "$seed/anchors" "$seed/shepherd" "$seed/dispatch"
   printf 'due 0\n' > "$seed/shepherd/.due"
+  printf '# P Lessons\n\n- **2026-11-01** base\n' > "$seed/lessons/p.md"
+  cp "$seed/lessons/p.md" "$seed/lessons/_archive/p-evidence.md"
   printf '{"could_start":0}\n' > "$seed/dispatch/headroom.json"
   printf '0\n' > "$seed/bench/findings.last"
   printf 'id: 0\n' > "$seed/shepherd/0bb7fbc0"
@@ -1331,6 +1333,27 @@ close_run() {
   assert_success
   run cat "$SANDBOX/f/.sync/lost/"queue__done__2026-11-26__k3.md.lost-*
   assert_line 'note: closed on e'
+}
+
+@test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
+  peer a; peer b
+  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+    echo '- **2026-11-29** from a' >> "$SANDBOX/a/$f"
+    echo '- **2026-11-29** from b' >> "$SANDBOX/b/$f"
+  done
+  on a
+  run on b
+  assert_success
+  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
+  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+    run show "$ORIGIN" "$f"
+    assert_line '- **2026-11-01** base'
+    assert_line '- **2026-11-29** from a'
+    assert_line '- **2026-11-29** from b'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/b/.git/info/attributes"
+  assert_line 'lessons/**/*.md merge=union'
 }
 
 @test "a clone set up with the old close driver moves to the item driver" {
