@@ -180,7 +180,10 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
 # head.files: the head's own changes (diff <mb> HEAD; nothing when absent)
-diff) case "${*: -1}" in
+# hunks.base, hunks.head: the `@@` lines of diff -U0 <mb> <base|HEAD> -- <file>, for every file (nothing
+# when absent: no readable hunk, which counts as near)
+diff) case "$*" in *' -U0 '*) case "$*" in *' HEAD -- '*) cat "$NOTES_FIXTURE/hunks.head" 2>/dev/null || true ;; *) cat "$NOTES_FIXTURE/hunks.base" 2>/dev/null || true ;; esac; exit 0 ;; esac
+  case "${*: -1}" in
   HEAD...*) cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
   *) cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
