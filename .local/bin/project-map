@@ -33,6 +33,9 @@ usage() {
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 
+# shellcheck source=../lib/project-map-scaffold.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/project-map-scaffold.sh"
+
 # splice_members <orig> <want> <name> [<dir>] -- print <orig> with trackers.<name> (and
 # paths.<dir>) taken from <want> inserted as text after each object's last member, in the
 # indent or one-line style that member uses. Fails unless the result equals <want>.
@@ -111,29 +114,6 @@ sys.stdout.buffer.write(text.encode("utf-8"))
 PY
 }
 
-SCAFFOLD_FILE="${PROJECT_MAP_SCAFFOLD:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/project-map/scaffold.json}"
-# Set once a scaffold has cut something, so a later failure can remove exactly that.
-SCAFFOLD_CREATED=""
-
-undo_scaffold() {
-  [ -z "$SCAFFOLD_CREATED" ] || rm -rf -- "$SCAFFOLD_CREATED"
-  SCAFFOLD_CREATED=""
-}
-
-# check_repo_dir <dir> -- the checks a --repo-dir must pass; prints the resolved root.
-check_repo_dir() {
-  local dir="$1" top
-  [ -d "$dir" ] || die "--repo-dir $dir is not a directory"
-  dir="$(realpath "$dir")"
-  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" \
-    || die "--repo-dir $dir is not a git checkout"
-  [ "$(realpath "$top")" = "$dir" ] || die "--repo-dir $dir is inside $top; give the checkout root"
-  if jq -e --arg p "$dir" '.paths // {} | has($p)' "$map" >/dev/null; then
-    die "--repo-dir $dir is already registered as \"$(jq -r --arg p "$dir" '.paths[$p]' "$map")\""
-  fi
-  printf '%s\n' "$dir"
-}
-
 cmd_add() {
   local name="" type="" lab="" repo="" path="" repo_dir="" branch="" scaffold=0
   [ $# -gt 0 ] || usage
@@ -173,41 +153,9 @@ cmd_add() {
     die "\"$name\" already names $owner in the registry; pick another"
   fi
 
-  # -- --scaffold: read the type's template, fix where its output will land -----------------
-  local tpl="" tpl_git="" tpl_run=() scaffold_dir="" scaffold_target=""
   if [ "$scaffold" = 1 ]; then
     [ "$in_paths" = 0 ] || die "--scaffold cuts a new project; \"$name\" is already a key in paths"
-    [ -r "$SCAFFOLD_FILE" ] || die "--scaffold: no template file at $SCAFFOLD_FILE"
-    tpl="$(jq -c --arg t "$type" '.[$t] // empty | select(type == "object")' "$SCAFFOLD_FILE" 2>/dev/null)" \
-      || die "--scaffold: $SCAFFOLD_FILE is not valid JSON"
-    [ -n "$tpl" ] || die "--scaffold: no template for type \"$type\" in $SCAFFOLD_FILE"
-    tpl_git="$(jq -r '.git // empty' <<<"$tpl")"
-    if [ -n "$tpl_git" ]; then
-      [ -z "$repo" ] && [ -z "$path" ] || die "--scaffold: a $type template cuts a whole repo; --repo and --path do not apply"
-      scaffold_dir="${repo_dir:-$(jq -r '.dest // empty' <<<"$tpl")}"
-      [ -n "$scaffold_dir" ] || die "--scaffold: the $type template names no dest; give --repo-dir <new dir>"
-      [ -n "$repo_dir" ] || scaffold_dir="${scaffold_dir/#\~/$HOME}/$name"
-      case "$scaffold_dir" in /*) ;; *) die "--scaffold: $scaffold_dir must be an absolute path" ;; esac
-      [ ! -e "$scaffold_dir" ] || die "--scaffold: $scaffold_dir already exists"
-      [ -d "$(dirname "$scaffold_dir")" ] || die "--scaffold: $(dirname "$scaffold_dir") is not a directory"
-      repo_dir="$scaffold_dir"
-    else
-      mapfile -t tpl_run < <(jq -r '.run // [] | .[]' <<<"$tpl")
-      [ "${#tpl_run[@]}" -gt 0 ] || die "--scaffold: the $type template has neither git nor run"
-      [ -z "$repo" ] && [ -z "$path" ] && [ -z "$repo_dir" ] \
-        || die "--scaffold: the $type template sets the repo and path; drop --repo, --path and --repo-dir"
-      repo="$(jq -r '.repo // empty' <<<"$tpl")"
-      path="$(jq -r '.path // empty' <<<"$tpl")"
-      path="${path//\{name\}/$name}"
-      [ -n "$repo" ] && [ -n "$path" ] || die "--scaffold: the $type template needs repo and path"
-      [ -n "$branch" ] || branch="$(jq -r '.branch // empty' <<<"$tpl")"
-      project_known "$repo" || die "--scaffold: template repo \"$repo\" is not a registry key"
-      scaffold_dir="$(project_repo_path "$repo")"
-      [ -d "$scaffold_dir/.git" ] || [ -f "$scaffold_dir/.git" ] \
-        || die "--scaffold: $repo is not checked out on this machine (${scaffold_dir:-no path})"
-      scaffold_target="$scaffold_dir/$path"
-      [ ! -e "$scaffold_target" ] || die "--scaffold: $scaffold_target already exists"
-    fi
+    scaffold_plan "$type" "$name"
   fi
 
   [ -z "$path" ] || [ -n "$repo" ] || die "--path needs --repo"
@@ -231,7 +179,7 @@ cmd_add() {
 
   # A scaffolded repo-dir does not exist yet; it is checked once it has been cut.
   if [ -n "$repo_dir" ] && [ "$scaffold" = 0 ]; then
-    repo_dir="$(check_repo_dir "$repo_dir")"
+    repo_dir="$(check_repo_dir "$repo_dir")" || exit $?
   fi
 
   if [ -n "$lab" ]; then
@@ -243,29 +191,12 @@ cmd_add() {
       || die "--lab \"$lab\" is not a notes profile ($(tr '\n' ' ' <<<"$profiles"))"
   fi
 
-  # -- scaffold: cut the code, after every check that needs nothing cut ----------------------
-  if [ "$scaffold" = 1 ]; then
-    if [ -n "$tpl_git" ]; then
-      SCAFFOLD_CREATED="$scaffold_dir"
-      git clone -q --depth 1 -- "$tpl_git" "$scaffold_dir" || { undo_scaffold; die "--scaffold: could not clone $tpl_git"; }
-      rm -rf -- "$scaffold_dir/.git"
-      git -C "$scaffold_dir" init -q -b main || { undo_scaffold; die "--scaffold: git init failed in $scaffold_dir"; }
-      repo_dir="$(check_repo_dir "$scaffold_dir")" || { undo_scaffold; exit 2; }
-      echo "scaffolded $name: $tpl_git cut into $repo_dir (history dropped, nothing committed)"
-    else
-      SCAFFOLD_CREATED="$scaffold_target"
-      local run=() a
-      for a in "${tpl_run[@]}"; do run+=("${a//\{name\}/$name}"); done
-      ( cd "$scaffold_dir" && "${run[@]}" ) || { undo_scaffold; die "--scaffold: ${run[*]} failed in $scaffold_dir"; }
-      [ -d "$scaffold_target" ] || { SCAFFOLD_CREATED=""; die "--scaffold: ${run[*]} did not make $scaffold_target"; }
-      echo "scaffolded $name: ${run[*]} in $scaffold_dir made $path (nothing committed)"
-    fi
-  fi
+  [ "$scaffold" = 0 ] || scaffold_cut "$name"
 
   # -- write: jq decides the content, a splice keeps the layout -------------------------
   # Globals, not locals: the EXIT trap runs after this function has returned.
   BACKUP="$(mktemp)"; TMP="$(mktemp)"; WANT="$(mktemp)"
-  trap 'rm -f "$BACKUP" "$TMP" "$WANT"' EXIT
+  trap 'rm -f "$BACKUP" "$TMP" "$WANT"; undo_scaffold' EXIT
   local backup="$BACKUP" tmp="$TMP" want="$WANT"
   cat "$map" > "$backup"
   jq --arg n "$name" --arg type "$type" --arg lab "$lab" --arg repo "$repo" \
@@ -297,6 +228,7 @@ cmd_add() {
     fi
   fi
 
+  SCAFFOLD_CREATED=""   # registered: from here the entry and its code stay
   local regen="${REGEN_ANCHOR:-$HOME/.claude/skills/project-index/regen-anchor.sh}"
   if [ -x "$regen" ]; then
     "$regen" "$name" >/dev/null || echo "project-map: anchor regen failed for $name (the entry stays)" >&2
