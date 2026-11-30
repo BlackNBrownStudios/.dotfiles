@@ -449,7 +449,9 @@ LOG
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
   started_item tr lab:game-agent-1 run '' human queued
-  agent-queue set tr trainee=go:glm end_reason=provider "sessions=ses_evalt" >/dev/null
+  # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
+  tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
+  agent-queue set tr trainee=go:glm end_reason=provider >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
   run provider_hold_why go
   assert_success
@@ -461,25 +463,25 @@ LOG
   assert_output --partial 'go: a run on go ended on a provider refusal'
   # A claude run after the trainee (a second session) that ended on its own provider fault is not the trainee source's refusal.
   rm -f "$PROVIDER_ENDS"
-  agent-queue set tr "sessions=ses_evalt 6943f7d6-0cd9" >/dev/null
+  tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
   provider_hold_scan
   run provider_hold_why go
   assert_failure
   # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
   rm -f "$PROVIDER_ENDS"
-  agent-queue set tr "sessions=6943f7d6-0cd9-409e-83ca-054eab88f04a" >/dev/null
+  tr_sessions 6943f7d6-0cd9-409e-83ca-054eab88f04a
   provider_hold_scan
   run provider_hold_why go
   assert_failure
   # A direct run sent back on a provider end (direct_back, ladder_back) holds its source like a trainee's.
   rm -f "$PROVIDER_ENDS"
-  agent-queue set tr trainee= direct=go:glm "sessions=ses_evald" end_reason=provider >/dev/null
+  agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
   provider_hold_scan
   run provider_hold_why go
   assert_success
   # A trainee item sent back on a non-provider end holds nothing.
   rm -f "$PROVIDER_ENDS"
-  agent-queue set tr "sessions=ses_evalt" end_reason=timeout >/dev/null
+  agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
   run provider_hold_why go
   assert_failure
