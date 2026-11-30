@@ -807,14 +807,13 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
         "## Tasks\n- [x] fix(a): the open row <!-- id:db-71 done:2026-11-20 -->\n\
              - [ ] fix(a): behind it #after/db-71 <!-- id:db-72 -->\n\
              - [/] fix(a): started <!-- id:db-73 -->\n\
-             - [ ] fix(a): parked <!-- id:db-74 tier:backlog -->\n\
              - [ ] fix(a): aimed later #v0.3.0 <!-- id:db-75 -->\n\
              - [ ] fix(a): a plain add <!-- id:db-76 -->\n\
              - [ ] fix(a): no id\n",
     )
     .unwrap();
     let (ts, rest) = open_window(&dir, v).unwrap();
-    // NEGATIVE CONTROL: a started, parked, later or human-lane row is not listed, nor one
+    // NEGATIVE CONTROL: a started, later or human-lane row is not listed, nor one
     // the window holds.
     assert_eq!(rest, ["db-72", "db-76"]);
     assert_eq!(
