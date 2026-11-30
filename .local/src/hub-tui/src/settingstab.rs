@@ -83,7 +83,11 @@ pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     for g in &page.groups {
         out.push(clip_line(
             Line::styled(
-                format!("{}  {} settings", g.title.text().to_uppercase(), g.items.len()),
+                format!(
+                    "{}  {} settings",
+                    g.title.text().to_uppercase(),
+                    g.items.len()
+                ),
                 p.dim(),
             ),
             w,

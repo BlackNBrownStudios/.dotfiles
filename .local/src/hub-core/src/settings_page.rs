@@ -454,12 +454,18 @@ mod tests {
         assert!(slack.stale && slack.overridden);
         assert_eq!(slack.level, "warn");
         assert!(
-            slack.note.full().contains("settings promote pace.PACE_SLACK_PCT"),
+            slack
+                .note
+                .full()
+                .contains("settings promote pace.PACE_SLACK_PCT"),
             "{}",
             slack.note.full()
         );
         assert!(
-            slack.note.full().contains("settings end pace.PACE_SLACK_PCT"),
+            slack
+                .note
+                .full()
+                .contains("settings end pace.PACE_SLACK_PCT"),
             "{}",
             slack.note.full()
         );
