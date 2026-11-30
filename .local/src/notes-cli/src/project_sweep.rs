@@ -908,7 +908,8 @@ Version: v0.12.1
     }
 
     // The agent board is all the work planned: every open row no item is behind sits under
-    // `### Board`, `#low`, size L, tier 3, parents, asks and rows aimed later alike. Why: a one-day weight budget
+    // `### Board`, `#low`, size L, tier 3, parents, asks and rows aimed later alike.
+    // Why: a one-day weight budget
     // parked 586 of 976 playground rows behind rows nobody starts (2026-11-23), and `#low` is
     // planned work too (909 of 973 playground rows): a nice-to-have goes to `improvements.md`.
     #[test]
