@@ -195,7 +195,7 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
 # shellcheck source=../lib/pr-slug.sh
-. "$HERE/../lib/pr-slug.sh"   # pr_item_slug: the slug adopt-prs files a stranded PR's owner item under
+. "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
 : "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
 : "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
@@ -236,7 +236,7 @@ LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
 CODEX_SESSIONS="${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}"             # Codex's rollouts, where item_end reads why a run ended
-DISPATCH_PROC="${DISPATCH_PROC:-/proc}"                                          # where codex_run_live reads a run's environment
+DISPATCH_PROC="${DISPATCH_PROC:-/proc}"                                          # where process_run_live reads a run's environment
 CODEX_ROLLOUT_JQ="${DISPATCH_CODEX_ROLLOUT_JQ:-$HOME/.local/lib/codex-rollout.jq}"
 OC_SESSION_JQ="${DISPATCH_OPENCODE_SESSION_JQ:-$HOME/.local/lib/opencode-session.jq}"
 OC_DB="${DISPATCH_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"   # the shared opencode.db, where item_end reads why a go or nim run ended

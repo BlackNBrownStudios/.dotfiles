@@ -1329,10 +1329,10 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   assert_output 0
 }
 
-@test "shape: Split: and Dup: lines naming open rows that name what they list let it land" {
+@test "shape: Split: and Dup: lines naming open or started rows that name what they list let it land" {
   printf 'a.py:10 Gov.decide 247->269 [Split: hc-1204]\nb.sh:3 copy function run_it, also c.sh:9 [Dup: hc-1205]\n' >"$NOTES_FIXTURE/shape.out"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [ ] refactor(gov): split decide and handle #of/hc-1 <!-- id:hc-1204 filed:2026-11-18 -->\n- [ ] fold run_it into c.sh <!-- id:hc-1205 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf -- '- [/] refactor(gov): split decide and handle #of/hc-1 <!-- id:hc-1204 filed:2026-11-18 -->\n- [ ] fold run_it into c.sh <!-- id:hc-1205 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
   printf 'The change.\n\nSplit: hc-1204 decide handle\nDup: hc-1205 run_it\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
@@ -1347,11 +1347,11 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   printf 'The change.\n\nSplit: ar-1 decide\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'shape failed: Split: ar-1 is not an open row on any sheet under ~/.notes/lab'
+  assert_output --partial 'shape failed: Split: ar-1 is not an open or started row on any sheet under ~/.notes/lab'
   printf 'The change.\n\nDup: hc-7 decide\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-7 is not an open row'
+  assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
   printf 'The change.\n\nSplit: hc-8\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1

@@ -245,13 +245,30 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   assert_equal "$(payload agents/testhost/summary/pager)" ''
 }
 
-@test "live sessions are counted by agent-panel glyph" {
-  printf 'a:1\t~\tp1\tt1\nb:1\t!\tp2\tt2\nc:1\t✓\tp3\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
+# sessions_figures <headline> <working> <need you>: the lease host's cards document, with the Sessions figures.
+sessions_figures() {
+  overview_stub 'exit 1'
+  cards_stub "{\"state\":\"ok\",\"figures\":{\"sessions_headline\":$1,\"sessions_working\":$2,\"sessions_need_you\":$3},\"sections\":[]}"
+}
+
+@test "the sessions figures are hub-core's, every host, not a count of this host's panes" {
+  # Three panes here, but the Sessions card counts 9 over every host: the sensor says 9.
+  printf 'a:1\t~\tp1\tt1\nb:1\t!\tp2\tt2\nc:1\t\xe2\x9c\x93\tp3\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
+  sessions_figures 9 4 2
   run "$PUB" --quiet
   p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r .state <<< "$p")" 3
-  assert_equal "$(jq -r .working <<< "$p")" 1
-  assert_equal "$(jq -r .attention <<< "$p")" 1
+  assert_equal "$(jq -r .state <<< "$p")" 9
+  assert_equal "$(jq -r .working <<< "$p")" 4
+  assert_equal "$(jq -r .attention <<< "$p")" 2
+  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 3
+}
+
+@test "a host that reads no cards publishes no session figure, never a pane count" {
+  printf 'a:1\t~\tp1\tt1\nb:1\t!\tp2\tt2\n' > "$NOTES_FIXTURE/agent-panel.list"
+  run "$PUB" --quiet
+  p="$(payload agents/testhost/summary/sessions)"
+  assert_equal "$(jq -c '[.state, .working, .attention]' <<< "$p")" '[null,null,null]'
+  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 2
 }
 
 @test "sessions are grouped per project like the waybar module, most urgent status wins" {
@@ -280,8 +297,8 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   # a session the document has not seen yet has no bucket; it is never guessed
   assert_equal "$(jq -r '.sessions[1].bucket' <<< "$p")" null
   # every bucket the document counts is named, an empty one as 0, so a reader keyed on the
-  # bucket never keeps an emptied bucket's last count
-  assert_equal "$(jq -c -S .buckets <<< "$p")" '{"NEEDS":1,"STALLED":0,"unknown":1}'
+  # bucket never keeps an emptied bucket's last count; the counts are the document's own
+  assert_equal "$(jq -c -S .buckets <<< "$p")" '{"NEEDS":1,"STALLED":0,"unknown":0}'
   assert_equal "$(jq -r .fleet_state_at <<< "$p")" 2026-10-28T20:00:00Z
   assert_equal "$(jq -r .needs <<< "$(payload agents/testhost/sessions/platform)")" 1
 }
@@ -294,13 +311,13 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   run "$PUB" --quiet
   assert_success
   p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r .state <<< "$p")" 1
+  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 1
   assert_equal "$(jq -r '.sessions[0].target' <<< "$p")" a:1
   assert_equal "$(payload agents/testhost/sessions/dotfiles)" ''
   # negative control: manual alone is still a session
   jq '.sessions[0].labels = ["manual"]' "$XDG_STATE_HOME/fleet/state.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$XDG_STATE_HOME/fleet/state.json"
   run "$PUB" --quiet
-  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/summary/sessions)")" 2
+  assert_equal "$(jq -r '.sessions | length' <<< "$(payload agents/testhost/summary/sessions)")" 2
 }
 
 @test "no fleet state document: sessions still publish, with no bucket" {
@@ -308,7 +325,7 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   run "$PUB" --quiet
   assert_success
   p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r .state <<< "$p")" 1
+  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 1
   assert_equal "$(jq -r '.sessions[0].bucket' <<< "$p")" null
   assert_equal "$(jq -c .main_red <<< "$p")" '[]'
 }

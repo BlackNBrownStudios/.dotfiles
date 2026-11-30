@@ -222,7 +222,8 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0">Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Rows<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
   assert.match(over, /^<div data-pin="overview">/, "Overview shows");
-  for (const id of ["rows", "releases", "stage", "activity"]) assert.match(pinOf(pane, id), new RegExp(`^<div data-pin="${id}" hidden>`), `${id} is hidden`);
+  for (const id of ["releases", "stage", "activity"]) assert.match(pinOf(pane, id), new RegExp(`^<div data-pin="${id}" hidden>`), `${id} is hidden`);
+  assert.equal(pinOf(pane, "rows"), "", "Rows is #p-board alone: its head, with New row, is board.js's bHead");
   // Needs you: each kind a shut fold with the inner tab that acts on it.
   assert.match(over, /id="sec-p-needs">Needs you <span class="n">5<\/span><\/h2>/);
   assert.match(over, /<details class="cfold" data-k="pg:need:verify"><summary><b>1 epic landed with no live proof<\/b><\/summary><div>verify: Saves/);
@@ -472,6 +473,25 @@ test("Board reads every project's rows under its own view, and leaves them behin
   vm.runInContext(`pst.data = input.data; pOpen("bnb/demo");`, ctx);
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"));
+});
+
+test("Board's head is its title and New row, and no add form is drawn above the tiles (ui.md rule 7)", async () => {
+  box("b-new").open = false; // the stub's dialog is shut, so its fields are drawn
+  const all = await onBoard();
+  assert.match(all.rows, /^<div id="board-head"><div class="kb-phead"><h2 class="sec" id="sec-board">Board<\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="b-new">New row<\/button>/,
+    "the head comes first, its one action on it");
+  assert.ok(all.rows.indexOf('id="board-head"') < all.rows.indexOf('id="board-tiles"'), "then the tiles (ui.md rule 8)");
+  assert.doesNotMatch(all.rows, /id="b-text"|qadd/, "the add form is the dialog's, not the page's");
+  assert.match(box("b-new-body").innerHTML, /<label>Row<input id="b-text"[^>]*autofocus><\/label>.*<label>Project<select id="b-proj">/s, "the dialog holds the fields");
+});
+
+test("New row opens before the board is read, or when the read fails: its fields are drawn with no projects yet", async () => {
+  await onBoard();
+  box("b-new").open = false;
+  box("b-new-body").innerHTML = "";
+  vm.runInContext(`bst.feed = null; bst.controlsKey = "x"; renderBoard();`, ctx);
+  assert.match(box("b-new-body").innerHTML, /<input id="b-text"[^>]*>.*<select id="b-proj"><option value="">Pick one<\/option><\/select>/s,
+    "a head button with no dialog behind it does nothing when clicked");
 });
 
 test("a Board answer that lands after the inner tab changed is dropped", async () => {

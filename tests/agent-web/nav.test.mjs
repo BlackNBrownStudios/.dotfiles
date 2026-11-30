@@ -136,7 +136,7 @@ test("a reader's input or a new pending section ends the hold, and a hold never 
   vm.runInContext('st.tab = "log"; st.section = "tests"; seekSection()', ctx);
   assert.equal(tests.scrolled, 1);
   // The reader opens a fold above Tests: no scroll, but a click.
-  for (const f of heard.pointerdown) f();
+  for (const f of heard.pointerdown) f({ target: doc }); // a browser always passes the event
   offset = 700;
   vm.runInContext("seekSection()", ctx);
   assert.equal(tests.scrolled, 1, "input ended the hold");

@@ -1099,13 +1099,17 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 }
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
-/// queued time. `all` is every active item plus today's finished ones. `all` and `active` come
-/// from the runner's `Memo` when it has one.
+/// queued time. `all` is every active item plus today's finished ones. Every state but `done`
+/// comes from the runner's `Memo` when it has one.
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
             "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.items(runner).map(|a| active(&a)),
+            "waiting" => return memo.items(runner).map(|a| in_state(&a, State::Waiting)),
+            "running" => return memo.items(runner).map(|a| in_state(&a, State::Running)),
+            "review" => return memo.items(runner).map(|a| in_state(&a, State::Review)),
+            "queued" => return memo.items(runner).map(|a| in_state(&a, State::Queued)),
             _ => {}
         }
     }
@@ -1173,6 +1177,12 @@ pub fn active(items: &[Item]) -> Vec<Item> {
         .filter(|i| i.state != State::Done)
         .cloned()
         .collect()
+}
+
+/// The items `list(runner, <state>)` returns for one active state, picked from a list that holds
+/// them: agent-queue's `--state` filters the same collect, in the same order.
+pub fn in_state(items: &[Item], state: State) -> Vec<Item> {
+    items.iter().filter(|i| i.state == state).cloned().collect()
 }
 
 /// The local date `days` before today, as `list_since` takes it.

@@ -33,3 +33,19 @@ test("every tab draws its section heads through secHead", () => {
   }
   assert.deepEqual(bad, [], "a hand-written section head; use secHead(id, title, count)");
 });
+
+// ui.md rule 7: a create or edit form opens from the page head's action in web-kit's dialog,
+// never drawn inline above a view's tiles. `qadd` is the inline composer's class. The files left
+// move in P2 of epic ar-6924, which empties this list.
+const INLINE_FORMS_LEFT = ["costs.js", "queue.js", "releases.js"];
+
+test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {
+  const bad = [];
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
+    readFileSync(new URL(f, dir), "utf8").split("\n").forEach((l, i) => {
+      if (/class="[^"]*\bqadd\b/.test(l) && !INLINE_FORMS_LEFT.includes(f)) bad.push(`${f}:${i + 1} inline form`);
+      if (/class="kb-phead|<dialog\b/.test(l)) bad.push(`${f}:${i + 1} hand-built head or dialog`);
+    });
+  }
+  assert.deepEqual(bad, [], "open the form from pageHead's action in kbUi.dialog (ui.md rule 7)");
+});

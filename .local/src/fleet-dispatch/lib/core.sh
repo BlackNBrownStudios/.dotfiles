@@ -254,6 +254,17 @@ row_line() {
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
 
+# harness_profiled <harness> -> the harness name a run-type profile lists for it: itself, else its launcher (a map
+# entry like lazer-reserve, launched by claude-lazer, behaves as the launcher's profile). Nothing, rc 1, when
+# neither is in a profile: no profile reads such a harness.
+harness_profiled() {
+  local h
+  for h in "$1" "$(harness_launcher "$1")"; do
+    run_type_of_harness "$h" >/dev/null 2>&1 && { printf '%s\n' "$h"; return 0; }
+  done
+  return 1
+}
+
 # harness_source <harness> -> the source its runs spend, its `source` in the map (a row of claude-acct's
 # sources file; claude-acct is the one reader of how much that source has left).
 harness_source() { jq -r --arg h "$1" '.harnesses[$h].source // empty' "$HARNESSES" 2>/dev/null; }
