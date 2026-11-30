@@ -163,8 +163,8 @@ AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
 # from a copy, as in the tests); AGENT_QUEUE_PROJECT_MAP points it at another map.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$AQ_BIN/../../.config/shared-hooks/project-name.sh}"
-AQ_MAP="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
-PROJECT_MAP_FILE="$AQ_MAP"
+PROJECT_MAP_FILE="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
+AQ_MAP="$PROJECT_MAP_FILE"
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
