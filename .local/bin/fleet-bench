@@ -8209,7 +8209,7 @@ canary_matrix() {
     { say "canary matrix: $BENCH_MATRIX is not a matrix (kinds, stacks, modes)"; return 2; }
   # The harness's map entry adds what route() refuses it: a stack every project of which its projects
   # allowlist leaves out (harness_project_why, failing closed as route() does), and plan items (takes_plan).
-  # A harness the map does not have (claude) adds none.
+  # A harness whose entry lists every capability (claude) adds none.
   hd='{}' xstacks='[]'
   if [ -e "$BENCH_HARNESSES" ]; then
     # lacks: each capability of the map's vocabulary the entry does not list, with its stack or mode.

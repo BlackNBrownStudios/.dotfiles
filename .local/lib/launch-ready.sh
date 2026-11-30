@@ -23,6 +23,7 @@ launch_ready() {
           (if ($e.ready.text | type) == "object" and all($e.ready.text[]; type == "string") then "ok\t" + ($e.ready.text[$m] // "")
            else "unread\tits ready text is not an object of strings" end)
         else "unread\tits ready signal is not pane-text or none" end' "$1" 2>/dev/null) || v=$'unread\tthe map cannot be read'
+  [ -n "$v" ] || v=$'unread\tthe map is empty'
   case "${v%%$'\t'*}" in
     ok) printf '%s' "${v#*$'\t'}"; return 0 ;;
   esac

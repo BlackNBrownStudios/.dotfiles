@@ -307,7 +307,7 @@ gateway_launch() {
   jq -e --arg h "$harness" '.harnesses | has($h)' "$HARNESSES" >/dev/null || { say "start: unknown harness: $harness"; return 2; }
   [ -n "$model" ] || { say "start: harness $harness needs --model, or a model: on the item"; return 2; }
   id=$(jq -r --arg h "$harness" --arg m "$model" '.harnesses[$h].models[$m] // empty' "$HARNESSES")
-  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }; set_ready "$harness" ''   # claude-lazer's mode sets it again below
+  [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }; [ "$(harness_launcher "$harness")" = claude-lazer ] || set_ready "$harness" ''   # claude-lazer's launch_mode states its own
   # The backstop to route(): a hand --harness start reaches here without it.
   proj=$(jq -r '.project // ""' <<<"$it")
   pwhy=$(harness_project_why "$HARNESSES" "$harness" "$proj") ||

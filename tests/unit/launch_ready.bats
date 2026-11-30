@@ -72,4 +72,8 @@ setup() {
   run launch_ready "$BATS_TEST_TMPDIR/absent.json" claude plan
   assert_failure 2
   assert_output "the map cannot be read (ready in $BATS_TEST_TMPDIR/absent.json)"
+  : > "$BATS_TEST_TMPDIR/empty.json"
+  run launch_ready "$BATS_TEST_TMPDIR/empty.json" claude plan
+  assert_failure 2
+  assert_output "the map is empty (ready in $BATS_TEST_TMPDIR/empty.json)"
 }

@@ -395,7 +395,7 @@ launch_pass() {
   tag_pane $(( $(date +%s) + FLEET_SHEPHERD_LEASE_MIN * 60 )) "$pane"
   ready=$(launch_ready "${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}" claude bypassPermissions) ||
     { echo "$NAME: the pass pane is not waited on, claude's ready is unknown: $ready" >&2; return 0; }
-  claude-acct trust "$SERVER" "$pane" "$ready" >/dev/null 2>&1 ||
+  [ -z "$ready" ] || claude-acct trust "$SERVER" "$pane" "$ready" >/dev/null 2>&1 ||
     echo "$NAME: claude did not show \"$ready\"; look at the pane: $ATTACH" >&2
 }
 
