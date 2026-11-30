@@ -20,6 +20,7 @@ use serde::Serialize;
 
 use crate::actions::{self, Action};
 use crate::alertmanager::Firing;
+use crate::display::Shown;
 use crate::fix_owner::fix_owner;
 use crate::fleet::runner::{self, Watch};
 use crate::holds::{self, Hold};
@@ -52,7 +53,7 @@ pub struct Alert {
     /// table holds only because it is red.
     pub sev: String,
     /// The watch's name, or the red item as Prometheus words it.
-    pub what: String,
+    pub what: Shown,
     /// The watch's `project:`, else the project of its fix item's queue item; empty for a
     /// fleet-wide watch or a red nothing files a fix for.
     pub project: String,
@@ -169,7 +170,7 @@ impl Row for Alert {
         };
         match col {
             "sev" => text(&self.sev),
-            "what" => text(&self.what),
+            "what" => text(self.what.full()),
             "project" => text(&self.project),
             "system" => text(&self.system),
             "source" => text(&self.source),
@@ -200,8 +201,8 @@ impl Row for Alert {
 
     fn text(&self) -> String {
         [
-            &self.sev,
-            &self.what,
+            self.sev.as_str(),
+            self.what.full(),
             &self.project,
             &self.system,
             &self.source,
@@ -210,12 +211,11 @@ impl Row for Alert {
             &self.about,
             &self.place,
         ]
-        .map(String::as_str)
         .into_iter()
         .chain(
             self.pages
                 .iter()
-                .flat_map(|p| [p.what.as_str(), p.place.as_str(), p.about.as_str()]),
+                .flat_map(|p| [p.what.full(), p.place.as_str(), p.about.as_str()]),
         )
         .collect::<Vec<_>>()
         .join("\n")
@@ -559,7 +559,7 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
         kind,
         sev_rank(&a.sev),
         a.since.unwrap_or(i64::MAX),
-        a.what.clone(),
+        a.what.full().to_string(),
     )
 }
 
@@ -599,9 +599,9 @@ fn am_row(f: &Firing) -> Alert {
     Alert {
         sev: am_sev(&f.severity).into(),
         what: if f.summary.is_empty() {
-            f.name.clone()
+            Shown::note(&f.name)
         } else {
-            f.summary.clone()
+            Shown::note(f.summary.full())
         },
         source: ALERTMANAGER.into(),
         since: f.since,
@@ -645,7 +645,7 @@ fn am_rows(list: &[Firing]) -> Vec<Alert> {
                 .to_string();
             Alert {
                 sev,
-                what: name.to_string(),
+                what: Shown::note(name),
                 source: ALERTMANAGER.into(),
                 since: pages.iter().filter_map(|p| p.since).min(),
                 about,
@@ -667,7 +667,7 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .map(|item| {
             let mut a = Alert {
                 sev: "high".into(),
-                what: item,
+                what: Shown::note(&item),
                 source: "infra".into(),
                 ..Default::default()
             };
@@ -686,7 +686,7 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .map(|h| {
             let mut a = Alert {
                 sev: "high".into(),
-                what: format!("hold {}", h.resource),
+                what: Shown::note(&format!("hold {}", h.resource)),
                 source: HOLD.into(),
                 since: h.since,
                 about: h.reason.clone(),
@@ -718,8 +718,8 @@ fn add_holds(
         // Its Prometheus twin too: red_now adds it while the watch's own state file lags.
         let watch = format!("watch {HOLD_WATCH}");
         firing.retain(|a| match a.source.as_str() {
-            "sentinel" => a.error() || a.what != HOLD_WATCH,
-            "red_now" => a.what.replace('_', "-") != watch,
+            "sentinel" => a.error() || a.what.full() != HOLD_WATCH,
+            "red_now" => a.what.full().replace('_', "-") != watch,
             _ => true,
         });
     }
@@ -783,7 +783,7 @@ pub fn join(
         };
         let mut a = Alert {
             sev: label(&w.severity).to_string(),
-            what: w.name.clone(),
+            what: Shown::note(&w.name),
             project: w.project.clone(),
             system: w.system.clone(),
             source: "sentinel".into(),
@@ -814,14 +814,14 @@ pub fn join(
                 .filter(|n| {
                     firing
                         .iter()
-                        .any(|a| a.source == "sentinel" && a.what.replace('_', "-") == *n)
+                        .any(|a| a.source == "sentinel" && a.what.full().replace('_', "-") == *n)
                 });
             if watch.is_some() {
                 continue;
             }
             let mut a = Alert {
                 sev: "high".into(),
-                what: item.clone(),
+                what: Shown::note(item),
                 source: "red_now".into(),
                 ..Default::default()
             };
@@ -942,12 +942,12 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
     let (trip, error) = (n("TRIP"), n("ERROR"));
     (!mine.is_empty()).then(|| {
         crate::releases::Badge {
-            says: format!(
+            says: Shown::note(&format!(
                 "{} watch{}, {} firing",
                 mine.len(),
                 if mine.len() == 1 { "" } else { "es" },
                 trip + error
-            ),
+            )),
             level: if trip > 0 {
                 crate::releases::Level::Bad
             } else if error > 0 {

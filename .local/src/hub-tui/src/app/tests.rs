@@ -194,7 +194,7 @@ fn proposal(id: &str, stream: &str) -> Proposal {
         id: id.into(),
         stream: stream.into(),
         project: "dotfiles".into(),
-        title: format!("Do {id}"),
+        title: hub_core::display::Shown::name(&format!("Do {id}")),
         why: "it costs".into(),
         verb: "queue".into(),
         does: "agent-queue add --project dotfiles -- x".into(),

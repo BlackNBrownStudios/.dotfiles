@@ -43,7 +43,7 @@ const fixes = {
   summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m",
 };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
-const alert = (what, o = {}) => ({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
+const alert = (what, o = {}) => ({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "trip", n: 1 }, { name: "error", n: 1 }, { name: "no owner", n: 1 }],
   columns: ["sev", "what", "project", "system", "source", "since", "owner", "state"].map(col), facets: [] };

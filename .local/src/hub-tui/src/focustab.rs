@@ -60,7 +60,7 @@ fn brief(b: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
     for s in &b.sections {
         if !s.title.is_empty() {
             out.push(clip_line(
-                Line::styled(format!("  {}", s.title), p.head()),
+                Line::styled(format!("  {}", s.title.full()), p.head()),
                 w,
             ));
         }
@@ -155,7 +155,7 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
         if s.title.is_empty() {
             "Top".into()
         } else {
-            s.title.clone()
+            s.title.text().to_string()
         }
     }));
     if !rest.is_empty() {

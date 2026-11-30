@@ -624,7 +624,7 @@ mod tests {
             id: 7,
             attempt: 1,
             workflow: "Build".into(),
-            title: "Build".into(),
+            title: crate::display::Shown::name("Build"),
             event: "push".into(),
             state: "red".into(),
             level: Level::Bad,

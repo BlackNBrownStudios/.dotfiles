@@ -707,7 +707,7 @@ mod tests {
             id: id.into(),
             stream: "ci-failures".into(),
             project: "unity-core-playground".into(),
-            title: format!("Fix {id}"),
+            title: hub_core::display::Shown::name(&format!("Fix {id}")),
             created: created.into(),
             ..Default::default()
         };

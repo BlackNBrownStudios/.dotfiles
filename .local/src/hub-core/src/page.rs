@@ -34,7 +34,7 @@ pub struct EpicLine {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Wave {
     pub id: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     /// The epic's own weighted done share; None when its leaves carry no weight.
     pub percent: Option<u32>,
     pub more: usize,
@@ -56,7 +56,7 @@ pub struct Gate {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct NeedGroup {
     pub kind: String,
-    pub says: String,
+    pub says: crate::display::Shown,
     pub items: Vec<String>,
 }
 
@@ -244,7 +244,7 @@ fn weighted<'a>(epics: impl IntoIterator<Item = &'a Epic>) -> Option<u32> {
 /// feature is linked (`lifecycle.md`, "What an epic is"); every other epic is a feature. Case
 /// aside, as the writer (`notes-cli` `standing::find`) matches it.
 pub fn is_standing(e: &Epic) -> bool {
-    standing(&e.title, &e.system)
+    standing(e.title.full(), &e.system)
 }
 
 /// [`is_standing`] on an epic's title and system, for a reader holding no [`Epic`].
@@ -257,7 +257,7 @@ pub fn standing(title: &str, system: &str) -> bool {
 
 /// An epic's line on its system: title, percent, step, brief, plan phases, rows, PRs, ETA and track.
 pub fn epic_line(e: &Epic, now: i64) -> String {
-    let mut s = e.title.clone();
+    let mut s = e.title.full().to_string();
     if let Some(p) = weighted([e]) {
         s += &format!("  {p}%");
     }
@@ -318,7 +318,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
         .map(|e| {
             format!(
                 "verify: {} ({} of {} rows landed, no live proof)",
-                e.title,
+                e.title.full(),
                 e.done,
                 e.done + e.open
             )
@@ -339,20 +339,20 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
     if !verify.is_empty() {
         out.push(NeedGroup {
             kind: "verify".into(),
-            says: format!(
+            says: crate::display::Shown::note(&format!(
                 "{} landed with no live proof",
                 crate::display::fmt::counted(verify.len(), "epic")
-            ),
+            )),
             items: verify,
         });
     }
     if !plans.is_empty() {
         out.push(NeedGroup {
             kind: "plan".into(),
-            says: format!(
+            says: crate::display::Shown::note(&format!(
                 "{} with no epic",
                 crate::display::fmt::counted(plans.len(), "plan")
-            ),
+            )),
             items: plans,
         });
     }
@@ -365,13 +365,13 @@ fn stage_group(p: &Page) -> Option<NeedGroup> {
     let g = p.gate.as_ref().filter(|g| g.fail + g.human > 0)?;
     Some(NeedGroup {
         kind: "stage".into(),
-        says: format!(
+        says: crate::display::Shown::note(&format!(
             "{} {} {} failing, {} for a human",
             g.fail,
             g.stage,
             crate::display::fmt::noun(g.fail as usize, "check", "checks"),
             g.human
-        ),
+        )),
         items: p
             .next_rows
             .iter()
@@ -775,7 +775,7 @@ pub fn status_line(p: &Page, c: &Card, playtest_open: usize) -> String {
         .filter_map(|s| {
             let w = s.wave.as_ref()?;
             let name = if s.id.is_empty() { "no system" } else { &s.id };
-            let mut t = format!("{name} on \"{}\"", w.title);
+            let mut t = format!("{name} on \"{}\"", w.title.full());
             if let Some(pc) = w.percent {
                 t += &format!(" {pc}%");
             }
@@ -1079,7 +1079,7 @@ mod tests {
         let groups: Vec<(&str, &str, usize)> = p
             .need_groups
             .iter()
-            .map(|g| (g.kind.as_str(), g.says.as_str(), g.items.len()))
+            .map(|g| (g.kind.as_str(), g.says.full(), g.items.len()))
             .collect();
         assert_eq!(
             groups,
@@ -1172,7 +1172,7 @@ mod tests {
     #[test]
     fn a_standing_epic_is_its_system_to_standard_case_aside_as_the_writer_matches_it() {
         let e = |title: &str, system: &str| Epic {
-            title: title.into(),
+            title: crate::display::Shown::title(title),
             system: system.into(),
             ..Default::default()
         };

@@ -447,7 +447,7 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Running {
     pub slug: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<String>,
@@ -511,7 +511,7 @@ impl crate::table::Row for Running {
         use crate::table::Val;
         let text = |s: Option<&str>| s.map_or(Val::None, Val::word);
         match col {
-            "item" => text(Some(&self.title)),
+            "item" => text(Some(self.title.full())),
             "project" => text(Some(&self.project)),
             "row" => text(self.row.as_deref()),
             "epic" => text(self.epic.as_deref()),
@@ -569,7 +569,7 @@ impl crate::table::Row for Running {
     fn text(&self) -> String {
         let next = self.phases.as_ref().and_then(|p| p.next.as_deref());
         [
-            Some(self.title.as_str()),
+            Some(self.title.full()),
             Some(self.slug.as_str()),
             Some(self.project.as_str()),
             self.row.as_deref(),
@@ -849,7 +849,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: i.title(),
+                title: crate::display::Shown::name(&i.title()),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
