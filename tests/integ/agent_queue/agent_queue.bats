@@ -2873,8 +2873,7 @@ nrun() {
 }
 
 @test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {
-  story_notes
-  unset AGENT_CALLER_FAKE # the human at a terminal
+  story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   run "$AQ" add --project game --priority urgent --slug u1 "fix it now"
   assert_success
   assert_called 'fleet-dispatch start --item u1'
@@ -2970,8 +2969,7 @@ nrun() {
 }
 
 @test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
-  story_notes
-  unset AGENT_CALLER_FAKE # the human at a terminal
+  story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
@@ -2986,8 +2984,7 @@ nrun() {
 }
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
-  unset AGENT_CALLER_FAKE # the human at a terminal
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"; unset AGENT_CALLER_FAKE # the human at a terminal
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (independent)' > "$SANDBOX/ch.md"
   run "$AQ" add --plan "$SANDBOX/ch.md" --project level --slug ch
   assert_success

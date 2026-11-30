@@ -2924,8 +2924,7 @@ already"
 # row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
-  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows (a runner's go to the outbox)
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
   # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
   ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
   dir="$HOME/.notes/lab/projects/current/game"

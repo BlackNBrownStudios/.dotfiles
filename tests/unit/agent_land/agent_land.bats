@@ -703,8 +703,7 @@ EOS
 }
 
 @test "--admin through an item with no origin is refused when the caller is a session, not the human (ar-6083, ar-6691)" {
-  # ship carries no origin, as an item a session files itself with --running does. The caller kind is derived from
-  # the process tree (agent-panel caller); the stub answers a session working launcher.
+  # ship carries no origin, as an item a session files itself with --running does; the caller is the session on launcher.
   item launcher
   "$SANDBOX/bin/agent-queue" set launcher origin=run >/dev/null
   AGENT_CALLER_FAKE='{"kind":"session","item":"launcher","claude":true}' run "$LAND" 42 --item ship --admin
@@ -2260,8 +2259,7 @@ EOF2
 }
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
-  real_notes_board
-  export AGENT_CALLER_FAKE='{"kind":"human"}' # the person at a terminal: their own rows are filed, a runner's go to the outbox
+  real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
   notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
@@ -2285,8 +2283,7 @@ EOF2
 }
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
-  real_notes_board
-  export AGENT_CALLER_FAKE='{"kind":"human"}' # the person at a terminal: their own rows are filed, a runner's go to the outbox
+  real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
   notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
