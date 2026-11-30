@@ -9124,15 +9124,15 @@ reap_replays() {
   done
 }
 
-# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's
-# session closed ok reads closed here, not running. A worker's session closes its item in its own
-# clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
-# copy makes a second close of the same item, a merge conflict that stops the peer's sync
-# (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
+# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's session closed ok reads closed here, not running.
+# A worker's session closes its item in its own clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
+# copy makes a second close of the same item, a merge conflict that stops the peer's sync (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
+# It runs a full sync, never `--now`, for board_fresh's reason: a clean `--now` fetches nothing, so the age check passed on the last write's push
+# and a reap requeued the stale running copy of an item razer-laptop had closed two minutes before (after-deploy-3792-ce29a78-dotfiles, 2026-11-27, ar-6542).
 # The check, not store-sync's exit code, is the verdict (worker_store_pull): a SKIP or BACKUP exits 0.
 store_fresh() {
   if [ -z "${REAP_FRESH:-}" ]; then
-    if timeout "$WORKER_PULL_SECS" store-sync --now </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
+    if timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
       REAP_FRESH=yes
     else
       REAP_FRESH=no
