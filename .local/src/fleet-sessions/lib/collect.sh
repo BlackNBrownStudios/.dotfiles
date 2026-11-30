@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 
-# collect_sources: read the queue and the panel into collect's locals (qjson qhand qheld qitems items panel off qblind restored), by dynamic scope.
+# collect_sources: read the queue and the panel into collect's locals (qjson qhand qheld qitems items panel off qblind restored, and q_index's), by dynamic scope.
 # The queue is read once, into $CACHE/qall, and indexed (q_index) for the rows' slices (q_row).
 collect_sources() {
   PROC_SNAP="$CACHE/procs"   # live_wait reads /proc into it on its first call
@@ -51,18 +51,20 @@ collect_sources() {
   restored="$(restored_panes "$panel")"
 }
 
-# q_index <queue jsonl>: index the pass's one queue read into QLINE, QVALID, QIDX and QLIVE (the entry point's globals).
+# q_index <queue jsonl>: index the pass's one queue read into collect's locals, by dynamic scope: qline (each item's JSON
+# line, in queue order), qvalid (its validate: slug by line), qidx (the line numbers of each slug, associative) and
+# qlive (the line numbers of every item not done).
 # A row reads its slice (q_row), never the whole file: a week of items is 3,500 lines and 7.5 MB, and each row passed it
 # through arguments and here-strings into ten jq calls, 45s of a 61-row pass (ar-6918). The \x1f split keeps an empty
 # validate: a field (a tab IFS would fold it), and tojson holds no raw \x1f. A file, not a pipe: read buffers a file.
 q_index() {
   local i=0 st slug v json
-  QLINE=() QVALID=() QLIVE="" QIDX=()
+  qline=() qvalid=() qlive="" qidx=()
   jq -r '"\(.state // "")\u001f\(.slug // "")\u001f\(.validate // "")\u001f\(tojson)"' "$1" > "$CACHE/qindex" 2>/dev/null || :
   while IFS=$'\x1f' read -r st slug v json; do
-    QLINE[i]="$json" QVALID[i]="$v"
-    [ "$st" = "done" ] || QLIVE+=" $i"
-    [ -z "$slug" ] || QIDX["$slug"]+=" $i"
+    qline[i]="$json" qvalid[i]="$v"
+    [ "$st" = "done" ] || qlive+=" $i"
+    [ -z "$slug" ] || qidx["$slug"]+=" $i"
     i=$((i + 1))
   done < "$CACHE/qindex"
 }
@@ -74,23 +76,23 @@ q_index() {
 q_row() {
   local -a pick=() own=()
   local s i j
-  for i in $QLIVE; do pick[i]=1; done
+  for i in $qlive; do pick[i]=1; done
   [ "${1:--}" = - ] || IFS=, read -ra own <<<"$1"
   for s in "${own[@]}"; do
     [ -n "$s" ] || continue
-    for i in ${QIDX[$s]-}; do
+    for i in ${qidx[$s]-}; do
       pick[i]=1
-      [ -z "${QVALID[i]}" ] || for j in ${QIDX[${QVALID[i]}]-}; do pick[j]=1; done
+      [ -z "${qvalid[i]}" ] || for j in ${qidx[${qvalid[i]}]-}; do pick[j]=1; done
     done
   done
-  for i in "${!pick[@]}"; do printf '%s\n' "${QLINE[i]}"; done
+  for i in "${!pick[@]}"; do printf '%s\n' "${qline[i]}"; done
 }
 
 # q_items <slug> -> every queue line of that slug, in queue order.
 q_items() {
   local i
   [ -n "${1:-}" ] || return 0
-  for i in ${QIDX[$1]-}; do printf '%s\n' "${QLINE[i]}"; done
+  for i in ${qidx[$1]-}; do printf '%s\n' "${qline[i]}"; done
 }
 
 # collect_fields <line>: the panel row's own fields and its transcript time-use, read into the row locals.
@@ -416,7 +418,9 @@ collect() {
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
   heavy="$(heavy_panes)"; so_canon_init "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null || :
-  local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qblind=
+  local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qblind= qlive=
+  local -a qline=() qvalid=()
+  local -A qidx=()
   collect_sources
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; parked_lines "$panel"; remote_panel_lines; } | while IFS= read -r line; do

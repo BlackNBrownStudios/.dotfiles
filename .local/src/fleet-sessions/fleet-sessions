@@ -265,11 +265,6 @@ NUDGES="$LEDGER/nudges.jsonl"
 # roots are read once per process (STORE_TOPS), as this runs per session and per edited repo.
 STORE_TOPS=""
 
-# The pass's one queue read, indexed by q_index for the rows (q_row, q_items): each item's JSON line in queue order,
-# its validate: slug by line, the line numbers of each slug, and the line numbers of every item not done.
-QLINE=() QVALID=() QLIVE=""
-declare -A QIDX=()
-
 # park_pane_gone <ledger> -> 0 when the ledger's tmux server answers and its pane is gone, or sits in a
 # session created after the park. A park keeps its pane (held dead, or a shell), so neither can be the
 # parked pane: the server restarted, and pane ids restart with it, so the same id may be a live claude's
