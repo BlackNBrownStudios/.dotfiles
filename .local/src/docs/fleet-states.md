@@ -165,7 +165,7 @@ Each fact the fleet's scripts share has one writer, and every other script reads
 
 Debt is a known copy that is still to be removed. A copy that is not in the Debt cell fails the gate; so does a Debt entry that no longer holds a copy (delete it), and so does a total above `Debt pinned`. Each entry is `` `path` (ar-N) ``, naming the open board row that removes it, so debt only shrinks: a new copy cannot be added, only a listed one removed, and the pin drops with it. The pin rises only in the PR that adds a row, widens its regex or widens the trees scanned, for the copies that change finds on that day; a later copy of any owned fact fails. An entry ending in `/` names a split tool's folder (`.local/src/<tool>/`, fleet-split's layout), which covers every file under it; a writer in a split tool folder exempts the whole folder, since the split moved the tool's functions between files and made no new copy.
 
-Debt pinned: 72
+Debt pinned: 71
 
 A writer or pin spelled `private:<...>` is in the private repo: the writer resolves there, a pin is a quoted test name in its `tests/*.sh`, and the row is checked only where that repo is checked out.
 
