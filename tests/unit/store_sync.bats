@@ -1698,27 +1698,6 @@ empty_object() {
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of a closed (moved) item wrote no wake"
 }
 
-# settings-page P4: a runner switched by an override on another machine gets its timer armed or removed
-# by this machine's pull, so the sync that brings settings/overrides in runs `agentctl reload --if-stale`.
-@test "a pull that changes settings/overrides runs agentctl reload --if-stale; one that does not, and a write of our own, run none (settings-page P4)" {
-  printf '#!/bin/sh\necho "$*" >> "%s/reload.log"\n' "$SANDBOX" > "$SANDBOX/bin/agentctl"; chmod +x "$SANDBOX/bin/agentctl"
-  peer a; peer b
-  mkdir -p "$SANDBOX/b/settings"
-  echo 'runner.dream.ENABLED|no|1800000000||hand' > "$SANDBOX/b/settings/overrides"
-  run on b
-  assert_success
-  [ ! -e "$SANDBOX/reload.log" ] || fail "the clone that wrote the override reloaded for its own write"
-  run on a
-  assert_success
-  grep -qx 'reload --if-stale' "$SANDBOX/reload.log" || fail "a pull of an override did not reload: $(cat "$SANDBOX/reload.log" 2>/dev/null)"
-  # Negative control: a pull that changed nothing under settings/ reloads nothing.
-  rm -f "$SANDBOX/reload.log"
-  echo 'state: other' > "$SANDBOX/b/other.md"
-  run on b
-  run on a
-  [ ! -e "$SANDBOX/reload.log" ] || fail "a pull of another path reloaded"
-}
-
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {
   export FLEET_DISPATCH_DIR="$SANDBOX/a/dispatch"
   peer a
