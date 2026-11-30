@@ -415,7 +415,7 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
     else del(.row) end)'
 
 # Queue order: a `red` item first (something is broken), then an urgent one, then a `sprint` one (its row
-# is held by an open sprint, fleet-dispatch promote), then priority; inside each of those buckets the
+# is held by an open sprint, fleet-dispatch promote), then the human's own asks (human_ask), then priority; inside each of those buckets the
 # class mix (MIX_JQ) when AQ_CLASSES is on; then queued time. No project rank: the order comes from the
 # item and its row, and a project's share of starts is fleet-dispatch's DISPATCH_PROJECT_SHARE cap.
 # The one queue order: every reader (next, list, fleet-dispatch next_items) takes it as is, so a lower
@@ -431,7 +431,8 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
 # 2026-11-28 start order: urgent, then requested, then high). Inside its tier a ready urgent or high chain successor (chain_high in lib/plan-phases.sh, by the row's priority) goes first, ahead of the class mix (ar-4436).
 # A queued item ages (ar-4554): it ranks one tier higher for each AQ_AGE_STEP minutes since its `ready`
 # (a held item has none, so it ages from when its hold lifts), never above high, so a low item ranks with the highs after two steps. Its priority line is not
-# rewritten. Why: strict tiers let highs that arrive all day hold a low item without bound (2026-11-25:
+# rewritten. Aging and the chain-successor rule order work inside the asks bucket and inside the unasked
+# one; an ask of any priority outranks an aged or chain item that is not one, by the human's order. Why: strict tiers let highs that arrive all day hold a low item without bound (2026-11-25:
 # 8 low items queued 13-15h, queued age p90 765m against step_age_p90_queued_max 420m, while the
 # queue moved 594 items in 24h with a dwell p50 of 7m).
 ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else tostring end
