@@ -123,6 +123,11 @@ cmd_post() {
       return 2
     fi
   fi
+  # A known human-only action that names no blocker gets its own (human-actions.conf), so the post
+  # below joins the pending ask for that action.
+  if [ -z "$blocker" ] && [ -z "$resume" ] && [ "$kind" != approval ] && [ -z "$audit_of" ]; then
+    blocker="$(derive_blocker "$question ${option_notes//|/ }")"
+  fi
   # A term the human reads before the context (the question, each option's meaning, the why)
   # that --context never names is a warning, not a refusal (the human released that gate,
   # 2026-11-22: it refused 318 posts). 2026-11-09: YVyqvq led with scale.net.botsPredicted, its
@@ -321,6 +326,20 @@ wait_answer() {
 blocker_key() {
   oneline "$1" | tr '[:upper:] ' '[:lower:]-' |
     sed -E 's#^((https?://)?(www\.)?github\.com/|git@github\.com:)##; s#/*:#:#; s#\.git:#:#'
+}
+
+# derive_blocker <text>: the blocker key of the one human-only action in human-actions.conf the text
+# names; nothing when it names none or several (a post that asks two things is its own ask).
+derive_blocker() {
+  local row hits=0 cause=""
+  [ -r "$AGENT_ASK_ACTIONS_CONF" ] || return 0
+  while IFS= read -r row; do
+    case "$row" in ''|'#'*) continue ;; esac
+    grep -Eiq -- "${row#*=}" <<<"$1" 2>/dev/null || continue
+    hits=$((hits + 1)); cause="${row%%=*}"
+  done < "$AGENT_ASK_ACTIONS_CONF"
+  [ "$hits" -eq 1 ] && printf 'kblack0610/fleet:%s\n' "$cause"
+  return 0
 }
 
 # blocker_ask <key>: the oldest pending ask on that blocker that can take another session: one with
