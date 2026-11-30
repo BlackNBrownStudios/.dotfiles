@@ -18,8 +18,10 @@ setup() {
 V="$SANDBOX/vault"
 case "$1" in
   unlocked) [[ ! -e "$V/locked" ]] ;;
-  list) [[ ! -e "$V/locked" ]] && for f in "$V"/*; do [[ "${f##*/}" == locked ]] || printf '%s\t%s\n' "${f##*/}" "${f##*/}"; done ;;
-  get) [[ "$2" == --raw && -f "$V/$3" && ! -e "$V/locked" ]] || exit 1; jq -n --rawfile n "$V/$3" '{notes: $n}' ;;
+  list) [[ -e "$V/listfail" ]] && { echo 'agent timed out' >&2; exit 1; }
+        [[ ! -e "$V/locked" ]] && for f in "$V"/*; do [[ "${f##*/}" == @(locked|listfail|getfail) ]] || printf '%s\t%s\n' "${f##*/}" "${f##*/}"; done ;;
+  get) [[ -e "$V/getfail" && "$3" == "$(cat "$V/getfail")" ]] && exit 1
+       [[ "$2" == --raw && -f "$V/$3" && ! -e "$V/locked" ]] || exit 1; jq -n --rawfile n "$V/$3" '{notes: $n}' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -99,4 +101,26 @@ expires: 2026-12-05'
   run "$TE"
   assert_failure 2
   assert_output --partial 'TOKEN_WARN_DAYS is not set'
+}
+
+@test "rbw unlocked but its list or one read failing is unreadable, never a green or a no-token page" {
+  entry tok-a 'expires: 2027-06-01'
+  echo x > "$VAULT/listfail"
+  run "$TE" --require tok-a
+  assert_failure 2
+  assert_output --regexp '^unreadable: rbw list failed: agent timed out'
+  rm "$VAULT/listfail"
+  echo tok-a > "$VAULT/getfail"
+  run "$TE" --require tok-a
+  assert_failure 2
+  assert_output 'unreadable: rbw could not read the entry tok-a'
+}
+
+@test "a required token whose note says expires: never still trips; an untracked one stays skipped" {
+  entry tok-a 'expires: never'
+  run "$TE"
+  assert_success
+  run "$TE" --require tok-a
+  assert_failure 1
+  assert_output --partial 'tok-a carries no expires date'
 }
