@@ -349,6 +349,44 @@ fn wait_sum(rs: &[&Run]) -> Option<i64> {
     (!waits.is_empty()).then(|| waits.iter().sum())
 }
 
+/// Every cut as a history row: its result per workflow and its times against the older cuts.
+fn cut_rows(
+    project: &str,
+    cuts: &[&Shipment],
+    by_cut: &[Vec<&Run>],
+    workflows: &[String],
+) -> Vec<Cut> {
+    cuts.iter()
+        .zip(by_cut)
+        .enumerate()
+        .map(|(i, (s, rs))| {
+            let (state, level) = worst(rs);
+            let results = workflows
+                .iter()
+                .map(|w| newest_of(rs, w).map_or("-".into(), |r| r.state.clone()))
+                .collect();
+            let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().collect();
+            let wall = wall_of(rs);
+            let before = older.iter().find_map(|o| wall_of(o));
+            Cut {
+                tag: s.tag.clone(),
+                at_text: s.at_text.clone(),
+                state,
+                level,
+                results,
+                times: timed(rs, workflows, &older),
+                wall,
+                wall_text: took_text(wall),
+                wall_vs_text: vs_text(wall, before),
+                wait_text: took_text(wait_sum(rs)),
+                reached_text: s.reached_text.clone(),
+                prs_text: s.prs_text.clone(),
+                href: link(project, &s.tag).href(),
+            }
+        })
+        .collect()
+}
+
 fn reached_word(x: &Reached) -> String {
     match x.at {
         Some(a) => format!("{} {}", x.how, dated(a)),
@@ -424,36 +462,7 @@ pub fn build(
     } else {
         String::new()
     };
-    let cuts_rows = cuts
-        .iter()
-        .zip(&by_cut)
-        .enumerate()
-        .map(|(i, (s, rs))| {
-            let (state, level) = worst(rs);
-            let results = workflows
-                .iter()
-                .map(|w| newest_of(rs, w).map_or("-".into(), |r| r.state.clone()))
-                .collect();
-            let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().collect();
-            let wall = wall_of(rs);
-            let before = older.iter().find_map(|o| wall_of(o));
-            Cut {
-                tag: s.tag.clone(),
-                at_text: s.at_text.clone(),
-                state,
-                level,
-                results,
-                times: timed(rs, &workflows, &older),
-                wall,
-                wall_text: took_text(wall),
-                wall_vs_text: vs_text(wall, before),
-                wait_text: took_text(wait_sum(rs)),
-                reached_text: s.reached_text.clone(),
-                prs_text: s.prs_text.clone(),
-                href: link(&app.project, &s.tag).href(),
-            }
-        })
-        .collect();
+    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &workflows);
     Some(Page {
         project: app.project.clone(),
         version: want.to_string(),
