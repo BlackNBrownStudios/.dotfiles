@@ -674,7 +674,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         (row.contains("#interrupt"), row.contains("#v0.1.1"))
     };
     // Only the row says it is an interrupt: who files it does not (ar-3940). An agent add, an
-    // outbox follow-up, a command filing for itself (the playtest pass), the human at a
+    // outbox follow-up, a command filing for itself, the human at a
     // terminal and a voice want all wait for the next window.
     assert_eq!(tags("fix(b): mid-window add"), (false, true), "{s}");
     assert_eq!(tags("fix(f): a follow-up"), (false, true), "{s}");
