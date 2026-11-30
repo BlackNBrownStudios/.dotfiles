@@ -4,51 +4,36 @@ Delete Git Tokens - A tool to delete stored tokens from the git-token-generator.
 """
 
 import sys
-import json
 import argparse
 from pathlib import Path
 
 from rich.console import Console
 from rich.prompt import Confirm
-from cryptography.fernet import Fernet
 
-# Token storage configuration
-CONFIG_DIR = Path.home() / ".config" / "git-token-generator"
-TOKENS_FILE = CONFIG_DIR / "tokens.json"
-KEY_FILE = CONFIG_DIR / "key.key"
+# python -I leaves the script's own directory off sys.path, and token_store lives there.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import token_store  # noqa: E402
 
 console = Console()
 
 
-def load_key():
-    """Load the encryption key."""
-    if not KEY_FILE.exists():
-        console.print("No encryption key found. No tokens have been generated yet.", style="yellow")
-        sys.exit(1)
-    
-    with open(KEY_FILE, "rb") as key_file:
-        return key_file.read()
-
-
 def load_tokens():
-    """Load tokens from storage."""
-    if not TOKENS_FILE.exists():
-        console.print("No tokens file found. No tokens have been generated yet.", style="yellow")
-        return {}
-    
+    """Load tokens from storage, still encrypted."""
     try:
-        with open(TOKENS_FILE, "r") as f:
-            return json.load(f)
+        stored = token_store.load_stored()
     except Exception as e:
         console.print(f"Error loading tokens: {e}", style="red")
         return {}
+    if stored is None:
+        console.print("No tokens file found. No tokens have been generated yet.", style="yellow")
+        return {}
+    return stored
 
 
 def save_tokens(tokens):
     """Save tokens to storage."""
     try:
-        with open(TOKENS_FILE, "w") as f:
-            json.dump(tokens, f, indent=2)
+        token_store.save_stored(tokens)
         return True
     except Exception as e:
         console.print(f"Error saving tokens: {e}", style="red")
@@ -56,23 +41,13 @@ def save_tokens(tokens):
 
 
 def decrypt_tokens(encrypted_tokens):
-    """Decrypt tokens for display."""
-    key = load_key()
-    cipher = Fernet(key)
-    
-    tokens = {}
-    for platform, entries in encrypted_tokens.items():
-        tokens[platform] = []
-        for entry in entries:
-            try:
-                decrypted_token = cipher.decrypt(entry["token"].encode()).decode()
-                entry_copy = entry.copy()
-                entry_copy["token"] = decrypted_token
-                tokens[platform].append(entry_copy)
-            except Exception as e:
-                console.print(f"Error decrypting token {entry.get('name', 'unknown')}: {e}", style="red")
-    
-    return tokens
+    """Decrypt tokens for display; one that does not decrypt is reported and left out."""
+    fernet = token_store.cipher()
+    if fernet is None:
+        console.print("No encryption key found. No tokens have been generated yet.", style="yellow")
+        sys.exit(1)
+    return token_store.decrypt(fernet, encrypted_tokens, on_error=lambda entry, e: console.print(
+        f"Error decrypting token {entry.get('name', 'unknown')}: {e}", style="red"))
 
 
 def display_token_summary(tokens, platform=None, name=None):

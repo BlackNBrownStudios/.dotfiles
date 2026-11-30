@@ -1,0 +1,1034 @@
+use super::*;
+
+#[test]
+fn a_sibling_of_the_same_session_is_no_near_twin_but_a_real_twin_still_is() {
+    let ci = "fix(ci): focus pass over the 65 CI rows, reds first #high";
+    let notes =
+        "fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault";
+    assert_eq!(
+        super::super::near_twin(SIBLINGS, ci, None)
+            .and_then(md::row_id)
+            .as_deref(),
+        Some("ar-5776"),
+        "the fold ar-5824 saw: from no origin the CI pass reads as the notes pass's twin"
+    );
+    let line = "#agent #from/ar-5604 fix(ci): focus pass, CI: 65 rows, reds first #high";
+    assert!(
+        super::super::near_twin(SIBLINGS, ci, Some(line)).is_none(),
+        "a sibling from the same item is its own row"
+    );
+    assert!(twin_id(SIBLINGS, ci, Some(line)).is_none());
+    // NEGATIVE CONTROLS: a near copy from another item still folds; so does the same row
+    // filed twice by the same session (an exact twin), and a line the session sent again in
+    // the same words, whatever the row was re-scoped to.
+    let other = "#agent #from/ar-9999 fix(ci): focus pass, CI: 65 rows, reds first #high";
+    let again = "#agent #from/ar-5604 fix(notes): focus pass, notes: 32 rows, reds first #normal";
+    let id = |text: &str, from: &str| twin_id(SIBLINGS, text, Some(from));
+    assert_eq!(id(ci, other).as_deref(), Some("ar-5776"));
+    assert_eq!(id(notes, line).as_deref(), Some("ar-5776"));
+    assert_eq!(
+        id(
+            "fix(docs): reds first, focus pass over the 32 notes rows",
+            again
+        )
+        .as_deref(),
+        Some("ar-5776")
+    );
+}
+
+#[test]
+fn similar_lists_no_sibling_of_the_lines_own_item() {
+    let ids = |text: &str| -> Vec<String> {
+        similar(SIBLINGS, text, 10)
+            .into_iter()
+            .filter_map(|(_, l)| md::row_id(l))
+            .collect()
+    };
+    assert!(
+        ids("#agent #from/ar-5604 fix(ci): focus pass, CI: 65 rows, reds first #high").is_empty(),
+        "the model is shown no sibling to call a dup"
+    );
+    assert_eq!(
+        ids("#agent #from/ar-1 fix(ci): focus pass, CI: 65 rows, reds first #high"),
+        ["ar-5776", "ar-5813"],
+        "another session's line still sees both"
+    );
+}
+
+#[test]
+fn similar_ranks_open_rows_by_shared_title_words_and_skips_closed_and_unrelated_ones() {
+    let board = "## Tasks\n\
+- [ ] fix(ui): the pause menu flickers on resume <!-- id:sc-1 -->\n\
+- [ ] fix(ui): the pause menu flickers on load screen <!-- id:sc-2 -->\n\
+- [ ] feat(ui): the pause menu flickers on resume <!-- id:sc-3 -->\n\
+- [ ] fix(audio): gun sound plays late <!-- id:sc-4 -->\n\
+- [x] fix(ui): pause menu flickers on resume closed <!-- id:sc-5 -->\n";
+    let hits = similar(
+        board,
+        "fix(ui): the pause menu flickers on resume #from/abc",
+        10,
+    );
+    let ids: Vec<String> = hits.iter().map(|(_, l)| md::row_id(l).unwrap()).collect();
+    // the same type(area) wins a tie; the audio row shares no word; the closed row is out
+    assert_eq!(ids, ["sc-1", "sc-3", "sc-2"], "{hits:?}");
+    assert_eq!(hits[0].0, 100);
+    assert_eq!(
+        similar(board, "fix(ui): pause menu flickers on resume", 2).len(),
+        2
+    );
+    assert!(similar(board, "chore(x): zzz", 10).is_empty());
+    // a row the writer refuses as a near-duplicate is one it ranks
+    assert!(near_twin(board, "fix(ui): pause menu flickers on resume").is_some());
+}
+
+#[test]
+fn an_epic_shortlist_shows_an_open_epic_that_five_rows_outrank_and_the_plan_serving_it() {
+    let (lanes, plans) = crowded();
+    let text = "epic(ui): a lobby the player can open with friends";
+    let hits = shortlist(&lanes, &plans, text);
+    let got = kinds(&hits);
+    // five rows fill the row slots, so lb-9 ranks below them and shows in its own slot
+    assert_eq!(
+        got.iter().filter(|g| g.1 == Kind::Row).count(),
+        SHORTLIST_TOP
+    );
+    assert!(got.contains(&("lb-9".into(), Kind::Epic)), "{got:?}");
+    // the live plan serving lb-9 names it; a closed epic's plan, a story's and another
+    // board's do not show, and neither does a standing epic
+    assert!(got.contains(&("lb-9".into(), Kind::Plan)), "{got:?}");
+    assert_eq!(
+        got.iter().filter(|g| g.1 == Kind::Plan).count(),
+        1,
+        "{got:?}"
+    );
+    for id in ["lb-10", "lb-11", "zz-4"] {
+        assert!(got.iter().all(|g| g.0 != id), "{id}: {got:?}");
+    }
+    let plan = hits.iter().find(|h| h.kind == Kind::Plan).unwrap();
+    assert!(
+        plan.text.starts_with("plan _live/a.md serves lb-9: "),
+        "{}",
+        plan.text
+    );
+    assert!(plan.lane == Lane::Human);
+    // with no plans, the epic still shows
+    assert!(kinds(&shortlist(&lanes, &[], text)).contains(&("lb-9".into(), Kind::Epic)));
+}
+
+#[test]
+fn a_shortlist_for_a_row_that_is_no_epic_is_the_top_rows_of_both_lanes_as_before() {
+    let (lanes, plans) = crowded();
+    let text = "feat(ui): a lobby the player can open with friends";
+    let hits = shortlist(&lanes, &plans, text);
+    // what self_check listed before epics had slots: each lane's top rows, merged best first
+    let mut before: Vec<(usize, String)> = lanes
+        .iter()
+        .flat_map(|(_, c)| similar(c, text, SHORTLIST_TOP))
+        .map(|(pct, r)| (pct, md::row_id(r).unwrap()))
+        .collect();
+    before.sort_by_key(|h| std::cmp::Reverse(h.0));
+    before.truncate(SHORTLIST_TOP);
+    let got: Vec<(usize, String)> = hits
+        .iter()
+        .map(|h| (h.pct, h.id.clone().unwrap()))
+        .collect();
+    assert_eq!(got, before);
+    assert!(hits.iter().all(|h| h.kind == Kind::Row));
+}
+
+#[test]
+fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
+    let v = vault(
+        "refuse",
+        "- the gun sound is off\n",
+        "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
+    );
+    let before = v.read();
+    let pick = Pick::new("gun", false).unwrap();
+    assert!(file(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        &rows(&["gun sound"]),
+        Lane::Human
+    )
+    .is_err());
+    // a retired priority, and no --as on a line that is not typed yet
+    for bad in [&["fix(audio): gun sound #medium"][..], &[]] {
+        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad), Lane::Human).is_err());
+    }
+    let dup = |id: &str| Filing {
+        project: None,
+        lane: Lane::Human,
+        want: None,
+        why: None,
+        how: How::Dup(id.into()),
+    };
+    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9"), Lane::Human).is_err());
+    assert_eq!(v.read(), before);
+
+    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4"), Lane::Human).unwrap();
+    let s = v.read();
+    assert!(
+        s.contains("- [ ] fix(ui): menu <!-- id:sc-4 -->\n  was: the gun sound is off\n"),
+        "{s}"
+    );
+    assert!(!s.split("## Tasks").next().unwrap().contains("gun"), "{s}");
+}
+
+#[test]
+fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
+    let open_rows = |s: &str| {
+        s.lines()
+            .filter(|l| l.starts_with("- [ ] ") && l.trim_end() != "- [ ]")
+            .count()
+    };
+    let v = vault(
+        "twinfile",
+        "- the gun sound plays late #from/s1\n- a pause menu is wanted\n",
+        "- [ ] fix(audio): the gun sound plays late on the second shot <!-- id:sc-4 -->\n",
+    );
+    let pick = Pick::new("gun sound", false).unwrap();
+    // The model's reworded row: same type, nearly the same title words.
+    let rc = file(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        &rows(&["fix(audio): gun sound plays late on the second shot #low"]),
+        Lane::Human,
+    )
+    .unwrap();
+    assert_eq!(rc, 0);
+    let s = v.read();
+    assert_eq!(open_rows(&s), 1, "no second row:\n{s}");
+    assert!(
+        s.contains("<!-- id:sc-4 -->\n  was: the gun sound plays late #from/s1\n"),
+        "the words joined the open row:\n{s}"
+    );
+    assert!(!s.split("## Tasks").next().unwrap().contains("gun"), "{s}");
+    let today = chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+    let ev = crate::ingest::on_day(&v.p, &today);
+    assert_eq!(
+        (ev[0].action.as_str(), ev[0].id.as_deref()),
+        ("dup", Some("sc-4"))
+    );
+
+    // A row that twins nothing is still filed, next to the twin that was not.
+    let pick = Pick::new("pause menu", false).unwrap();
+    file(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        &rows(&["feat(ui): a pause menu with resume and quit #low"]),
+        Lane::Human,
+    )
+    .unwrap();
+    assert_eq!(open_rows(&v.read()), 2, "{}", v.read());
+}
+
+#[test]
+fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
+    let v = vault("wanttwin", "", "");
+    fs::create_dir_all(v.root.join("projects/scratch/agent")).unwrap();
+    fs::write(
+        v.root.join("projects/scratch/agent/README.md"),
+        "# scratch\n\n## Tasks\n- [ ] fix(audio): the gun sound is off #size/s <!-- id:sc-1 -->\n",
+    )
+    .unwrap();
+    let agent =
+        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let add_as = |text: &str, want: Option<&str>| {
+        add(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            want,
+            Lane::Agent,
+            &Writer::human(),
+        )
+        .unwrap()
+    };
+    // No channel: the twin is refused and left as it is.
+    assert_eq!(add_as("fix(audio): the gun sound is off", None), 3);
+    assert!(!agent().contains("#requested"), "{}", agent());
+    // A want: still refused (exit 3), and the open row now carries the human's mark, once.
+    assert_eq!(add_as("fix(audio): the gun sound is off", Some("human")), 3);
+    assert_eq!(add_as("fix(audio): the gun sound is off", Some("human")), 3);
+    let s = agent();
+    assert_eq!(s.matches("#requested").count(), 1, "{s}");
+    let ing = fs::read_to_string(crate::ingest::path(&v.p)).unwrap_or_default();
+    assert!(
+        ing.contains(r#""action":"dup""#) && ing.contains(r#""id":"sc-1""#),
+        "{ing}"
+    );
+    assert!(
+        s.lines()
+            .any(|l| l.contains("sc-1") && l.contains("#requested")),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
+    let v = vault("want", "- the gun sound is off #agent\n", "");
+    let agent =
+        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let ingest = || fs::read_to_string(crate::ingest::path(&v.p)).unwrap_or_default();
+    let add_as = |text: &str, want: Option<&str>| {
+        add(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            want,
+            Lane::Agent,
+            &Writer::human(),
+        )
+    };
+    // A bad channel writes nothing; no channel is no stamp.
+    assert!(add_as("fix(audio): a #size/s", Some("shout")).is_err());
+    add_as("fix(audio): b #size/s", None).unwrap();
+    add_as("fix(audio): c #size/s", Some("voice")).unwrap();
+    let s = agent();
+    assert!(!s.contains("a #size"), "{s}");
+    let row = |w: &str| s.lines().find(|l| l.contains(w)).unwrap().to_string();
+    assert!(!row("audio): b").contains("#requested"), "{s}");
+    assert!(row("audio): c").contains("#requested"), "{s}");
+    assert!(ingest().contains(r#""want":"voice""#), "{}", ingest());
+    assert!(!ingest().contains(r#""origin""#), "{}", ingest());
+    // A named writer is recorded as the row's origin, so a reader tells a story row apart.
+    let story = Writer {
+        automated: false,
+        hand: false,
+        checked: Vec::new(),
+        key: None,
+        person: false,
+        name: Some(crate::ingest::ORIGIN_STORY.into()),
+        refused: None,
+        filers: Vec::new(),
+    };
+    add(
+        &v.p,
+        &v.log,
+        "scratch",
+        "fix(audio): s #size/s",
+        &[],
+        None,
+        None,
+        Lane::Agent,
+        &story,
+    )
+    .unwrap();
+    let line = |w: &str| {
+        ingest()
+            .lines()
+            .find(|l| l.contains(w))
+            .unwrap()
+            .to_string()
+    };
+    assert!(
+        line("audio): s").contains(r#""origin":"agent-queue""#),
+        "{}",
+        ingest()
+    );
+    // File: the line's words stay as `was:`, each row is stamped, the channel is recorded.
+    let pick = Pick::new("gun sound", false).unwrap();
+    let mut how = rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
+    how.want = Some("outbox");
+    file(&v.p, &v.log, "scratch", &pick, &how, Lane::Human).unwrap();
+    let s = agent();
+    for w in ["audio): d", "audio): e"] {
+        assert!(
+            s.lines().any(|l| l.contains(w) && l.contains("#requested")),
+            "{s}"
+        );
+    }
+    assert!(s.contains("was: the gun sound is off"), "{s}");
+    assert!(ingest().contains(r#""want":"outbox""#), "{}", ingest());
+}
+
+#[test]
+fn an_agent_tag_files_on_the_agent_board_without_the_tag() {
+    let v = vault(
+        "agenttag",
+        "- [ ] chore(build): drop the old cache #agent #low\n- ci is slow on mac #agent\n",
+        "",
+    );
+    let pick = Pick::new("old cache", false).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    let pick = Pick::new("ci is slow", false).unwrap();
+    let as_rows = rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
+    file(&v.p, &v.log, "scratch", &pick, &as_rows, Lane::Human).unwrap();
+    let human = v.read();
+    assert!(
+        !human.contains("old cache") && !human.contains("slow"),
+        "{human}"
+    );
+    let agent =
+        fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let row = |w: &str| agent.lines().find(|l| l.contains(w)).unwrap().to_string();
+    assert!(
+        row("old cache").starts_with("- [ ] chore(build): drop the old cache "),
+        "{agent}"
+    );
+    assert!(
+        row("mac runs").starts_with("- [ ] perf(ci): the mac runs are slow "),
+        "{agent}"
+    );
+    assert!(agent.contains("was: ci is slow on mac #agent"), "{agent}");
+    assert!(
+        !row("old cache").contains("#agent") && !row("mac runs").contains("#agent"),
+        "{agent}"
+    );
+}
+
+#[test]
+fn a_typed_line_with_no_as_is_filed_as_written() {
+    let v = vault(
+        "asis",
+        "- [ ] chore(build): drop the old cache #low
+",
+        "",
+    );
+    let pick = Pick::new("old cache", false).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    let s = v.read();
+    let (inbox, tasks) = s.split_once("## Tasks").unwrap();
+    assert!(!inbox.contains("old cache"), "{s}");
+    let row = tasks.lines().find(|l| l.contains("old cache")).unwrap();
+    assert!(
+        row.starts_with("- [ ] chore(build): drop the old cache"),
+        "{row}"
+    );
+    assert!(filed_on(row).is_some(), "{row}");
+    assert!(!s.contains("was:"), "{s}");
+}
+
+#[test]
+fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unchanged_text() {
+    let v = vault(
+            "was",
+            "",
+            "- [ ] the menu flickers on resize #1469 #requested #tier/3 #size/m #high #c1026 <!-- id:sc-4 -->\n  - seen on the deck\n",
+        );
+    let before = v.read();
+    let pick = Pick::new("sc-4", false).unwrap();
+    let edit = |t: &str| {
+        retext(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Some(t),
+            None,
+            &[],
+            true,
+            None,
+            Lane::Human,
+            &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        )
+    };
+    assert!(edit("make the menu stop flickering").is_err());
+    assert_eq!(v.read(), before, "an untyped rewrite wrote nothing");
+    assert_eq!(
+        edit("fix(ui): the menu flickers on resize #size/s").unwrap(),
+        0
+    );
+    let s = v.read();
+    let row = s.lines().find(|l| l.contains("id:sc-4")).unwrap();
+    assert!(
+        row.starts_with("- [ ] fix(ui): the menu flickers on resize #size/s #requested #tier/3"),
+        "{row}"
+    );
+    assert!(!row.contains("#size/m") && !row.contains("#1469"), "{row}");
+    assert!(row.contains("#high") && row.contains("#c1026"), "{row}");
+    assert!(
+            s.contains("  - seen on the deck\n  was: the menu flickers on resize #1469 #requested #tier/3 #size/m\n"),
+            "{s}"
+        );
+
+    // the same words again are no rewrite: no second was line
+    assert_eq!(
+        edit("fix(ui): the menu flickers on resize #size/m").unwrap(),
+        0
+    );
+    assert_eq!(
+        v.read(),
+        s,
+        "a rewrite to the row's own words wrote nothing"
+    );
+}
+
+#[test]
+fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
+    // `edit --text` is the path fleet-bench's reopen of a red takes (ar-3624).
+    let v = vault(
+        "gatekeep",
+        "",
+        "- [ ] check(watch): x tripped #size/s #c1119 #high #ask/dU3Ev0/a/b <!-- id:sc-7 -->\n",
+    );
+    let rc = retext(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::new("sc-7", false).unwrap(),
+        Some("check(watch): x tripped, why: y #size/s"),
+        None,
+        &[],
+        false,
+        None,
+        Lane::Human,
+        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+    )
+    .unwrap();
+    assert_eq!(rc, 0);
+    let s = v.read();
+    let row = s.lines().find(|l| l.contains("id:sc-7")).unwrap();
+    assert!(
+        row.contains("why: y") && row.contains("#ask/dU3Ev0/a/b") && row.contains("#high"),
+        "{row}"
+    );
+}
+
+#[test]
+fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_line() {
+    let v = vault(
+        "wasfull",
+        "",
+        "- [ ] the menu flickers #requested #size/m #c1026 <!-- id:sc-5 -->\n",
+    );
+    let pick = Pick::new("sc-5", false).unwrap();
+    let title = format!(
+        "{} {}",
+        "word ".repeat(17).trim_end(),
+        "tail ".repeat(5).trim_end()
+    );
+    assert!(title.chars().count() > projects::TITLE_MAX);
+    let long = format!("fix(ui): {title} #size/s");
+    let rc = retext(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        Some(&long),
+        None,
+        &[],
+        true,
+        None,
+        Lane::Human,
+        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+    )
+    .unwrap();
+    assert_eq!(rc, 0);
+    let s = v.read();
+    let row = s.lines().find(|l| l.contains("id:sc-5")).unwrap();
+    assert!(
+        projects::row_title(row).chars().count() <= projects::TITLE_MAX,
+        "{row}"
+    );
+    assert!(row.starts_with("- [ ] fix(ui): word word"), "{row}");
+    assert!(
+        row.contains("#size/s") && row.contains("#requested"),
+        "{row}"
+    );
+    assert!(row.contains("#c1026") && !row.contains("tail"), "{row}");
+    let was = s.find("  was: the menu flickers").expect("was line");
+    let full = s.find(&format!("  full: {title}\n")).expect("full line");
+    assert!(was < full, "{s}");
+}
+
+#[test]
+fn a_was_rewrite_title_with_no_space_in_80_chars_is_cut_hard() {
+    let (t, full) = fit_title(&format!("fix(ui): {} #size/s", "x".repeat(100)));
+    assert_eq!(t, format!("fix(ui): {} #size/s", "x".repeat(80)));
+    assert_eq!(full.as_deref(), Some("x".repeat(100).as_str()));
+}
+
+#[test]
+fn a_was_rewrite_title_whose_80th_char_ends_a_word_keeps_that_word() {
+    let title = format!("{} more", "x".repeat(80));
+    let (t, _) = fit_title(&format!("fix(ui): {title}"));
+    assert_eq!(t, format!("fix(ui): {}", "x".repeat(80)));
+}
+
+#[test]
+fn a_was_rewrite_title_that_fits_is_left_alone() {
+    let (t, full) = fit_title("fix(ui): short title #size/s");
+    assert_eq!(t, "fix(ui): short title #size/s");
+    assert!(full.is_none());
+}
+
+#[test]
+fn start_and_unstart_leave_a_row_already_there_unchanged() {
+    let v = vault("setonly", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
+    let one = Pick::Id("sc-1".into());
+    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    let once = v.read();
+    assert!(once.contains("- [/] fix(ui): flicker"), "{once}");
+    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    assert_eq!(v.read(), once, "a second start is a no-op, not an unstart");
+    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    assert!(v.read().contains("- [ ] fix(ui): flicker"), "{}", v.read());
+    let ev: Vec<String> = crate::ingest::all(&v.p)
+        .into_iter()
+        .map(|e| e.action)
+        .collect();
+    assert_eq!(ev, ["started", "unstarted"], "a no-op writes no event");
+}
+
+// The row records the queue: `run` marks the item started, `start` (a requeue), `unstart`
+// and `done` take the mark off again, and a second `run` writes nothing.
+#[test]
+fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
+    let v = vault("runmark", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
+    let one = Pick::Id("sc-1".into());
+    let today = chrono::Local::now().format("%m%d").to_string();
+    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    let ran = v.read();
+    assert!(
+        ran.contains(&format!(
+            "- [/] fix(ui): flicker <!-- id:sc-1 run:{today} -->"
+        )),
+        "{ran}"
+    );
+    assert!(ran.find("### Now") < ran.find("fix(ui): flicker"), "{ran}");
+    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    assert_eq!(v.read(), ran, "a second run is a no-op");
+    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    let queued = v.read();
+    assert!(
+        queued.contains("- [/] fix(ui): flicker <!-- id:sc-1 -->"),
+        "{queued}"
+    );
+    assert!(
+        queued.contains("### Next up") && !queued.contains("### Now"),
+        "{queued}"
+    );
+    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    assert!(
+        v.read().contains("- [ ] fix(ui): flicker <!-- id:sc-1 -->"),
+        "{}",
+        v.read()
+    );
+    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    assert_eq!(
+        closed("- [/] a <!-- id:sc-1 run:1109 -->"),
+        "- [x] a <!-- id:sc-1 -->"
+    );
+    assert_eq!(closed("- [/] a <!-- run:1109 -->"), "- [x] a");
+}
+
+// A row added with no priority stays untagged: it is untriaged, and a default would hide it.
+#[test]
+fn add_writes_no_default_priority() {
+    let v = vault("addprio", "", "");
+    for t in ["fix(ui): new thing", "fix(ui): hot #urgent"] {
+        add(
+            &v.p,
+            &v.log,
+            "scratch",
+            t,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            &Writer::human(),
+        )
+        .unwrap();
+    }
+    let out = v.read();
+    assert!(!out.contains("new thing #high"), "{out}");
+    assert!(
+        out.contains("fix(ui): hot") && out.contains("#urgent"),
+        "{out}"
+    );
+}
+
+// nc-47: words on two open rows act on neither; the error names both ids.
+#[test]
+fn ambiguous_words_are_refused_with_every_id() {
+    let v = vault(
+        "ambig",
+        "",
+        "- [ ] fix(ui): menu flicker <!-- id:sc-1 -->\n- [ ] fix(ui): menu lag <!-- id:sc-2 -->\n",
+    );
+    let err = Pick::new("menu", false)
+        .unwrap()
+        .resolve_in(&v.sheet())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("sc-1") && err.contains("sc-2"), "{err}");
+    assert!(
+        Pick::new("flicker", false)
+            .unwrap()
+            .resolve_in(&v.sheet())
+            .is_ok(),
+        "one hit is fine"
+    );
+    // A row whose whole words are the query is picked over a longer one containing them.
+    let v = vault(
+        "ambig2",
+        "",
+        "- [ ] fix(ui): menu\n- [ ] fix(ui): menu lag\n",
+    );
+    let pick = Pick::new("fix(ui): menu", false)
+        .unwrap()
+        .resolve_in(&v.sheet())
+        .unwrap();
+    assert_eq!(pick, Pick::Exact("- [ ] fix(ui): menu".into()));
+}
+
+// ar-5374: a dup's children carry its work, so they move to the row it duplicates; a dup of
+// its own descendant is the loop the cut made of ucp-2654 and ucp-652, refused by name.
+#[test]
+fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
+    let v = vault("dup-kids", "", TREE);
+    let one = Pick::Id("sc-1".into());
+    let go = |dup: &str, kids: Option<&Children>| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            None,
+            Some(dup),
+            Lane::Human,
+            kids,
+        )
+    };
+    let before = v.read();
+    let err = go("sc-3", None).unwrap_err().to_string();
+    assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
+    let err = go("sc-9", None).unwrap_err().to_string();
+    assert!(err.contains("sc-9 has no row"), "{err}");
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+
+    assert_eq!(go("sc-4", None).unwrap(), 0);
+    assert!(row_of(&v, "sc-1").contains("dup:sc-4"), "{}", v.read());
+    let kid = row_of(&v, "sc-2");
+    assert!(
+        kid.starts_with("- [ ]") && kid.contains("#of/sc-4"),
+        "{kid}"
+    );
+    assert!(!kid.contains("#of/sc-1"), "{kid}");
+    assert!(
+        row_of(&v, "sc-3").contains("#of/sc-2"),
+        "a grandchild keeps its parent"
+    );
+}
+
+// ar-5747: a dropped row never closes done, so a row gated #after/ on it waits for good. A
+// --why drop names each waiter with its own lane's command, and leaves every row as it was.
+#[test]
+fn a_why_drop_names_each_waiter_with_its_lanes_command() {
+    let rows = |r: &[(&str, Lane)]| -> Vec<(String, Lane)> {
+        r.iter().map(|(l, lane)| (l.to_string(), *lane)).collect()
+    };
+    let notes = waiter_notes(
+        "scratch",
+        "sc-1",
+        &rows(&[
+            (
+                "- [ ] feat(ui): the menu #after/sc-9 <!-- id:sc-1 -->",
+                Lane::Agent,
+            ),
+            (
+                "- [ ] fix(ui): flicker #high #after/SC-1 <!-- id:sc-2 -->",
+                Lane::Agent,
+            ),
+            (
+                "- [ ] fix(ui): sound #after/sc-1 <!-- id:sc-3 -->",
+                Lane::Human,
+            ),
+            (
+                "- [ ] fix(ui): other #after/sc-10 <!-- id:sc-4 -->",
+                Lane::Agent,
+            ),
+        ]),
+    );
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes[0].starts_with("sc-2 waits on sc-1")
+            && notes[0].contains("notes ptask scratch --agent tag --remove after/sc-1 sc-2"),
+        "{}",
+        notes[0]
+    );
+    assert!(
+        notes[1].contains("notes ptask scratch tag --remove after/sc-1 sc-3"),
+        "{}",
+        notes[1]
+    );
+
+    let v = vault(
+        "why-waiters",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu sound #high #after/sc-1 <!-- id:sc-5 -->\n",
+    );
+    let pick = Pick::Id("sc-1".into());
+    let go = drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        Some("stale"),
+        None,
+        Lane::Human,
+        None,
+    );
+    assert_eq!(go.unwrap(), 0);
+    assert!(row_of(&v, "sc-1").contains("dropped: stale"));
+    assert!(
+        row_of(&v, "sc-5").contains("#after/sc-1"),
+        "no row is retagged"
+    );
+}
+
+// NEGATIVE CONTROL: a bare close over open children is refused, naming both ways out.
+#[test]
+fn a_close_over_open_children_names_both_flags_and_drop_closes_every_one() {
+    let v = vault("done-kids", "", TREE);
+    let one = Pick::Id("sc-1".into());
+    let go = |kids: Option<&Children>| {
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            kids,
+        )
+    };
+    let before = v.read();
+    let err = go(None).unwrap_err().to_string();
+    assert!(
+        err.contains("--children drop") && err.contains("--children <id>"),
+        "{err}"
+    );
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+
+    assert_eq!(go(Some(&Children::Close)).unwrap(), 0);
+    for id in ["sc-1", "sc-2", "sc-3"] {
+        let row = row_of(&v, id);
+        assert!(row.starts_with("- [x]") && row.contains("pr:7"), "{row}");
+    }
+    assert!(row_of(&v, "sc-4").starts_with("- [ ]"));
+}
+
+#[test]
+fn a_drop_moves_its_children_where_children_names() {
+    let v = vault("drop-kids", "", TREE);
+    let one = Pick::Id("sc-1".into());
+    let onto = Children::parse("SC-4").unwrap();
+    assert!(Children::parse("later").is_err());
+    assert_eq!(
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            Some("superseded"),
+            None,
+            Lane::Human,
+            Some(&onto)
+        )
+        .unwrap(),
+        0
+    );
+    assert!(row_of(&v, "sc-1").contains("dropped: superseded"));
+    assert!(row_of(&v, "sc-2").contains("#of/sc-4"), "{}", v.read());
+}
+
+// ar-5374: a parent whose children carry its work is done when they are, and an epic is not.
+#[test]
+fn a_parent_closes_itself_when_its_last_open_child_closes() {
+    let v = vault(
+        "spent",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-3 -->\n\
+             - [ ] feat(ui): the pause screen #high <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-4 <!-- id:sc-5 -->\n\
+             - [ ] epic(ui): a calm menu <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): menu fades #high #of/sc-6 <!-- id:sc-7 -->\n",
+    );
+    let id = |i: &str| Pick::Id(i.to_string());
+    let close = |i: &str| {
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &id(i),
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    let cut = |i: &str| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &id(i),
+            Some("moot"),
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    close("sc-2");
+    assert!(
+        row_of(&v, "sc-1").starts_with("- [ ]"),
+        "a child is still open"
+    );
+    cut("sc-3");
+    let parent = row_of(&v, "sc-1");
+    assert!(
+        parent.starts_with("- [x]") && parent.contains("children: sc-2"),
+        "{parent}"
+    );
+    cut("sc-5");
+    let parent = row_of(&v, "sc-4");
+    assert!(
+        parent.starts_with("- [x]") && md::is_dropped(&parent),
+        "{parent}"
+    );
+    close("sc-7");
+    assert!(
+        row_of(&v, "sc-6").starts_with("- [ ]"),
+        "an epic closes on its outcome"
+    );
+}
+
+// ar-5834: a parent with work of its own stays open when its last child closes: a human's
+// `#requested` row, and rows naming a plan's open phases in title or brief (a brief's
+// paragraph break included). Prose that merely says "plan" is no such row.
+#[test]
+fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
+    let v = vault(
+        "own-work",
+        "",
+        "- [ ] chore(ci): finish the plan (6 phases left) #requested #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ci): step 0 #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] fix(ui): a stuck session (plan wren) #normal <!-- id:sc-3 -->\n\
+             - [ ] fix(ui): phase 2 #normal #of/sc-3 <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): the pause screen #normal <!-- id:sc-5 -->\n\
+             \x20 goal: a calm pause\n\
+             \n\
+             \x20 Run the open phases of the approved plan in order.\n\
+             - [ ] fix(ui): pause blinks #normal #of/sc-5 <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): drop the flag (plan to delete in v2) #normal <!-- id:sc-7 -->\n\
+             - [ ] fix(ui): menu flicker #normal #of/sc-7 <!-- id:sc-8 -->\n\
+             - [ ] feat(ui): the sound #normal <!-- id:sc-9 -->\n\
+             \x20 goal: a quiet menu\n\
+             - [ ] fix(ui): menu sound #normal #of/sc-9 <!-- id:sc-10 -->\n",
+    );
+    for kid in ["sc-2", "sc-4", "sc-6", "sc-8", "sc-10"] {
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id(kid.to_string()),
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap();
+    }
+    for parent in ["sc-1", "sc-3", "sc-5"] {
+        let row = row_of(&v, parent);
+        assert!(row.starts_with("- [ ]"), "{parent} closed: {row}");
+    }
+    for (parent, kid) in [("sc-7", "sc-8"), ("sc-9", "sc-10")] {
+        let row = row_of(&v, parent);
+        assert!(
+            row.starts_with("- [x]") && row.contains(&format!("children: {kid}")),
+            "{parent} is no row with work of its own: {row}"
+        );
+    }
+}
+
+// From review: an open grandchild under a closed child holds the row open too, a running
+// child is its session's to close, and a parent is no surer than its children's proof.
+#[test]
+fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session() {
+    let v = vault(
+        "grandkids",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [x] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 done:2026-11-20 pr:3 -->\n\
+             - [ ] fix(ui): menu flicker on pause #high #of/sc-2 <!-- id:sc-3 -->\n\
+             - [/] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-4 run:menu-sound -->\n",
+    );
+    let one = Pick::Id("sc-1".into());
+    let go = |kids: Option<&Children>| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            Some("moot"),
+            None,
+            Lane::Human,
+            kids,
+        )
+    };
+    let before = v.read();
+    let err = go(None).unwrap_err().to_string();
+    assert!(err.contains("sc-3"), "{err}");
+    let err = go(Some(&Children::Close)).unwrap_err().to_string();
+    assert!(err.contains("sc-4 under sc-1 is running"), "{err}");
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+}
+
+#[test]
+fn a_parent_of_an_unverified_child_closes_unverified() {
+    let v = vault(
+        "unverified-kid",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n",
+    );
+    let two = Pick::Id("sc-2".into());
+    done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &two,
+        None,
+        Some("no artifact"),
+        None,
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    let parent = row_of(&v, "sc-1");
+    assert!(parent.starts_with("- [x]"), "{parent}");
+    assert!(
+        parent.contains("unverified: its children closed, sc-2"),
+        "{parent}"
+    );
+}
