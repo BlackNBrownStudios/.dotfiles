@@ -715,6 +715,11 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         total: 19,
         percent: Some(60),
         done_says: "60% 8/19".into(),
+        step: "rows".into(),
+        brief_says: "yes".into(),
+        plan_says: "2 of 7".into(),
+        plan_share: Some(2.0 / 7.0),
+        prs: 3,
         eta: Some(1),
         eta_day: "11-13".into(),
         track: track.into(),
@@ -769,12 +774,15 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     assert_eq!(s[1], "all 2  behind 1  on track 1  verify 0");
     assert_eq!(
         s[2].split_whitespace().collect::<Vec<_>>(),
-        ["PROJECT", "EPIC", "SYS", "DONE", "ETA", "TRACK"]
+        ["PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK"]
     );
     // worst first, the web's cell words: percent, then done/all
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
-        ["garden", "school", "days", "gameplay", "60%", "8/19", "11-13", "behind"]
+        [
+            "garden", "school", "days", "gameplay", "rows", "yes", "2", "of", "7", "60%", "8/19",
+            "3", "11-13", "behind"
+        ]
     );
     assert!(
         s[5].starts_with("Coverage: 4 linked / 9 open rows (44%); percent is"),

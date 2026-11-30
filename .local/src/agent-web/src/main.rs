@@ -86,6 +86,7 @@ use tokio_stream::{Stream, StreamExt};
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 
+mod warm;
 mod watcher;
 use watcher::*;
 
@@ -222,12 +223,14 @@ async fn main() -> Result<()> {
         stopping,
         watch_off,
     ));
-    tokio::spawn(warm(state.clone()));
+    tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
 
-    let app = router(state);
+    let app = router(state.clone());
 
+    // Last before the bind, so the tasks above already hold their event subscriptions.
+    warm::sidebar(&state, warm::SIDEBAR_MAX).await;
     let addr = std::env::var("AGENT_WEB_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -1061,33 +1064,6 @@ impl HomeParts {
             open: hub_core::proposals::read(&actions::System),
         }
     }
-}
-
-/// Read once at start what the first page draws (the sidebar, Home, its cards and briefing) and
-/// every kept read a tab blocks on when cold, so the first visitor after a restart is answered
-/// from memory. Which caches it fills, and why each other one may wait for its first open, is the
-/// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
-async fn warm(s: Shared) {
-    let briefing = s.briefing.get(home_inputs(s.clone()));
-    let built = async { builds::current(s.queue.items().await).await };
-    let tests = async { suites::keep_newest(s.queue.items().await).await };
-    let _ = tokio::join!(
-        s.live.get((), Live::read),
-        s.watch.get_if((), read_watch, |(_, keep)| *keep),
-        s.queue.recent(),
-        home_read(&s),
-        cards::read(&s),
-        briefing,
-        s.fleet.judge_eval(),
-        s.shepherd.stats(),
-        s.work.gathered(),
-        feed::kept(&s, None),
-        epics::chains(),
-        outcomes::kept(),
-        s.stack.read(),
-        built,
-        tests,
-    );
 }
 
 /// A run finishing outdates the builds read; when its refresh lands, the tab's newest run is a

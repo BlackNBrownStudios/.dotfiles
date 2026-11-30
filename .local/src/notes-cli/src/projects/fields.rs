@@ -657,7 +657,8 @@ pub(crate) fn prio_of(dir: &Path) -> String {
 }
 
 /// The head line a project's release promise sits on: `Target: vX.Y.Z YYYY-MM-DD`, under
-/// `Version:`. The human sets it; the cadence's `due_on` stays the auto-cut rule.
+/// `Version:`. The human sets it; for the open version it brings the auto-cut day forward when it is
+/// earlier than the cadence's (`window::due_on`).
 pub(super) const TARGET: &str = "Target:";
 
 /// A targeted version and the day it is promised for.

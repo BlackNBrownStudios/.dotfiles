@@ -98,7 +98,7 @@ windows() { grep -c new-window "$HOME/tmux.calls"; }
 # live <id> <status> [tmux field]: claude's session file for the pass, on a live pid (this test's).
 live() {
   mkdir -p "$HOME/.claude/sessions"
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$1.json"
+  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
 }
 # idle_pass: the running pass was handed nothing (its due count 0), so replacing it scores NOOP.
 idle_pass() {
@@ -727,14 +727,14 @@ worker_ssh() {
 wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   '{target:"razer-laptop@lab/dotfiles-agent-\($s):1", host:"razer-laptop"} + $x')"; }
 
-@test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down into a CHAT one, then refreshes the document" {
+@test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down quiet into a CHAT one, then refreshes the document" {
   doc "[$(crow 1 DONE now), $(crow 2 CHAT now), $(crow 3 NEEDS now '{"own_asks":1}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   # Typed, it writes the document again, so cmd_due reads those rows as close_sent.
   [ "$(grep -c -- '--write' "$HOME/sessions.calls")" = 2 ]
   run typed
   assert_line 'send --wait 0 --pane lab/%1 /wind-down auto'
-  assert_line 'send --wait 0 --pane lab/%2 /wind-down'
+  assert_line 'send --wait 0 --pane lab/%2 /wind-down quiet'
   assert_line 'send --wait 0 --pane lab/%3 /wind-down auto'
   [ "$(typed | wc -l)" = 3 ]
   # No keys of its own: agent-panel send presses the Enter once the paste is drawn.
