@@ -15,8 +15,9 @@ Prints markdown to stdout, in the order a reviewer needs it, answer key last:
 
 A run is a submission under SWE-bench/experiments `evaluation/<split>/`; with no --run one is
 picked at random, and with no --instance a random instance the run generated a patch for
-(--resolved / --unresolved narrow it by the run's results.json). The first lines print the
-command that renders the same task again.
+(--resolved / --unresolved narrow it by the run's results.json). A random run with no
+trajectory for its pick is passed over, since some runs never uploaded theirs. The first lines
+print the command that renders the same task again.
 
 Sources: task rows from the Hugging Face datasets-server; a run's metadata.yaml and
 results/results.json from SWE-bench/experiments; its logs (patch.diff, report.json) and
@@ -527,8 +528,15 @@ def pick(args, split_dir, rows, rng):
             continue
         # A named run and instance is rendered as asked, even with no generation recorded.
         pool = ids if args.run and args.instance and not want else run.candidates(ids, want)
-        if pool:
-            return run, rng.choice(pool)
+        if not pool:
+            skipped.append(name)
+            continue
+        iid = rng.choice(pool)
+        traj = run.trajectory(iid)
+        if traj[1] is None and not args.run:  # a random pick wants a transcript to review
+            skipped.append(f"{name} (no trajectory for {iid})")
+            continue
+        return run, iid, traj
     what = f"instance {args.instance}" if args.instance else "an instance"
     narrowed = f" ({want})" if want else ""
     tried = ", ".join(skipped) if skipped else "no runs"
@@ -556,8 +564,7 @@ def main(argv):
         rows = dataset_rows(dataset)
         if args.instance and args.instance not in rows:
             raise Failed(f"{args.instance} is not in {dataset}")
-        run, iid = pick(args, split_dir, rows, random.Random(args.seed))
-        traj_name, traj = run.trajectory(iid)
+        run, iid, (traj_name, traj) = pick(args, split_dir, rows, random.Random(args.seed))
         patch, patch_source = run.log(iid, "patch.diff"), "logs/patch.diff"
         patch = patch.decode("utf-8", "replace") if patch else None
         if not (patch and patch.strip()):

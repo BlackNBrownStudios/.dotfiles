@@ -133,11 +133,21 @@ line_of() { grep -n -m1 -F -- "$1" <<<"$output" | cut -d: -f1; }
 }
 
 @test "with no run, a random pick skips runs without assets and instances with no generation" {
+  seed "$GH/trajs/pkg__pkg-2.traj.json" "$(mini_traj)"
   for seed in 1 2 3 4 5 6 7 8; do
     run "$ST" --seed "$seed"
     assert_success
     refute_output --partial 'pkg__pkg-3'
     refute_output --partial '20250101_noassets'
+    assert_output --partial 'Source: `pkg__pkg-'
+  done
+}
+
+@test "a random pick passes over a run with no trajectory for its instance" {
+  for seed in 1 2 3 4 5 6 7 8; do
+    run "$ST" --resolved --seed "$seed"
+    assert_success
+    assert_output --partial 'run `20260901_mini`'
   done
 }
 
