@@ -863,7 +863,7 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,
-/// [`Index::counts`], so not an epic, and not in the Backlog tier) that `tasks`, its window, does
+/// [`Index::counts`], so not an epic) that `tasks`, its window, does
 /// not hold: rows left out at the lock because they waited or did not
 /// fit, which dispatch ranks as the sprint's, after its committed rows. A row that unblocks
 /// mid-sprint moves at once, with no relock; the score never counts it.
@@ -872,7 +872,7 @@ fn uncommitted(tasks: &[Task], rows: &Rows) -> Vec<String> {
     let mut seen = HashSet::new();
     rows.open[rows.human..]
         .iter()
-        .filter(|l| !md::is_in_progress(l) && !project_sweep::in_backlog(l))
+        .filter(|l| !md::is_in_progress(l))
         .filter_map(|l| md::row_id(l))
         .filter(|id| !held.contains(id.as_str()) && seen.insert(id.clone()))
         .collect()
