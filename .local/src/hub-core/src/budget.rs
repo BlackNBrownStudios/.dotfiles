@@ -4,8 +4,9 @@
 //! are built here once, so the hub TUI and agent-web only draw them (dashboards rule 8).
 //!
 //! What needs a look is the file's own `needs` (the reasons `agent-usage budget check`, the
-//! `fleet-budget-pace` watch, trips on), then any line not `ok` that those do not name (a bill
-//! someone else pays, past its cap; a reader that failed less than a day ago), then the file's age.
+//! `fleet-budget-pace` watch, trips on), then any line not `ok` that those do not name (a reader
+//! that failed less than a day ago), then the file's age. A bill someone else pays (`paid_by`, the
+//! Lazer pool) is not our cash, so it is no bill here and needs no look here; Limits shows it.
 
 use crate::display::Shown;
 use serde::{Deserialize, Serialize};
@@ -101,7 +102,7 @@ pub struct Group {
     pub id: String,
     /// The heading both surfaces print: `Agents`, `CI`, `Infra`.
     pub name: String,
-    /// Our cash in the group (a bill someone else pays is not counted), so far and by month end.
+    /// Our cash in the group, so far and by month end.
     pub spent: String,
     pub month: String,
     /// Its bills, what needs a look first, then the metered bills by their month, then the fees.
@@ -157,9 +158,6 @@ fn note(l: &Line) -> String {
     if l.status != "ok" {
         parts.push(l.status.clone());
     }
-    if let Some(p) = &l.paid_by {
-        parts.push(format!("paid by {p}, not in our total"));
-    }
     match (l.list_usd, l.cap) {
         (Some(list), Some(fee)) if fee > 0.0 => {
             parts.push(format!("{} list work ({:.0}x)", usd_est(list), list / fee))
@@ -185,10 +183,21 @@ fn shares(cuts: &[Cut]) -> Vec<Share> {
 /// The block from the file.
 pub fn build(f: &File, now: i64) -> Budget {
     let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
-    let mut needs = f.needs.clone();
-    // A line off `ok` that the file's reasons do not name: someone else's bill past its cap, or a
-    // reader that failed under a day ago (the watch waits a day; the tab says it now).
-    for l in f.lines.iter().filter(|l| l.status != "ok") {
+    let theirs = |name: &str| {
+        f.lines
+            .iter()
+            .any(|l| l.paid_by.is_some() && l.name == name)
+    };
+    let mut needs: Vec<String> = f
+        .needs
+        .iter()
+        .filter(|n| !n.split_whitespace().next().is_some_and(theirs))
+        .cloned()
+        .collect();
+    let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
+    // A line off `ok` that the file's reasons do not name: a reader that failed under a day ago
+    // (the watch waits a day; the tab says it now).
+    for l in lines.iter().filter(|l| l.status != "ok") {
         let named = needs
             .iter()
             .any(|n| n.split_whitespace().next() == Some(l.name.as_str()));
@@ -208,9 +217,6 @@ pub fn build(f: &File, now: i64) -> Budget {
         } else if !l.note.is_empty() {
             s = format!("{s}: {}", l.note);
         }
-        if let Some(p) = &l.paid_by {
-            s = format!("{s}, paid by {p}, not in our total");
-        }
         needs.push(s);
     }
     if stale {
@@ -223,10 +229,9 @@ pub fn build(f: &File, now: i64) -> Budget {
         );
     }
     // GROUPS' order, then any other lane a bill names, by name.
-    let mut others: Vec<String> = f
-        .lines
+    let mut others: Vec<String> = lines
         .iter()
-        .map(group_of)
+        .map(|l| group_of(l))
         .filter(|g| !GROUPS.iter().any(|(id, _)| id == g))
         .collect();
     others.sort();
@@ -252,7 +257,11 @@ pub fn build(f: &File, now: i64) -> Budget {
         .iter()
         .cloned()
         .filter_map(|id| {
-            let mut lines: Vec<&Line> = f.lines.iter().filter(|l| group_of(l) == id).collect();
+            let mut lines: Vec<&Line> = lines
+                .iter()
+                .copied()
+                .filter(|l| group_of(l) == id)
+                .collect();
             if lines.is_empty() {
                 return None;
             }
@@ -264,11 +273,10 @@ pub fn build(f: &File, now: i64) -> Budget {
                         .total_cmp(&a.projected.unwrap_or(-1.0))
                 })
             });
-            let ours = || lines.iter().filter(|l| l.paid_by.is_none());
             let name = group_name(&id);
             Some(Group {
-                spent: sum(ours().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
-                month: sum(ours().filter_map(|l| l.projected))
+                spent: sum(lines.iter().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
+                month: sum(lines.iter().filter_map(|l| l.projected))
                     .map_or("-".into(), |m| format!("~{}", usd_est(m))),
                 bills: lines.into_iter().map(bill).collect(),
                 id,
@@ -370,14 +378,11 @@ mod tests {
         assert!(!b.stale);
         let bills: Vec<&Bill> = b.groups.iter().flat_map(|g| &g.bills).collect();
         let names: Vec<&str> = bills.iter().map(|x| x.name.as_str()).collect();
-        // by group (agents, CI, infra); inside one, off ok first, then metered by month, then the fees
-        assert_eq!(names, ["lazer", "alt", "github", "aws", "do"]);
-        assert_eq!(bills[2].spent, "-", "an unread bill is unknown, never $0");
-        assert_eq!(bills[1].note, "$4,664 list work (23x)");
-        assert_eq!(
-            bills[0].note,
-            "over, paid by lazer, not in our total, past its $50 cap"
-        );
+        // by group (agents, CI, infra); inside one, off ok first, then metered by month, then the fees;
+        // lazer is paid by lazer, so it is no bill here (Limits shows it)
+        assert_eq!(names, ["alt", "github", "aws", "do"]);
+        assert_eq!(bills[1].spent, "-", "an unread bill is unknown, never $0");
+        assert_eq!(bills[0].note, "$4,664 list work (23x)");
         assert_eq!(b.by_project[1].name, "unattributed");
     }
 
@@ -389,7 +394,7 @@ mod tests {
             .iter()
             .map(|g| (g.name.as_str(), g.spent.as_str(), g.month.as_str()))
             .collect();
-        // lazer is paid by lazer, so the agents' cash is alt alone; github is unread, so CI is aws
+        // github is unread, so CI is aws
         assert_eq!(
             g,
             [
@@ -407,7 +412,7 @@ mod tests {
         };
         assert_eq!(
             (bills(0), bills(1), bills(2)),
-            (vec!["lazer", "alt"], vec!["github", "aws"], vec!["do"])
+            (vec!["alt"], vec!["github", "aws"], vec!["do"])
         );
         assert_eq!(
             b.by_lane,
@@ -438,19 +443,12 @@ mod tests {
         );
         assert_eq!(
             b.needs,
-            [
-                "github unread since 2026-11-10T09:00: gh: no answer",
-                "lazer over its $50 cap ($228), paid by lazer, not in our total",
-            ]
+            ["github unread since 2026-11-10T09:00: gh: no answer"]
         );
         assert!(b.flagged());
         // under a day unread: the watch is quiet, the tab says it now
         let b = build(&file(&[]), NOW);
-        assert_eq!(
-            b.needs[0],
-            "lazer over its $50 cap ($228), paid by lazer, not in our total"
-        );
-        assert_eq!(b.needs[1], "github unread: gh: no answer");
+        assert_eq!(b.needs, ["github unread: gh: no answer"]);
         // negative control: three hours old is stale, first
         let b = build(&file(&[]), NOW + 3 * 3600);
         assert!(b.stale);
@@ -458,6 +456,33 @@ mod tests {
             b.needs[0],
             "stale: the fleet-bench budget step last wrote it 3h ago"
         );
+    }
+
+    #[test]
+    fn a_bill_someone_else_pays_is_no_bill_and_needs_no_look_here_even_when_the_file_names_it() {
+        let b = build(
+            &file(&[
+                "lazer over its $50 cap ($228)",
+                "github unread: gh: no answer",
+            ]),
+            NOW,
+        );
+        assert_eq!(
+            b.needs,
+            ["github unread: gh: no answer"],
+            "the file's own reason for lazer is dropped"
+        );
+        assert!(b
+            .groups
+            .iter()
+            .flat_map(|g| &g.bills)
+            .all(|x| x.name != "lazer"));
+        // negative control: the same line with no payer is our bill, over its cap, and needs a look
+        let mut f = file(&[]);
+        f.lines.iter_mut().for_each(|l| l.paid_by = None);
+        let b = build(&f, NOW);
+        assert_eq!(b.needs[0], "lazer over its $50 cap ($228)");
+        assert!(b.groups[0].bills.iter().any(|x| x.name == "lazer"));
     }
 
     #[test]

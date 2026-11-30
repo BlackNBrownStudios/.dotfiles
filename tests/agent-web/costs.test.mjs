@@ -870,13 +870,13 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
   const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
-    needs: ["lazer over its $50 cap ($228), paid by lazer, not in our total"],
+    needs: ["github unread: gh: no answer"],
     groups: [
       { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
-        { name: "lazer", kind: "litellm", cap: "$50", spent: "$228", month: "$228", note: sh("over, paid by lazer, not in our total"), status: "over" },
         { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
       ] },
       { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
+        { name: "github", kind: "github", cap: "-", spent: "-", month: "-", note: sh("unread, gh: no answer"), status: "unread" },
         { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
@@ -890,7 +890,8 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   const b = h.slice(h.indexOf('id="sec-budget"'));
   assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
   assert.ok(b.indexOf("Needs a look 1") < b.indexOf("<table"), "what needs a look leads the bills");
-  assert.match(b, /<tr><td class="warn">lazer<\/td><td class="muted">litellm<\/td><td class="n">\$50<\/td><td class="n warn">\$228<\/td>/, "a bill over its cap is amber");
+  assert.match(b, /<tr><td class="warn">github<\/td>/, "a bill off ok is amber");
+  assert.doesNotMatch(b, /lazer/, "a bill someone else pays is a Limits row, not a Budget bill");
   assert.match(b, /<tr><td class="">max4<\/td>.*<td class="n ">\$200<\/td>/, "an ok bill is not amber");
   assert.match(b, /<b>By project<\/b> unity-core-playground \$334, unattributed \$91/);
   assert.match(b, /<tr class="allrow"><td>Agents<\/td><td><\/td><td><\/td><td class="n">\$200<\/td>/, "a group heads its bills with our cash");
