@@ -149,6 +149,8 @@ PASS="$LEDGER/.pass"          # <id>\t<start epoch>\t<due count>\t<pane>: the pa
 NOROOM="$LEDGER/.noroom"      # present while no account has room, so that is paged once
 GHOSTS="$LEDGER/ghost-runs.tsv" # <epoch>\t<verdict>\t<run url>\t<why>[; <GitHub's refusal>]: every run ghost-runs judged
 PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>: every pass, once scored; fleet-bench canary shepherd reads the lane columns by position
+# shellcheck source=/dev/null
+. "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
@@ -162,8 +164,6 @@ AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
 SESSION="${FLEET_SHEPHERD_SESSION:-hub}"
 SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub; Prefix o (fleet-shepherd open) goes to the pass from any world
 WINDOW="${FLEET_SHEPHERD_WINDOW:-shepherd}"
-# shellcheck source=/dev/null
-. "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 PASS_CWD="${FLEET_SHEPHERD_CWD:-$PUB}"
 ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 : "${FLEET_SHEPHERD_PASS_MAX_MIN:=30}" # a pass still working this long, with no human on it, is STALLED and closed

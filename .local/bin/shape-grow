@@ -20,7 +20,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count; a constant a changed file stops defining was moved, and so is the `# >>> fleet-split` block each split entry carries; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a constant a changed file stops defining was moved, and the constants in the `# >>> fleet-split` block each split entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it puts in layers (a
