@@ -274,33 +274,43 @@ fixture_map() {
 
 UC="$BATS_TEST_DIRNAME/../fixtures/harness-contract/use-cases.json"
 
-# has_test <file> <name> -> 0 when the bats file (repo-relative) holds a test of exactly that name.
-has_test() { grep -qxF "@test \"$2\" {" "$REPO_ROOT/$1" 2>/dev/null; }
+# has_test <file> <name> -> 0 when the bats file (repo-relative) holds a test of exactly that name that does not
+# skip unconditionally (a test that always skips proves nothing).
+has_test() {
+  grep -qxF "@test \"$2\" {" "$REPO_ROOT/$1" 2>/dev/null || return 1
+  ! awk -v want="@test \"$2\" {" '$0 == want {f=1; next} f && /^}/ {exit} f && /^[[:space:]]+skip( |$)/ {bad=1} END {exit !bad}' "$REPO_ROOT/$1"
+}
 
-# uc_catalog_problems [use-cases file] -> one line per broken clause of the use-case file itself: a mode outside
-# the vocabulary, a mode no use case needs, a proof whose file or test is gone.
+# uc_catalog_problems [use-cases file] -> one line per broken clause of the use-case file itself: a use case that
+# does not list every mode of the vocabulary (a proof array, or a string saying why it does not apply) or lists
+# one outside it, and a proof whose file or test is gone or always skips.
 uc_catalog_problems() {
   local uc="${1:-$UC}" u f t
-  jq -r '.modes as $voc | .use_cases | to_entries[] | .key as $u | (.value.modes // {} | keys[] | select(in($voc) | not) | "\($u): mode \(.) is not in the vocabulary")' "$uc"
-  jq -r '.use_cases as $c | .modes | keys[] | . as $m | select([$c[] | select(.modes[$m])] | length == 0) | "mode \($m): no use case needs it"' "$uc"
+  jq -r '.modes as $voc | .use_cases | to_entries[] | .key as $u | .value.modes as $m
+    | ($voc | keys[] | select(. as $k | $m | has($k) | not) | "\($u): mode \(.) is not listed (a proof array, or a string saying why it does not apply)"),
+      ($m | keys[] | select(in($voc) | not) | "\($u): mode \(.) is not in the vocabulary")' "$uc"
   while IFS=$'\t' read -r u f t; do
-    has_test "$f" "$t" || echo "$u: no test \"$t\" in $f"
-  done < <(jq -r '.use_cases | to_entries[] | .key as $u | .value.modes[]?[] | [$u, .file, .test] | @tsv' "$uc")
+    has_test "$f" "$t" || echo "$u: no test \"$t\" in $f, or it skips unconditionally"
+  done < <(jq -r '.use_cases | to_entries[] | .key as $u | .value.modes[] | select(type == "array") | .[] | [$u, .file, .test] | @tsv' "$uc")
 }
 
 # uc_problems <map> [use-cases file] -> one line per harness and mode with a use case no test proves for the
-# harness's launcher; and per harness, a `modes` that is missing, outside the vocabulary or at odds with `headless`.
+# harness's launcher and no `use_case_gaps` entry owns; a gap on a use case that has a proof (stale) or that does
+# not exist; and a `modes` that is missing, outside the vocabulary or at odds with `headless`.
 uc_problems() {
   jq -r --slurpfile uc "${2:-$UC}" '$uc[0] as $c | .harnesses | to_entries[] | .key as $h | .value as $e | ($e.launcher // $h) as $l
-    | ($e.modes // null) as $ms
+    | ($e.modes // null) as $ms | ($e.use_case_gaps // {}) as $g
     | if ($ms | type) != "array" or ($ms | length) == 0 then "\($h) modes: not stated (\($ms | tojson))"
       else
         ($ms[] | select(in($c.modes) | not) | "\($h) modes: \(. | tojson) is not in the vocabulary"),
         (select((($ms | index("headless")) != null) != ($e.headless == true)) | "\($h) modes: \($ms | tojson) disagrees with headless \($e.headless // false)"),
-        ($ms[] | select(in($c.modes)) as $m | $c.use_cases | to_entries[] | .key as $u | .value as $v | select($v.modes[$m])
+        ($g | keys[] | select(in($c.use_cases) | not) | "\($h) use_case_gaps: \(.) is not a use case"),
+        ($ms[] | select(in($c.modes)) as $m | $c.use_cases | to_entries[] | .key as $u | .value as $v | select(($v.modes[$m] | type) == "array")
           | select(($v.needs // "") as $n | $n == "" or (($n | split(".")) as $p | ($e | getpath($p)) != false))
-          | select([$v.modes[$m][] | select((.launchers // [$l]) | index($l))] | length == 0)
-          | "\($h) \($m): \($u) has no proof for the \($l) launcher")
+          | ([$v.modes[$m][] | select((.launchers // [$l]) | index($l))] | length) as $n
+          | if $n == 0 and ($g[$u] | not) then "\($h) \($m): \($u) has no proof for the \($l) launcher"
+            elif $n > 0 and ($g[$u] | type) == "string" then "\($h) \($m): \($u) has a proof, so its use_case_gaps entry is stale"
+            else empty end)
       end' "$1"
 }
 
@@ -316,10 +326,11 @@ modes_map() {
   jq '.harnesses.codex.headless = true | .harnesses.codex.modes = ["headless"]
       | .harnesses["opencode-go"].headless = true | .harnesses["opencode-go"].modes = ["headless"]
       | .harnesses.agy.headless = true | .harnesses.agy.modes = ["headless"]
+      | .harnesses.agy.use_case_gaps = {liveness: "g", limit_end: "g", ended_before_close: "g"}
       | .harnesses["claude-lazer"].modes = ["interactive"] | .harnesses["lazer-reserve"].modes = ["interactive"]' "$SANDBOX/harnesses.json" > "$SANDBOX/m.json"
 }
 
-@test "the use-case file's proofs exist: each names a bats file with a test of that exact name, and each mode is needed" {
+@test "the use-case file's proofs exist: each names a bats file with a test of that exact name, and each use case lists every mode" {
   run uc_catalog_problems
   assert_success
   assert_output ''
@@ -332,7 +343,7 @@ modes_map() {
   assert_output ''
 }
 
-@test "the real harnesses.json keeps the use-case contract: every harness declares its modes and each mode's use cases have a proof" {
+@test "the real harnesses.json keeps the use-case contract: every harness declares its modes and each mode's use cases have a proof or a stated gap" {
   [ -f "$MAP" ] || skip "no private overlay map at $MAP"
   run uc_problems "$MAP"
   assert_success
@@ -362,8 +373,18 @@ modes_map() {
   assert_line 'opencode-go modes: ["headless"] disagrees with headless false'
   assert_line 'agy modes: "voice" is not in the vocabulary'
   assert_line 'lazer-reserve modes: not stated (null)'
-  # claude-lazer shares Claude's tests, so its interactive mode keeps the contract.
+  # claude-lazer shares Claude's interactive tests, so its interactive mode keeps the contract.
   refute_line --partial 'claude-lazer'
+}
+
+@test "negative control: a launcher-specific proof is not credited to another launcher, and a gap owns a missing proof only until one exists" {
+  modes_map
+  # agy has no liveness proof of its own: without its gap the contract fails, with a stale gap on a proven use case too.
+  jq 'del(.harnesses.agy.use_case_gaps.liveness) | .harnesses.agy.use_case_gaps.panel_state = "g" | .harnesses.agy.use_case_gaps.nope = "g"' "$SANDBOX/m.json" > "$SANDBOX/g.json"
+  run uc_problems "$SANDBOX/g.json"
+  assert_line 'agy headless: liveness has no proof for the agy launcher'
+  assert_line 'agy headless: panel_state has a proof, so its use_case_gaps entry is stale'
+  assert_line 'agy use_case_gaps: nope is not a use case'
 }
 
 @test "negative control: a use case a harness's false fact declines is not required, and one it states true is" {
@@ -373,13 +394,23 @@ modes_map() {
   assert_line 'codex headless: resume has no proof for the codex launcher'
   jq '.harnesses.codex.resume = false | .harnesses.codex.why_not = {resume: "r"}' "$SANDBOX/m.json" > "$SANDBOX/m2.json"
   run uc_problems "$SANDBOX/m2.json" "$SANDBOX/uc.json"
-  assert_output ''
+  [[ "$output" != *'codex headless: resume'* ]]
 }
 
-@test "negative control: a proof naming a test or file that is not there, and a mode outside the vocabulary, fail the catalog" {
-  jq '.use_cases.liveness.modes.headless[0].test = "no such test" | .use_cases.liveness.modes.interactive[0].file = "tests/unit/nope.bats" | .use_cases.liveness.modes.voice = []' "$UC" > "$SANDBOX/uc.json"
+@test "negative control: a proof naming a test or file that is not there, an unlisted mode and one outside the vocabulary fail the catalog" {
+  jq '.use_cases.liveness.modes.headless[0].test = "no such test" | .use_cases.liveness.modes.interactive[0].file = "tests/unit/nope.bats" | .use_cases.liveness.modes.voice = []
+      | del(.use_cases.liveness.modes.cloud)' "$UC" > "$SANDBOX/uc.json"
   run uc_catalog_problems "$SANDBOX/uc.json"
-  assert_line 'liveness: no test "no such test" in tests/unit/fleet_dispatch_reap.bats'
+  assert_line --partial 'liveness: no test "no such test" in tests/unit/fleet_dispatch_reap.bats'
   assert_line --partial 'liveness: no test "reap leaves a live session'
   assert_line 'liveness: mode voice is not in the vocabulary'
+  assert_line --partial 'liveness: mode cloud is not listed'
+}
+
+@test "negative control: a proof whose test skips unconditionally is not a proof" {
+  printf '@test "always skips" {\n  skip "later"\n  true\n}\n@test "skips on a condition" {\n  [ -f /nope ] || skip "no file"\n  true\n}\n' > "$SANDBOX/s.bats"
+  REPO_ROOT="$SANDBOX" run has_test s.bats "always skips"
+  assert_failure
+  REPO_ROOT="$SANDBOX" run has_test s.bats "skips on a condition"
+  assert_success
 }

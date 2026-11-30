@@ -8,6 +8,7 @@
   "ask_session": {
    "why": "An ask carries the id of the session that filed it, so the pending-ask check, the panel and the answer know whose it is; a session never holds another's ask.",
    "modes": {
+    "headless": "a headless run holds no ask of its own: its question files with requeue --ask and holds the item, which answer_reaches_work proves",
     "interactive": [
      {
       "file": "tests/integ/ask_hooks.bats",
@@ -17,11 +18,12 @@
        "claude-lazer"
       ]
      }
-    ]
+    ],
+    "cloud": "a cloud session has no session id the ask store sees; its run ends at its PR"
    }
   },
   "answer_reaches_work": {
-   "why": "A human's answer reaches the work it was asked for: typed into the live session's pane, or, for a headless run (which holds no ask of its own), the held item restarts on it and no board row is filed.",
+   "why": "A human's answer reaches the work it was asked for: typed into the live session's pane, or the held item restarts on it and no board row is filed.",
    "modes": {
     "headless": [
      {
@@ -38,6 +40,12 @@
        "claude-lazer"
       ]
      }
+    ],
+    "cloud": [
+     {
+      "file": "tests/unit/fleet_dispatch.bats",
+      "test": "item_brief: an item held on an ask is told the human's answer, in the cloud brief too"
+     }
     ]
    }
   },
@@ -47,7 +55,17 @@
     "headless": [
      {
       "file": "tests/unit/fleet_dispatch_reap.bats",
-      "test": "reap settles an item whose claude exited though its tmux session lives; a parked pane, a live Codex run and a fresh start are kept"
+      "test": "reap settles an item whose claude exited though its tmux session lives; a parked pane, a live Codex run and a fresh start are kept",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap settles a claude-lazer item whose claude exited, like claude's; an opencode one waits for its session to end",
+      "launchers": [
+       "opencode"
+      ]
      }
     ],
     "interactive": [
@@ -59,7 +77,8 @@
        "claude-lazer"
       ]
      }
-    ]
+    ],
+    "cloud": "there is no stop or list API: a cloud run is known only by the PR its session opens"
    }
   },
   "panel_state": {
@@ -80,7 +99,8 @@
        "claude-lazer"
       ]
      }
-    ]
+    ],
+    "cloud": "a cloud run has no pane: its item rests in review at the session URL, which close_and_land proves"
    }
   },
   "close_and_land": {
@@ -113,9 +133,30 @@
     "headless": [
      {
       "file": "tests/unit/fleet_dispatch_reap_restore.bats",
-      "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR"
+      "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: an opencode run's last assistant row is classified: a quota end is provider, unrated and requeued behind its source's hold, DISPATCH_FIX_TRIES times; a key refusal is refused",
+      "launchers": [
+       "opencode"
+      ]
      }
-    ]
+    ],
+    "interactive": [
+     {
+      "file": "tests/integ/fleet_shepherd.bats",
+      "test": "an idle pane stopped on the usage limit is due, read on the session's own server",
+      "launchers": [
+       "claude",
+       "claude-lazer"
+      ]
+     }
+    ],
+    "cloud": "there is no stop or list API, so a cloud run's end is never read"
    }
   },
   "ended_before_close": {
@@ -124,7 +165,17 @@
     "headless": [
      {
       "file": "tests/unit/fleet_dispatch_reap_restore.bats",
-      "test": "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)"
+      "test": "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)",
+      "launchers": [
+       "codex"
+      ]
+     },
+     {
+      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "test": "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)",
+      "launchers": [
+       "opencode"
+      ]
      }
     ],
     "interactive": [
@@ -164,7 +215,8 @@
        "claude-lazer"
       ]
      }
-    ]
+    ],
+    "cloud": "claude-cloud-run has no API to reattach a cloud session"
    }
   }
  }
