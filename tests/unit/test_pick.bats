@@ -147,7 +147,7 @@ setup() {
   # fleet_sessions.bats asserts one sentence that names it, so neither is picked; agent_land.bats
   # runs `fleet-dispatch promote` once for real, so it stays.
   local f
-  for f in unit/agent_land/agent_land_part2 unit/fleet_sessions; do
+  for f in unit/agent_land/agent_land_part2 unit/fleet_sessions/fleet_sessions; do
     run test_picked .local/bin/fleet-dispatch "tests/$f.bats" <"$REPO_ROOT/tests/$f.bats"
     assert_failure
   done

@@ -21,10 +21,12 @@ lifecycle_states() {
 
 @test "the LIFECYCLE line names exactly the statuses agent-ask writes" {
   local written
+  local code="${BATS_TEST_TMPDIR}/ask.code"
+  grep -vE '^[[:space:]]*#' "$ASK" >"$code" # a lib's header comment names close_ask in prose
   written=$({
-    grep -oE "printf 'status: [a-z]+" "$ASK" | sed 's/.* //'
-    grep -oE 'fm_set "\$[a-z]+" status [a-z]+' "$ASK" | sed 's/.* //'
-    grep -oE 'close_ask [a-z]+ ' "$ASK" | sed 's/close_ask //; s/ $//'
+    grep -oE "printf 'status: [a-z]+" "$code" | sed 's/.* //'
+    grep -oE 'fm_set "\$[a-z]+" status [a-z]+' "$code" | sed 's/.* //'
+    grep -oE 'close_ask [a-z]+ ' "$code" | sed 's/close_ask //; s/ $//'
   } | sort -u)
   [ -n "$written" ]
   run diff <(lifecycle_states) <(echo "$written")

@@ -116,15 +116,8 @@ DEMO
 }
 
 @test "a split that fails its proof leaves the monolith, not a link to the broken split" {
-  # A column-0 } inside a quoted string closes the function early: the libs then fail the proof.
-  cat >> "$R/.local/bin/demo" <<'MORE'
-tricky() {
-  x='
-}
-'
-  echo "$x"
-}
-MORE
+  # A command on the line of a one-line function lands in its lib, which only holds definitions.
+  printf 'tricky() { echo a; }; echo top\n' >> "$R/.local/bin/demo"
   printf 'demo	tricky	.local/src/demo/lib/core.sh
 ' >> "$R/docs/fleet-code.tsv"
   cp "$R/.local/bin/demo" "$BATS_TEST_TMPDIR/before"

@@ -11,7 +11,8 @@ setup() {
   load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   TABLE="$REPO_ROOT/.config/fleet-lead/functions.tsv"
-  SH="$(tool_file fleet-shepherd)"
+  BIN="$REPO_ROOT/.local/bin/fleet-shepherd"   # run it
+  SH="$(tool_file fleet-shepherd)"             # grep its whole text
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
   # One sample of every due-line shape fleet-shepherd emits, and the skill it must reach.
   EMITTED=$'shepherd\tnudge DONE: s/a:1 f
@@ -62,7 +63,7 @@ check_family() { # <table>: every monitoring/fleet-* skill has a row
 }
 
 # routed <table> <line> -> the skill the script sends the line to
-routed() { FLEET_LEAD_FUNCTIONS="$1" "$SH" route "$2" | cut -f1; }
+routed() { FLEET_LEAD_FUNCTIONS="$1" "$BIN" route "$2" | cut -f1; }
 
 check_invoked() { # <table>: "due line" exactly when the row has prefixes
   local fn prefixes invoked bad=0
@@ -165,20 +166,20 @@ check_emitted() { # <table>: with the default row removed, so a line must match 
 }
 
 @test "a missing table fails loudly, with no built-in copy" {
-  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/absent.tsv" run "$SH" route 'nudge DONE: x'
+  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/absent.tsv" run "$BIN" route 'nudge DONE: x'
   assert_failure
   assert_output --partial 'no routing table'
   # and every verb that routes refuses up front, not with an empty role column
-  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/absent.tsv" run "$SH" check
+  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/absent.tsv" run "$BIN" check
   assert_failure 2
   assert_output --partial 'no routing table'
   grep -v '|\*' "$TABLE" > "$BATS_TEST_TMPDIR/nodefault.tsv"
-  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/nodefault.tsv" run "$SH" check
+  FLEET_LEAD_FUNCTIONS="$BATS_TEST_TMPDIR/nodefault.tsv" run "$BIN" check
   assert_failure 2
   assert_output --partial 'no default'
 }
 
 @test "with no override the script reads the table in its own checkout" {
-  run "$SH" route 'pace: hold unity while the machine reads CLEAR'
+  run "$BIN" route 'pace: hold unity while the machine reads CLEAR'
   assert_output "$(printf 'fleet-pace\tPace check')"
 }
