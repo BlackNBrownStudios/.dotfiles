@@ -111,3 +111,6 @@ cmd_recent() {
   esac
   _reopen "$srv" "$sess" "$dir"
 }
+
+# A library: run directly it only defines these functions; sourced it returns here.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
