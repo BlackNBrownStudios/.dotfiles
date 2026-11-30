@@ -455,6 +455,18 @@ fn a_release_tag_parses_trimmed_and_refuses_renumber() {
 }
 
 #[test]
+fn a_tag_below_the_open_version_takes_nothing_that_rolls() {
+    assert!(refuse_unplanned_rolls((1, 1, 1), (1, 2, 0), false).is_ok());
+    // NEGATIVE CONTROL: a bump, --next or carry on a hotfix tag would be dropped, so it is refused.
+    let e = refuse_unplanned_rolls((1, 1, 1), (1, 2, 0), true).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("--tag v1.1.1 is below the open version v1.2.0"),
+        "{e}"
+    );
+}
+
+#[test]
 fn the_next_version_must_sit_above_the_tag_that_closes_the_open_one() {
     assert!(check_next_above_tag(None, (1, 2, 0), (1, 2, 0)).is_ok());
     assert!(check_next_above_tag(Some((1, 2, 1)), (1, 3, 0), (1, 2, 0)).is_ok());

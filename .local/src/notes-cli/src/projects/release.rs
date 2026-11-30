@@ -660,7 +660,7 @@ pub(super) fn release_tag(tag: Option<&str>, renumber: bool) -> Result<Option<V>
 
 /// A tag `t` below the open version `cur` rolls nothing, so a bump, a `--next` or a carry
 /// (`rolls`) would be silently dropped: refuse them.
-fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
+pub(super) fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
     if rolls {
         bail!(
             "--tag {} is below the open version {}: it records a note and rolls nothing, \
