@@ -225,8 +225,8 @@ JOBS_KEEP = timedelta(days=90)  # the job archive's window
 # The class rules (ar-6126, .local/lib/ci-run-classes.py): the only place a run's class is decided.
 # The file is the checkout's own, found from this script's real path, so it deploys with the script
 # (a stowed copy under ~/.config would lag the merge); a test points at another with this variable.
-HERE = os.path.dirname(os.path.realpath(__file__))
-RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(HERE, "../../.config/ci/run-classes.toml")
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(SCRIPT_DIR, "../../.config/ci/run-classes.toml")
 _CLASSES = None
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
@@ -664,7 +664,7 @@ def run_classes():
     classes a run needs it; a bad file raises ClassRules, a ValueError."""
     global _CLASSES
     if _CLASSES is None:
-        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(HERE, "../lib/ci-run-classes.py"))
+        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(SCRIPT_DIR, "../lib/ci-run-classes.py"))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _CLASSES = mod.RunClasses(RUN_CLASSES)
