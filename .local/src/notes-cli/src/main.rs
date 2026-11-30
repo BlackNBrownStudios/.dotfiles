@@ -7,6 +7,7 @@
 
 mod agent_sheet;
 mod archive;
+mod at_gate;
 mod backfill;
 mod backlog;
 mod board;

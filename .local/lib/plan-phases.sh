@@ -36,6 +36,12 @@ plan_phases() {
   if [ -n "$out" ]; then printf '%s\n' "$out"; else printf -- '-\t-\t-\n'; fi
 }
 
+# plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
+# checklist (or no file) has none. The one test plans_loose and plans_orphaned share.
+plan_has_open_phase() {
+  plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
+}
+
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
 plan_superseded() {
@@ -407,9 +413,11 @@ plan_next_label() {
 }
 
 # plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
-# approved plan owns no phase for: a row tagged `#of/<its epic:>`, or one a queue item naming the plan filed
-# (`#from/<item>` in the ingest record), that no plan's phase takes (plan_taken_rows). Found work a plan has not
-# taken: dispatch files it a phase (reconcile_plans), and fleet-bench counts it (plan_rows_loose). The plans are
+# approved plan owns no phase for: a row tagged `#of/<its epic:>` while the plan still has an open phase, or one a
+# queue item naming the plan filed (`#from/<item>` in the ingest record), that no plan's phase takes
+# (plan_taken_rows). Found work a plan has not taken: dispatch files it a phase (reconcile_plans), and fleet-bench
+# counts it (plan_rows_loose). A plan with every phase landed claims no row of its epic: that row is the epic's own
+# work and already waits on the board, so a phase for it was a twin (2026-11-29: 96 filed, 92 dropped as dups). The plans are
 # the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
@@ -424,7 +432,7 @@ plans_loose() {
 }
 
 _plans_loose() {
-  local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st
+  local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st open
   shift
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
@@ -446,7 +454,10 @@ _plans_loose() {
     if grep -q '^epic:' "$p" 2>/dev/null; then epic="$(_epic_line epic "$p")"; fi
     [ -n "$epic" ] || jq -e --arg b "$base" '(.by_base[$b] // []) | length > 0' "$tmp/items" >/dev/null || continue
     plan_superseded "$p" && continue
-    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" '{plan: $p, base: $b, epic: $e}' >> "$tmp/plans"
+    # a finished plan owns no row of its epic: the epic's later rows are the epic's own work, already on the board
+    # (a plan with no `## Phases` checklist is not finished by that, so it keeps its claim)
+    open=true; ! grep -Eq '^## Phases([[:space:]]|$)' "$p" 2>/dev/null || plan_has_open_phase "$p" || open=false
+    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
   notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] || return 1
@@ -469,7 +480,7 @@ _plans_loose() {
     | ([$slugs[] | ($ix[0].row[.] // "") | select(. != "")]) as $own
     | ([$slugs[] | ($filed[0][.] // [])[]] | unique) as $filedids
     | . as $pl | $rows[0][]
-    | select(((.parent == $pl.epic and $pl.epic != "") or (.id | IN($filedids[]))) and (.id | IN($own[]) | not))
+    | select(((.parent == $pl.epic and $pl.epic != "" and $pl.open) or (.id | IN($filedids[]))) and (.id | IN($own[]) | not))
     | {plan: $pl.plan, row: .id, project, title}' "$tmp/plans" > "$tmp/cand" || return 1
   [ -s "$tmp/cand" ] || return 0
   # a row any of these plans takes is owned, whichever plan found it loose
@@ -622,8 +633,8 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # one file, and a live session of any of its approvals holds it), its newest approval, that still has an
 # open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
 # is neither running nor recently written to. A plan with no open phase is returned too when it has loose rows
-# (plans_loose), its line then carrying them as `loose`: an approved plan is unfinished while found work no phase
-# takes is open. Fails when the sessions or the queue cannot be read: a blind pass acts on nothing. Loose rows
+# (plans_loose: the rows its items filed), its line then carrying them as `loose`: an approved plan is unfinished
+# while found work no phase takes is open. Fails when the sessions or the queue cannot be read: a blind pass acts on nothing. Loose rows
 # that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
 # `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
@@ -644,7 +655,7 @@ plans_orphaned() {
     [ -n "$plan" ] || continue
     [ -z "${recent[$sid.jsonl]-}" ] || continue
     mine=""
-    if ! plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'; then
+    if ! plan_has_open_phase "$plan"; then
       # no open phase: a plan file gone since its approval has no checklist to take loose rows, and the grep
       # below would write its "No such file" into every probe's evidence
       [ -f "$plan" ] || continue
