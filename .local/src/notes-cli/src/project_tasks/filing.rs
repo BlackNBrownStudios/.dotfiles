@@ -57,6 +57,12 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
 
+/// The inbox-plan runner: its split rows come from the human's own plan.
+const INBOX_PLAN: &str = "inbox-plan";
+
+/// The `#low` reason that is a fault, which a direct filer files as it is ([`Writer::judged`]).
+const FAULT_LOW: &str = "minor-fault";
+
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
 /// checks it against the board and files it, joins it to a twin or drops it). The class is the
 /// environment's, never a flag's:
@@ -198,6 +204,26 @@ impl Writer {
     /// An unattended writer that is no direct filer: its row goes to the outbox.
     pub(super) fn inboxes(&self) -> bool {
         self.automated && !self.hand && !self.direct()
+    }
+
+    /// A direct filer's `#low` agent row that names no fault: it is a proposal like a session's
+    /// follow-up, so it goes to the outbox for inbox-triage to judge by the rubric (`low` is real
+    /// work with a named benefit; anything less is an `improvement`). Not a row the person asked
+    /// for (`--want`), a plan's phase or a story row, which are committed work, or one of
+    /// triage's and inbox-plan's own filings, which are already judged. A `#low` that names
+    /// `minor-fault` is a fault and files now; one with another reason, or none, waits to be judged
+    /// (QUEUE.md "Intake channels").
+    pub(super) fn judged(&self, lane: Lane, text: &str, want: bool, to: bool) -> bool {
+        let Some(name) = self.name.as_deref() else {
+            return false;
+        };
+        self.direct()
+            && lane == Lane::Agent
+            && !want
+            && !to
+            && ![ORIGIN_PLAN, crate::ingest::ORIGIN_STORY, TRIAGE, INBOX_PLAN].contains(&name)
+            && crate::md::task_priority(text).is_some_and(|t| t.eq_ignore_ascii_case("#low"))
+            && crate::reasons::slug_of(text).as_deref() != Some(FAULT_LOW)
     }
 
     /// A hand session that is no direct filer: it runs [`self_check`] before it writes.
@@ -394,19 +420,46 @@ pub(super) fn filing_texts(
     Ok(texts)
 }
 
+/// How long a keyed filer's judged row is left alone: triage may drop the line, and a filer that
+/// proposes its key on every pass would otherwise burn a judgement each time.
+const JUDGED_DAYS: i64 = 7;
+
+/// Whether a `judged` event for `key` on `board` is within [`JUDGED_DAYS`], so its outbox line
+/// is not written again.
+pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> bool {
+    key.is_some_and(|k| {
+        crate::ingest::recent(p, JUDGED_DAYS)
+            .iter()
+            .any(|e| e.action == "judged" && e.to == board && e.why.as_deref() == Some(k))
+    })
+}
+
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
 /// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn inbox_followup(
     p: &Profile,
     log: &Logger,
+    writer: &Writer,
     name: &str,
     lane: Lane,
     text: &str,
     want: Option<&str>,
     details: &[String],
 ) -> Result<i32> {
+    // A keyed filer's judged row stays out of the outbox while its last proposal is within
+    // JUDGED_DAYS, and the filer still takes exit 4: triage may have dropped the line.
+    if !writer.inboxes() && writer.judged(lane, text, want.is_some(), false) {
+        if already_judged(p, name, writer.key.as_deref()) {
+            println!("inboxed earlier: {text}");
+            return Ok(EXIT_INBOXED);
+        }
+        let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
+        ev.why = writer.key.clone();
+        crate::ingest::record(p, &ev);
+    }
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();

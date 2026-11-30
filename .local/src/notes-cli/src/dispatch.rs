@@ -625,6 +625,11 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
+    if let Some(n) = &a.intake {
+        projects::intake(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
     if let Some(n) = &a.target {
         projects::target(prof, log, n, set)?;
         kick_if(set.is_some());
