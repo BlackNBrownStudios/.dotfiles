@@ -545,7 +545,7 @@ pub(crate) fn add_via(
         if to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
-        return inbox_or_hold(p, log, writer, name, lane, text, want, &row_details);
+        return inbox_followup(p, log, writer, name, lane, text, want, &row_details);
     }
     let canon = proj_dir
         .file_name()

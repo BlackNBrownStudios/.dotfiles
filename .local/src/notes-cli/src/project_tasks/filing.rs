@@ -434,11 +434,11 @@ pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> boo
     })
 }
 
-/// [`inbox_followup`], except that a keyed filer's judged row is left out of the outbox while its
-/// last proposal is within [`JUDGED_DAYS`]: exit [`EXIT_INBOXED`] all the same, so the filer
-/// takes it as handed over.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn inbox_or_hold(
+/// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
+/// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
+/// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
+/// `#want/<channel>`.
+pub(super) fn inbox_followup(
     p: &Profile,
     log: &Logger,
     writer: &Writer,
@@ -448,32 +448,17 @@ pub(super) fn inbox_or_hold(
     want: Option<&str>,
     details: &[String],
 ) -> Result<i32> {
-    if writer.inboxes() || !writer.judged(lane, text, want.is_some(), false) {
-        return inbox_followup(p, log, name, lane, text, want, details);
+    // A keyed filer's judged row stays out of the outbox while its last proposal is within
+    // JUDGED_DAYS, and the filer still takes exit 4: triage may have dropped the line.
+    if !writer.inboxes() && writer.judged(lane, text, want.is_some(), false) {
+        if already_judged(p, name, writer.key.as_deref()) {
+            println!("inboxed earlier: {text}");
+            return Ok(EXIT_INBOXED);
+        }
+        let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
+        ev.why = writer.key.clone();
+        crate::ingest::record(p, &ev);
     }
-    if already_judged(p, name, writer.key.as_deref()) {
-        println!("inboxed earlier: {text}");
-        return Ok(EXIT_INBOXED);
-    }
-    let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
-    ev.why = writer.key.clone();
-    crate::ingest::record(p, &ev);
-    inbox_followup(p, log, name, lane, text, want, details)
-}
-
-/// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
-/// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
-/// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
-/// `#want/<channel>`.
-pub(super) fn inbox_followup(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    lane: Lane,
-    text: &str,
-    want: Option<&str>,
-    details: &[String],
-) -> Result<i32> {
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
