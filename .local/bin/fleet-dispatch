@@ -9194,16 +9194,14 @@ reap_once() {
     agent-queue list --json --state "done" --date "$d" 2>/dev/null |
       jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
       while IFS= read -r s; do settle_row "$s"; done
-  done
-  pass_mark "reap rows"
+  done; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   # The guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue move
   # settles them as it closes the item, so this finds only a close from before that, or a settle that
   # did not finish. Idempotent: an item already returned or asked about is left as it is.
   local settled
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
-  [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
-  pass_mark "reap settle-after"
+  [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"; pass_mark "reap settle-after"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -9274,8 +9272,7 @@ reap_once() {
   # A preempt marker past the rest window no longer spares its session (preempted_lately).
   [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
   # A re-post's record outlives any pass that could still find a row on its cancelled ask.
-  [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
-  pass_mark "reap sessions"
+  [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null; pass_mark "reap sessions"
   reap_replays; pass_mark "reap replays"
   unstart_orphans; pass_mark "reap orphans"
   ask_failed_rows; pass_mark "reap failed rows"
