@@ -81,8 +81,8 @@ tags() {
   esac
 }
 
-# fetch: lookup or restore the tag pick_tag takes.
-fetch() {
+# cache_fetch: lookup or restore the tag pick_tag takes.
+cache_fetch() {
   local list tag how start digest size
   list=$(tags 2>"$tmp/err") || miss "listing $base failed: $(tail -n 1 "$tmp/err")"
   read -r tag how <<<"$(pick_tag "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
@@ -121,8 +121,8 @@ upload() {
   reg --max-time 600 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
-# save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
-save() {
+# cache_save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
+cache_save() {
   local start=$SECONDS have=() p digest size tag
   shopt -s nullglob
   cd "${GITHUB_WORKSPACE:-.}"
@@ -151,4 +151,4 @@ save() {
   fi
 }
 
-case $mode in save) save ;; *) fetch ;; esac
+case $mode in save) cache_save ;; *) cache_fetch ;; esac
