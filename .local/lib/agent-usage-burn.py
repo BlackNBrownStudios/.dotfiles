@@ -97,11 +97,7 @@ MIX = ("investigate", "wait", "write", "reply")
 IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
 IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
-# A user string that opens with one of these is a hook, command, notification, peer message or
-# compaction summary, not a prompt the human typed.
-NOT_PROMPT = ("This session is being continued", "<command", "<local-command", "<system",
-              "<task-notification", "<cross-session", "Stop hook", "Another Claude")
-CONTINUED = NOT_PROMPT[0]
+CONTINUED = "This session is being continued"  # a compaction summary's opening words
 
 # Where each part of a recorded request's system-role text starts. Text before the first
 # marker is system_other.
@@ -307,10 +303,9 @@ def recall():
     return sys.modules["claude_recall"]
 
 
-def typed_before_compact(d):
-    """A user record the human typed: string content, not meta, not a NOT_PROMPT opener."""
-    c = (d.get("message") or {}).get("content")
-    return isinstance(c, str) and not d.get("isMeta") and not c.lstrip().startswith(NOT_PROMPT)
+def typed_before_compact(d, text):
+    """A user record the human typed, by claude-recall's human_prompt (harness-prefixes.conf)."""
+    return text is not None and recall().human_prompt(d, text)
 
 
 class ToCompact:
@@ -329,15 +324,15 @@ class ToCompact:
             self.entry, self.first = d.get("entrypoint"), recall().user_text(d) or None
         if self.mids is None or d.get("isSidechain"):
             return d
-        msg = d.get("message") or {}
+        msg, text = d.get("message") or {}, recall().user_text(d) if t == "user" else None
         if t == "system" and d.get("subtype") == "compact_boundary":
             self.boundary, self.mids = ts(d.get("timestamp", "")) or 0, None
-        elif t == "user" and typed_before_compact(d):
-            self.prompts += 1
-        elif t == "user" and not self.prompts and str(msg.get("content")).lstrip().startswith(CONTINUED):
+        elif t == "user" and not self.prompts and (text or "")[:80].lstrip().startswith(CONTINUED):
             self.continued = True
-        elif t == "assistant" and (msg.get("id") or d.get("requestId")) not in self.mids:
-            self.mids.add(msg.get("id") or d.get("requestId"))
+        elif t == "user" and typed_before_compact(d, text):
+            self.prompts += 1
+        elif t == "assistant" and (mid := msg.get("id") or d.get("requestId")) and mid not in self.mids:
+            self.mids.add(mid)
             u = msg.get("usage") or {}
             self.responses += msg.get("model") != "<synthetic>" and bool(
                 u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
@@ -363,7 +358,8 @@ def hand_to_compact(by_path, meta, start, end):
 
 
 def hand_line(h):
-    return (f"hand sessions to first compaction: median {h['prompts_median']} prompts, {h['responses_median']} responses; "
+    med = f"median {h['prompts_median']} prompts, {h['responses_median']} responses; " if h["compacted"] else ""
+    return (f"hand sessions to first compaction: {med}"
             f"{h['compacted']} of {h['sessions']} compacted ({h['continued']} continuations left out)")
 
 

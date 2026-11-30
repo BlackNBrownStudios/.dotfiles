@@ -438,8 +438,8 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
 @test "burn: hand sessions count the human prompts and responses before their first compaction" {
   burn_home
   local d="$HOME/.claude/projects/-home-demo-hand"; mkdir -p "$d"
-  # hA: 2 typed prompts and 3 responses before the boundary. Not counted: a meta string, a command,
-  # a task notification, a peer message, a tool result, a streamed repeat, a synthetic and a
+  # hA: 3 typed prompts (one a text block beside an image) and 3 responses before the boundary. Not
+  # counted: a meta string, a command, a task notification, a peer message, a ! command, an interrupt, a tool result, a streamed repeat, a synthetic and a
   # zero-context response, a sidechain prompt and response, and everything after the boundary.
   { hand_rec user 'fix the thing'
     hand_rec user '<local-command-caveat>x</local-command-caveat>' '{isMeta: true}'
@@ -447,6 +447,8 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
     hand_rec user '<command-message>rigor</command-message>'
     hand_rec user '<task-notification>done</task-notification>'
     hand_rec user 'Another Claude session sent a message: hi'
+    hand_rec user '<bash-input>git status</bash-input>'; hand_rec user '[Request interrupted by user]'
+    hand_rec user x '{message: {content: [{type: "text", text: "see this"}, {type: "image"}]}}'
     hand_rec user x '{message: {content: [{type: "tool_result", tool_use_id: "t", content: "ok"}]}}'
     hand_rec assistant a2
     hand_rec assistant a3 '{message: {model: "<synthetic>"}}'
@@ -470,9 +472,9 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
     hand_rec user 'one more'; hand_rec assistant d1; hand_compact; hand_rec assistant d2; } > "$d/dD.jsonl"
   out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
-  # prompt. hA is the 2 prompts and 3 responses; hB, hC and dD add no list entry.
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC and dD add no list entry.
   assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
-    '{"sessions":3,"compacted":2,"continued":1,"prompts_median":1.5,"responses_median":3.0,"prompts":[1,2],"responses":[3,3]}'
+    '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
   # Negative control: with hA's first boundary before the window, its first compaction is not in it.
   sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
   assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
