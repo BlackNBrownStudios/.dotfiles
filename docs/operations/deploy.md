@@ -36,7 +36,7 @@ Revert the PR on `main` (a new revert PR, never a rewrite of pushed history), pu
 
 - No deploy workflow runs on merge: the forge API check for it is still "not yet" in `.local/src/docs/stages.md`. `agent-land`'s live step deploys on the merging machine only, and `tmx reload` stays a hand step.
 - No perf baseline on the target. Worktree creation cost is measured by hand (`.local/src/tmux/README.md`, "Measuring it again").
-- Secrets: none are held by this tree. Machine-local state (`~/.config/tmux-servers/hidden`, the dispatch pane map) is per machine and never synced.
+- Secrets: none are held by this tree. Machine-local state (`~/.config/tmux-servers/hidden`, the dispatch pane map) is per machine and never synced. <!-- skill-drift: ignore (per-machine state, created on first hide) -->
 
 # Deploying agent-runtime
 
