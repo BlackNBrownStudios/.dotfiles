@@ -913,9 +913,11 @@ pub fn forgejo_running(infra: &Infra) -> Option<u32> {
 }
 
 /// The jobs GitHub's own runners run now, every repo's (`hosted`): the github-hosted row's count,
-/// which no pod or runner row of ours says.
-pub fn hosted_running(infra: &Infra) -> u32 {
-    hosted(infra).iter().map(|h| h.n).sum()
+/// which no pod or runner row of ours says. None while Prometheus or that query is unread: the
+/// query keeps only repos above 0, so an empty answer is 0 only once it was read.
+pub fn hosted_running(infra: &Infra) -> Option<u32> {
+    (infra.ok && !infra.unread.iter().any(|(q, _)| *q == "hosted"))
+        .then(|| hosted(infra).iter().map(|h| h.n).sum())
 }
 
 /// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
@@ -3194,6 +3196,32 @@ mod tests {
             .map(|k| k.running.unwrap_or(0.0) as u32)
             .sum();
         assert_eq!(g.busy, sum);
+    }
+
+    /// An unread `hosted` query leaves the github-hosted row's running unread, never a guessed 0.
+    #[test]
+    fn an_unread_hosted_query_leaves_the_github_hosted_row_unread() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.get_mut("cc").unwrap().extend(series(vec![(
+            json!({"__name__": "cc:pool_waiting", "pool": HOSTED}),
+            "5",
+        )]));
+        i.unread.push(("hosted", "timeout".into()));
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, None);
+        i.unread.clear();
+        i.derive();
+        let row = i
+            .pools
+            .iter()
+            .find(|p| p.pool == HOSTED)
+            .expect("github-hosted row");
+        assert_eq!(row.running, Some(0.0));
     }
 
     fn running_of(g: &Glance, kind: &str) -> u32 {
