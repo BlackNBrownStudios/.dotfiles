@@ -246,22 +246,21 @@ pub(super) fn sort_agent_board(
     md::write_atomic(&board, &s.content)
 }
 
-/// The closed rows already in the agent note of `cur`, both lanes' sections, sorted for the tag
-/// closing it as the board's are: a row closes into the note as it lands, before any tag, so one
-/// a later tag or none holds moves to the note of `next`, and one an earlier tag shipped to that
-/// tag's. A dropped row shipped nothing and stays. The rows' new notes are written first: a
-/// failure leaves a row in both, and a re-run writes a row with an id once (`archive_blocks`). Why: v0.5.7 of the playground
-/// froze 63 rows merged after its tag (ar-5591).
+/// The closed rows already in the open version's agent note `path`, both lanes' sections, sorted
+/// for the tag closing it as the board's are: a row closes into the note as it lands, before any
+/// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
+/// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
+/// written first: a failure leaves a row in both, and a re-run writes a row with an id once
+/// (`archive_blocks`). Why: v0.5.7 of the playground froze 66 rows merged after its tag (ar-5591).
 pub(super) fn sort_agent_note(
     dir: &Path,
     name: &str,
-    cur: V,
+    path: &Path,
     (tag, next): (V, V),
     family: &crate::shipped::Family,
 ) -> Result<()> {
     use crate::shipped::Place;
-    let path = agent_note_path(dir, &fmt_version(cur));
-    let Ok(note) = fs::read_to_string(&path) else {
+    let Ok(note) = fs::read_to_string(path) else {
         return Ok(());
     };
     let lines: Vec<&str> = note.lines().collect();
@@ -307,7 +306,7 @@ pub(super) fn sort_agent_note(
     if cut.is_empty() {
         return Ok(());
     }
-    md::write_atomic(&path, &project_tasks::cut_rows(&note, &cut))
+    md::write_atomic(path, &project_tasks::cut_rows(&note, &cut))
 }
 
 /// The sheet's side of [`sort_by_tag`]: `content` with the closed rows of `cur` the tag missed
@@ -519,7 +518,8 @@ pub(super) fn forward_agent_board(
 ) -> Result<Vec<(String, u32)>> {
     if let Some((f, t)) = family {
         sort_agent_board(dir, name, cur, (t, next), f)?;
-        sort_agent_note(dir, name, cur, (t, next), f)?;
+        let note = agent_note_path(dir, &fmt_version(cur));
+        sort_agent_note(dir, name, &note, (t, next), f)?;
     }
     if !carry {
         return Ok(Vec::new());
