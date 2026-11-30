@@ -595,7 +595,7 @@ own_slugs() {
   case "$1" in own:* | here:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
 }
 
-# chain_hold <all items, jsonl> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
+# chain_hold <queue lines: q_row> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
 # that one of the session's live items is `after:` and that is not done, else nothing. agent-land's stack_gate refuses to
 # merge (exit 4) while any `after:` item has not closed ok, before any gate runs: a red Merge gate line is that refusal,
 # not the PR's own red (ar-4314: unity-core-playground #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR

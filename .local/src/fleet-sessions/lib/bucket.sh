@@ -717,7 +717,7 @@ handed_off() {
     && [ "${5:--}" != gate ] && [ "${5:--}" != queue ]
 }
 
-# handed_item <item_of's answer> <its relation> <pr state> <all items, jsonl> <clone|-> <sibling repo|-> <pr> <dirty>
+# handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
 # <in_pr> <job> <session id> <server:tmux session> -> the item the bucket reads: handed:<slug> pr <n> when the PR is
 # open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a re-gate item it was handed to),
 # and handed_off passes on it, so the row reads the PR as that item's (ar-5184); else the answer, so a moved: one keeps
@@ -728,7 +728,7 @@ handed_item() {
   if [ -n "$h" ] && handed_off "handed:$h pr $7" "$7" "$8" "$9" "${10}"; then echo "handed:$h pr $7"; else echo "$1"; fi
 }
 
-# pr_owner <all items, jsonl> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
+# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
 # open item (queued, running, waiting or review) whose pr: lists <repo>#<pr>, else nothing. <repo> is the sibling repo of a
 # PR sibling_pr found, else the clone's origin, compared case-insensitively; a bare pr: number names no repo and so no PR
 # here. An item running, waiting or parked in this session (item_of's here rule: its session:, or its sessions: with no
@@ -870,7 +870,7 @@ work_blockers() {
   printf '%s' "$out"
 }
 
-# carried_by <all items, jsonl> <session id> <item_of's answer> <server:tmux session> -> for an own:<slugs> answer, the
+# carried_by <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> -> for an own:<slugs> answer, the
 # comma list of running items (or a held `-close` item) in another session (not this session id, not this tmux session) filed from one of those
 # slugs. A waiting or review item is blocked on someone, not working, so it carries nothing (`from: item:<slug>`, which
 # agent-queue records for an add made inside an item's session), else -. A coordinator's own item is open while the
@@ -895,7 +895,7 @@ carried_by() {
   printf '%s' "${out:--}"
 }
 
-# item_open_prs <all items, jsonl> <comma list of a session's own item slugs> -> the comma list of "<repo>#<n>" for each
+# item_open_prs <queue lines: q_row> <comma list of a session's own item slugs> -> the comma list of "<repo>#<n>" for each
 # PR recorded on one of those running items (`open_pr:`, which agent-land sets before its checks, or `pr:`) that is OPEN
 # in the PR store with CI not red. The PR rides another session's branch or a landing train's gate, so its owner lands it
 # and the item's idle session has nothing to do: carried like a filed item, never STALLED (ar-3580: ucp-671 PR #2506 on
@@ -914,7 +914,7 @@ item_open_prs() {
   printf '%s' "${out:--}"
 }
 
-# session_carried <all items, jsonl> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries
+# session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries
 # the session's own running items: the live items filed from them (carried_by) and the open PRs they record
 # (item_open_prs), one comma list, or -.
 session_carried() {

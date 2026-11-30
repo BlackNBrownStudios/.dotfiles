@@ -67,6 +67,7 @@ q_index() {
     [ -z "$slug" ] || qidx["$slug"]+=" $i"
     i=$((i + 1))
   done < "$CACHE/qindex"
+  rm -f "$CACHE/qindex"
 }
 
 # q_row <comma list of a row's item slugs|-> -> the queue lines a row's readers can join, in queue order: every item not

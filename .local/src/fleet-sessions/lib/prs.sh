@@ -535,7 +535,7 @@ refused_wait() {
   awk -F'\t' -v p="$2" '$1 == p { h = $2 } END { if (h != "") print h }' "$key.refused"
 }
 
-# base_red_owner <dir> <pr> <all items, jsonl> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
+# base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
 # one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
 # else nothing. That is how an item that fixes a red base claims the PRs the red holds (fix-ci step 3): the PR is red only until
 # that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
@@ -548,7 +548,7 @@ base_red_owner() {
     | select([.pr, .open_pr] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$3" 2>/dev/null
 }
 
-# pr_not_here <host> <state> <all items> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
+# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
 # PR is not this session's work. A finished one (MERGED or CLOSED) on this machine is not when pr_made_here
 # says another session made it. An open one is unlanded work in this tree, except on a validate item's
 # session: it reviews the author item's PR from a worktree cut at its head (cmd_validate in fleet-dispatch),
@@ -565,7 +565,7 @@ pr_not_here() {
   esac
 }
 
-# validate_failed_here <all items, jsonl> <item slugs, comma list|-> -> true when one of the items is a validate
+# validate_failed_here <queue lines: q_row> <item slugs, comma list|-> -> true when one of the items is a validate
 # item (tagged validate) that records a fail verdict, as the validate brief has it set before it runs agent-land.
 # Its verdict_head is not compared: a push after the fail is a new head, reviewed by a new validate item.
 validate_failed_here() {
@@ -574,7 +574,7 @@ validate_failed_here() {
     and .verdict == "fail")' <<<"$1" >/dev/null 2>&1
 }
 
-# validate_hold <all items, jsonl> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
+# validate_hold <queue lines: q_row> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
 # would say of this head (it reads the item's record; the gate reads the `review` status agent-land --verdict posts beside it):
 # "failed <validate slug>" when an item's validate item (its `validate:`) records a fail verdict that
 # covers it, "<validate slug>, a second agent's review" while that item is live on it (queued, running, waiting or review,
@@ -605,7 +605,7 @@ head_covers() {
     [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
 }
 
-# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<all items> <item slugs> <base health>] -> two lines: the landing-slot wait, then
+# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
 # the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
 # train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
 # (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
