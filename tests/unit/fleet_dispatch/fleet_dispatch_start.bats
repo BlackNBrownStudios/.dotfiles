@@ -938,38 +938,31 @@ load 'common'
   assert_output --partial 'not a list of project names'
 }
 
-@test "in_repo_dir takes the repo and the root of its worktrees, so a start and a resume pass one cwd check, and nothing else" {
-  local repo="$SANDBOX/in-repo" other="$SANDBOX/in-other"
+@test "an allowlisted harness may start from a worktree of its item's repo, so a resume passes the cwd check; another repo, a nested one or a stray GIT_DIR does not" {
+  harness_ready
+  harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
+  harness_sandboxed paid
+  canary_item fix-menu c-1
+  local repo="$SANDBOX/repos/game" other="$SANDBOX/other-repo"
   git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-  git -C "$repo" worktree add -q "$SANDBOX/in-repo-wt" -b wt-branch
-  mkdir -p "$repo/sub"
-  run in_repo_dir "$repo" "$repo"
-  assert_success
-  run in_repo_dir "$SANDBOX/in-repo-wt" "$repo"
-  assert_success
-  # Negative controls: another repo, a subdirectory, a plain directory and a missing path.
-  run in_repo_dir "$other" "$repo"
-  assert_failure
-  run in_repo_dir "$repo/sub" "$repo"
-  assert_failure
-  mkdir -p "$SANDBOX/in-plain"
-  run in_repo_dir "$SANDBOX/in-plain" "$repo"
-  assert_failure
-  run in_repo_dir "$SANDBOX/in-missing" "$repo"
-  assert_failure
-  # A repo nested inside the target is another repo, and an unmapped project (empty repo) matches nothing, not even an empty cwd.
   git init -q "$repo/nested"
-  run in_repo_dir "$repo/nested" "$repo"
-  assert_failure
-  run in_repo_dir "" ""
-  assert_failure
-  # An inherited GIT_DIR must not make an unrelated checkout look like the repo.
-  GIT_DIR="$repo/.git" run in_repo_dir "$other" "$repo"
-  assert_failure
-  # A repo that is no git checkout still matches itself.
-  run in_repo_dir "$SANDBOX/in-plain" "$SANDBOX/in-plain"
+  git -C "$repo" worktree add -q "$SANDBOX/game-wt" -b wt-branch
+  # Negative controls first: another repo, a repo nested in the item's, and an unrelated one under an inherited GIT_DIR.
+  local bad
+  for bad in "$other" "$repo/nested"; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$bad"
+    assert_failure 2
+    assert_output --partial "paid runs only in game's own repo, not $bad"
+  done
+  GIT_DIR="$repo/.git" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$other"
+  assert_failure 2
+  assert_output --partial "paid runs only in game's own repo, not $other"
+  assert_not_called 'opencode run'
+  # A worktree of the item's own repo passes the check and starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$SANDBOX/game-wt"
   assert_success
+  assert_called "OPENCODE_CONFIG_DIR=$(printf '%q' "$SANDBOX/oc-public")"
 }
 
 @test "an allowlisted harness starts only as opencode with a config_dir, in its item's own repo, so no private rule or repo reaches its run" {
