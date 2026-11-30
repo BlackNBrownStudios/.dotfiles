@@ -444,6 +444,49 @@ LOG
   assert_success
 }
 
+# 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: ladder_back puts the item on claude, so the scan never read it (ar-4264).
+@test "provider hold: a trainee run sent back on a provider end holds the trainee's source, so the floor start is refused; a claude run's own end holds nothing (negative control)" {
+  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
+  HARNESSES="$SANDBOX/harnesses.json"
+  started_item tr lab:game-agent-1 run '' human queued
+  # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
+  tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
+  agent-queue set tr trainee=go:glm end_reason=provider >/dev/null; tr_sessions ses_evalt
+  provider_hold_scan
+  run provider_hold_why go
+  assert_success
+  assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
+  until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
+  [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
+  TRAINEE_CONF='{"candidates":[{"harness":"go","model":"glm"}]}' run ladder_open_why go
+  assert_failure
+  assert_output --partial 'go: a run on go ended on a provider refusal'
+  # A claude run after the trainee (a second session) that ended on its own provider fault is not the trainee source's refusal.
+  rm -f "$PROVIDER_ENDS"
+  tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+  # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
+  rm -f "$PROVIDER_ENDS"
+  tr_sessions 6943f7d6-0cd9-409e-83ca-054eab88f04a
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+  # A direct run sent back on a provider end (direct_back, ladder_back) holds its source like a trainee's.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
+  provider_hold_scan
+  run provider_hold_why go
+  assert_success
+  # A trainee item sent back on a non-provider end holds nothing.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+}
+
 @test "provider hold: a hold still standing survives a scan that reads no queue, and ladder_open_why turns the harness away" {
   mkdir -p "${PROVIDER_ENDS%/*}"
   printf 'gone-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
