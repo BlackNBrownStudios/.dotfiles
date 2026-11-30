@@ -70,7 +70,7 @@ n=$(tail -n "$TAIL_LINES" "$TRANSCRIPT" | grep -a '"type":"user"' | jq -rR '
      else null end) as $t
   | select($t != null)
   | if ($t | contains("<task-notification>")) and ($t | test("Monitor expired after [^\\]]* with no events")) then "E"
-    elif ($t | contains("continued from a previous conversation")) or ($t | startswith("Base directory for this skill"))
+    elif (.isCompactSummary // false) or ($t | startswith("Base directory for this skill"))
          or ($t | ltrimstr("\n") | startswith("Stop hook")) then empty
     elif ($t | gsub("<system-reminder>[\\s\\S]*?</system-reminder>"; "") | test("^\\s*$")) then empty
     else "R" end' 2>/dev/null | awk '$0 == "R" { n = 0; next } { n++ } END { print n + 0 }')

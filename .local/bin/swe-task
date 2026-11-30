@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""swe-task: one SWE-bench task with an agent's attempt, rendered for review practice.
+
+    swe-task [--split verified|lite|full] [--run <run>] [--instance <id>]
+             [--resolved | --unresolved] [--seed <n>] [--full]
+    swe-task --list-runs [--split <split>]
+
+Prints markdown to stdout, in the order a reviewer needs it, answer key last:
+
+  1. Issue       the problem statement (and the issue comments SWE-bench gives as hints)
+  2. Tests       FAIL_TO_PASS, PASS_TO_PASS and the test patch the grader applies
+  3. Agent patch what the run submitted for this instance
+  4. Transcript  the agent's steps: its messages, commands and their output
+  5. Answer key  resolved or not, the tests the patch failed, the gold patch
+
+A run is a submission under SWE-bench/experiments `evaluation/<split>/`; with no --run one is
+picked at random, and with no --instance a random instance the run generated a patch for
+(--resolved / --unresolved narrow it by the run's results.json). A random run with no
+trajectory for its pick is passed over, since some runs never uploaded theirs. The first lines
+print the command that renders the same task again.
+
+Sources: task rows from the Hugging Face datasets-server; a run's metadata.yaml and
+results/results.json from SWE-bench/experiments; its logs (patch.diff, report.json) and
+trajectories from wherever the `assets` block of metadata.yaml points (the submitter's GitHub
+repo, or the public s3://swe-bench-submissions bucket for entries before mid-2026). Transcripts
+in the mini-swe-agent message format and the SWE-agent step format are rendered; any other
+file is printed as text.
+
+Every download is cached under SWE_TASK_CACHE (default ~/.cache/swe-task), one file per URL;
+the run list is re-read after a day, everything else is immutable. SWE_TASK_OFFLINE=1 reads the
+cache only (the tests' seam). Exit 0 rendered, 1 a source failed or nothing matched, 2 usage.
+"""
+import argparse
+import datetime
+import email.utils
+import http.client
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+EXPERIMENTS = "SWE-bench/experiments"
+DATASETS = {  # --split -> (experiments dir, Hugging Face dataset)
+    "verified": ("verified", "SWE-bench/SWE-bench_Verified"),
+    "lite": ("lite", "SWE-bench/SWE-bench_Lite"),
+    "full": ("test", "SWE-bench/SWE-bench"),
+}
+ROWS_PAGE = 100  # datasets-server's largest /rows page
+# Seconds between /rows pages. The dataset-viewer docs publish no /rows limit (read 2026-11-30); the
+# Hub's anonymous API limit is 500 requests per 5 minutes per IP (huggingface.co/docs/hub/rate-limits,
+# read 2026-11-30). The full split is 23 pages, fetched once and cached.
+PAGE_GAP = 1.0
+TIMEOUT = 60  # seconds per request
+RETRIES = 4  # attempts per request on 429, 5xx or a network error
+LIST_TTL = 86400  # seconds the run list stays cached; runs are added a few times a month
+RUN_TRIES = 6  # random runs tried before giving up on one with usable assets
+CUT = 2000  # characters kept per transcript block without --full
+PASS_SHOWN = 20  # PASS_TO_PASS names listed without --full
+TRAJ_NAMES = ("{id}.traj.json", "{id}.traj", "{id}.json", "{id}.md", "{id}.log", "{id}.txt",
+              "{id}/{id}.traj.json", "{id}/{id}.traj")
+
+
+class Missing(Exception):
+    """A source has no such file (404, or not cached when offline)."""
+
+
+class Failed(Exception):
+    """A source could not be read."""
+
+
+def cache_root():
+    return os.environ.get("SWE_TASK_CACHE") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "swe-task")
+
+
+def cache_file(key):
+    """A readable path per source: <host>/<path>[/<query>], so a test can seed it by hand."""
+    parts = urllib.parse.urlsplit(key)
+    rel = parts.netloc + parts.path
+    if parts.query:
+        rel += "/" + urllib.parse.unquote(parts.query)
+    rel = re.sub(r"[^A-Za-z0-9._/=@+-]", "_", rel).strip("/")
+    rel = "/".join(p for p in rel.split("/") if p not in ("", ".", ".."))
+    return os.path.join(cache_root(), rel)
+
+
+def read_through(key, fetch, ttl=None):
+    """The cached bytes for key, or fetch() stored and returned."""
+    path = cache_file(key)
+    if os.path.isfile(path) and (ttl is None or time.time() - os.path.getmtime(path) < ttl):
+        with open(path, "rb") as f:
+            return f.read()
+    if os.environ.get("SWE_TASK_OFFLINE"):
+        if os.path.isfile(path):  # stale but offline: better than nothing
+            with open(path, "rb") as f:
+                return f.read()
+        raise Missing(key)
+    data = fetch()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return data
+
+
+def http_get(url):
+    """GET with a timeout and bounded retries on 429, 5xx and network errors, honoring Retry-After."""
+    req = urllib.request.Request(url, headers={"User-Agent": "swe-task"})
+    for attempt in range(RETRIES):
+        wait = 2 ** attempt
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404 or (e.code == 403 and is_s3(url)):  # S3 answers 403 for a missing key
+                raise Missing(url) from None
+            if e.code not in (403, 429) and e.code < 500:  # a 403 elsewhere is a rate limit
+                raise Failed(f"{url}: HTTP {e.code}") from None
+            wait = max(wait, retry_after(e.headers.get("Retry-After")))
+            last = f"HTTP {e.code}"
+        except (http.client.HTTPException, OSError) as e:  # URLError, timeouts, resets, TLS
+            last = str(getattr(e, "reason", e))
+        if attempt + 1 < RETRIES:
+            time.sleep(min(wait, 60))  # backoff between retries, not a wait for an event
+    raise Failed(f"{url}: {last} after {RETRIES} tries")
+
+
+def is_s3(url):
+    return urllib.parse.urlsplit(url).netloc.endswith(".s3.amazonaws.com")
+
+
+def retry_after(value):
+    """Seconds a Retry-After header asks for (delta seconds or an HTTP date); 0 when unreadable."""
+    if not value:
+        return 0
+    if value.strip().isdigit():
+        return int(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return 0
+    if when.tzinfo is None:  # a "-0000" date parses naive; it is UTC
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return max(0, int(when.timestamp() - time.time()))
+
+
+def gh_api(endpoint):
+    """A GitHub API read through gh, the one GitHub client here (its auth carries the rate limit)."""
+    try:
+        out = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed(f"gh api {endpoint}: {e}") from None
+    if out.returncode != 0:
+        if "Not Found" in out.stderr or "404" in out.stderr:
+            raise Missing(endpoint)
+        raise Failed(f"gh api {endpoint}: {out.stderr.strip()[:200]}")
+    return out.stdout.encode()
+
+
+def json_of(key, data):
+    """data parsed as JSON; a bad cached copy is dropped so the next run fetches it again."""
+    try:
+        return json.loads(data)
+    except ValueError:
+        try:
+            os.remove(cache_file(key))
+        except OSError:
+            pass
+        raise Failed(f"{key}: not valid JSON") from None
+
+
+def fetch_json(url, ttl=None):
+    return json_of(url, fetch_url(url, ttl))
+
+
+def fetch_url(url, ttl=None):
+    return read_through(url, lambda: http_get(url), ttl)
+
+
+def experiments_url(path):
+    return f"https://raw.githubusercontent.com/{EXPERIMENTS}/main/{path}"
+
+
+def list_runs(split_dir):
+    endpoint = f"repos/{EXPERIMENTS}/contents/evaluation/{split_dir}"
+    key = "https://api.github.com/" + endpoint
+    entries = json_of(key, read_through(key, lambda: gh_api(endpoint), LIST_TTL))
+    return sorted((e["name"] for e in entries if e.get("type") == "dir"), reverse=True)
+
+
+def dataset_rows(dataset):
+    """Every row of the dataset's test split, paged from datasets-server and cached whole."""
+    def fetch():
+        rows, offset, total = [], 0, None
+        while total is None or offset < total:
+            if offset:
+                time.sleep(PAGE_GAP)  # pacing under the provider's limit, not a wait for an event
+            query = urllib.parse.urlencode({"dataset": dataset, "config": "default", "split": "test",
+                                            "offset": offset, "length": ROWS_PAGE})
+            url = f"https://datasets-server.huggingface.co/rows?{query}"
+            page = json_of(url, http_get(url))
+            total = page["num_rows_total"]
+            got = [r["row"] for r in page["rows"]]
+            if not got:
+                raise Failed(f"{dataset}: empty page at offset {offset} of {total}")
+            rows += got
+            offset += len(got)
+        return json.dumps(rows).encode()
+    key = f"https://datasets-server.huggingface.co/rows/{dataset}/test.json"
+    return {r["instance_id"]: r for r in json_of(key, read_through(key, fetch))}
+
+
+def parse_assets(text):
+    """The `assets:` block of a metadata.yaml: {logs, trajs, repo} -> location (no YAML library)."""
+    assets, inside = {}, False
+    for line in text.splitlines():
+        if re.match(r"^assets:\s*$", line):
+            inside = True
+        elif inside and re.match(r"^\s+\w+:", line):
+            key, _, value = line.strip().partition(":")
+            assets[key] = value.strip().strip("'\"")
+        elif inside and line.strip() and not line.startswith((" ", "\t", "#")):
+            break
+    return assets
+
+
+def file_url(location, rel):
+    """The download URL for rel under an asset location (s3:// or a GitHub tree URL)."""
+    if location.startswith("s3://"):
+        bucket, _, prefix = location[5:].partition("/")
+        return f"https://{bucket}.s3.amazonaws.com/{prefix.rstrip('/')}/{rel}"
+    m = re.match(r"https://github\.com/([^/]+)/([^/]+)/tree/([^/]+)/?(.*)$", location)
+    if m:
+        owner, repo, ref, path = m.groups()
+        base = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}"
+        return f"{base}/{path.rstrip('/')}/{rel}" if path else f"{base}/{rel}"
+    raise Failed(f"unknown asset location {location}")
+
+
+def known_location(location):
+    try:
+        file_url(location, "x")
+        return True
+    except Failed:
+        return False
+
+
+def optional(fetch):
+    try:
+        return fetch()
+    except Missing:
+        return None
+
+
+class Run:
+    def __init__(self, split_dir, name):
+        self.name = name
+        base = f"evaluation/{split_dir}/{name}"
+        meta = optional(lambda: fetch_url(experiments_url(f"{base}/metadata.yaml")))
+        assets = parse_assets(meta.decode("utf-8", "replace")) if meta else {}
+        # Only locations this tool can read: a Drive link or the like counts as no assets.
+        self.assets = {k: v for k, v in assets.items() if k in ("logs", "trajs") and known_location(v)}
+        results = optional(lambda: fetch_json(experiments_url(f"{base}/results/results.json")))
+        self.results = results if isinstance(results, dict) else None
+
+    def usable(self):
+        return bool(self.assets.get("logs") or self.assets.get("trajs"))
+
+    def candidates(self, ids, want):
+        """Instance ids this run generated a patch for, narrowed to resolved or unresolved."""
+        if self.results is None:
+            return [] if want else sorted(ids)
+        skip = set(self.results.get("no_generation", [])) | set(self.results.get("no_logs", []))
+        resolved = set(self.results.get("resolved", []))
+        out = [i for i in sorted(ids) if i not in skip]
+        if want == "resolved":
+            out = [i for i in out if i in resolved]
+        elif want == "unresolved":
+            out = [i for i in out if i not in resolved]
+        return out
+
+    def log(self, instance, name):
+        if not self.assets.get("logs"):
+            return None
+        return optional(lambda: fetch_url(file_url(self.assets["logs"], f"{instance}/{name}")))
+
+    def trajectory(self, instance):
+        """(file name, bytes) of the first trajectory file found for instance, or (None, None)."""
+        if not self.assets.get("trajs"):
+            return None, None
+        for pattern in TRAJ_NAMES:
+            rel = pattern.format(id=instance)
+            data = optional(lambda: fetch_url(file_url(self.assets["trajs"], rel)))
+            if data is not None:
+                return rel, data
+        return None, None
+
+
+def fence(text, lang=""):
+    """A fenced block whose fence outruns any backtick run inside text."""
+    longest = max((len(m) for m in re.findall(r"`{3,}", text)), default=2)
+    bar = "`" * (longest + 1)
+    return f"{bar}{lang}\n{text.rstrip()}\n{bar}"
+
+
+def quote(text):
+    """Prose as a blockquote, so a heading inside a transcript cannot break the document's own."""
+    return "\n".join("> " + line if line else ">" for line in text.rstrip().split("\n"))
+
+
+def cut(text, limit):
+    text = text if isinstance(text, str) else json.dumps(text, indent=1)
+    if limit is None or len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[... {len(text) - limit} more characters; --full shows all]"
+
+
+def message_text(content):
+    """Content as text: a string, or a list of content parts (text, tool_use, tool_result)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(part_text(p) for p in content)
+    return "" if content is None else json.dumps(content)
+
+
+def part_text(part):
+    if not isinstance(part, dict):
+        return str(part)
+    kind = part.get("type")
+    if kind == "tool_use":
+        return f"[tool_use {part.get('name', '')}] {json.dumps(part.get('input'), indent=1)}"
+    if kind == "tool_result":
+        return "[tool_result]\n" + message_text(part.get("content"))
+    return part.get("text", "") if "text" in part else json.dumps(part)
+
+
+def tool_command(call):
+    fn = call.get("function") or {}
+    args = fn.get("arguments", "")
+    try:
+        parsed = json.loads(args) if isinstance(args, str) else args
+    except json.JSONDecodeError:
+        parsed = args
+    if isinstance(parsed, dict) and len(parsed) == 1:
+        parsed = next(iter(parsed.values()))
+    body = parsed if isinstance(parsed, str) else json.dumps(parsed, indent=1)
+    return fn.get("name", "tool"), body
+
+
+def render_messages(messages, limit):
+    out, n = [], 0
+    for msg in messages:
+        role = msg.get("role", "?")
+        body = message_text(msg.get("content"))
+        if role == "system":
+            out.append(f"_(system prompt, {len(body)} characters, omitted)_")
+            continue
+        n += 1
+        out.append(f"#### {n}. {role}")
+        if role in ("tool", "function", "observation"):
+            out.append(fence(cut(body, limit)))
+        elif body.strip():
+            out.append(quote(cut(body, limit)))
+        for call in msg.get("tool_calls") or []:
+            name, command = tool_command(call)
+            out.append(f"`{name}`:\n" + fence(cut(command, limit)))
+    return out
+
+
+def render_steps(steps, limit):
+    out = []
+    for n, step in enumerate(steps, 1):
+        out.append(f"#### Step {n}")
+        thought = message_text(step.get("thought")).strip()
+        if thought:
+            out.append(quote(cut(thought, limit)))
+        for field in ("action", "observation"):
+            body = message_text(step.get(field))
+            if body.strip():
+                out.append(f"{field.capitalize()}:\n" + fence(cut(body, limit)))
+    return out
+
+
+def render_transcript(name, data, limit):
+    if data is None:
+        return ["_No trajectory found for this instance in this run._"]
+    head = [f"Source: `{name}`"]
+    text = data.decode("utf-8", "replace")
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError:
+        doc = None
+    if isinstance(doc, dict) and isinstance(doc.get("trajectory"), list) and doc["trajectory"] \
+            and isinstance(doc["trajectory"][0], dict) and "action" in doc["trajectory"][0]:
+        return head + [f"{len(doc['trajectory'])} steps (SWE-agent format)."] + \
+            render_steps(doc["trajectory"], limit)
+    messages = None
+    if isinstance(doc, dict):
+        messages = doc.get("messages") or doc.get("history")
+    elif isinstance(doc, list):
+        messages = doc
+    if isinstance(messages, list) and messages and all(isinstance(m, dict) and "role" in m for m in messages):
+        return head + [f"{len(messages)} messages."] + render_messages(messages, limit)
+    return head + [fence(cut(text, None if limit is None else limit * 10))]
+
+
+def submission_of(data):
+    """The patch a trajectory records as submitted, the fallback when logs carry no patch.diff."""
+    try:
+        doc = json.loads(data)
+    except (TypeError, ValueError):
+        return None
+    info = doc.get("info") if isinstance(doc, dict) else None
+    sub = info.get("submission") if isinstance(info, dict) else None
+    return sub.strip() + "\n" if isinstance(sub, str) and sub.strip() else None
+
+
+def bullet_list(names, cap):
+    shown = names if cap is None else names[:cap]
+    lines = [f"- {code(n)}" for n in shown]
+    if len(names) > len(shown):
+        lines.append(f"- ... {len(names) - len(shown)} more; --full lists all")
+    return lines or ["- (none)"]
+
+
+def code(text):
+    """Inline code whose backtick run outruns any inside text."""
+    text = str(text)
+    bar = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{bar}{pad}{text}{pad}{bar}"
+
+
+def as_list(value):
+    """A test list: the dataset gives a list, or (in the original release) a JSON string of one."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return [value]
+    if isinstance(value, list):
+        return value
+    return [] if value is None else [value]
+
+
+def render_task(split, run, row, patch, patch_source, traj_name, traj, report, full):
+    iid = row["instance_id"]
+    limit = None if full else CUT
+    cap = None if full else PASS_SHOWN
+    fail_to_pass, pass_to_pass = as_list(row.get("FAIL_TO_PASS")), as_list(row.get("PASS_TO_PASS"))
+    out = [f"# SWE-bench {split}: {iid}",
+           "",
+           f"Repo `{row.get('repo')}` at `{str(row.get('base_commit', ''))[:12]}`, run `{run.name}`.",
+           f"Again: `swe-task --split {split} --run {run.name} --instance {iid}`",
+           "",
+           "## 1. Issue",
+           "",
+           quote(row.get("problem_statement") or "(empty)")]
+    hints = (row.get("hints_text") or "").strip()
+    if hints:
+        out += ["", "### Hints (issue comments from before the fix)", "", quote(hints)]
+    out += ["", "## 2. Tests", "",
+            f"The grader applies the test patch below, then runs {len(fail_to_pass)} FAIL_TO_PASS tests "
+            f"(fail before the fix, must pass after) and {len(pass_to_pass)} PASS_TO_PASS tests "
+            "(pass before, must still pass).", "",
+            "FAIL_TO_PASS:", ""] + bullet_list(fail_to_pass, None) + \
+           ["", "PASS_TO_PASS:", ""] + bullet_list(pass_to_pass, cap) + \
+           ["", "Test patch:", "", fence(row.get("test_patch", ""), "diff"),
+            "", "## 3. Agent patch", ""]
+    if patch:
+        out += [f"From `{patch_source}`.", "", fence(patch, "diff")]
+    else:
+        out += ["_This run recorded no patch for this instance._"]
+    out += ["", "## 4. Transcript", ""] + "\n\n".join(render_transcript(traj_name, traj, limit)).split("\n")
+    out += ["", "---", "", "Write your review before reading on: merge or not, and what you would ask the agent to change.",
+            "", "---", "", "## 5. Answer key", ""] + answer_key(run, iid, report) + \
+           ["", "Gold patch (the fix that merged upstream):", "", fence(row.get("patch", ""), "diff")]
+    return "\n".join(out) + "\n"
+
+
+def answer_key(run, iid, report):
+    entry = report.get(iid) if isinstance(report, dict) else None
+    if isinstance(entry, dict) and "resolved" in entry:
+        lines = [f"Verdict: {'RESOLVED' if entry['resolved'] else 'NOT RESOLVED'} (the run's report.json)."]
+        if not entry.get("patch_successfully_applied", True):
+            lines.append("The patch did not apply.")
+        status = entry.get("tests_status") or {}
+        for group in ("FAIL_TO_PASS", "PASS_TO_PASS"):
+            failed = (status.get(group) or {}).get("failure") or []
+            passed = (status.get(group) or {}).get("success") or []
+            lines.append(f"- {group}: {len(passed)} passed, {len(failed)} failed")
+            lines += [f"  - failed {code(n)}" for n in failed]
+        return lines
+    if run.results is not None:
+        ok = iid in set(run.results.get("resolved", []))
+        return [f"Verdict: {'RESOLVED' if ok else 'NOT RESOLVED'} (the run's results.json; "
+                "no per-test report.json)."]
+    return ["Verdict: unknown (the run has neither report.json nor results.json)."]
+
+
+def pick(args, split_dir, rows, rng):
+    want = "resolved" if args.resolved else "unresolved" if args.unresolved else None
+    if args.run:
+        names = [args.run]
+    else:
+        runs = list_runs(split_dir)
+        names = rng.sample(runs, min(RUN_TRIES, len(runs)))
+    ids = [args.instance] if args.instance else list(rows)
+    skipped = []
+    for name in names:
+        try:
+            run = Run(split_dir, name)
+        except Failed as e:
+            if args.run:
+                raise
+            skipped.append(f"{name} ({e})")  # a random pick moves on to the next run
+            continue
+        if not run.usable():
+            skipped.append(name)
+            continue
+        # A named run and instance is rendered as asked, even with no generation recorded.
+        pool = ids if args.run and args.instance and not want else run.candidates(ids, want)
+        if not pool:
+            skipped.append(name)
+            continue
+        iid = rng.choice(pool)
+        traj = run.trajectory(iid)
+        if traj[1] is None and not args.run:  # a random pick wants a transcript to review
+            skipped.append(f"{name} (no trajectory for {iid})")
+            continue
+        return run, iid, traj
+    what = f"instance {args.instance}" if args.instance else "an instance"
+    narrowed = f" ({want})" if want else ""
+    tried = ", ".join(skipped) if skipped else "no runs"
+    raise Failed(f"no run with logs or trajectories has {what}{narrowed}; tried {tried}")
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="swe-task", description=__doc__.split("\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--split", choices=sorted(DATASETS), default="verified")
+    ap.add_argument("--run", help="a submission directory name under evaluation/<split>/")
+    ap.add_argument("--instance", help="a SWE-bench instance_id, e.g. astropy__astropy-12907")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--resolved", action="store_true", help="only an instance the run resolved")
+    which.add_argument("--unresolved", action="store_true", help="only an instance the run did not resolve")
+    ap.add_argument("--seed", type=int, help="seed for the random picks")
+    ap.add_argument("--full", action="store_true", help="no cut on transcript blocks or test lists")
+    ap.add_argument("--list-runs", action="store_true", help="print the split's runs, newest first")
+    args = ap.parse_args(argv)
+    split_dir, dataset = DATASETS[args.split]
+    try:
+        if args.list_runs:
+            print("\n".join(list_runs(split_dir)))
+            return 0
+        rows = dataset_rows(dataset)
+        if args.instance and args.instance not in rows:
+            raise Failed(f"{args.instance} is not in {dataset}")
+        run, iid, (traj_name, traj) = pick(args, split_dir, rows, random.Random(args.seed))
+        patch, patch_source = run.log(iid, "patch.diff"), "logs/patch.diff"
+        patch = patch.decode("utf-8", "replace") if patch else None
+        if not (patch and patch.strip()):
+            patch, patch_source = submission_of(traj), f"the submission recorded in {traj_name}"
+        report = run.log(iid, "report.json")
+        try:
+            report = json.loads(report) if report else None
+        except ValueError:
+            report = None  # a malformed report.json: the answer key falls back to results.json
+        sys.stdout.write(render_task(args.split, run, rows[iid], patch, patch_source, traj_name, traj,
+                                report, args.full))
+        return 0
+    except (Failed, Missing) as e:
+        what = f"not found: {e}" if isinstance(e, Missing) else str(e)
+        print(f"swe-task: {what}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -572,7 +572,7 @@ landed_json() {
     | ([$ev[] | .ts[0:10]] | min) as $began
     | ($eff | map(select(.type == "claim"))) as $claims
     | ($eff | map(select(.type == "verdict")) | group_by([.subject, .kpi]) | map({key: "\(.[0].subject) \(.[0].kpi)", value: (sort_by(.at) | last | .verdict)}) | from_entries) as $verdict
-    | [$items[] | select(.project == $p and .status == "ok" and (.pr // "") != "")
+    | [$items[] | select(.project == $p and landed)
        | select(.finished | ep | . != null and . >= $since and . <= $t)
        | . as $it | (rowkey // "") as $rk | ($rk | split(":")) as [$rp, $rid]
        | ($by[$rk] // []) as $evs
@@ -1134,8 +1134,10 @@ cmd_effect() {
   [ -n "$ref" ] || { say "$use"; return 2; }
   [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "effect: --days takes a day count"; return 2; }
   if [[ "$ref" == */*#* ]]; then
-    info=$(gh pr view "${ref##*#}" -R "${ref%#*}" --json mergedAt -q '.mergedAt // ""' 2>/dev/null) ||
-      { say "effect: gh cannot read $ref"; return 1; }
+    # shellcheck source=/dev/null
+    declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || return 1
+    info=$(so_pr_view "$ref" "$(so_pr_dir "$ref")" mergedAt '.mergedAt // ""' 2>/dev/null) ||
+      { say "effect: cannot read $ref from its forge"; return 1; }
     [ -n "$info" ] || { say "effect: $ref is not merged"; return 1; }
     t=$(date -d "$info" +%s)
   elif [[ "$ref" =~ ^[0-9]{1,9}$ ]]; then

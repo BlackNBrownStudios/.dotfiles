@@ -55,6 +55,21 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 
 A window on `ENABLED` (`settings set runner.dream.ENABLED no --for 4h`) turns a runner off for four hours: the start check refuses from the moment it begins, and `agentctl reload` removes the timer (the verbs and `store-sync` run one). Nothing runs at the window's end, so the timer comes back when `dotfiles-autopull`'s `reload --if-stale` next sees it lag (`timers_lag` lists an armed timer of an off runner and an unarmed one of an on runner alike). `agentctl enable` while a window holds says so and changes nothing.
 
+## CI per machine
+
+`ci.<node>.ENABLED` (yes or no, default yes) is a row of the `ci` group for each CI node, so the Settings tab and `settings set` switch a machine off for CI with no PR and with the node still a runner. `ci-node` (`.local/bin/ci-node`) is the one writer on the cluster side:
+
+```bash
+ci-node                          # each CI node: its setting in force, source and taint now
+ci-node off tuf-b550 --for 4h    # the setting no for 4 hours (settings set's own --for/--until), then apply
+ci-node on tuf-b550              # back: ends the override, then apply
+ci-node apply                    # make every node's taint match its setting
+```
+
+A node whose setting is `no` carries `<domain>/ci-off=true:NoSchedule`. The CI scale sets tolerate only `<domain>/ci`, so no new CI pod lands there; the pods already running finish (nothing is evicted), and the node keeps its `ci` taint, label and inventory entry, so switching back is the whole of returning it. A non-CI pod is unaffected: it never tolerated the `ci` taint. The domain is read from the nodes' own `<domain>/ci` taint, so it never appears in this repo. The hub's machine rows read the taint as the state `off for CI` (`hub_core::jobpods`).
+
+`apply` runs from `ci-node off|on`, by hand, and every 5 minutes from `ci-node-apply.timer`, which is armed on every host and acts only where the login can patch nodes (the workstation's; elsewhere it says so and exits 0). The timer is the one sample because a window ends with no write, and the Settings tab's write is a direct `settings` child: a change made there takes effect within 5 minutes, or at once with `ci-node apply`. A node added to CI needs its `ci.<node>.ENABLED` row in the registry (both copies, as for any key); a row whose node has no `ci` taint is reported by `apply` as stale and changes nothing.
+
 ## Where the overrides live
 
 `~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes) and `hand` otherwise. Only `settings_write` writes the file, under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
@@ -74,6 +89,19 @@ There are two ways out. `settings end KEY` drops the override and the default is
 The Settings tab, Fleet group (agent-web and the hub) lists every registry key by group with its value in force, source, default, range and reader, the schedule (each override and window, who set it and until when), a stale mark, and each key's history (`hub_core::settings_page`, one read of `settings --json` and `settings history` shared by both). The Pace group leads: it shows the allowance in force and what it lets through (the fleet burn against the sustainable and allowed rates, and the spare sessions) as Costs > Limits does, which keeps that read-only picture and links here.
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
+
+### Switches and Watches
+
+The Settings tab's Switches and Watches groups are the live state that has a writer of its own. The registry page is event-driven; these are read by `hub_core::settings_live` (one error per section, so an unread store is never drawn as an empty one) and cached for 15 seconds in agent-web, and each write goes through the existing CLI, never a second copy of its rule:
+
+| Switch | Reads | Writes (agent-web only) |
+| --- | --- | --- |
+| Holds | the hold files (`agent-hold`) | `agent-hold set dispatch --by human --kind resource --until @<epoch>` for 1, 4, 12 or 24 hours; Release is `agent-hold release`. Only `dispatch` can be held from the page, and a claim (one session's) is released only by its holder, so the page lists it with no button |
+| Fleet pause | `$STATE_DIR/PAUSED` | `agentctl pause -- <reason>`, `agentctl resume` |
+| Machine mode | `machine-mode --json` | `machine-mode <mode>` or `machine-mode auto`, never a hold |
+| Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused) |
+
+Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`, `watch.resumed`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
 
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
@@ -104,7 +132,13 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |
+| The Switches or Watches group says "not read: the holds" (or the pause flag, machine mode or watches) | that store failed to read (permissions, a missing `machine-mode`, a malformed `--json`); the other groups still draw | run the tool it names by hand: `agent-hold list`, `machine-mode --json`, `agentctl status`, `watch-companion-loop status` |
+| A hold from the page is refused with "--until is at most 24h ahead" | `agent-hold` ends a human hold on its own within 24h; the page offers 1, 4, 12 and 24 hours only | pick a listed span |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |
+| `ci-node off X` says "ci.X.ENABLED is not a setting" | the node has no registry row | add `ci.X.ENABLED` to the private registry and the fixture copy |
+| `ci-node apply` says "skipped, this account cannot patch nodes" | this host's login is read-only or kubectl is missing, by design | run it on the workstation; the timer there applies every 5 minutes |
+| A node stays tainted `ci-off` after the setting is yes | no host that can patch nodes has run `apply` yet, or the store has not synced | `ci-node apply` on the workstation, or `store-sync` then wait for the timer |
+| `ci-node on X` says a window holds it | a timed `ci.X.ENABLED` window is in force | `settings end ci.X.ENABLED @<from>` |
 | Apps shows "no token: ..." | `forgejo-token` found no env, token file or rbw entry on the host agent-web runs on | give that host a Forgejo token (`~/.config/forgejo/token`, or rbw `forgejo_repo_admin`) |
 | A flipped flag stays "committed, not yet in the cluster" | Flux has not applied master yet, or the apply failed | `flux get kustomizations -A` on home-k3s; the page re-reads on a flip, on a reload and every 5 minutes |
 | `app-flags set` says "Forgejo refused ... sha" | the file changed between the read and the commit | run it again; it reads the file's sha each time |

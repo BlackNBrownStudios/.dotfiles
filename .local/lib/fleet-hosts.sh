@@ -24,15 +24,11 @@ fleet_inventory_repo() {
   printf '%s' "$hc"
 }
 
-# fleet_roster_ref <checkout> -> the remote-tracking ref its mainline (main, else master) follows,
-# such as forgejo/master, whatever branch the checkout itself is on.
+# fleet_roster_ref <checkout> -> its default branch's remote-tracking ref (merge_proof_ref), such as
+# forgejo/master, whatever branch the checkout itself is on. Another tool's MERGE_PROOF_* are cleared.
 fleet_roster_ref() {
-  local b up
-  for b in main master; do
-    up=$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name "$b@{u}" 2>/dev/null) &&
-      [ -n "$up" ] && { printf '%s' "$up"; return 0; }
-  done
-  return 1
+  declare -F merge_proof_ref >/dev/null || . "$_fh_lib/agent-merge-proof.sh" || return 1
+  MERGE_PROOF_REMOTE=origin MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
 }
 
 # fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
@@ -53,7 +49,7 @@ fleet_inventory_text() {
   local hc ref
   hc=$(fleet_inventory_repo) || return 1
   ref=$(fleet_roster_ref "$hc") || {
-    echo "fleet-hosts: $hc has no main or master tracking a remote, so the fleet roster reads as empty" >&2
+    echo "fleet-hosts: $hc has no default branch on a remote, so the fleet roster reads as empty" >&2
     return 1
   }
   fleet_roster_fresh "$hc"
