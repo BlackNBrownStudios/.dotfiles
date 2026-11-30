@@ -153,8 +153,9 @@ CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}"
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail:
 # it reads again, up to CHECKS_NET_TRIES times in one wait. It hit binks #1531 three times on
 # 2026-11-13. Only the last line is classified, and on GitHub only when no check reads as failed,
-# since a check's name may hold any of these words. A rate limit is not here: retrying it spends
-# the budget it ran out of. A status read the proxy in front of Forgejo still refuses after
+# since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits
+# it out under agent-land (a GH_RESERVE_CALLERS program, ar-6683), so one that reaches here is past
+# its cap. A status read the proxy in front of Forgejo still refuses after
 # so_forgejo_get's own tries (a plain-text 403; home-config #950 failed twice on 2026-11-14) has seen
 # no check fail either.
 CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}"
@@ -1918,7 +1919,8 @@ settle_prior() {
 # so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
 # recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
 # naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). GitHub search only:
-# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet.
+# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
+# GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
 split_gate() {
   [ "$partial" -eq 0 ] && [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
   local hits open ref
