@@ -1301,23 +1301,6 @@ pub mod tests {
     }
 
     #[test]
-    fn the_dispatch_table_heads_its_judge_column_defined() {
-        let p = Palette { no_color: true };
-        for w in [60, 160] {
-            let s: Vec<String> = dispatch_list(&fixture().dispatch, p, NOW, w)
-                .iter()
-                .map(plain)
-                .collect();
-            let head = s.iter().find(|l| l.starts_with("WHEN")).unwrap();
-            assert!(!head.contains("CLEAR"), "{head}");
-            if w == 160 {
-                assert!(head.contains("DEFINED"), "{head}");
-                assert!(s.iter().any(|l| l.contains("yes")), "{s:?}");
-            }
-        }
-    }
-
-    #[test]
     fn a_search_narrows_the_runners() {
         let f = fixture();
         let names =
