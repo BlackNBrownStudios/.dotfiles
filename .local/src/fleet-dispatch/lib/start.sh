@@ -277,7 +277,7 @@ cmd_start() {
       [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
       gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
     else
-      launch_mode "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
+      launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
       eff=$(claude_effort "$it") || return 2
       [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
       lane_sandbox "$cwd" || return 1
@@ -317,7 +317,7 @@ cmd_start() {
       lane_sandbox "$cwd" "$host" || return 1
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
       [ "$mode" = plan ] || mode=bypassPermissions
-      launch_mode "$mode"
+      launch_mode claude "$mode"
       cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
       acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
     else

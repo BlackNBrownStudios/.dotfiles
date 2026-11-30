@@ -63,15 +63,31 @@ EOF
   printf '1789000000' > "$WATCH_STATE_DIR/skill-drift.since"
 }
 
-# The hub stub answers `hub bar --json` from $NOTES_FIXTURE/bar.json (none: it fails) and `hub cards --json --figures`
-# from what cards_stub wrote (else fails; any other cards call fails too); every other call, `hub phone --json` here, runs the body a test gives.
+# The hub stub answers `hub bar --json` from $NOTES_FIXTURE/bar.json (none: it fails); every other call,
+# `hub phone --json` here, runs the body a test gives.
 overview_stub() {
-  printf '#!/usr/bin/env bash\nif [ "$1" = bar ]; then echo x >> "$NOTES_FIXTURE/bar.runs"; cat "$NOTES_FIXTURE/bar.json" 2>/dev/null; exit; fi\nif [ "${1:-}" = cards ]; then [ "$*" = "cards --json --figures" ] || exit 1; cat "$NOTES_FIXTURE/cards.out" 2>/dev/null || exit 1; exit 0; fi\n%s\n' "$1" > "$SANDBOX/bin/hub"
+  printf '#!/usr/bin/env bash\nif [ "$1" = bar ]; then echo x >> "$NOTES_FIXTURE/bar.runs"; cat "$NOTES_FIXTURE/bar.json" 2>/dev/null; exit; fi\n%s\n' "$1" > "$SANDBOX/bin/hub"
   chmod +x "$SANDBOX/bin/hub"
 }
 
+# cards_stub <doc> [<body>]: agent-web's /widget.json?figures=true answers <doc> through a curl stub
+# that logs its argv to curl.args, a line each, and fails a request with no key header; <body>, when
+# given, runs instead of the answer (a hang). Any other URL (the push poke) exits 0.
 cards_stub() {
+  local body
+  # shellcheck disable=SC2016 # the stub expands it
+  body=${2:-'cat "$NOTES_FIXTURE/cards.out" 2>/dev/null || exit 22'}
   printf '%s' "$1" > "$NOTES_FIXTURE/cards.out"
+  mkdir -p "$XDG_CONFIG_HOME/agent-web"
+  printf 'k3y\n' > "$XDG_CONFIG_HOME/agent-web/widget.token"
+  cat > "$SANDBOX/bin/curl" <<STUB
+#!/usr/bin/env bash
+printf '%s\\n' "\$@" >> "\$NOTES_FIXTURE/curl.args"
+case "\${!#}" in */widget.json?figures=true) ;; *) exit 0 ;; esac
+printf '%s\\n' "\$@" | grep -qx 'Authorization: Bearer {{key:trim}}' || exit 22
+$body
+STUB
+  chmod +x "$SANDBOX/bin/curl"
   # The cards are read on the lease host only, as summary/dispatch is: fleet-dispatch here, lease held.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
 }
@@ -585,7 +601,7 @@ sessions_figures() {
   assert_equal "$(jq -r .json_attributes_topic <<< "$c")" agents/testhost/summary/overview
 }
 
-@test "cards: hub's widget document rides as an attribute and its state is the worst card's level" {
+@test "cards: agent-web's widget document rides as an attribute and its state is the worst card's level" {
   doc='{"version":0,"title":"Fleet","updated_at":"2026-11-21T20:00:00Z","state":"bad","figures":{"queue_on_deck":13,"done_shipped":12},"sections":[{"id":"queue","items":[{"kind":"metric","value":"13","unit":"on deck, 1..."},{"kind":"pill","label":"Held","value":"4"}]}]}'
   cards_stub "$doc"
   run "$PUB" --quiet
@@ -601,6 +617,20 @@ sessions_figures() {
   c="$(payload homeassistant/sensor/agent_testhost_summary_cards/config)"
   assert_equal "$(jq -r .name <<< "$c")" "Fleet cards"
   assert_equal "$(jq -r .json_attributes_topic <<< "$c")" agents/testhost/summary/cards
+  # The key reaches curl from its file (--variable), never in argv.
+  grep -qx "key@$XDG_CONFIG_HOME/agent-web/widget.token" "$NOTES_FIXTURE/curl.args"
+  run ! grep -q k3y "$NOTES_FIXTURE/curl.args"
+}
+
+# Negative control: with no widget key there is nothing to open agent-web with, so the cards are not
+# asked for and no topic goes out (ar-6913).
+@test "cards: no widget key, no cards read and no topic" {
+  cards_stub '{"version":0,"state":"ok","figures":{"queue_on_deck":13},"sections":[{"id":"queue"}]}'
+  rm "$XDG_CONFIG_HOME/agent-web/widget.token"
+  run "$PUB" --quiet
+  assert_success
+  [ -z "$(payload agents/testhost/summary/cards)" ]
+  run ! grep -q 'widget.json' "$NOTES_FIXTURE/curl.args" 2>/dev/null
 }
 
 # Negative control: a host that does not hold the dispatch lease never reads the cards, so a peer's
@@ -612,10 +642,10 @@ sessions_figures() {
   [ -z "$(payload agents/testhost/summary/cards)" ]
 }
 
-# Negative control: a failed hub, or output that is not a document, publishes no cards topic; the
-# phone overview's rows are not a document either.
+# Negative control: a failed agent-web read, or output that is not a document, publishes no cards topic;
+# the phone overview's rows are not a document either.
 @test "cards: a failed run or output with no sections publishes no topic" {
-  cards_stub x; rm "$NOTES_FIXTURE/cards.out"   # lease host, hub fails
+  cards_stub x; rm "$NOTES_FIXTURE/cards.out"   # lease host, agent-web fails
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/cards)" ]
@@ -715,6 +745,7 @@ seed_bar() {
 # left unbounded fails the test rather than passing late.
 @test "a slow reader that hangs is cut off at its timeout and the run still publishes the rest (ar-1486)" {
   # A child holds the pipe, as hub's agent-queue call would, so the bound must reach past the direct child.
+  cards_stub x 'sleep 30 & wait'
   printf '#!/usr/bin/env bash\nsleep 30 & wait\n' > "$SANDBOX/bin/hub"
   printf '#!/usr/bin/env bash\n[ "$1" = stats ] && { sleep 30 & wait; }\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"
   chmod +x "$SANDBOX/bin/hub" "$SANDBOX/bin/fleet-dispatch"
@@ -792,8 +823,8 @@ seed_bar() {
   [ ! -s "$PUBLOG" ]
 }
 
-# Tilecast push: each run pokes agent-web, broker or not, with the widget key on stdin. The stub
-# signals a FIFO when it has run, since the poke is in the background.
+# Tilecast push: each run pokes agent-web, broker or not, with the widget key read by curl from its
+# file. The stub signals a FIFO when it has run, since the poke is in the background.
 @test "push: a run pokes agent-web's push-send with the widget key, even with no broker" {
   unset AGENT_MQTT_HOST
   mkdir -p "$XDG_CONFIG_HOME/agent-web"
@@ -801,7 +832,6 @@ seed_bar() {
   mkfifo "$NOTES_FIXTURE/curl.done"
   cat > "$SANDBOX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-cat > "$NOTES_FIXTURE/curl.stdin"
 printf '%s\n' "$@" > "$NOTES_FIXTURE/curl.args"
 echo ran > "$NOTES_FIXTURE/curl.done"
 STUB
@@ -812,7 +842,8 @@ STUB
   run timeout 10 cat "$NOTES_FIXTURE/curl.done"
   assert_output ran
   grep -qx 'http://127.0.0.1:1/widget/push-send' "$NOTES_FIXTURE/curl.args"
-  assert_equal "$(cat "$NOTES_FIXTURE/curl.stdin")" 'header = "Authorization: Bearer k3y"'
+  grep -qx "key@$XDG_CONFIG_HOME/agent-web/widget.token" "$NOTES_FIXTURE/curl.args"
+  grep -qx 'Authorization: Bearer {{key:trim}}' "$NOTES_FIXTURE/curl.args"
   # Negative control: the key is never in argv.
-  ! grep -q k3y "$NOTES_FIXTURE/curl.args"
+  run ! grep -q k3y "$NOTES_FIXTURE/curl.args"
 }

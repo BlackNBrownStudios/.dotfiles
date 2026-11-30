@@ -207,7 +207,6 @@ The entry finds the tool's siblings (`.local/bin`) and `.local/lib` through `SPL
 
 The same tiers as the cockpit (`tests/Makefile`, `.github/workflows/tests.yml`), plus `make -C tests test-rust` for the crates. The runtime's own contract tests are `tests/unit/runner_contract.bats`, `tests/integ/agent_run_*.bats`, `tests/integ/agent_queue/agent_queue.bats`, `tests/integ/agentctl_*.bats`, `tests/unit/agent_land.bats`, `tests/unit/fleet_dispatch/*.bats`, `tests/unit/fleet_sessions/fleet_sessions.bats`, `tests/unit/pipelines_doc.bats` and `tests/unit/standards_doc.bats`.
 
-
 ## Standards
 
 - Invariants, each with its why and the test that holds it: `.local/src/docs/standards.md` (a headless run goes through `agentctl-run`, one `last-outcome` word per pass, one state document per plane, runners only shrink, no model scores a transcript).

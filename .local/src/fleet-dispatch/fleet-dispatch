@@ -349,6 +349,8 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 . "$HERE/../lib/pr-ci.sh"
 # shellcheck source=../lib/harness-projects.sh
 . "$HERE/../lib/harness-projects.sh"   # harness_project_why: route, gateway_launch
+# shellcheck source=../lib/launch-ready.sh
+. "$HERE/../lib/launch-ready.sh"   # launch_ready: set_ready, from a harness's ready in harnesses.json
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 

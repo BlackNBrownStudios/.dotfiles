@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # quarantine-expiry: each open owner row whose quarantine entries end soon gets one detail line,
-# once per end date, the row a dup-closed owner was folded into included, and the human-sheet row a
-# dropped agent row was sent to; an owner with no open
-# row is listed, not noted, and trips; every row noted reads OK; nothing ending is quiet;
+# once per end date, the row a dup-closed owner was folded into included, the first open row a
+# dropped owner's reason names, and the human-sheet row a dropped agent row was sent to; an owner
+# with no open row is listed, not noted, and trips; every row noted reads OK; nothing ending is quiet;
 # and a quarantine or board that cannot be read is never read as all clear.
 
 setup() {
@@ -133,6 +133,42 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   assert_line --partial 'quarantine ends 2026-11-24: 2 entries of this row and of the rows closed into it or sent to it from the agent board (ucp-60) stop'
   assert_line -- '- [ ] fix(tests): a (agent row ucp-60) <!-- id:ucp-61 -->'
   refute_line --partial -- '--agent'
+}
+
+@test "an owner dropped naming the rows its work moved to hands its entries to the first open one" {
+  # ucp-80 was dropped as moved to ucp-81 (closed) and ucp-82 (open); ucp-83 moved to ucp-84, which
+  # is closed, and the open ucp-1 in its later ask: stamp is no target; ucp-85's reason only cites the
+  # open ucp-82 and is no move, so its sheet copy ucp-86 owns it
+  jq '.rows += [
+    {id:"ucp-80",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
+     marker:"id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82",raw:"- [x] a <!-- id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82 -->"},
+    {id:"ucp-81",state:"done",dup:null,lane:"agent",details:[],marker:"id:ucp-81 done:2026-11-30",raw:"- [x] b <!-- id:ucp-81 done:2026-11-30 -->"},
+    {id:"ucp-82",state:"open",lane:"agent",profile:"bnb",project:"unity-core-playground",details:[],
+     raw:"- [ ] fix(tests): c <!-- id:ucp-82 -->"},
+    {id:"ucp-83",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
+     marker:"id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1",raw:"- [x] d <!-- id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1 -->"},
+    {id:"ucp-84",state:"done",dup:null,lane:"agent",details:[],marker:"id:ucp-84 done:2026-11-30",raw:"- [x] e <!-- id:ucp-84 done:2026-11-30 -->"},
+    {id:"ucp-85",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],
+     marker:"id:ucp-85 dropped: stale, see ucp-82",raw:"- [x] f <!-- id:ucp-85 dropped: stale, see ucp-82 -->"},
+    {id:"ucp-86",state:"open",lane:"human",profile:"bnb",project:"unity-core-playground",details:[],
+     raw:"- [ ] fix(tests): f (agent row ucp-85) <!-- id:ucp-86 -->"}]' \
+    "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
+  soon $'Org/play\tucp-80\t2\t2026-12-02\t2' $'Org/play\tucp-83\t1\t2026-12-02\t2' $'Org/play\tucp-85\t1\t2026-12-02\t2'
+  run "$REPO_ROOT/.local/bin/quarantine-expiry"
+  assert_failure 1
+  assert_line --index 0 'ucp-80: 2 entries end 2026-12-02 (2d) in Org/play; ucp-82 owns them (ucp-80 was dropped as moved to it); noted on the row now'
+  assert_line --index 1 'ucp-83: 1 entry ends 2026-12-02 (2d) in Org/play; moved on to ucp-84 (ucp-83 -> ucp-84), which is closed too, so no open row owns them'
+  assert_line --index 2 'ucp-85: 1 entry ends 2026-12-02 (2d) in Org/play; ucp-86 owns them (ucp-85 was sent to the human sheet as it); noted on the row now'
+  assert_line --index -1 '4 quarantine entries over 3 owner rows end soon (next 2026-12-02, 2d): 2 noted, 1 with no open owner row'
+  run cat "$SANDBOX/notes.log"
+  assert_line --partial 'quarantine ends 2026-12-02: 2 entries of this row and of the rows closed into it or dropped as moved to it (ucp-80) stop'
+  assert_line -- '- [ ] fix(tests): c <!-- id:ucp-82 -->'
+  # the named rows were looked up on the second hop, then the whole board once, for ucp-85's copy
+  run cat "$SANDBOX/lookups.log"
+  assert_line --index 0 'ucp-80 ucp-83 ucp-85'
+  assert_line --index 1 'ucp-81 ucp-82 ucp-84'
+  run grep -c '' "$SANDBOX/lookups.log"
+  assert_output 3
 }
 
 @test "a moved owner's link is read only on its own project's sheet, and a board that will not read is unreadable" {
