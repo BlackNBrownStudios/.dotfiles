@@ -94,8 +94,6 @@ function bRow(r, i) {
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
     esc(r.lane), r.state === "doing" ? "<b>in progress</b>" : "",
-    // hub-core `Row::held_words`: dispatch holds the row until its #at/ date, so it offers no Start.
-    r.held ? `<b>${esc(r.held)}</b>` : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");

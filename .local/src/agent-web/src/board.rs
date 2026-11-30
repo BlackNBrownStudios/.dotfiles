@@ -73,7 +73,6 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v["label"] = json!(label);
             v["when"] = json!(r.when());
             v["actions"] = json!(r.actions());
-            v["held"] = json!(r.held_words());
             v
         })
         .collect();
