@@ -110,6 +110,9 @@ pub struct Stats {
     /// `focus` while the sheet's `#prio/focus` is live, else empty: the sprint switch, the one
     /// project tag left (a row's own priority orders work, `priority.md`).
     pub prio: String,
+    /// `paused` while the project page carries `#intake/paused` (its board takes no new agent
+    /// row), else `open` or empty.
+    pub intake: String,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -149,6 +152,15 @@ pub struct EpicRollup {
     pub done: u32,
     pub open_weight: u32,
     pub done_weight: u32,
+}
+
+/// The value the intake key writes for a project at `cur`: a paused intake reopens, an open one pauses.
+pub fn next_intake(cur: &str) -> &'static str {
+    if cur == "paused" {
+        "open"
+    } else {
+        "paused"
+    }
 }
 
 /// The value a key writes for a project at `cur`: focus toggles, on and off (`normal`).
@@ -295,6 +307,32 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
+/// `notes projects --intake <name> --profile <profile> --set paused|open`: the one writer of a
+/// project's intake pause. A paused board takes no new agent row but the person's own words.
+pub fn set_intake(
+    runner: &dyn Runner,
+    profile: &str,
+    name: &str,
+    value: &str,
+) -> Result<String, String> {
+    if !safe_name(profile) || !safe_name(name) || !["paused", "open"].contains(&value) {
+        return Err(format!("refusing intake {value} for {profile}/{name}"));
+    }
+    runner.run(
+        &[
+            "notes",
+            "projects",
+            "--intake",
+            name,
+            "--profile",
+            profile,
+            "--set",
+            value,
+        ]
+        .map(String::from),
+    )
+}
+
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
     let out = runner.run(&[
         "notes".into(),
@@ -355,6 +393,7 @@ pub struct Card {
     pub name: String,
     pub stage: String,
     pub prio: String,
+    pub intake: String,
     pub focus_until: Option<String>,
     pub version: Option<String>,
     pub goal: String,
@@ -441,6 +480,7 @@ impl Card {
             name: s.name.clone(),
             stage: s.stage.clone(),
             prio: s.prio.clone(),
+            intake: s.intake.clone(),
             focus_until: s.focus_until.clone(),
             version: s.version.clone(),
             goal: s.goal.clone(),
@@ -490,9 +530,9 @@ impl Card {
 /// sorted until asked. Empty words read as no value, the `-` a surface draws.
 impl crate::table::Row for Card {
     const COLUMNS: &'static [&'static str] = &[
-        "project", "state", "profile", "stage", "version", "prio", "open", "net7d", "doing", "hot",
-        "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait", "queued", "shipped",
-        "oldest",
+        "project", "state", "profile", "stage", "version", "prio", "intake", "open", "net7d",
+        "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait",
+        "queued", "shipped", "oldest",
     ];
     const STATES: &'static [&'static str] = &["all", "in flight", "waiting"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
@@ -509,6 +549,11 @@ impl crate::table::Row for Card {
             "stage" => Val::word(&self.stage),
             "version" => self.version.as_deref().map_or(Val::None, Val::word),
             "prio" => Val::word(&self.prio),
+            "intake" => Val::word(if self.intake == "paused" {
+                "paused"
+            } else {
+                ""
+            }),
             "open" => num(Some(self.progress.open)),
             "net7d" => self.board_7d.map_or(Val::None, |b| Val::Num(b.net as f64)),
             "doing" => Val::Num(self.doing as f64),

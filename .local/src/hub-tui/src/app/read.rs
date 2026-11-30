@@ -1385,6 +1385,23 @@ impl App {
         });
     }
 
+    /// Pause or reopen one project's intake in a worker; the answer comes back like a board write.
+    pub(super) fn intake_act(&mut self, profile: String, name: String, value: &'static str) {
+        let label = format!("{name} intake {value}");
+        self.tv.running = Some(label.clone());
+        self.tv.said = None;
+        let tx = self.tx.clone();
+        let runner = self.runner.clone();
+        std::thread::spawn(move || {
+            let r = hub_core::projects::set_intake(runner.as_ref(), &profile, &name, value);
+            audited(
+                entry("project.intake-set", &name).to(serde_json::json!({ "intake": value })),
+                &r,
+            );
+            let _ = tx.send(Msg::TasksActed(said(&label, r)));
+        });
+    }
+
     pub fn read_infra(&mut self) {
         if self.infra_read.want() {
             let tx = self.tx.clone();

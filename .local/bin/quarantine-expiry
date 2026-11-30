@@ -7,10 +7,12 @@
 # detail line to the row that owns them, once per row and end date. The row is looked up through
 # the notes feed wherever it sits (`notes board --json --id`: any version, open or closed); a row
 # closed as a dup (`dup:<id>`) hands its entries to the row it was folded into, followed up to
-# DUP_HOPS deep. A row fleet-dispatch's skip_exits dropped to the human sheet hands them to the open
-# human row whose text says "(agent row <id>)", the link follow_moved_gates follows (ar-5590). A
-# closed or missing owner cannot take a note, so it is listed: its entries have no open owner. It
-# never touches the quarantine. The Sentinel `quarantine-expiry` watch runs it (ar-4025).
+# DUP_HOPS deep. A row dropped as moved to named rows (`dropped: moved: agent rows ucp-4061`) hands
+# them to the first open row its `moved:` reason names (ar-4494). A row fleet-dispatch's skip_exits dropped to
+# the human sheet hands them to the open human row whose text says "(agent row <id>)", the link
+# follow_moved_gates follows (ar-5590). A closed or missing owner cannot take a note, so it is
+# listed: its entries have no open owner. It never touches the quarantine. The Sentinel
+# `quarantine-expiry` watch runs it (ar-4025).
 #
 # Usage: quarantine-expiry [--dry-run]     --dry-run: print, note nothing
 # Prints one line per ending owner row, then the totals as the last line.
@@ -40,6 +42,13 @@ if [ -z "$soon" ] && [ "$rc" = 0 ]; then
   exit 0
 fi
 DUP_HOPS=5   # a dup chain longer than this is a sheet fault, read as the closed row it stops at
+# fwd: the row ids a closed row's `dropped: moved:` reason names, in order, up to the next stamp
+# (` pr:`, ` ask:`): where its work went. A board review drops a row it re-files as
+# `dropped: moved: agent rows <id>, <id>`, and its quarantine entries still name the old id
+# (ucp-3431 -> ucp-4061, ucp-3432 -> ucp-4017, 2026-11-30, ar-4494). Any other drop reason is a
+# close: an id it cites ("stale, see ucp-9") never took the work.
+FWD='def fwd: . as $r | [($r.marker // "") | capture("dropped: moved\\b:?(?<w>.*?)(?= [a-z_]+:|$)")? | .w
+  | scan("\\b[a-z][a-z0-9]*-[0-9]+\\b")] | map(select(. != $r.id));'
 
 # The feed rows of these ids, wherever each sits; fails with the reason on stdout.
 lookup() {
@@ -51,7 +60,7 @@ lookup() {
   fi
   jq -c .rows <<<"$out"
 }
-# Every owner id, then each dup target not yet asked for, one hop at a time
+# Every owner id, then each dup target or row a drop names not yet asked for, one hop at a time
 found='[]' asked='[]'
 mapfile -t want < <(cut -f2 <<<"$soon" | grep . | sort -u)
 for ((hop = 0; hop <= DUP_HOPS && ${#want[@]}; hop++)); do
@@ -61,15 +70,18 @@ for ((hop = 0; hop <= DUP_HOPS && ${#want[@]}; hop++)); do
   fi
   found="$(jq -c --argjson more "$got" '. + $more' <<<"$found")"
   asked="$(jq -c '. + $ARGS.positional' --args "${want[@]}" <<<"$asked")"
-  mapfile -t want < <(jq -r --argjson asked "$asked" '[.[] | select(.state == "done") | .dup // empty | select(. as $d | $asked | index([$d]) | not)] | unique[]' <<<"$found")
+  mapfile -t want < <(jq -r --argjson asked "$asked" "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
+      | select(. as $d | $asked | index([$d]) | not)] | unique[]' <<<"$found")
 done
-# moved[<id>]: the open human row a closed, non-dup owner was sent to by skip_exits, which drops the
-# agent row and files its copy on the same project's sheet as "<text> (agent row <id>)"; the first
-# such row in board order when two carry the link. One board read, only when a row needs it, and an
+# moved[<id>]: the open human row skip_exits sent a closed owner to (no dup, and no row its drop
+# names is on a sheet). skip_exits drops the agent row and files its copy on the same project's
+# sheet as "<text> (agent row <id>)"; the first such row in board order when two carry the link.
+# One board read, only when a row needs it, and an
 # unreadable board is exit 2 as the lookups are. Its quarantine entries still name the old id, so
 # without this they read as owned by no row (ucp-215, ucp-1911 -> ucp-3659, 2026-11-24, ar-5590).
 moved='{}'
-dropped="$(jq -c '[.[] | select(.state == "done" and .dup == null) | {id, project}] | unique_by(.id)' <<<"$found")"
+dropped="$(jq -c "$FWD"' . as $all | [.[] | select(.state == "done" and .dup == null and (fwd | any(. as $f | $all | any(.id == $f)) | not))
+    | {id, project}] | unique_by(.id)' <<<"$found")"
 if [ "$dropped" != '[]' ]; then
   if ! board="$(notes board --json 2>&1)" || ! jq -e '.rows | type == "array"' >/dev/null 2>&1 <<<"$board"; then
     echo "unreadable: notes board --json: ${board:0:200}"
@@ -80,20 +92,26 @@ if [ "$dropped" != '[]' ]; then
       | {key: .id, value: $r}] | unique_by(.key) | from_entries' <<<"$board")"
   found="$(jq -c --argjson m "$moved" '. + [$m[]]' <<<"$found")"
 fi
-# The row that owns $id's entries: {id, row, via, moved}, id the last one looked up, row its feed row
-# (null when no sheet has it), via the closed ids passed on the way and moved those of them that
-# went to the human sheet rather than into a dup. An open copy wins over a closed one: a reopened
-# row's old close is still in its version note.
+# The row that owns $id's entries: {id, row, via, moved, named}, id the last one looked up, row its
+# feed row (null when no sheet has it), via the closed ids passed on the way, moved those of them
+# that went to the human sheet and named those whose drop named the next row. A closed row hands on
+# to its dup, else to the first open row its drop names (the first it names that any sheet has, when
+# none is open), else, when no sheet has any row it names, to its sheet copy. An open copy wins over
+# a closed one: a reopened row's old close is still in its version note.
 resolve() {
-  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --argjson m "$moved" '
+  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --argjson m "$moved" "$FWD"'
     . as $rows
     | def pick($i): first($rows[] | select(.id == $i and .state != "done")) // first($rows[] | select(.id == $i)) // null;
-      def follow($i; $via; $mv): pick($i) as $r
-        | (if $r == null or $r.state != "done" then null elif $r.dup != null then $r.dup else $m[$i].id end) as $to
+      def follow($i; $via; $mv; $nm): pick($i) as $r
+        | (if $r == null then [] else $r | fwd end) as $f
+        | (if $r == null or $r.state != "done" then null elif $r.dup != null then $r.dup
+           else first($f[] | select(pick(.) | . != null and .state != "done")) // first($f[] | select(pick(.) != null)) // $m[$i].id end) as $to
+        | ($r != null and $r.dup == null and ($f | index([$to]))) as $named
         | if $to != null and ($via | length) < $hops and (($via + [$i]) | index([$to]) | not)
-          then follow($to; $via + [$i]; $mv + (if $r.dup == null then [$i] else [] end))
-          else {id: $i, row: $r, via: $via, moved: $mv} end;
-      follow($id; []; [])' <<<"$found"
+          then follow($to; $via + [$i]; $mv + (if $r.dup == null and ($named | not) then [$i] else [] end);
+                 $nm + (if $named then [$i] else [] end))
+          else {id: $i, row: $r, via: $via, moved: $mv, named: $nm} end;
+      follow($id; []; []; [])' <<<"$found"
 }
 
 today="$(date +%F)"
@@ -103,7 +121,7 @@ n_rows() { if [ "$1" = 1 ]; then echo "1 owner row"; else echo "$1 owner rows"; 
 # end date, so a row that took several dups is noted once with all of them.
 # Tab is IFS whitespace, so `read` would merge an empty row field into the next: split on \037
 lines=() owners=()
-declare -A total=() via_ids=() via_n=() via_seen=() via_moved=() outcome=()
+declare -A total=() via_ids=() via_n=() via_seen=() via_moved=() via_named=() outcome=()
 VIA_SHOWN=5   # ids closed into the owner, or sent to it, a note names before it says "and N more"
 while IFS=$'\037' read -r repo row n ends left; do
   [ -n "$repo" ] || continue
@@ -117,6 +135,7 @@ while IFS=$'\037' read -r repo row n ends left; do
   [ "$oid" != "$row" ] && [ -z "${via_seen["$oid|$ends|$row"]:-}" ] || continue
   via_seen["$oid|$ends|$row"]=1
   [ "$(jq '.moved | length' <<<"$res")" = 0 ] || via_moved["$oid|$ends"]=1
+  [ "$(jq '.named | length' <<<"$res")" = 0 ] || via_named["$oid|$ends"]=1
   via_n["$oid|$ends"]=$(( ${via_n["$oid|$ends"]:-0} + 1 ))
   [ "${via_n["$oid|$ends"]}" -gt "$VIA_SHOWN" ] || via_ids["$oid|$ends"]+="${via_ids["$oid|$ends"]:+, }$row"
 done < <(tr '\t' '\037' <<<"$soon")
@@ -149,6 +168,8 @@ for i in "${!lines[@]}"; do
     if [ -n "$cut_at" ] && [ "$(jq '.via | length' <<<"$res")" -ge "$DUP_HOPS" ]; then
       echo "$what; closed into a dup chain over $DUP_HOPS deep ($via -> $oid -> $cut_at), so no open row owns them"
     elif [ -n "$cut_at" ]; then echo "$what; closed into a dup loop ($via -> $oid -> $cut_at), so no open row owns them"
+    elif [ -n "$via" ] && [ "$(jq '.via[-1] as $l | .named | index([$l]) != null' <<<"$res")" = true ]; then
+      echo "$what; moved on to $oid ($via -> $oid), which is closed too, so no open row owns them"
     elif [ -n "$via" ]; then echo "$what; closed as a dup of $oid, which is closed too, so no open row owns them"
     else echo "$what; the row is closed, so no open row owns them"; fi
     continue
@@ -156,10 +177,13 @@ for i in "${!lines[@]}"; do
   owned=""
   if [ "$via" = "$row" ] && [ "$(jq -r '.moved | join(" ")' <<<"$res")" = "$row" ]; then
     owned="; $oid owns them ($row was sent to the human sheet as it)"
+  elif [ "$via" = "$row" ] && [ "$(jq -r '.named | join(" ")' <<<"$res")" = "$row" ]; then
+    owned="; $oid owns them ($row was dropped as moved to it)"
   elif [ "$via" = "$row" ]; then owned="; $oid owns them ($row was closed as its dup)"
   elif [ -n "$via" ]; then
     mv="$(jq -r '.moved | join(", ")' <<<"$res")"
-    owned="; $oid owns them (closed into it: $via -> $oid${mv:+; $mv went to the human sheet})"
+    nm="$(jq -r '.named | join(", ")' <<<"$res")"
+    owned="; $oid owns them (closed into it: $via -> $oid${mv:+; $mv went to the human sheet}${nm:+; $nm moved on when dropped})"
   fi
   key="$oid|$ends"
   if [ -n "${outcome[$key]:-}" ]; then
@@ -177,7 +201,12 @@ for i in "${!lines[@]}"; do
   if [ "$t" = 1 ]; then its="1 entry of this row"; else its="$t entries of this row"; fi
   more=$(( ${via_n[$key]:-0} - VIA_SHOWN ))
   [ "$more" -le 0 ] || via_ids[$key]+=" and $more more"
-  if [ -n "${via_moved[$key]:-}" ]; then how="closed into it or sent to it from the agent board"; else how="closed into it as dups"; fi
+  case "${via_moved[$key]:-}${via_named[$key]:+n}" in
+    1n) how="closed into it, sent to it from the agent board or dropped as moved to it" ;;
+    1) how="closed into it or sent to it from the agent board" ;;
+    n) how="closed into it or dropped as moved to it" ;;
+    *) how="closed into it as dups" ;;
+  esac
   [ -z "${via_ids[$key]:-}" ] || its+=" and of the rows $how (${via_ids[$key]})"
   if [ "$t" = 1 ]; then its+=" stops being quarantined then and counts"; else its+=" stop being quarantined then and count"; fi
   note="$mark $its as red in every gate and nightly again. Lift each that meets the bar (quarantine.py lift) or fix it before then; an entry is never renewed (Sentinel quarantine-expiry, $today)"

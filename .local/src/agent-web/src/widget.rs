@@ -27,6 +27,11 @@ pub struct WidgetQuery {
     pub(crate) t: Option<String>,
     /// The cards to show, by card id, comma separated; absent, every card in Home's order.
     cards: Option<String>,
+    /// `figures=true` adds the shown cards' whole numbers by name (`widget_doc::figures`):
+    /// agent-mqtt-publish's summary/cards, read from these kept reads instead of a cold
+    /// `hub cards` that took 43s at load 45 (ar-6913).
+    #[serde(default)]
+    figures: bool,
 }
 
 /// The key opens the page only when one is set and the request names it exactly.
@@ -168,7 +173,8 @@ pub async fn doc(
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let mut d = widget_doc::document(&shown, &missing, now, base.as_deref());
     d.push = base.as_deref().and_then(push_register);
-    if by_key {
+    d.figures = q.figures.then(|| widget_doc::figures(&shown));
+    if by_key && !local_reader(&q, &headers) {
         let ua = user_agent(&headers);
         let hit = serde_json::json!({
             "at": now,
@@ -180,6 +186,14 @@ pub async fn doc(
         keep_hit(&headers, hit);
     }
     ([NO_STORE], Json(d)).into_response()
+}
+
+/// A `figures=true` read that came straight in (no forwarded address): a reader on this host or the
+/// LAN, agent-mqtt-publish's summary/cards, never the phone app, which asks for no figures. Its hits
+/// would keep `agent-web-widget-fresh` green with the app dead and fill the hits log, so they are not
+/// kept. A figures read through the tunnel or a proxy carries its address and is kept (ar-6913).
+fn local_reader(q: &WidgetQuery, headers: &HeaderMap) -> bool {
+    q.figures && client_ip(headers) == "-"
 }
 
 /// The register URL under `base`, which the format allows only as https; the app sends its auth
@@ -353,6 +367,36 @@ mod tests {
         let ua = header::HeaderValue::from_bytes(b"Bot\xc3\xa9/1").unwrap();
         h.insert(header::USER_AGENT, ua);
         assert_eq!(user_agent(&h), "Bot\u{e9}/1");
+    }
+
+    #[test]
+    fn figures_are_added_only_when_the_query_asks_for_them() {
+        let q = |u: &str| {
+            Query::<WidgetQuery>::try_from_uri(&u.parse().unwrap())
+                .unwrap()
+                .0
+        };
+        assert!(q("/widget.json?figures=true").figures);
+        assert!(q("/widget.json?cards=queue&figures=true").figures);
+        // Negative control: the phone app's fetch names no figures and gets none.
+        assert!(!q("/widget.json").figures);
+        assert!(!q("/widget.json?t=k").figures);
+    }
+
+    #[test]
+    fn a_direct_figures_read_is_no_app_hit_and_a_forwarded_one_is() {
+        let q = |u: &str| {
+            Query::<WidgetQuery>::try_from_uri(&u.parse().unwrap())
+                .unwrap()
+                .0
+        };
+        let none = HeaderMap::new();
+        let mut tunnel = HeaderMap::new();
+        tunnel.insert("cf-connecting-ip", "203.0.113.9".parse().unwrap());
+        assert!(local_reader(&q("/widget.json?figures=true"), &none));
+        // Negative controls: the app's own read is kept, and so is a figures read through the tunnel.
+        assert!(!local_reader(&q("/widget.json"), &none));
+        assert!(!local_reader(&q("/widget.json?figures=true"), &tunnel));
     }
 
     #[test]

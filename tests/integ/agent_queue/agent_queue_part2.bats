@@ -1538,6 +1538,31 @@ notes --profile bnb ptask level --agent start lv-4'
   assert_failure; assert_output --partial "agent or human"
 }
 
+# ar-6517: store-sync's board driver renumbered this host's row on a clash; its one item follows to the
+# new id, the other host's item keeps the old id, and nothing on the board is un-started.
+@test "rehome --to --slug moves one item to the row's new id and leaves the other on the old id" {
+  story_notes
+  "$AQ" add --project game --epic lv-3 --slug ours "feat(menu): ours" >/dev/null
+  "$AQ" add --project game --epic lv-3 --slug theirs "feat(menu): theirs" >/dev/null
+  "$AQ" set theirs row=level:lv-9 >/dev/null
+  "$AQ" move ours running >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours
+  assert_success; assert_output "ours: row level:lv-12"
+  [ "$(field "$(item running ours)" row)" = level:lv-12 ]
+  [ "$(field "$(item queued theirs)" row)" = level:lv-9 ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-9 --from level --board level --to nope --slug ours
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board level --to lv-12 --slug ours
+  assert_failure; assert_output --partial "needs a row id and --slug"
+  run "$AQ" rehome lv-12 --from level --board arena --slug ours
+  assert_failure; assert_output --partial "--slug goes with --to"
+}
+
 # ar-1597: an item re-pointed with set row= left its first row started with no item, which read as
 # board_orphan_started until the orphan pass.
 @test "set row= or from=board: un-starts the row the item leaves and marks the one it works now" {
@@ -1942,7 +1967,7 @@ notes ptask game --agent unstart gm-5'
   echo 'level has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config), so nothing was added' > "$NOTES_FIXTURE/story.out"
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/cp.md"
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cp.md" --project level --slug cp
-  assert_failure
+  assert_failure 6
   assert_output --partial "the board's daily cap refused cp-p1"
   assert_output --partial "run the same add again the next day"
   refute_output --partial "approved.jsonl"
