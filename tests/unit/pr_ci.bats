@@ -54,3 +54,57 @@ verdict() { jq -sc '{statusCheckRollup: .}' <<<"$(printf '%s\n' "$@")" | jq -r "
     '{"__typename": "CheckRun", "name": "gate", "workflowName": "shell tests", "status": "IN_PROGRESS", "conclusion": "", "detailsUrl": "https://github.com/o/r/actions/runs/7/job/2"}'
   assert_output 'PENDING false 7'
 }
+
+# ann <job id> <message>... -> the failure annotations gh api answers for that check run, the runner's own
+# "Process completed" line after them, as GitHub adds it to every failed step
+ann() {
+  local id=$1; shift
+  { printf '%s\n' "$@" "Process completed with exit code 1."; } | jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$BATS_TEST_TMPDIR/ann.$id"
+}
+gh() {
+  echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"
+  local id=${2#*check-runs/}; id=${id%%/*}
+  [ -f "$BATS_TEST_TMPDIR/ann.$id" ] || return 1
+  cat "$BATS_TEST_TMPDIR/ann.$id"
+}
+
+# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
+# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
+@test "pr_ci_regate: a job red only on the merge gate's re-gate line is a re-gate" {
+  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
+  run pr_ci_regate o/r 51
+  assert_success
+  # read across pages: a page of notices first, the gate line on the next
+  { jq -cn '[range(100) | {annotation_level: "notice", message: "warm cache"}]'; cat "$BATS_TEST_TMPDIR/ann.51"; } > "$BATS_TEST_TMPDIR/ann.52"
+  run pr_ci_regate o/r 52
+  assert_success
+  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
+  assert_output 1
+}
+
+@test "pr_ci_regate: a re-gate beside a real failure, a check that is no job, or an unreadable job is no re-gate" {
+  # NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
+  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123' 'a Checks job ended failure'
+  run pr_ci_regate o/r 51
+  assert_failure 1
+  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
+  ann 52 'Expected 3 but was 4'
+  run pr_ci_regate o/r 51,52
+  assert_failure 1
+  # a real failure on the second page, behind a page of re-gate lines
+  { jq -cn '[range(100) | {annotation_level: "failure", message: "re-gate: main changed Assets/A.cs"}]'; jq -cn '[{annotation_level: "failure", message: "Expected 3 but was 4"}]'; } > "$BATS_TEST_TMPDIR/ann.54"
+  run pr_ci_regate o/r 54
+  assert_failure 1
+  # a job with only the runner's line names no gate problem
+  ann 53
+  run pr_ci_regate o/r 53
+  assert_failure 1
+  run pr_ci_regate o/r 51,-
+  assert_failure 1
+  run pr_ci_regate o/r -
+  assert_failure 1
+  run pr_ci_regate o/r 99
+  assert_failure 2
+  PR_CI_REGATE='' run pr_ci_regate o/r 51
+  assert_failure 1
+}
