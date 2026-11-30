@@ -1,5 +1,5 @@
 "use strict";
-// Sessions' Runners inner tab: every agentctl runner, what it is doing and why it is deployed. One
+// Sessions' Runners inner tab: every agentctl runner with no timer, and the leads (a scheduled one is a Schedules row), what it is doing and why it is deployed. One
 // table (the shared one, table.js), its KIND (lead or a lane) explained by the legend above it
 // (lanes.tsv, read by hub-core); a row opens its runner's page, and a lead's UNDER counts the live
 // sessions it oversees, which are the Sessions inner tab's rows. Who pays, where the tokens go and
@@ -94,7 +94,7 @@ function fleetBody(d) {
   const t = d.table;
   return d.who.length
     ? `<div class="panel scroll"><table class="tbl">${tblHead(t, FLEET_COLS)}${d.who.map((r, i) => whoRow(r, tblLinks(t, i))).join("")}</table></div>`
-    : `<div class="panel">${t.total ? "No runner matches." : "No runner configured in ~/.config/agentctl/agents."}</div>`;
+    : `<div class="panel">${t.total ? "No runner matches." : "No runner without a timer in ~/.config/agentctl/agents; scheduled ones are on Schedules."}</div>`;
 }
 
 function fleetHead(d) {
