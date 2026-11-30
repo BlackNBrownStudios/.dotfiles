@@ -161,6 +161,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/watch-item.sh"
 # shellcheck source=../src/agent-queue/lib/front.sh
 . "$AQ_BIN/../src/agent-queue/lib/front.sh"   # front_sync, front_label: the ci-front PR label
+# shellcheck source=../src/agent-queue/lib/flow.sh
+. "$AQ_BIN/../src/agent-queue/lib/flow.sh"   # flow_steps: stats --flow from the chain record
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -1725,7 +1727,7 @@ item_json() {
 # retag re-ranks it and the item's own line is only the fallback when notes cannot answer (ar-3011).
 # Two keep their own: a red, whose priority its filer set, and a cleanup item on a #low row, which
 # dispatch promotes at high (fleet-dispatch row_priority) and so still ranks high.
-# A red outranks urgent on purpose: the human's rule is that anything broken goes first.
+# A red outranks urgent on purpose: the human's rule is that anything broken goes first. Inside its tier a ready urgent or high chain successor (chain_high in lib/plan-phases.sh, by the row's priority) goes first, ahead of the class mix (ar-4436).
 # A queued item ages (ar-4554): it ranks one tier higher for each AQ_AGE_STEP minutes since its `ready`
 # (a held item has none, so it ages from when its hold lifts), never above high, so a low item ranks with the highs after two steps. Its priority line is not
 # rewritten. Why: strict tiers let highs that arrive all day hold a low item without bound (2026-11-25:
@@ -1742,7 +1744,7 @@ ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else
       elif $r == "low" and (untagged("cleanup") | not) then .priority = "high"
       else .priority = $r end;
   def bucket: [untagged("red"), (.priority != "urgent"), untagged("sprint"),
-    tier];
+    tier, ((chain_high and .hold == null) | not)];
   (if $rowprio == null then . else map(row_prio) end)
   | if $mix == null then sort_by(bucket, .queued) else mix($mix; bucket) end'
 
@@ -1881,8 +1883,8 @@ order_filter() {
   [[ " $* " != *" queued "* ]] || mix="$(mix_json)"
   rows="$(row_prios "$@")"
   [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
-  printf '%s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
-    "$CLASS_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
+  printf '%s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
+    "$CHAIN_JQ" "$CLASS_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
 }
 
 # row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
@@ -5221,19 +5223,20 @@ pull_after() {
 }
 
 cmd_stats() {
-  local json="" flow=false since
+  local json="" flow=false since flows=null
   since="$(since_day 7)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1; shift ;;
-      --flow) flow=true; shift ;;  # only day-log reads it, and the hub polls stats
+      --flow) flow=true; shift ;;  # per local day from the chain record (flow_steps); day-log reads it
       --since) since="$(since_day "${2:?}")" || exit 1; shift 2 ;;
       *) die "unknown option: $1" ;;
     esac
   done
+  [ "$flow" = false ] || flows="$(flow_steps "$since")" || exit 1
   local stats
   # shellcheck disable=SC2086
-  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flow" '
+  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flows" '
     def mins($a; $b): if $a and $b then ((($b | fromdateiso8601) - ($a | fromdateiso8601)) / 60 | floor) else empty end;
     def median: sort | if length == 0 then null else .[length / 2 | floor] end;
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;
@@ -5268,8 +5271,6 @@ cmd_stats() {
         else empty end
       | select(.m != null)];
     def by_priority: group_by(.p) | map({key: .[0].p, value: ([.[].m] | spread)}) | from_entries;
-    def stage($name; f): [.[] | select((f // "") != "") | {day: (f | fromdateiso8601 | strflocaltime("%F")), stage: $name, item: .}];
-    def at($name): map(select(.stage == $name) | .item);
     (map(select(.state == "done"))) as $done
     | (map(select(.state == "queued"))) as $queued
     # An item with no queued: stamp is named, never a bare "strptime/1 requires string inputs" (ar-1405).
@@ -5308,20 +5309,8 @@ cmd_stats() {
        run_minutes_median: ([$done[] | mins(.started; .finished)] | median),
        to_pr_minutes_median: ($done | to_pr),
        per_day: ($done | count_by((.finished // "")[:10])),
-       # Per local day, the day day-log keeps: each item counts on the day it reached that stage.
-       # .waiting is the last move to waiting, so an item that waited twice counts on the later day.
-       flow: (if $flow | not then null else (stage("queued"; .queued) + stage("started"; .started) + stage("waiting"; .waiting)
-           + stage("review"; .review) + ($done | stage("done"; .finished)))
-         | map(select(.day >= $since)) | group_by(.day)
-         | map(at("done") as $fin | at("started") as $went | {key: .[0].day, value: {
-             queued: (at("queued") | length), started: ($went | length), waiting: (at("waiting") | length),
-             review: (at("review") | length), done: ($fin | length), ok: ($fin | map(select(.status == "ok")) | length),
-             failed: ($fin | map(select(.status == "failed")) | length),
-             cancelled: ($fin | map(select(.status == "cancelled")) | length),
-             lead_minutes: ([$fin[] | mins(.queued; .finished)] | spread),
-             wait_minutes: ($went | waited | spread),
-             run_minutes: ([$fin[] | mins(.started; .finished)] | spread)}})
-         | from_entries end),
+       # Per local day, the day day-log keeps, from the chain record (flow_steps).
+       flow: $flow,
        by_project: ($done | group(.project)),
        by_source: ($done | group(source)),
        by_end: ($done | map(select((.end_reason // "") != "")) | count_by(.end_reason)),
