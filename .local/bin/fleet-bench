@@ -2590,8 +2590,7 @@ row_reopens() {
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
 chain_links() {
   local t=$1 since active done board projects ci links reopens rt
-  rt=$(run_type_jq) || return 1
-  since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)
+  rt=$(run_type_jq) && since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null
@@ -3702,9 +3701,8 @@ kpi_tokens() {
 # a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
 # done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
 parity_kpi() {
-  local min=10 rt
+  local min=10 rt; rt=$(run_type_jq) || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' "$KPI_THRESHOLDS" | tail -1)
-  rt=$(run_type_jq) || { echo '{}'; return 0; }
   models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" "$rt"'
     def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
     (.models | map(select(.run_type == run_type_default))) as $c | share($c) as $cr
@@ -3940,8 +3938,7 @@ queue_section() {
   done
 }
 
-# models_json <now> [by]: per model and run type (run_type, from the run-type profiles: lib/run-types.sh run_type_jq, keyed by
-# the item's agent; the default profile when unset, unprofiled for a harness no profile takes), the queue items
+# models_json <now> [by]: per model and run type (run_type: lib/run-types.sh run_type_jq, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, reverts), and model-lane's runs in the same days by the model
 # and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
@@ -3972,8 +3969,7 @@ lane_runs() {
 }
 
 models_json() {
-  local since by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
-  rt=$(run_type_jq) || return 1
+  local since by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )); rt=$(run_type_jq) || return 1
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
