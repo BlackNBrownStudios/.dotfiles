@@ -1025,6 +1025,86 @@ trust_prompt() {
   assert_output --partial 'parked\ at\ a\ budget\ checkpoint'
 }
 
+# store_open1: schedules-sync prs answers for o/r with PR 1 open, and for any other repo that it lists none
+store_open1() {
+  printf '#!/usr/bin/env bash\n[ "$2" = o/r ] || exit 3\nprintf %%s %s\n' "'[{\"repo\":\"o/r\",\"number\":1,\"state\":\"OPEN\"}]'" > "$SANDBOX/bin/schedules-sync"
+  chmod +x "$SANDBOX/bin/schedules-sync"
+}
+
+@test "park --why pr --pr writes why=pr and pr=<ref> to the ledger, and a resume by name says which PR it waited on" {
+  store_open1
+  session lab agent-1 %5 100 101 idle ""
+  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#1
+  assert_success
+  assert_called 'agent-notify -p low -t park: agent-1 parked on main (idle), pr o/r#1 (by '
+  run cat "$(PARKED_LEDGER agent-1)"
+  assert_line 'why=pr'
+  assert_line 'pr=o/r#1'
+  run "$ACCT" unpark agent-1
+  assert_success
+  run cat "$FIX/started"
+  assert_output --partial 'waiting\ on\ o/r#1'
+  assert_output --partial 'Re-read\ o/r#1'
+}
+
+@test "park --why pr is refused without a PR, with another why, on a bad ref, on a closed PR, and on a hand start; each types nothing" {
+  store_open1
+  session lab agent-1 %5 100 101 idle ""
+  run "$ACCT" park agent-1 --server lab --why pr
+  assert_failure 2; assert_output 'claude-acct: park: --why pr needs --pr <owner>/<repo>#<N>'
+  run "$ACCT" park agent-1 --server lab --pr o/r#1
+  assert_failure 2; assert_output 'claude-acct: park: --pr goes with --why pr'
+  run "$ACCT" park agent-1 --server lab --why human --pr o/r#1
+  assert_failure 2; assert_output 'claude-acct: park: --pr goes with --why pr'
+  run "$ACCT" park agent-1 --server lab --why pr --pr o/r
+  assert_failure 2; assert_output 'claude-acct: park: --pr needs <owner>/<repo>#<N>'
+  run "$ACCT" move agent-1 --server lab --pr o/r#1
+  assert_failure 2; assert_output 'claude-acct: move: --pr is for park'
+  # a PR the store does not hold open (merged or closed rows are not in its open list)
+  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#2
+  assert_failure; assert_output --partial 'o/r#2 is not open'
+  # a store that cannot answer
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
+  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#1
+  assert_failure; assert_output --partial 'cannot tell whether o/r#1 is open'
+  # a hand-started session
+  store_open1
+  QUEUE_ITEM= session lab hand-1 %6 110 111 idle ""
+  run "$ACCT" park hand-1 --server lab --why pr --pr o/r#1
+  assert_failure; assert_output --partial 'hand-started session'
+  [ -d "$CLAUDE_ACCT_PROC/111" ] && [ -d "$CLAUDE_ACCT_PROC/101" ]
+  [ -z "$(parked_files)" ]
+  run tmux_calls
+  refute_output --partial 'send-keys'
+}
+
+@test "park --dry-run --why pr --pr prints the plan and writes nothing" {
+  store_open1
+  session lab agent-1 %5 100 101 idle ""
+  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#1 --dry-run
+  assert_success
+  assert_output --partial '(why=pr, pr=o/r#1)'
+  [ -z "$(parked_files)" ]
+  run tmux_calls
+  refute_output --partial 'send-keys'
+}
+
+@test "unpark --all resumes a why=park ledger and leaves a why=pr one to the PR event" {
+  store_open1
+  session lab a1 %5 100 101 idle ""
+  "$ACCT" park a1 --server lab --why pr --pr o/r#1
+  session lab a2 %6 110 111 idle ""
+  "$ACCT" park a2 --server lab
+  run "$ACCT" unpark --all
+  assert_success
+  assert_line --partial 'claude-acct: unparked a2 on alt'
+  assert_line 'claude-acct: unpark: left to its owner: a1 (pr o/r#1: resumes on its merge or red)'
+  [ -e "$(PARKED_LEDGER a1)" ] || fail "--all resumed a pr park"
+  run "$ACCT" unpark a1
+  assert_success
+  assert_line --partial 'claude-acct: unparked a1 on alt'
+}
+
 @test "a park or unpark of a session another one holds the lock for waits, then is refused and types nothing" {
   session lab agent-1 %5 100 101 idle ""
   mkdir -p "$HOME/.agent/parked"

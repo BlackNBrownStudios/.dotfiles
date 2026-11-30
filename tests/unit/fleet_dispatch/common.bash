@@ -620,15 +620,29 @@ fj_pr() {
     > "$NOTES_FIXTURE/fj.pr"
 }
 
-# fix_ended <head> <ci> [mergeable red-runs] -- the fix-crash item's PR now reads OPEN at <head> with checks
-# <ci> (and, given, PR_STATE_JQ's last two fields), and the item is back in review/ with a session that is
-# gone, as a fix-ci session leaves it when it ends.
+# fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
+# checks <ci> (and, given, PR_STATE_JQ's last three fields), and the item is back in review/ with a session
+# that is gone, as a fix-ci session leaves it when it ends.
 fix_ended() {
-  printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--}}" > "$NOTES_FIXTURE/pr.state"
+  printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
   [ "$(agent-queue show fix-crash --json | jq -r .state)" = review ] && return 0
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   agent-queue move fix-crash review >/dev/null
+}
+
+# regate_gh -- pr_item's gh, plus `gh api .../check-runs/<id>/annotations` answering $NOTES_FIXTURE/ann.<id>;
+# a job with no file is one gh cannot read.
+# ann <job id> <message>... writes one: those failure annotations, then the runner's "Process completed" line.
+regate_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+}
+ann() {
+  local id=$1; shift
+  printf '%s\n' "$@" "Process completed with exit code 1." |
+    jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$NOTES_FIXTURE/ann.$id"
 }
 
 # codex_end_item <thread> <last turn event: json payload> [elapsed seconds] -- a Codex item on a gone session
