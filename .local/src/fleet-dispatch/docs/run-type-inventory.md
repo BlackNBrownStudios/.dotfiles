@@ -1,13 +1,13 @@
 # Run-type inventory
 
-Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3982 does the same for the rows marked `ar-3982`, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`; `fleet-dispatch profiles` prints the profiles.
+Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3982 did the same for the models table (fleet-bench reads a record's run type through `run_type_jq` in `.local/lib/run-types.sh`), the rows marked `open` are its follow-up, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`; `fleet-dispatch profiles` prints the profiles.
 
 ## Reading a row
 
 - Function is the function that holds the branch, `*` for every function of the file, `canary_*` for the functions of that name family, and `(top)` for lines outside any function.
 - Kind: `branch` is an `if` or `case` on a run type, `name` is a list or constant that names run types and decides nothing, `owner` is a function that exists for one run type, `default` is a fallback to one run type.
 - Field is the profile field the branch reads, or the harness-map fact it reads: `host_tool` and `holds_claude_room` come from the map's `launcher`, and `end_classifier` and `outside_ends` are profile fields (ar-3981). The map keeps `launcher` (one source of truth, a profile never copies it); the map's per-harness `end_classifier` stays too, and `fleet_dispatch_run_types.bats` holds it equal to its run type's.
-- Phase is who ticks the row off: `ar-3981` (dispatch, the end and the requeue; still open), `done` (ar-3981 moved it onto the profiles), `ar-3982` (fleet-bench scoring and its grouping) or `keep`.
+- Phase is who ticks the row off: `ar-3981` (dispatch, the end and the requeue; still open), `done` (ar-3981 or ar-3982 moved it onto the profiles), `open` (a fleet-bench or rollup reader still to move: ar-3982 moved the models table, its KPIs and the chain's canary test, and filed the rest as a follow-up row) or `keep`.
 
 ## Completeness
 
@@ -46,7 +46,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_backfill_end` | branch | backfills end_reason on done items, leaving out the run types fleet-bench judges (judged_by) | end_reason | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_canary_close` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_rollup` | branch | the trainee section of the rollup | judged_by | ar-3982 |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_rollup` | branch | the trainee section of the rollup | judged_by | open |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_log` | branch | reads the opencode log of a gateway run | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_result` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `direct_why` | name | calls trainee_load for the ladder config of a direct run | item_match | keep |
@@ -60,9 +60,9 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_row_why` | branch | a canary, verify, validate or review item never takes a ladder run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason | ar-3981 |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_causes` | branch | the rollup reads the trainee lane's redo and failed outcomes | judged_by | ar-3982 |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_ends` | branch | keys ends by harness:model, claude when no harness is set | default | ar-3982 |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_events` | branch | the rollup reads demoted and retired events of the trainee lane | judged_by | ar-3982 |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_causes` | branch | the rollup reads the trainee lane's redo and failed outcomes | judged_by | open |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_ends` | branch | keys ends by harness:model, claude when no harness is set | default | open |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_events` | branch | the rollup reads demoted and retired events of the trainee lane | judged_by | open |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `agy_parts` | owner | the agy command line and its resume line | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `claude_pin` | default | a claude item with no session carries its model pin | default | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `cloud_routed` | branch | a claude or claude-cloud item tagged cloud-ok runs in a cloud session | harnesses | keep |
@@ -121,28 +121,28 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/agentctl-session-outcomes` | `headless_rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |
 | `.local/bin/agentctl-session-outcomes` | `queue_index` | branch | a trainee item (the item_match of the run type judged by trainee-review) credits its PR to the session before its last | judged_by | done |
 | `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
-| `.local/bin/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `canary_*` | owner | the canary run type: its tasks, queue, lanes, scoring, matrix and retirement, all for replays of a merged PR | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `chain_links` | branch | a failed run with no end counts unless it is a canary | item_match | ar-3982 |
+| `.local/bin/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
+| `.local/bin/fleet-bench` | `canary_*` | owner | the canary run type: its tasks, queue, lanes, scoring, matrix and retirement, all for replays of a merged PR | item_match | open |
+| `.local/bin/fleet-bench` | `chain_links` | branch | a failed run with no end counts unless it is a canary (`run_mode_is`) | item_match | done |
 | `.local/bin/fleet-bench` | `cmd_canary` | owner | the canary verbs: start, score, verdict, queue and the lanes | judged_by | keep |
-| `.local/bin/fleet-bench` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `cmd_scorecard` | name | prints the trainee section | judged_by | ar-3982 |
-| `.local/bin/fleet-bench` | `headless_launches` | branch | counts launches by claude, opencode, agy and codex command lines | harnesses | ar-3982 |
-| `.local/bin/fleet-bench` | `kpi_canary` | name | the canary results file the KPIs read | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `kpi_json` | name | passes the canary file to the KPI jq | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `ledger_points` | branch | points count the claude sources only | default | ar-3982 |
+| `.local/bin/fleet-bench` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
+| `.local/bin/fleet-bench` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
+| `.local/bin/fleet-bench` | `headless_launches` | branch | counts launches by claude, opencode, agy and codex command lines | harnesses | open |
+| `.local/bin/fleet-bench` | `kpi_canary` | name | the canary results file the KPIs read | item_match | open |
+| `.local/bin/fleet-bench` | `kpi_json` | name | passes the canary file to the KPI jq | item_match | open |
+| `.local/bin/fleet-bench` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | open |
+| `.local/bin/fleet-bench` | `ledger_points` | branch | points count the claude sources only | default | open |
 | `.local/bin/fleet-bench` | `main` | name | the canary verb | judged_by | keep |
-| `.local/bin/fleet-bench` | `models_json` | branch | buckets runs by source and model, and defines the canary item | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `models_section` | name | the models text names the unrated ends of a canary | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `par_wait` | branch | the canary base: a claude run with no effort | default | ar-3982 |
-| `.local/bin/fleet-bench` | `parity_kpi` | branch | parity compares claude models with the rest | default | ar-3982 |
-| `.local/bin/fleet-bench` | `rules_changed` | name | the canary config repos | item_match | ar-3982 |
-| `.local/bin/fleet-bench` | `sandbox_kpi` | branch | the sandbox KPI covers claude and codex runs | default | ar-3982 |
-| `.local/bin/fleet-bench` | `source_attr` | branch | attributes a run to a claude account by its config dir | default | ar-3982 |
-| `.local/bin/fleet-bench` | `sources_section` | name | the text names the claude-acct sources | default | ar-3982 |
-| `.local/bin/fleet-bench` | `trainee_section` | owner | the trainee section of the scorecard | judged_by | ar-3982 |
-| `.local/lib/fleet-live.sh` | `(top)` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | ar-3982 |
+| `.local/bin/fleet-bench` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode_is` | harnesses | done |
+| `.local/bin/fleet-bench` | `models_section` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
+| `.local/bin/fleet-bench` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
+| `.local/bin/fleet-bench` | `parity_kpi` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
+| `.local/bin/fleet-bench` | `rules_changed` | name | the canary config repos | item_match | open |
+| `.local/bin/fleet-bench` | `sandbox_kpi` | branch | the sandbox KPI covers claude and codex runs | default | open |
+| `.local/bin/fleet-bench` | `source_attr` | branch | attributes a run to a claude account by its config dir | default | open |
+| `.local/bin/fleet-bench` | `sources_section` | name | the text names the claude-acct sources | default | open |
+| `.local/bin/fleet-bench` | `trainee_section` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
+| `.local/lib/fleet-live.sh` | `(top)` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |
 | `.local/lib/harness-projects.sh` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_agy_rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_codex_rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
@@ -164,4 +164,4 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/agent-run/lib/sandbox.sh` | `sandbox_agy_settings` | owner | the agy settings for a lane sandbox | - | keep |
 | `.local/src/agent-run/lib/sandbox.sh` | `sandbox_codex_flags` | owner | the codex flags for a lane sandbox | - | keep |
 | `.local/src/agent-run/lib/sandbox.sh` | `sandbox_codex_refusal` | owner | what a codex sandbox cannot hold | - | keep |
-| `.local/src/fleet-bench/canary-lanes.sh` | `canary_*` | owner | the canary lanes: which harness and model take a canary task | item_match | ar-3982 |
+| `.local/src/fleet-bench/canary-lanes.sh` | `canary_*` | owner | the canary lanes: which harness and model take a canary task | item_match | open |
