@@ -253,14 +253,15 @@ covers() {
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
-# this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet and name every name on its
+# this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
+# item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
 # line, so a made-up or closed id, or a row about something else, is no escape.
 # gate: al-shape-gate
 shape_gate() {
   local out rc=0 mb list kind id names row miss
   while read -r kind id names; do
     row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[[ /]\]' || true)
-    [ -n "$row" ] || fail shape "$kind: $id is not an open row on any sheet under ~/.notes/lab"
+    [ -n "$row" ] || fail shape "$kind: $id is not an open or started row on any sheet under ~/.notes/lab"
     [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
