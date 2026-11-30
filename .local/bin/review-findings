@@ -75,7 +75,7 @@ ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes -o ConnectTimeout=5"}
 
 
-def run(cmd, text=True):
+def bounded(cmd, text=True):
     """A command's stdout within call_timeout(), or None when it fails, is missing or the time is
     up. It runs in its own process group, killed whole on timeout: a grandchild (git's ssh) would
     otherwise hold the pipes open and keep the wait going past the timeout."""
@@ -98,7 +98,7 @@ def run(cmd, text=True):
 
 def out(*cmd):
     """A subprocess's stdout, stripped, or "" when it fails, is missing or runs out of time."""
-    r = run(cmd)
+    r = bounded(cmd)
     return r.strip() if r is not None else ""
 
 
@@ -108,7 +108,7 @@ def git_out(root, *args):
 
 def git_show(root, sha, path):
     """The file at sha:path as text, or None when it is not there, git fails or runs out of time."""
-    r = run(["git", "-C", root, "show", f"{sha}:{path}"], text=False)
+    r = bounded(["git", "-C", root, "show", f"{sha}:{path}"], text=False)
     return r.decode("utf-8", "replace") if r is not None else None
 
 

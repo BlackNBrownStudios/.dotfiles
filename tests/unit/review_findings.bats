@@ -128,7 +128,7 @@ assert m.out("echo", "x") == "" and m.git_show(".", "HEAD", "a") is None, "past 
 # A hung remote: the child waits on a grandchild that never ends and holds stdout, as git does on ssh.
 m._DEADLINE = time.monotonic() + 1
 t = time.monotonic()
-assert m.run(["sh", "-c", "tail -f /dev/null & wait"]) is None
+assert m.bounded(["sh", "-c", "tail -f /dev/null & wait"]) is None
 assert time.monotonic() - t < 5, "killed at the deadline"'
 }
 
