@@ -820,7 +820,9 @@ fn a_one_state_list_comes_from_the_memo_with_only_that_states_items() {
     let r = Rig::new("one-state", true);
     for _ in 0..3 {
         assert_eq!(list(&r, "queued").unwrap().len(), 1);
-        assert!(list(&r, "running").unwrap().is_empty());
+        for other in ["running", "waiting", "review"] {
+            assert!(list(&r, other).unwrap().is_empty(), "{other}");
+        }
     }
     assert_eq!(
         r.runs(),

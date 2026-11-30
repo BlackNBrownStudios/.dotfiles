@@ -321,28 +321,6 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         Err(e) => c.errors.push(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
-    read_pace(&mut c, runner, paths, now);
-    c.consumers = crate::gateway::read(runner, &paths.gateway);
-    c
-}
-
-/// Only what the Costs card shows (`cards::costs`): the 24h fleet cost, this month's bills and
-/// the burn pace. A surface that draws the card and not the tab (`hub cards`, `hub --once`) reads
-/// this: the tab's evaluations and sections are `fleet-bench` runs of seconds of CPU each at load,
-/// which the card never shows (ar-6913).
-pub fn read_card(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
-    let mut c = Costs {
-        at: now,
-        grafana: crate::infra::grafana(),
-        ..Costs::default()
-    };
-    read_bills(&mut c, paths, now);
-    read_pace(&mut c, runner, paths, now);
-    c
-}
-
-/// The Burn section and the allowance in force, which the card's headline names too.
-fn read_pace(c: &mut Costs, runner: &dyn Runner, paths: &Paths, now: i64) {
     let base = crate::prom::base();
     if let Err(e) = &base {
         c.errors.push(format!("Prometheus: {e}"));
@@ -357,10 +335,12 @@ fn read_pace(c: &mut Costs, runner: &dyn Runner, paths: &Paths, now: i64) {
         c.burn.set_allowance(a);
     }
     c.pace = crate::pace_conf::view(conf, &c.burn);
+    c.consumers = crate::gateway::read(runner, &paths.gateway);
+    c
 }
 
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
-/// `tokens` (the tab's two token folds), then the bills. A file that fails is named in `errors`.
+/// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     match std::fs::read_to_string(&paths.calls) {
         Ok(text) => c.calls = calls(&text, now - longest()),
@@ -371,12 +351,6 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
-    read_bills(c, paths, now);
-}
-
-/// The 24h fleet cost with its session rows, and this month's bills; each says why in its own
-/// `why` when its file could not be read.
-fn read_bills(c: &mut Costs, paths: &Paths, now: i64) {
     c.fleet_cost = match crate::fleet_cost::load(&paths.fleet_cost) {
         Ok(f) => {
             let block = crate::fleet_cost::build(&f, now);

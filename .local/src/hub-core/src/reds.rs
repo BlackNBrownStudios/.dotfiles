@@ -214,17 +214,8 @@ fn argv() -> Vec<String> {
 
 /// `fleet-bench reds --json --days DAYS`, split. A failed run or a line that is not a row is an
 /// error, never an empty (green-looking) list. The error is worded here, once, as
-/// `fleet-bench reds: <why>`, and every surface shows it as it is. With the runner's `Memo` it
-/// runs once per `MEMO_SECS` for every caller in the process: Home's cards read it twice (ar-6913).
+/// `fleet-bench reds: <why>`, and every surface shows it as it is.
 pub fn read(runner: &dyn Runner) -> Result<Reds, String> {
-    match runner.memo() {
-        Some(memo) => memo.reds(|| run(runner)).map(|r| (*r).clone()),
-        None => run(runner),
-    }
-}
-
-/// The only run of `fleet-bench reds`.
-fn run(runner: &dyn Runner) -> Result<Reds, String> {
     let out = runner.run(&argv()).map_err(|e| failed(&e))?;
     let rows = out
         .lines()

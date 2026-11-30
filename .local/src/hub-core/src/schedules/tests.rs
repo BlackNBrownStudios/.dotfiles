@@ -1,25 +1,6 @@
 use super::*;
 use crate::table::View;
 
-/// Records every argv it is asked to run, and answers none.
-#[derive(Default)]
-struct Record(std::cell::RefCell<Vec<String>>);
-impl Runner for Record {
-    fn run(&self, argv: &[String]) -> Result<String, String> {
-        self.0.borrow_mut().push(argv.join(" "));
-        Err("not run".into())
-    }
-}
-
-#[test]
-fn reds_given_by_the_caller_are_not_read_again() {
-    let runner = Record::default();
-    assert_eq!(open_reds(Some(Ok(vec![])), &runner), Ok(vec![]));
-    assert!(runner.0.borrow().is_empty(), "{:?}", runner.0.borrow());
-    assert!(open_reds(None, &runner).is_err());
-    assert!(runner.0.borrow()[0].starts_with("fleet-bench reds"));
-}
-
 const PST: i32 = -8 * 3600;
 /// 2026-11-06 22:00 UTC, a Friday.
 const AT: i64 = 1_794_002_400;

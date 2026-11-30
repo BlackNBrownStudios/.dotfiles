@@ -1084,9 +1084,10 @@ pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
         match state {
             "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.items(runner).map(|a| active(&a)),
-            "waiting" | "running" | "review" | "queued" => {
-                return memo.items(runner).map(|a| in_state(&a, state))
-            }
+            "waiting" => return memo.items(runner).map(|a| in_state(&a, State::Waiting)),
+            "running" => return memo.items(runner).map(|a| in_state(&a, State::Running)),
+            "review" => return memo.items(runner).map(|a| in_state(&a, State::Review)),
+            "queued" => return memo.items(runner).map(|a| in_state(&a, State::Queued)),
             _ => {}
         }
     }
@@ -1156,14 +1157,10 @@ pub fn active(items: &[Item]) -> Vec<Item> {
         .collect()
 }
 
-/// The items `list(runner, state)` returns for one state (its lowercase name), picked from a
-/// list that holds them: agent-queue's `--state` filters the same collect, in the same order.
-pub fn in_state(items: &[Item], state: &str) -> Vec<Item> {
-    items
-        .iter()
-        .filter(|i| serde_json::to_value(i.state).is_ok_and(|v| v == state))
-        .cloned()
-        .collect()
+/// The items `list(runner, <state>)` returns for one active state, picked from a list that holds
+/// them: agent-queue's `--state` filters the same collect, in the same order.
+pub fn in_state(items: &[Item], state: State) -> Vec<Item> {
+    items.iter().filter(|i| i.state == state).cloned().collect()
 }
 
 /// The local date `days` before today, as `list_since` takes it.

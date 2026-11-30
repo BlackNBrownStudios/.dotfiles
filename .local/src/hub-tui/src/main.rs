@@ -604,13 +604,17 @@ fn cards(args: Vec<String>) -> i32 {
         let queue = s.spawn(|| hub_core::queue::Queue::read(sys));
         let infra = s.spawn(hub_core::infra::gather);
         let tasks = s.spawn(|| hub_core::tasks::feed(sys));
+        // A read that panicked fails the run, as it did when they ran in turn.
+        fn got<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> Option<T> {
+            Some(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+        }
         let (proposals, pipeline, boards, queue, infra, tasks) = (
-            proposals.join().ok(),
-            pipeline.join().ok(),
-            boards.join().ok(),
-            queue.join().ok(),
-            infra.join().ok(),
-            tasks.join().ok(),
+            got(proposals),
+            got(pipeline),
+            got(boards),
+            got(queue),
+            got(infra),
+            got(tasks),
         );
         (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
         (a.queue, a.infra, a.tasks) = (queue, infra, tasks);

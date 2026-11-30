@@ -689,17 +689,21 @@ impl App {
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.gather);
         let now = jobs::now();
+        // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
+        let reds = std::sync::OnceLock::new();
+        let reds = &reds;
         std::thread::scope(|s| {
             let sessions = s.spawn(|| {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            // The card's sources only: the tab's own reads cost seconds of CPU the card never shows.
-            let costs = s.spawn(|| {
-                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
+            let costs =
+                s.spawn(|| hub_core::costs::read(runner, &hub_core::costs::Paths::from_env(), now));
+            let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
+            let schedules = s.spawn(move || {
+                let paths = hub_core::fleet::Paths::from_env();
+                hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
             });
-            let schedules =
-                s.spawn(|| hub_core::schedules::read(&hub_core::fleet::Paths::from_env(), runner));
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
             let projects = s.spawn(|| projtab::load(runner));
             // `--once` with no tab has read Alerts already; it is not read twice.
@@ -709,7 +713,7 @@ impl App {
                 .filter(|_| self.alerts.is_none())
                 .map(|i| {
                     s.spawn(move || {
-                        let reds = hub_core::reds::read(runner);
+                        let reds = read_reds();
                         (hub_core::alerts::read(i, reds.clone(), now), reds)
                     })
                 });

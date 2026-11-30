@@ -112,7 +112,6 @@ pub struct Memo {
     ttl: Duration,
     items: Slot<Vec<Item>>,
     stats: Slot<Stats>,
-    reds: Slot<crate::reds::Reds>,
 }
 
 impl Memo {
@@ -123,7 +122,6 @@ impl Memo {
             ttl,
             items: Slot::new(),
             stats: Slot::new(),
-            reds: Slot::new(),
         }
     }
 
@@ -197,17 +195,5 @@ impl Memo {
     pub(super) fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
         self.stats
             .get(self.ttl, || self.key(), || run_stats(runner))
-    }
-
-    /// `fleet-bench reds`, read by `read`, under the store's key: its rows are the queue's red
-    /// items joined to what is red now, and the second caller of a pass (Alerts and Schedules
-    /// both read it) waits for the first's run instead of starting its own, about 11 CPU-seconds
-    /// at load (ar-6913). `MEMO_SECS` bounds how long a red that clears without an item moving
-    /// still reads red.
-    pub fn reds(
-        &self,
-        read: impl FnOnce() -> Result<crate::reds::Reds, String>,
-    ) -> Result<Arc<crate::reds::Reds>, String> {
-        self.reds.get(self.ttl, || self.key(), read)
     }
 }
