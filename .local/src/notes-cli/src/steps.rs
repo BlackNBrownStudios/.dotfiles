@@ -194,17 +194,13 @@ fn end_status(e: &Event) -> Option<&str> {
     }
 }
 
-fn ended_failed(e: &Event) -> bool {
-    end_status(e) == Some("failed")
-}
-
 /// What an event says went wrong: the step, the kind and the cause. The action-to-problem table
 /// lives here and only here. `dropped` is absent because a person or a dedupe chose it, and a
 /// reap of a waiting item is absent because a parked session closing is the normal case.
 fn problem(e: &Event) -> Option<(&'static str, &'static str, String)> {
     let why = e.why.clone().unwrap_or_default();
     match e.action.as_str() {
-        "item-moved" if ended_failed(e) => {
+        "item-moved" if end_status(e) == Some("failed") => {
             step(why.split(" -> ").next()?).map(|s| (s, "failed", String::new()))
         }
         "reaped" if why == "item was running" => Some(("running", "reaped", e.text.clone())),
@@ -372,8 +368,10 @@ pub fn replay(
         if e.action == "added" && e.origin.as_deref() == Some(crate::ingest::ORIGIN_STORY) {
             stories.extend(e.id.clone());
         }
-        if let (true, Some(item)) = (e.action == "item-added", &e.item) {
-            added.entry(item.clone()).or_insert(ts);
+        if e.action == "item-added" {
+            if let Some(item) = &e.item {
+                added.entry(item.clone()).or_insert(ts);
+            }
         }
         for m in moves(e) {
             if matches!(&m.key, Key::Row(i) if stories.contains(i)) {
@@ -401,8 +399,10 @@ pub fn replay(
                     r.in_1h += usize::from(ts > h1);
                     if ts > h24 {
                         count_done(r, e);
-                        if let (true, Key::Item(i)) = (s == "done", &m.key) {
-                            lead.extend(added.get(i).map(|a| (ts - *a).num_minutes()));
+                        if let Key::Item(i) = &m.key {
+                            if s == "done" {
+                                lead.extend(added.get(i).map(|a| (ts - *a).num_minutes()));
+                            }
                         }
                     }
                     at.insert(m.key, (s, ts));
@@ -1122,10 +1122,28 @@ mod tests {
             item_ev("08:00", "item-added", "queued", "a", ""),
             item_ev("09:00", "item-added", "queued", "b", ""),
             item_ev("10:00", "item-cancelled", "done", "a", "superseded"),
-            item_ev("11:00", "item-moved", "done", "b", "queued -> done (cancelled): dup"),
-            item_ev("12:00", "item-moved", "done", "c", "running -> done (failed): red"),
+            item_ev(
+                "11:00",
+                "item-moved",
+                "done",
+                "b",
+                "queued -> done (cancelled): dup",
+            ),
+            item_ev(
+                "12:00",
+                "item-moved",
+                "done",
+                "c",
+                "running -> done (failed): red",
+            ),
             item_ev("13:00", "item-moved", "done", "d", "running -> done (ok)"),
-            item_ev("14:00", "item-cancelled", "", "e", "an old event with no to"),
+            item_ev(
+                "14:00",
+                "item-cancelled",
+                "",
+                "e",
+                "an old event with no to",
+            ),
         ];
         let rows = run(&events);
         let d = get(&rows, "done");
@@ -1133,7 +1151,10 @@ mod tests {
             (d.done_ok, d.done_failed, d.done_cancelled, d.in_24h),
             (Some(1), Some(1), Some(2), 4)
         );
-        assert_eq!((d.lead_n, d.lead_p50_min, d.lead_p90_min), (Some(2), Some(120), Some(120)));
+        assert_eq!(
+            (d.lead_n, d.lead_p50_min, d.lead_p90_min),
+            (Some(2), Some(120), Some(120))
+        );
         assert_eq!(get(&rows, "queued").out_24h, 2);
         assert_eq!(get(&rows, "queued").lead_n, None);
         // The failure with a why is still a problem at the step it left.
