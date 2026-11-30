@@ -333,13 +333,15 @@ def parse_copy_conf(text):
 
 def is_rust_test_file(path):
     """A Rust file that is a test module of a crate's own source (`src/foo/tests.rs`, `src/foo/tests/x.rs`,
-    `src/foo/tests_mod.rs`): the test code `significant` stops at inside a `#[cfg(test)]` module, so
-    splitting that module out of its file adds none. A crate's integration tests (`tests/x.rs`) stay code."""
+    `src/foo/inbox_tests.rs`, `src/foo/tests_mod.rs`): the test code `significant` stops at inside a
+    `#[cfg(test)]` module, so splitting that module out of its file adds none. A crate's integration
+    tests (`tests/x.rs`, no `src/` above it) stay code."""
     parts = path.split('/')
     if not path.endswith('.rs') or 'src' not in parts[:-1]:
         return False
     below = parts[parts.index('src') + 1:]
-    return below[-1].startswith('tests') or 'tests' in below[:-1]
+    below[-1] = below[-1][:-3]
+    return any(c == 'tests' or c.startswith('tests_') or c.endswith('_tests') for c in below)
 
 
 def code_tree(ref, cwd, skip, stock=False):
@@ -415,15 +417,21 @@ def consts(lang, text):
     return out
 
 
+RUST_VISIBILITY = re.compile(r'^pub(\([a-z]+( [\w:]+)?\))? ')
+
+
 def significant(lang, text):
     """(line number, normalized line) for each line a block copy counts. A Rust file stops at its
     `#[cfg(test)]` module: test cases repeat their setup, and those were the block hits that were no
-    copy over 200 merged PRs."""
+    copy over 200 merged PRs. A Rust line is read without its leading `pub`, `pub(crate)` or `pub(super)`:
+    widening an item for the module it moved to makes it no other text."""
     out = []
     for i, raw in enumerate(text.split('\n'), 1):
         if lang == 'rs' and raw.startswith('#[cfg(test)]'):
             break
         s = ' '.join(raw.split())
+        if lang == 'rs':
+            s = RUST_VISIBILITY.sub('', s)
         if not s or s.startswith(COMMENT[lang]) or IMPORT[lang].match(s) or s in TRIVIAL_LINES:
             continue
         if sum(c.isalnum() for c in s) < 3:

@@ -311,12 +311,12 @@ EOF
 
 @test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
   cnf 'block-lines 6'
-  mkdir -p "$R/c/src/a/tests" "$R/c/tests"
+  mkdir -p "$R/c/src/a/tests" "$R/c/src/a/inbox_tests" "$R/c/tests"
   t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
   { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | t; blk | t; printf '}\n'; } >"$R/c/src/a.rs"; a=$(commit)
   printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n' >"$R/c/src/a.rs"
   { printf 'const LIMIT: &str = "abcdef";\n'; blk | t; blk | t; } >"$R/c/src/a/tests.rs"
-  { blk | t; } >"$R/c/src/a/tests/part.rs"; b=$(commit)
+  { blk | t; } >"$R/c/src/a/tests/part.rs"; { blk | t; } >"$R/c/src/a/inbox_tests/part.rs"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
@@ -324,6 +324,16 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
   assert_output --partial 'c/tests/x.rs:1 copy constant LIMIT, also c/src/lib.rs:1'
+}
+
+@test "copy: a Rust block that differs only by pub(super) is the same block, so a struct moved to a child module adds none" {
+  cnf 'block-lines 6'
+  f() { printf 'struct %s {\n' "$1"; for n in open done urgent high normal low planned; do printf '    %s%s: usize,\n' "$2" "$n"; done; printf '}\n'; }
+  { f A ''; f B ''; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; mkdir -p "$R/a"; { f A 'pub(super) '; f B 'pub(super) '; } >"$R/a/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
 }
 
 @test "copy: a block removed from one file does not hide a copy of an untouched file's block pasted into another" {
