@@ -74,9 +74,9 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 |---|---|
 | `secHead(id, title, n, level, tag)` | `<h2 class="sec" id="sec-<id>">` with the title and its count; `level` `warn` or `bad` hues the title |
 | `pageHead(id, title, n, action, level)` | a page's head (ui.md rule 7): `.kb-phead`, the `secHead` title on the left and its one action (html) on the right |
-| `dialog(id, title, body, {submit})` | the one create or edit form (ui.md rule 7): a native `<dialog class="kb-dlg">` holding `#<id>-form`, fields (html) in `#<id>-body`, `#<id>-msg` and Cancel and submit in the foot; a centred panel at desktop width, a bottom sheet at phone width |
+| `dialog(id, title, body, {submit})` | the one create or edit form (ui.md rule 7): a native `<dialog class="kb-dlg">` holding `#<id>-form`, fields (html) in `#<id>-body`, `#<id>-msg` and Cancel and submit in the foot; a centred panel at desktop width, a bottom sheet at phone width. Body classes: a `label` over its field, `.kb-dlg-row` for fields side by side (stacked at phone width), `<fieldset class="kb-dlg-checks">` for a set of checkboxes |
 | `dialogButton(id, label, kind)` | the head's button that opens dialog `id` (`data-dlgopen`); `data-dlgclose` or a backdrop click closes it, with no wiring |
-| `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg, busy, busyLabel)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with the first field focused; close; say a message and set the submit button busy |
+| `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg, busy, busyLabel)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with its `[autofocus]` field focused, else its first field; close; say a message and set the submit button busy |
 | `errPanel(msg, {card, tag, id, cls})` | `.err`, the error hue; an empty `msg` keeps a line's height as a live region |
 | `fold(cls, summary, inner, {k, id, open, attrs, sum})` | the one `<details>`; class `cfold` takes `ui.css`'s quiet summary |
 | `tblRec(rows, cls)` | a record list as `table.rec`: each row its cells (html), or `{cells, cls}`; cells are drawn as sent |

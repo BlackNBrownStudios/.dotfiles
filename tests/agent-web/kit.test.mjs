@@ -71,6 +71,6 @@ test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fie
   const block = css.slice(css.indexOf(`@media (max-width: ${phone}px)`));
   assert.ok(block.length < css.length, `ui.css has no @media (max-width: ${phone}px) block for the dialog`);
   assert.match(block, /dialog\.kb-dlg \{[^}]*width: 100vw;[^}]*margin: auto 0 0;/, "full width, at the bottom");
-  assert.match(block, /input, \.kb-dlg-b select, \.kb-dlg-b textarea \{[^}]*font-size: var\(--fs-lg\)/, "16px, or iOS zooms on focus");
+  assert.match(block, /input(?::not\(\[type=checkbox\]\))?, \.kb-dlg-b select, \.kb-dlg-b textarea \{[^}]*font-size: var\(--fs-lg\)/, "16px, or iOS zooms on focus");
   assert.match(read("tokens.css"), /--fs-lg: 16px;/, "--fs-lg is the 16px the phone fields need");
 });

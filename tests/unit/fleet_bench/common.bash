@@ -42,6 +42,7 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
+  SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-usage wakes, canned: serves $WAKES when it exists, else fails like a missing transcript tree
   export BENCH_WAKES_CMD=wakes-stub WAKES="$SANDBOX/wakes.json"
@@ -230,10 +231,11 @@ log_triage_setup() {
   printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$NOTIFY" > "$SANDBOX/bin/notify-stub"
   chmod +x "$SANDBOX/bin/items-stub" "$SANDBOX/bin/notify-stub"
   printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$PLOG" > "$SANDBOX/bin/promote-stub"
-  # the ask stub logs each call; post prints the id agent-ask would, show the status ASKSTATUS names
-  # and, when set, the closed_at ASKCLOSED, closed_reason ASKWHY and answered_at ASKANSWERED name
+  # the ask stub logs each call but capability-keys, which prints two human-only keys; post prints the id
+  # agent-ask would, show the status ASKSTATUS names and, when set, the closed_at ASKCLOSED, closed_reason
+  # ASKWHY and answered_at ASKANSWERED name
   ASKLOG="$SANDBOX/ask.log"; export TRIAGE_ASK_CMD=ask-stub
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || { printf "sudo-workstation\\nphysical\\n"; exit; }\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
   chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/ask-stub"
   # one error in two runs (the pid, path and stamp differ), one error in a single run, one run
   # outside the window, and a range the log rotation took away

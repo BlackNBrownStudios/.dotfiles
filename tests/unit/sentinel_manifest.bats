@@ -151,7 +151,7 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_output --partial "missing 'expiry'"
 }
 
-@test "--strict checks row: is a <type>(<area>) prefix; plain validate leaves it to fleet-bench's fallback" {
+@test "--strict checks row: is a <type>(<area>) prefix; plain validate leaves it to fleet-triage's fallback" {
   # ar-6249: a row: names the board row a trip files; a value of another shape files the
   # check(watch) row instead, so only the write-time check names the typo.
   # what `notes row parse` answers (the stub's lookup table; the grammar lives in notes-cli)

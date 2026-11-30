@@ -226,10 +226,10 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .badge-line { margin: 6px 0; }
 .more { padding: 4px 8px; }
 .qitem .btn.quiet { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
-.qadd textarea { width: 100%; box-sizing: border-box; min-height: 90px; margin-bottom: 8px; }
-.qadd select, .qitem select, .tqbar select, .tqbar input[data-tsearch] { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-.relbuild input:not([type=checkbox]) { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-.qhint { font-size: 12px; margin-top: 4px; }
+/* The allowance's own setting row (costs paceForm): a setting edited on its card, not a create form. */
+.pace-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.pace-row input { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.qitem select, .tqbar select, .tqbar input[data-tsearch] { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .board { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 /* Sessions (static/watch.js, shepherd.js, sessions.js): the overview row, the open session's folded
    facts and its page, the overview's folded sections. */
@@ -250,7 +250,8 @@ h3.sub { font-size: 13px; margin: 12px 0 6px; }
 .row-end .err { flex: 1; }
 .rd summary { cursor: pointer; }
 .rd-body { white-space: pre-wrap; word-break: break-word; margin-top: 8px; }
-.board h2.sec { display: flex; gap: 10px; align-items: baseline; margin-top: 18px; }
+/* A section head in a board-like tab; a page head (kb-phead) lays out its own title. */
+.board h2.sec:not(.kb-phead > h2) { display: flex; gap: 10px; align-items: baseline; margin-top: 18px; }
 /* A table's state chips (static/table.js) and a muted mono time. */
 .fseg { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .tdays { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -608,7 +609,6 @@ pre.joblog { font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: a
 
 /* Daily's outbox (#daily/outbox): the doc as tall as the screen allows, on a phone too. */
 #o-doc { display: block; width: 100%; box-sizing: border-box; min-height: 40vh; max-height: none; font: var(--fs-lg)/1.5 var(--mono); }
-#o-said { font-size: 12px; }
 .o-steps { font-size: 13px; }
 .o-steps td { overflow-wrap: anywhere; }
 .o-steps tr.warn { color: var(--wait); }
@@ -660,15 +660,13 @@ pre.joblog { font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: a
   .dng { align-self: center; margin: 0 4px 0 8px; padding-left: 10px; border-left: 1px solid var(--line); }
   #d-note [data-k] { scroll-margin-top: 56px; }
 }
-.o-send { display: flex; align-items: center; gap: 12px; margin: 8px auto 14px; }
 .o-tags { font-size: 12px; margin: 0 0 14px; }
 .o-tags .rec { margin-top: 4px; }
-.dhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
-#daily .dhead > h2.sec { margin: 0; max-width: none; }
-.dhead .btn, .dhead .seg button { font-family: inherit; font-size: 13px; padding: 6px 11px; margin: 0; min-height: 32px; }
-.dhead .seg { display: flex; }
-.dhead .seg button:first-child { border-radius: 6px 0 0 6px; }
-.dhead .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+#daily .kb-phead > h2.sec { max-width: none; }
+#daily .kb-pact .btn, .kb-pact .seg button { font-family: inherit; font-size: 13px; padding: 6px 11px; margin: 0; min-height: 32px; }
+.kb-pact .seg { display: flex; }
+.kb-pact .seg button:first-child { border-radius: 6px 0 0 6px; }
+.kb-pact .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
 .dlc { font-size: var(--fs-xs); font-weight: 700; min-width: 18px; padding: 0 6px; border-radius: 9px; text-align: center; background: var(--fill); color: var(--muted); }
 .dlane { --k: var(--line); background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--k); border-radius: 8px; margin-bottom: 10px; padding: 0 14px; }
 .dlane.urgent { --k: var(--b-needs); } .dlane.high { --k: var(--b-stalled); } .dlane.done { --k: var(--b-done); }

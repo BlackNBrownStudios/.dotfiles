@@ -128,7 +128,7 @@ claude_effort() {
 }
 
 # claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
-# fleet-bench canary queue --model): a pin like --model, so the lane is the model it says. A model a
+# fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
 # start recorded (the item has sessions) is not one, so a requeued item is picked afresh.
 claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // "") == "") | .model // empty' <<<"${1:-null}"; }
 
@@ -420,7 +420,7 @@ gateway_launch() {
         cmd="$cmd run -m $(printf '%q' "$id")"
       fi
       cmd="$cmd --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check"
-      # An item's effort: (a canary lane's, fleet-bench canary queue --effort) overrides config.toml's.
+      # An item's effort: (a canary lane's, fleet-triage canary queue --effort) overrides config.toml's.
       effort=$(jq -r '.effort // empty' <<<"$it")
       [ -z "$effort" ] || cmd="$cmd -c model_reasoning_effort=$(printf '%q' "$effort")"
       [ -n "$thread" ] || cmd="$cmd --color never"   # a resume takes no --color
@@ -526,7 +526,7 @@ harness_needs_why() {
 
 # sandbox_item_why <item json> <harness> [model] [verdict] -> why a sandboxed harness cannot run the
 # item, or nothing. Its run sees its worktree alone (no skills, queue, gh or push), so it takes a canary
-# item that names its task (`canary`, fleet-bench canary queue sets it), a row of a class model-lane
+# item that names its task (`canary`, fleet-triage canary queue sets it), a row of a class model-lane
 # promoted the pair for (direct_why), or a trainee row (trainee_why): fleet-dispatch runs the canary
 # steps, the direct landing, or the trainee's review hand-off, around the run (gateway_launch).
 sandbox_item_why() {

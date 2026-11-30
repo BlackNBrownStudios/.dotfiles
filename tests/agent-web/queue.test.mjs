@@ -825,6 +825,24 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   assert.match(draw(), /<div class="cline qverdict ">Flowing\.<\/div>/, "a flowing line wears no warn hue");
 });
 
+// ui.md rule 7: the page opens on one head, its title and count with Add to queue, which opens the
+// kit dialog; the old inline composer is gone, and a refused add answers inside the dialog.
+test("the head is the page head with Add to queue; the add form is the dialog's, and a refusal stays in it", async () => {
+  load({ items: [item("q1", {})] }, { msg: "", bad: false });
+  const h = draw();
+  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-queue">Queue <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
+  assert.doesNotMatch(h + parts["q-list"].innerHTML, /qadd|id="q-task"|q-add/, "no inline composer");
+  const f = run("qst.draft = { project: '', mode: 'plan', priority: 'low', tags: 'ui', task: 'half typed' }; qFields()");
+  assert.match(f, /<label>Task<textarea id="q-task"[^>]*autofocus>half typed<\/textarea><\/label>/, "the draft fills it again");
+  assert.match(f, /<option value="plan" selected>Plan first<\/option>/);
+  // NEGATIVE CONTROL: no project picked, nothing is posted and the reason is the dialog's.
+  parts["q-new-msg"] = part();
+  run("(() => { const was = qSaveDraft; qSaveDraft = () => {}; qAdd(); qSaveDraft = was; })()");
+  await settle();
+  assert.equal(parts["q-new-msg"].textContent, "Pick a project.");
+  assert.equal(posted.filter((p) => p.startsWith("/api/queue ")).length, 0);
+});
+
 // A page opened on a linked Queue view reads /api/queue once, with that view; any other tab still
 // reads it once for the nav badge. Each case loads the scripts into a fresh context and fires the
 // page's DOMContentLoaded listeners in the order the scripts added them.

@@ -80,13 +80,14 @@ const kbUi = (() => {
     return document.getElementById(id);
   };
 
-  // Open it with its first field focused, a fresh message line, and the submit button idle.
+  // Open it with its autofocus field focused (else its first field), a fresh message line, and the
+  // submit button idle.
   const dialogOpen = (id) => {
     const d = document.getElementById(id);
     if (!d) return;
     dialogSay(id, "", false);
     if (!d.open) d.showModal();
-    const f = d.querySelector("[autofocus], .kb-dlg-b input, .kb-dlg-b textarea, .kb-dlg-b select");
+    const f = d.querySelector("[autofocus]") || d.querySelector(".kb-dlg-b input, .kb-dlg-b textarea, .kb-dlg-b select");
     if (f) f.focus();
   };
   // Close it with its submit button idle again, so a busy one never waits for the next open.

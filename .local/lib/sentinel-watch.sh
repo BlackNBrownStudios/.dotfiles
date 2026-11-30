@@ -8,7 +8,7 @@
 # ~/.local/state/watch-companion/<name>.state and the poll time in <name>.lastrun.
 # A dead sentinel leaves every .state frozen at its last value, so a reader that
 # trusts .state alone shows an unpolled OK as green. Every reader that shows a
-# watch (fleet.sh, fleet-bench triage and health, agent-mqtt-publish ->
+# watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->
 # Prometheus) asks this file instead of keeping its own copy of the rule.
 
 # A watch whose last poll is older than this many intervals is stale.
@@ -71,7 +71,7 @@ log_norm() {
 # (vendor-check: `<name> OK|LOW|EXPIRED|NO_CREDS probe=<p> [detail=...]`), its worst rows without a
 # `gap:` owner, detail left off (log_norm turns it into 'Q'): each EXPIRED or NO_CREDS, else each LOW,
 # so an OK row or a LOW one after the culprit is not blamed; else its last non-blank line, usually the
-# error. The first, through log_norm, is fleet-bench triage's why; the set is what a quarantine
+# error. The first, through log_norm, is fleet-triage triage's why; the set is what a quarantine
 # covers. Nothing when the file is missing.
 watch_red_lines() {
   { grep -E '^RED[[:space:]]' "$1" \

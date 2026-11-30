@@ -148,7 +148,7 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one
 # agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
 # human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
-# once when the fix does not hold). A refused row is filed again on the next pass (file_row says each
+# only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
 # refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {

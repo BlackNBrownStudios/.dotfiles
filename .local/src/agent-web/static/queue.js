@@ -37,7 +37,7 @@ const qst = tblTab({
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
     sections: null, table: null, selRow: null, needs: 0, done: null, cancelled: 0, finishedAt: "", sel: "", flow: [],
-    stats: null, projects: [], busy: false, msg: "", draft: null,
+    stats: null, projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // candCounts: the Candidates heading's counts, read whether the fold is open or shut.
     candCounts: null, candErr: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
@@ -46,7 +46,8 @@ const qst = tblTab({
   },
   // A change of the search opens every section on its first page.
   reset: () => qPages(),
-  head: (t) => (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + qFlow() + qBanners(),
+  head: (t) => qHead(t) + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow() + qBanners(),
+  lead: () => qHead(),
   // Candidates sit under the sections and are drawn only with the whole list.
   body: () => qBody(),
   draw: (html) => {
@@ -378,32 +379,44 @@ async function readHist(slug) {
   if (qst.hist[slug] === h) qst.render();
 }
 
-function qCompose() {
+const Q_DLG = "q-new";
+// The page head: the queue's count and its one action, Add to queue, which opens the dialog.
+const qHead = (t) => pageHead("queue", "Queue", t && t.table ? tblCount(t.table) : null, dialogButton(Q_DLG, "Add to queue"));
+
+// The add dialog's fields, from the draft, so a close and reopen keeps what was typed.
+function qFields() {
   const d = qst.draft || (qst.draft = { project: "", mode: "oneshot", priority: "high", tags: "", task: "" });
   const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
-  return `<div class="card qadd">` +
-    `<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter to queue)">${esc(d.task)}</textarea>` +
-    `<div class="opts">` +
-    `<select id="q-project"><option value="">project...</option>${opt(qst.projects, d.project)}</select>` +
-    `<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select>` +
-    `<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select>` +
-    `<input id="q-tags" placeholder="tags: ui, at:02:30" value="${esc(d.tags)}">` +
-    `<button class="btn primary" id="q-add"${qst.busy ? " disabled" : ""}>${qst.busy ? "Adding..." : "Add to queue"}</button>` +
-    `</div>${errPanel(qst.msg, { id: "q-msg" })}` +
-    `<div class="muted qhint">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. ` +
-    `at:HH:MM waits for that time.</div></div>`;
+  return `<label>Task<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter adds it)" autofocus>${esc(d.task)}</textarea></label>` +
+    `<div class="kb-dlg-row">` +
+    `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
+    `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
+    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
+    `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
+    `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time.</div>`;
+}
+
+// Mount the dialog once, and draw its fields again when the project list changes, never while it
+// is open; a change that came while it was open is drawn when it closes.
+function qDialog() {
+  const dlg = dialogMount(Q_DLG, "Add to queue", "", { submit: "Add to queue" });
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(Q_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); qAdd(); });
+    for (const ev of ["input", "change"]) dlg.addEventListener(ev, qSaveDraft);
+    dlg.addEventListener("keydown", (e) => { if (e.target.id === "q-task" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); qAdd(); } });
+    dlg.addEventListener("close", qDialog);
+  }
+  const key = qst.projects.join(",");
+  if ((key === qst.fieldsKey && $("q-task")) || dlg.open) return;
+  qst.fieldsKey = key;
+  $(Q_DLG + "-body").innerHTML = qFields();
 }
 
 function renderQueue() {
-  const el = $("queue");
-  // Re-rendering must not eat what the human is typing.
-  if (document.activeElement && document.activeElement.closest(".qadd") && $("q-msg")) {
-    $("q-msg").textContent = qst.msg;
-    qst.render();
-    return;
-  }
+  qDialog();
   if (qst.repaint()) return;
-  el.innerHTML = pfold("q-add", "Add to the queue", qCompose()) + `<div id="q-list"></div>`;
+  if (!$("q-list")) $("queue").innerHTML = `<div id="q-list"></div>`;
   qst.render();
 }
 
@@ -505,20 +518,25 @@ function qSaveDraft() {
   };
 }
 
+// Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
+// under the head.
 async function qAdd() {
+  if (qst.busy) return;
   qSaveDraft();
   const d = qst.draft;
-  if (!d.project) { qst.msg = "Pick a project."; renderQueue(); return; }
-  if (!d.task.trim()) { qst.msg = "Type the task."; renderQueue(); return; }
-  if (document.activeElement) document.activeElement.blur();
-  qst.busy = true; qst.msg = ""; renderQueue();
+  if (!d.project) { dialogSay(Q_DLG, "Pick a project."); $("q-project").focus(); return; }
+  if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
+  qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
   try {
     const r = await post("/api/queue", d);
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
     qst.msg = ((r && r.out) || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
+    qst.bad = false;
     qst.draft = Object.assign({}, d, { task: "" });
+    $("q-task").value = "";
+    dialogClose(Q_DLG);
   } catch (e) {
-    qst.msg = e.message;
+    dialogSay(Q_DLG, e.message);
   }
   qst.busy = false;
   renderQueue();
@@ -526,7 +544,7 @@ async function qAdd() {
 }
 
 async function qAct(path, body) {
-  try { await post(path, body); qst.msg = ""; } catch (e) { qst.msg = e.message; }
+  try { await post(path, body); qst.msg = ""; } catch (e) { qst.msg = e.message; qst.bad = true; }
   renderQueue();
   refreshQueue();
 }
@@ -537,7 +555,6 @@ $("queue").addEventListener("click", (e) => {
   const point = t.closest("[data-rail]");
   // The step picked opens its detail; the same one again shuts it.
   if (point) { qfl.node = qfl.node === point.dataset.rail ? "" : point.dataset.rail; qst.render(); return; }
-  if (t.id === "q-add") { qAdd(); return; }
   if (t.dataset.promote) { qPromote(Number(t.dataset.promote)); return; }
   if (t.dataset.open) {
     const a = qAgent(qAll().find((i) => i.slug === t.dataset.open) || qst.selRow || {});
@@ -562,11 +579,7 @@ $("queue").addEventListener("click", (e) => {
 });
 $("queue").addEventListener("change", (e) => {
   const t = e.target;
-  if (t.dataset.bump) { qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value }); return; }
-  if (t.closest(".qadd")) qSaveDraft();
-});
-$("queue").addEventListener("input", (e) => {
-  if (e.target.closest(".qadd")) qSaveDraft();
+  if (t.dataset.bump) qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value });
 });
 $("queue").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.k;
@@ -596,7 +609,6 @@ $("queue").addEventListener("toggle", (e) => {
   }
 }, true);
 $("queue").addEventListener("keydown", (e) => {
-  if (e.target.id === "q-task" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); qAdd(); return; }
   answerOnEnter(e);
 });
 
@@ -608,7 +620,7 @@ TABS.queue = {
     pollFlow();
     if (!qst.projects.length) {
       try { qst.projects = await api("/api/queue/projects"); } catch (e) { /* the select stays empty; add says why */ }
-      if (st.tab === "queue") { qSaveDraft(); renderQueue(); }
+      if (st.tab === "queue") renderQueue();
     }
   },
   onEvent(ev) {
