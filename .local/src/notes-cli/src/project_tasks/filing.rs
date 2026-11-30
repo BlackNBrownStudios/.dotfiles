@@ -438,6 +438,7 @@ pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> boo
 /// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn inbox_followup(
     p: &Profile,
     log: &Logger,
