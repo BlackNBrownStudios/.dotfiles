@@ -617,7 +617,7 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
-/// The Allowance section: the burn allowance in force, what it lets through, and its schedule.
+/// The Allowance section: the burn allowance in force, and what it lets through.
 /// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());

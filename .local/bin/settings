@@ -325,6 +325,7 @@ cmd_promote() {
     conf=${_ST_CONF[$key]}
     [[ -n "$conf" ]] || die "$key's default is its row in $SETTINGS_REGISTRY, which lives in the private repo: change the row's default by a PR there, then settings end $key"
     rel=${_SC_PATH[$conf]}
+    [[ -n "$rel" ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
     name=${key#*.}
     cur=$(settings_default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
@@ -347,12 +348,14 @@ After deploy: settings end $key"
     wt="${SETTINGS_WORKTREES:-$HOME/.worktrees}/$(basename "$repo" | sed 's/^\.//')-promote-$slug"
     [[ ! -e "$wt" ]] || die "$wt is already there: an earlier promote of $key is open (merge or reap it)"
     git -C "$repo" fetch -q "${base%%/*}" "${base#*/}" || die "cannot fetch $base"
-    git -C "$repo" worktree add -q -b "$branch" "$wt" "$base" || die "cannot cut $branch from $base"
+    git -C "$repo" worktree add -q -b "$branch" "$wt" "$base" || die "cannot cut $branch from $base (a branch of that name is left from an earlier promote: delete it)"
+    # From here a failure takes the branch and worktree with it, so a retry starts clean.
+    promote_undo() { git -C "$repo" worktree remove --force "$wt" > /dev/null 2>&1; git -C "$repo" branch -D "$branch" > /dev/null 2>&1; die "$1"; }
     awk -v n="$name" -v v="$val" 'index($0, n "=") == 1 {print n "=" v; next} {print}' "$wt/$rel" > "$wt/$rel.new" && mv "$wt/$rel.new" "$wt/$rel"
     git -C "$wt" add -- "$rel"
-    git -C "$wt" commit -q -m "$title" || die "nothing to commit: $base already has $name=$val"
-    git -C "$wt" push -q -u origin "$branch" || die "cannot push $branch (the worktree is $wt)"
-    url=$(cd "$wt" && gh pr create --title "$title" --body "$body") || die "cannot open the PR (the branch $branch is pushed from $wt)"
+    git -C "$wt" commit -q -m "$title" || promote_undo "nothing to commit: $base already has $name=$val"
+    git -C "$wt" push -q -u origin "$branch" || promote_undo "cannot push $branch: nothing was opened, run it again"
+    url=$(cd "$wt" && gh pr create --title "$title" --body "$body") || die "cannot open the PR: $branch is pushed from $wt; open it by hand with gh pr create there"
     echo "$key: $name=$val in $rel, $url; settings end $key runs when it merges (its After deploy line)"
 }
 

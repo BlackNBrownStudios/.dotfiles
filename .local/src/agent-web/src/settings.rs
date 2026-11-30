@@ -6,7 +6,8 @@
 
 use axum::extract::Query;
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing;
+use axum::{Json, Router};
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_page::{self, Event, Page};
@@ -22,6 +23,15 @@ use crate::{bad, ApiResult};
 const SETTINGS_SECS: u64 = 120;
 
 static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
+
+/// The Settings tab's routes: the page, one key's history, and the two audited writes.
+pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route("/api/settings", routing::get(get))
+        .route("/api/settings/history", routing::get(history))
+        .route("/api/settings/set", routing::post(set))
+        .route("/api/settings/end", routing::post(end))
+}
 
 /// The overrides file changed, or a write was made: the next read is afresh.
 pub fn outdate() {

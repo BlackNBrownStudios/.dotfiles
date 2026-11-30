@@ -51,8 +51,6 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 
 The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
 
-The claude-acct textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula.
-
 `claude-acct status` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The textfile publishes `claude_fleet_allowed_points_per_hour` (what the pool sustains times the allowance) and `claude_fleet_spare_sessions` (dispatch's pace target, which dispatch itself reads live from `claude-acct room --json`), so a surface reads them with no second formula. The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own.
 
 ## A standing override is not a default
@@ -67,7 +65,7 @@ The Settings tab, Fleet group (agent-web and the hub) lists every registry key b
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
 
-`claude-acct status` names the allowance in force on its fleet line ("allowance 400% (default)", "allowance 300% to Tue 22:00"). The allowance loosens only room's `committed` check: pace, reserve, five_hour and capped still refuse on their own. A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
+A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
 ## Troubleshooting
 

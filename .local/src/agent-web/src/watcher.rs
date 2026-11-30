@@ -143,16 +143,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
             match classify(p) {
                 // Costs and Builds keep their read, so the task below drops it before it tells
                 // the page; a refresh that raced ahead would get the old snapshots back.
-                Some(msg)
-                    if [
-                        COSTS_EVENT,
-                        BUILDS_EVENT,
-                        PIPELINES_EVENT,
-                        STAGES_EVENT,
-                        SETTINGS_EVENT,
-                    ]
-                    .contains(&msg.as_str()) =>
-                {
+                Some(msg) if CACHED_EVENTS.contains(&msg.as_str()) => {
                     let _ = cached_events.send(msg);
                 }
                 Some(msg) => {
@@ -273,18 +264,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                     failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
                 }
                 Some(msg) = cached_rx.recv() => {
-                    if msg == BUILDS_EVENT {
-                        builds::outdate();
-                    } else if msg == PIPELINES_EVENT {
-                        pipelines::outdate();
-                    } else if msg == STAGES_EVENT {
-                        stages::outdate();
-                    } else if msg == SETTINGS_EVENT {
-                        settings::outdate();
-                        costs::outdate();
-                    } else {
-                        costs::outdate();
-                    }
+                    outdate_for(&msg);
                     let _ = tx.send(msg);
                 }
                 () = tokio::time::sleep(delay), if retry => {
@@ -308,6 +288,30 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
 pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
 /// A new token snapshot: the Costs tab reads afresh.
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
+/// Events whose kept read is dropped before the page is told: a refresh that raced ahead would
+/// get the old snapshot back.
+const CACHED_EVENTS: [&str; 5] = [
+    COSTS_EVENT,
+    BUILDS_EVENT,
+    PIPELINES_EVENT,
+    STAGES_EVENT,
+    SETTINGS_EVENT,
+];
+
+/// Drop the kept read an event stands for; a token snapshot's is Costs'.
+fn outdate_for(msg: &str) {
+    match msg {
+        BUILDS_EVENT => builds::outdate(),
+        PIPELINES_EVENT => pipelines::outdate(),
+        STAGES_EVENT => stages::outdate(),
+        SETTINGS_EVENT => {
+            settings::outdate();
+            costs::outdate();
+        }
+        _ => costs::outdate(),
+    }
+}
+
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;

@@ -73,7 +73,10 @@ pub fn lines(page: Option<&Page>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     out.push(Line::raw(""));
     for g in &page.groups {
         out.push(clip_line(
-            Line::styled(format!("{}  {} settings", g.title.to_uppercase(), g.items.len()), p.dim()),
+            Line::styled(
+                format!("{}  {} settings", g.title.to_uppercase(), g.items.len()),
+                p.dim(),
+            ),
             w,
         ));
         out.extend(
@@ -151,7 +154,10 @@ mod tests {
     }
 
     fn text(l: &[Line<'static>]) -> String {
-        l.iter().map(crate::fit::plain).collect::<Vec<_>>().join("\n")
+        l.iter()
+            .map(crate::fit::plain)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
@@ -163,7 +169,10 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("PACE  2 settings"), "{s}");
-        assert!(s.contains("pace.RESERVE_PCT") && s.contains("0 to 1000"), "{s}");
+        assert!(
+            s.contains("pace.RESERVE_PCT") && s.contains("0 to 1000"),
+            "{s}"
+        );
         assert!(s.contains("settings promote pace.BURN_OVER_PCT"), "{s}");
         // the control: a setting with no note adds no note line
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
@@ -178,6 +187,9 @@ mod tests {
             ..Page::default()
         };
         let s = text(&lines(Some(&bad), "", Palette::default(), 80));
-        assert!(s.contains("settings: boom") && !s.contains("0 settings"), "{s}");
+        assert!(
+            s.contains("settings: boom") && !s.contains("0 settings"),
+            "{s}"
+        );
     }
 }

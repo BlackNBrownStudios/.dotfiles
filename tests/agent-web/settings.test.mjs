@@ -129,7 +129,16 @@ test("a span sends the epoch that many seconds from now, and from-until sends th
   const until = Number(sent.until.slice(1));
   assert.ok(sent.until.startsWith("@") && until >= before + 3600 && until <= before + 3605, sent.until);
   asked = [];
+  edit("value", "12"); edit("lasts", "604800");
+  click({ set: KEY });
+  await tick(); await tick(); await tick();
+  assert.ok(Number(JSON.parse(asked[0][1]).until.slice(1)) <= Math.floor(Date.now() / 1000) + 604800 - 55, "the longest span stays a minute inside window_max_days, so a fast browser clock is not refused");
+  asked = [];
   edit("value", "30"); edit("lasts", "until");
+  click({ set: KEY });
+  await tick();
+  assert.deepEqual(asked, [], "from-until with no end sends nothing");
+  assert.match(box.innerHTML, /Pick the until time/);
   assert.match(box.innerHTML, /type="datetime-local" data-sk="pace\.PACE_SLACK_PCT" data-sf="from"/, "from-until shows its two fields");
   edit("from", "2026-11-24T22:00"); edit("until", "2026-11-25T06:00");
   click({ set: KEY });

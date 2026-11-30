@@ -91,7 +91,7 @@ function settingsItem(it) {
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
     (it.stale ? ` <span class="pill warn">stale</span>` : "");
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that moves it into the registry`) : "";
+    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note ? `<div class="${levelClass(it.level)}">${esc(it.note)}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
@@ -153,8 +153,14 @@ function settingsSend(key) {
   const f = settingsDraft(it);
   if (it.kind !== "list" && !String(f.value).trim()) { sset.msg[key] = "Type the value."; settingsRender(); return; }
   let from = "", until = "";
-  if (f.lasts === "until") { from = settingsEpoch(f.from); until = settingsEpoch(f.until); }
-  else if (f.lasts) until = `@${Math.floor(Date.now() / 1000) + Number(f.lasts)}`;
+  if (f.lasts === "until") {
+    from = settingsEpoch(f.from); until = settingsEpoch(f.until);
+    if (!until) { sset.msg[key] = "Pick the until time, or choose until I end it."; settingsRender(); return; }
+  } else if (f.lasts) {
+    // The CLI measures the span on the server's clock, so a browser clock ahead of it would push the longest span past the limit: stay a minute inside it.
+    const cap = (sset.data.tally.window_max_days || 0) * 86400 - 60;
+    until = `@${Math.floor(Date.now() / 1000) + (cap > 0 ? Math.min(Number(f.lasts), cap) : Number(f.lasts))}`;
+  }
   settingsAct(key, "/api/settings/set", { key, value: String(f.value).trim(), from, until }, () => { delete sset.draft[key]; });
 }
 

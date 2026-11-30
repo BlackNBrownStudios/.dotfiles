@@ -15,9 +15,6 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// A registry group's heading; a group not listed takes its id with a capital.
 pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace")];
 
-/// The seconds in a day, for the stale test.
-const DAY: i64 = 86_400;
-
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Schedule {
@@ -187,7 +184,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         s.schedule.iter().any(|r| {
             r.key == k.key
                 && r.until.is_none()
-                && r.from.is_some_and(|f| f < s.now - i64::from(d) * DAY)
+                && r.from.is_some_and(|f| f < s.now - i64::from(d) * 86_400)
         })
     });
     let (level, note) = if unreadable {
@@ -239,9 +236,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         source_text: source_text(k),
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
-        since: held
-            .and_then(|r| r.from)
-            .map_or("-".into(), at),
+        since: held.and_then(|r| r.from).map_or("-".into(), at),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
@@ -335,7 +330,9 @@ struct Line {
 
 fn event(l: Line) -> Event {
     let what = match (l.op.as_str(), l.until, l.from) {
-        ("set", Some(u), Some(f)) => format!("set {} from {} until {}", text(&l.value), at(f), at(u)),
+        ("set", Some(u), Some(f)) => {
+            format!("set {} from {} until {}", text(&l.value), at(f), at(u))
+        }
         ("set", ..) => format!("set {}, standing", text(&l.value)),
         ("end", _, Some(f)) => format!("ended the window from {}", at(f)),
         ("end", ..) => "ended the standing override".into(),
@@ -395,7 +392,7 @@ mod tests {
           {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
           {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
             NOW_END = NOW + 70_000,
-            OLD = NOW - 20 * DAY,
+            OLD = NOW - 20 * 86_400,
             FROM = NOW - 600,
             LATER = NOW + 100_000,
             LATER_END = NOW + 200_000,
@@ -410,12 +407,22 @@ mod tests {
     #[test]
     fn a_page_groups_by_registry_group_and_carries_what_an_editor_needs() {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
-        let ids: Vec<_> = p.groups.iter().map(|g| (g.id.as_str(), g.title.as_str())).collect();
+        let ids: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.title.as_str()))
+            .collect();
         assert_eq!(ids, [("pace", "Pace"), ("runner", "Runner")]);
         let it = items(&p);
         let slack = it[0];
-        assert_eq!((slack.label.as_str(), slack.kind.as_str()), ("Pace slack", "int"));
-        assert_eq!((slack.min, slack.max, slack.range.as_str()), (Some(0.0), Some(50.0), "0 to 50"));
+        assert_eq!(
+            (slack.label.as_str(), slack.kind.as_str()),
+            ("Pace slack", "int")
+        );
+        assert_eq!(
+            (slack.min, slack.max, slack.range.as_str()),
+            (Some(0.0), Some(50.0), "0 to 50")
+        );
         assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
         assert_eq!(it[4].range, "true, false");
         assert_eq!(slack.default_text, "5");
@@ -433,7 +440,10 @@ mod tests {
         assert_eq!(burn.schedule[0].start, Some(NOW - 600));
         assert!(burn.schedule[0].can_end && !burn.schedule[2].can_end);
         let plain = items(&p)[1];
-        assert_eq!((plain.source, plain.by.as_str(), plain.since.as_str()), ("default", "-", "-"));
+        assert_eq!(
+            (plain.source, plain.by.as_str(), plain.since.as_str()),
+            ("default", "-", "-")
+        );
     }
 
     #[test]
@@ -442,8 +452,16 @@ mod tests {
         let slack = items(&p)[0];
         assert!(slack.stale && slack.overridden);
         assert_eq!(slack.level, "warn");
-        assert!(slack.note.contains("settings promote pace.PACE_SLACK_PCT"), "{}", slack.note);
-        assert!(slack.note.contains("settings end pace.PACE_SLACK_PCT"), "{}", slack.note);
+        assert!(
+            slack.note.contains("settings promote pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note
+        );
+        assert!(
+            slack.note.contains("settings end pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note
+        );
         // negative control: a window is never stale, however long ago it began
         assert!(!items(&p)[2].stale);
         // and with no stale_days in the read, nothing is called stale
@@ -455,14 +473,20 @@ mod tests {
     fn an_unreadable_row_is_red_and_says_which_command_drops_it() {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let bad = items(&p)[3];
-        assert_eq!((bad.source, bad.level, bad.value_text.as_str()), ("unreadable", "bad", "-"));
+        assert_eq!(
+            (bad.source, bad.level, bad.value_text.as_str()),
+            ("unreadable", "bad", "-")
+        );
         assert!(bad.note.contains("settings end pace.RESERVE_PCT"));
     }
 
     #[test]
     fn the_tally_counts_overrides_windows_the_next_end_and_stale() {
         let t = page(Ok(conf(r#""stale_days":14,"#))).tally;
-        assert_eq!((t.total, t.overridden, t.windows, t.stale, t.unreadable), (5, 2, 2, 1, 1));
+        assert_eq!(
+            (t.total, t.overridden, t.windows, t.stale, t.unreadable),
+            (5, 2, 2, 1, 1)
+        );
         assert_eq!(t.next_end, Some(NOW + 70_000));
         assert_eq!(t.next_end_text, at(NOW + 70_000));
         assert_eq!((t.stale_days, t.window_max_days), (Some(14), Some(7)));
@@ -497,7 +521,10 @@ mod tests {
         let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
         assert_eq!(ops, ["end", "set", "set"]);
         assert_eq!(h[0].what, "ended the standing override");
-        assert_eq!(h[1].what, format!("set 3 from {} until {}", at(200), at(900)));
+        assert_eq!(
+            h[1].what,
+            format!("set 3 from {} until {}", at(200), at(900))
+        );
         assert_eq!(h[2].what, "set 9, standing");
     }
 

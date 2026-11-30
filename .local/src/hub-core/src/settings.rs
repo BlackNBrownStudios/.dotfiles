@@ -639,7 +639,10 @@ mod tests {
         )
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!((a.in_force.as_str(), a.source.as_str()), ("-", "unreadable"));
+        assert_eq!(
+            (a.in_force.as_str(), a.source.as_str()),
+            ("-", "unreadable")
+        );
         assert!(c.named().is_none());
     }
 

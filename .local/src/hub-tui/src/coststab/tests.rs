@@ -961,7 +961,10 @@ fn limits_shows_the_allowance_read_only_and_points_at_settings() {
     );
     assert!(s.contains("Set or end a window in Settings"), "{s}");
     // the pace config table and the schedule moved to the Settings tab
-    assert!(!s.contains("PACE CONFIG") && !s.contains("pace.RESERVE_PCT"), "{s}");
+    assert!(
+        !s.contains("PACE CONFIG") && !s.contains("pace.RESERVE_PCT"),
+        "{s}"
+    );
 }
 
 #[test]
