@@ -1,0 +1,591 @@
+"""claude-recall, the `tool-calls` command: what tool calls cost in responses, and the read discipline that prices a wasted read.
+
+A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which keeps `main` and the argument parser); a part imports only the parts listed before it in the entry's usage text.
+"""
+
+import json
+import math
+import os
+import re
+import shlex
+from collections import deque
+from datetime import datetime
+
+from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
+from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
+from .classify import edit_tools, hook_module, session_kind, stats_repo, user_text
+
+
+# --- tool-calls: what each call costs in responses ---------------------------
+# A response pays for the whole context, so a call's real price is the response after it. Each
+# count below carries `ctx`: the context tokens of the responses that pattern caused.
+FAIL_CLASSES = (
+    ("denied", re.compile(r"^(The user doesn't want to proceed|Permission (to use|for this)|User rejected)")),
+    ("hook", re.compile(r"^(<tool_use_error>)?\w*(Pre|Post)ToolUse\S* hook error")),
+    ("no-tool", re.compile(r"No such tool available")),
+    ("bad-input", re.compile(r"InputValidationError")),
+    ("not-read", re.compile(r"has not been read yet|modified since read")),
+    ("edit-miss", re.compile(r"String to replace not found|Found \d+ matches")),
+    ("no-file", re.compile(r"File does not exist|EISDIR|Path does not exist")),
+    ("zsh", re.compile(r"\(eval\):\d+: (no matches found|defining function based on alias|parse error|bad math|= not found)")),
+    ("exit-empty", re.compile(r"^Exit code \d+\s*$")),
+    ("exit", re.compile(r"^Exit code \d+")),
+)
+
+
+READONLY_HEADS = set("sed cat head tail ls rg grep find wc cut sort uniq jq awk stat file tree du df which pwd "
+                     "echo printf nl diff readlink basename dirname date tr fd less bat".split())
+
+
+READONLY_SUB = re.compile(r"^(git (status|log|show|diff|branch|rev-parse|rev-list|grep|ls-files|blame|worktree|remote"
+                          r"|cat-file|merge-base|describe|shortlog)|gh (pr|run|issue|repo|api|release) ?(view|list|"
+                          r"checks|diff|status)?$|agent-queue list|notes (list|show|board|ptask)|claude-recall .*)")
+
+
+TASK_DONE = re.compile(r"<tool-use-id>(toolu_\w+)</tool-use-id>")
+
+
+TASK_ID = re.compile(r"<task-id>([\w.-]+)</task-id>")
+
+
+BG_OUTPUT = re.compile(r"/tasks/([\w.-]+)\.output")
+
+
+WORD = re.compile(r"[\w./~@:-]{5,}")
+
+
+# A guard names itself first in its deny reason; same capture as session-outcomes.sh's guards count.
+GUARD_DENY = re.compile(r"^PreToolUse:\w+ hook error: (?:([a-z][a-z0-9-]+): )?")
+
+
+def wait_loop(cmd):
+    # block-poll.py from this checkout, so the loop count and the guard agree on what a wait loop is.
+    mod = hook_module("block-poll")
+    return any(mod.polls(t) for t in mod.code_texts(mod.strip_heredocs(cmd)))
+
+
+def readonly_call(name, inp):
+    if name in ("Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch"):
+        return True
+    if name != "Bash" or inp.get("run_in_background"):
+        return False
+    cmd = inp.get("command") or ""
+    if re.search(r"(?<![0-9&])>(?!&)|\btee\b|sed -i|-delete|-exec|<<", cmd):
+        return False
+    for seg in SEGMENTS.split(cmd.strip()):
+        h = bash_head(seg)
+        if h == "sed -i" or h != "?" and h.split(" ", 1)[0] not in READONLY_HEADS and not READONLY_SUB.match(h):
+            return False
+    return True
+
+
+def fail_class(text):
+    for name, pat in FAIL_CLASSES:
+        if pat.search(text[:300]):
+            return name
+    return "other"
+
+
+# Read discipline: the responses a file read costs beyond itself. A read of lines within
+# LOCATE_CONTEXT of a numbered hit that a grep or rg in an earlier response of the last
+# LOCATE_WINDOW calls printed in that same file paid a response one call would have saved
+# (`rg -n -C 40`), so it is priced as the read's own response. A whole-file read or a range far
+# from every hit is the reader asking for more than any -C gives, and no pair. A list-only or
+# unnumbered grep, a name only in the pattern or the call's description, a grep in the same
+# response as the read, and a hit printed before a write to the file are no pair. A read of lines this
+# stretch already read, with no write to the file between, paid one for nothing. Logs,
+# transcripts and /tmp captures grow while a session runs, so reading one again is never a repeat.
+LOCATE_WINDOW = 8
+
+
+LOCATE_CONTEXT = 40  # the widest -C a pair is held to: one call printing 81 lines
+
+
+LOCATE_HEADS = {"grep", "rg", "ugrep", "ag"}
+
+
+# grep and rg flags whose value is the next word, so the word is neither pattern nor path
+LOCATE_VALUE_FLAGS = {"-e", "-f", "-g", "-t", "-T", "-A", "-B", "-C", "-m", "-M", "-j", "--glob", "--iglob",
+                      "--type", "--type-not", "--regexp", "--file", "--max-count", "--include", "--exclude",
+                      "-d", "--max-depth", "--exclude-dir", "--context", "--after-context", "--before-context"}
+
+
+RG_VALUE_FLAGS = {"-r", "-E", "--replace", "--encoding", "--color", "--colors", "--sort", "--sortr",
+                  "--max-columns", "--max-filesize", "--threads", "--pre"}  # grep -r and -E take none
+
+
+NUMBERED_FLAG = re.compile(r"^(?:--line-number|-[a-zA-Z]*n)")  # -n, -rn, -inw: grep prints N:
+
+
+NUMBERED_LINE = re.compile(r"(?m)^(\d+)[:-]")  # a one-file grep -n hit or -C context line
+
+
+SHELL_TOKEN = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|&&|\|\||[|;]|[^'"\\|;&]+|&""")
+
+
+SED_RANGE = re.compile(r"^(\d+)(?:,(\d+))?p$")
+
+
+REDIRECT = re.compile(r"^\d*[<>]")  # 2>/dev/null, 2>&1
+
+
+REDIRECT_OP = re.compile(r"\d*[<>]+&?")  # a bare 2> or >>, whose target is the next word
+
+
+VOLATILE = {"output", "data"}
+
+
+# Docs a rule tells every session to read (lessons, the fleet map, plans, the plan standard,
+# shepherd orders): their reads are the rules' price.
+RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
+                      r"/\.agent/lessons/|/agentctl/ARCHITECTURE\.md$|/\.(?:claude|agent)/plans/"
+                      r"|/docs/planning\.md$|/shepherd/orders\.md$"))
+
+
+def norm_path(p, cwd):
+    p = os.path.expanduser(p)
+    if not os.path.isabs(p) and cwd:
+        p = os.path.join(cwd, p)
+    return os.path.normpath(p)
+
+
+def path_class(p):
+    return EXT_CLASS.get(os.path.splitext(p)[1].lstrip(".").lower(), "other")
+
+
+def read_spans(name, inp, cwd):
+    """[(path, lo, hi)]: the files a Read or a sed/cat/head/tail call printed; hi None is to the end."""
+    if name == "Read":
+        p = inp.get("file_path")
+        if not p:
+            return []
+        lo = int(inp.get("offset") or 1)
+        return [(norm_path(p, cwd), lo, lo + int(inp["limit"]) - 1 if inp.get("limit") else None)]
+    if name != "Bash":
+        return []
+    for seg in SEGMENTS.split((inp.get("command") or "").strip()):
+        try:
+            w = shlex.split(seg)
+        except ValueError:
+            w = seg.split()
+        if w[:1] == ["cd"] and len(w) > 1:
+            cwd = norm_path(w[1], cwd)
+            continue
+        if not w or os.path.basename(w[0]) not in READ_HEADS \
+                or any(x.startswith((">", "<<", "-i")) for x in w[1:]):
+            continue
+        head = os.path.basename(w[0])
+        args = [x for i, x in enumerate(w[1:]) if not REDIRECT.match(x) and not REDIRECT_OP.fullmatch(w[i])]
+        if head == "sed" and not any(x in ("-e", "-f") or x.startswith("--expr") for x in args):
+            args = [x for x in args if x.startswith("-")] + [x for x in args if not x.startswith("-")][1:]
+        paths = [x for x in args if not x.startswith("-") and ("." in x or "/" in x)
+                 and not SED_RANGE.match(x) and not x.startswith(("/dev/", "/proc/"))]
+        if not paths:
+            continue
+        lo, hi = 1, None
+        if head == "sed":
+            m = next(filter(None, map(SED_RANGE.match, w[1:])), None)
+            if m:
+                lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+            paths = paths[-1:]
+        elif head == "head":
+            n = next((w[i + 1] for i, x in enumerate(w[:-1]) if x == "-n"), None) \
+                or next((x[1:] for x in w if re.fullmatch(r"-\d+", x)), "10")
+            hi = int(n) if str(n).isdigit() else None
+            paths = paths[-1:]
+        elif head == "tail":
+            paths = paths[-1:]
+        return [(norm_path(p, cwd), lo, hi) for p in paths]
+    return []
+
+
+def write_paths(name, inp, cwd):
+    """The files a call wrote: edit-tool targets, sed -i files and shell redirects."""
+    if name in edit_tools():
+        p = inp.get("file_path") or inp.get("notebook_path")
+        return [norm_path(p, cwd)] if p else []
+    if name != "Bash":
+        return []
+    cmd = inp.get("command") or ""
+    out = []
+    for seg in SEGMENTS.split(cmd.strip()):
+        w = seg.split()
+        if w[:1] == ["cd"] and len(w) > 1:
+            cwd = norm_path(w[1].strip("'\""), cwd)
+        out += [norm_path(p, cwd) for p in re.findall(r"(?<![0-9&<>])>>?\s*([^\s;&|<>()]+)", seg)]
+        if w and os.path.basename(w[0]) == "sed" and any(x.startswith("-i") for x in w[1:]):
+            out += [norm_path(x.strip("'\""), cwd)
+                    for x in w[1:] if not x.startswith("-") and ("." in x or "/" in x)][1:]
+    return [p for p in out if p != "/dev/null" and "&" not in p]
+
+
+def shell_commands(line):
+    """One shell line split at |, ||, &&, ; and & outside quotes, each command as its words."""
+    segs, cur = [], ""
+    for t in SHELL_TOKEN.findall(line):
+        if t in ("|", "||", "&&", ";", "&"):
+            segs.append(cur)
+            cur = ""
+        else:
+            cur += t
+    out = []
+    for seg in segs + [cur]:
+        try:
+            out.append(shlex.split(seg))
+        except ValueError:
+            out.append(seg.split())
+    return out
+
+
+def locate_paths(name, inp):
+    """The paths a grep call that prints line numbers names (None when it prints none). The Grep
+    tool's `path` in content mode; for a Bash grep or rg with -n, the words after the pattern,
+    read only up to a heredoc, whose body is text."""
+    if name == "Grep":
+        numbered = inp.get("output_mode") == "content" and inp.get("-n", True) is not False
+        return [inp.get("path") or ""] if numbered else None
+    if name != "Bash":
+        return None
+    cmd, paths, found = inp.get("command") or "", [], False
+    for line in cmd.splitlines():
+        for words in shell_commands(line.strip()):
+            w = seg_words(words)
+            head = os.path.basename(w[0]) if w else ""
+            if head not in LOCATE_HEADS:
+                continue
+            values = LOCATE_VALUE_FLAGS | (RG_VALUE_FLAGS if head == "rg" else set())
+            pos, skip, explicit, numbered = [], False, False, head == "ag"
+            for x in w[1:]:
+                if skip:
+                    skip = False
+                elif x in values:
+                    skip, explicit = True, explicit or x in ("-e", "--regexp", "-f", "--file")
+                elif x.startswith("-"):
+                    numbered = numbered or bool(NUMBERED_FLAG.match(x))
+                elif not REDIRECT.match(x):
+                    pos.append(x)
+            if numbered:
+                found = True
+                paths += pos if explicit else pos[1:]
+        if HEREDOC_RE.search(line):
+            break
+    return paths if found else None
+
+
+def same_file(p, printed):
+    """True when a path a grep printed or was given names the absolute read path p."""
+    printed = printed.rstrip("/")
+    while printed.startswith("./"):
+        printed = printed[2:]
+    return bool(printed) and (p == printed or p.endswith("/" + printed))
+
+
+def located_by(p, lo, hi, recent, seg, i, since):
+    """True when a grep in an earlier response of this stretch, after the last write to p (index
+    since), printed a numbered hit in p (a `path:N:` line, or an `N:` line from a grep that named
+    p as its one path) and the read's lines lo..hi all sit within LOCATE_CONTEXT of one hit."""
+    if hi is None:
+        return False
+    hit = re.compile(r"(?m)^(\S*?" + re.escape(os.path.basename(p)) + r")[:-](\d+)[:-]")
+    for s, ri, paths, text in recent:
+        if s != seg or ri >= i or ri <= since or paths is None:
+            continue
+        lines = [int(n) for f, n in hit.findall(text) if same_file(p, f)]
+        if len(paths) == 1 and same_file(p, paths[0]):
+            lines += [int(n) for n in NUMBERED_LINE.findall(text)]
+        if any(n - LOCATE_CONTEXT <= lo and hi <= n + LOCATE_CONTEXT for n in lines):
+            return True
+    return False
+
+
+def tool_calls_file(path, since, until, seen_msgs, emit):
+    """Stream one transcript into responses and results, then emit('stat', key, n) per measure."""
+    resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
+    by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
+    reports = []  # (index of the first response after it, seg, text): a background Agent's report
+    for line in path.open(errors="replace"):
+        if '"compact_boundary"' in line:
+            seg += 1
+            continue
+        if "<task-notification>" in line and '"tool_result"' not in line:
+            rec = parse_line(line)
+            body = json.dumps(rec.get("message") or rec.get("content") or "") if rec else ""
+            m = TASK_DONE.search(body)
+            if m and rec.get("timestamp"):
+                notified.setdefault(m.group(1), (str(rec.get("timestamp") or ""), len(resps)))
+            t = TASK_ID.search(body)
+            if t:
+                noticed.setdefault(t.group(1), len(resps))
+            if "<summary>Agent " in body:
+                reports.append((len(resps), seg, body[:50000]))
+            continue
+        if '"type":"assistant"' not in line and '"type":"user"' not in line:
+            continue
+        rec = parse_line(line)
+        if not rec:
+            continue
+        if project is None and rec.get("cwd"):
+            project = stats_repo(project_of(rec, path))
+        msg = rec.get("message") or {}
+        if rec.get("type") == "user":
+            if prompt is None and not rec.get("isMeta"):
+                entry, prompt = rec.get("entrypoint"), user_text(rec) or None
+            for b in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    results[b.get("tool_use_id")] = (result_text(b), bool(b.get("is_error")))
+            continue
+        if rec.get("type") != "assistant":
+            continue
+        mid = msg.get("id")
+        if not mid or (mid in seen_msgs and mid not in by_mid):
+            continue
+        r = by_mid.get(mid)
+        if r is None:
+            seen_msgs.add(mid)
+            u = msg.get("usage") or {}
+            r = by_mid[mid] = {"ts": str(rec.get("timestamp") or ""), "seg": seg, "calls": [], "cwd": rec.get("cwd"),
+                               "ctx": sum(int(u.get(f) or 0) for f in USAGE_FIELDS[:3])}
+            resps.append(r)
+        for b in msg.get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
+    kind = session_kind(path, entry, prompt)
+    project = project or "?"
+    emit("session", kind, project)
+    last_in_seg, seen_words, repeats, edits = {}, set(), {}, 0
+    spans, recent, hot = {}, deque(maxlen=LOCATE_WINDOW), {}  # read discipline: path -> [(seg, lo, hi)]
+    written = {}  # path -> the response index of its last write, older grep hits are stale
+    agent_texts = []  # (seg, report): what an Agent handed back, for reads that re-check it
+    for i, r in enumerate(resps):
+        last_in_seg[r["seg"]] = i
+    for i, r in enumerate(resps):
+        while reports and reports[0][0] <= i:
+            agent_texts.append(reports.pop(0)[1:])
+        nxt = resps[i + 1] if i + 1 < len(resps) and resps[i + 1]["seg"] == r["seg"] else None
+        later = last_in_seg[r["seg"]] - i
+        win = since <= r["ts"] < until
+        if win:
+            emit("n", kind, project, "responses", 1, r["ctx"])
+            if r["calls"]:
+                emit("n", kind, project, "tool_responses", 1, r["ctx"])
+            if len(r["calls"]) > 1:
+                emit("n", kind, project, "parallel_responses", 1, r["ctx"])
+        mutated = False
+        for tid, name, inp in r["calls"]:
+            text, err = results.get(tid, ("", False))
+            ro = readonly_call(name, inp)
+            mutated = mutated or not ro
+            seen_words.update(WORD.findall(json.dumps(inp)))
+            key = None
+            if name == "Bash":
+                key = ("Bash", inp.get("command"))
+            elif name == "Read":
+                key = ("Read", inp.get("file_path"), inp.get("offset"), inp.get("limit"))
+            elif name in ("Grep", "Glob"):
+                key = (name, json.dumps(inp, sort_keys=True))
+            prior = repeats.get(key) if key else None
+            if key:
+                repeats[key] = (r["seg"], edits)
+            nctx = nxt["ctx"] if nxt else 0
+            for p in write_paths(name, inp, r["cwd"]):
+                spans.pop(p, None)
+                written[p] = i
+            if name == "Bash" and not ro:  # a run can rewrite any generated file; code changes by edit
+                for p in [p for p in spans if path_class(p) != "code"]:
+                    del spans[p]
+            for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
+                again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
+                    s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in spans.get(p, ()))
+                found = located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))
+                segs = {s for s, _, _ in spans.get(p, ())}
+                fresh = r["seg"] not in segs  # first read of p in this stretch
+                tail = "/".join(p.split("/")[-2:])
+                spans.setdefault(p, []).append((r["seg"], lo, hi))
+                if win:
+                    emit("n", kind, project, "reads", 1, nctx)
+                    if found:  # priced as the read's own response, the one a single call would have saved
+                        emit("n", kind, project, "locate_then_read", 1, r["ctx"])
+                    if again:
+                        emit("n", kind, project, "reread_same_lines", 1, nctx)
+                    if fresh and any(s < r["seg"] for s in segs):
+                        emit("n", kind, project, "read_after_compaction", 1, nctx)
+                    if fresh and any(s == r["seg"] and tail in t for s, t in agent_texts):
+                        emit("n", kind, project, "read_after_subagent", 1, nctx)
+                    if RULE_DOC.search(p):
+                        emit("n", kind, project, "read_rule_doc", 1, nctx)
+                    hot[p] = hot.get(p, 0) + nctx
+            recent.append((r["seg"], i, locate_paths(name, inp), text[:20000]))
+            if name == "Agent" and text:
+                agent_texts.append((r["seg"], text[:50000]))
+            if not win:
+                continue
+            head = bash_head(inp.get("command") or "") if name == "Bash" else name
+            emit("tool", name, len(text), len(text) * later, nctx)
+            emit("n", kind, project, "calls", 1, nctx)
+            if name.startswith("mcp__"):
+                emit("group", "mcp", name.split("__")[1], 1, len(text) * later, nctx)
+            if prior and prior[0] == r["seg"] and ro:
+                emit("n", kind, project, "repeat_calls", 1, nctx)
+                emit("group", "repeat", head, 1, len(text) * later, nctx)
+                if prior[1] == edits:
+                    emit("n", kind, project, "repeat_unchanged", 1, nctx)
+            if err:
+                fc = fail_class(text)
+                emit("n", kind, project, "failed", 1, nctx)
+                emit("group", "fail", fc, 1, len(text) * later, nctx)
+                emit("group", "fail_tool", "__".join(name.split("__")[:2]) if name.startswith("mcp__") else name, 1, len(text) * later, nctx)
+                masked = re.sub(r"\d+", "N", re.sub(r"^Exit code \d+\s*", "", text)[:56]).replace("\n", " ")
+                emit("group", "fail_text", f"{fc}: {head}: {masked}", 1, 0, nctx)
+                if nxt and any(n == name for _, n, _ in nxt["calls"]):
+                    same = any(n == name and x == inp for _, n, x in nxt["calls"])
+                    emit("group", "retry", "same input" if same else "changed input", 1, 0, nctx)
+            if name == "ToolSearch":
+                emit("n", kind, project, "toolsearch", 1, nctx)
+            if name == "Agent":
+                emit("group", "agent", inp.get("subagent_type") or "general-purpose", 1,
+                     len(text) * later, nctx)
+            # A call a guard denied never ran: it started nothing, polled nothing and read nothing.
+            denied = GUARD_DENY.match(text) if err else None
+            if name == "Bash" and inp.get("run_in_background") and not denied:
+                emit("group", "background", "started", 1, 0, nctx)
+                done = notified.get(tid)
+                if done:
+                    secs = (datetime.fromisoformat(done[0].replace("Z", "+00:00"))
+                            - datetime.fromisoformat(r["ts"].replace("Z", "+00:00"))).total_seconds()
+                    busy = done[1] - i - 2  # responses beyond the start's ack
+                    wake = resps[done[1]]["ctx"] if done[1] < len(resps) else 0
+                    band = "under 2m" if secs < 120 else "2-10m" if secs < 600 else "over 10m"
+                    state = "worked meanwhile" if busy > 0 else "idle"
+                    emit("group", "bg_wait", f"{band}, {state}", 1, 0, wake + nctx)
+                    if band != "over 10m" and busy <= 0:
+                        emit("group", "bg_short_idle", head, 1, 0, wake + nctx)
+                else:
+                    emit("group", "bg_wait", "no notification", 1, 0, nctx)
+            elif name == "Bash" and "moved to the background" in text[:400]:
+                emit("group", "background", "timed out into background", 1, 0, nctx)
+            cmd = str(inp.get("command") or inp.get("file_path") or "")
+            out = BG_OUTPUT.search(cmd)
+            if denied:
+                guard = denied.group(1) or "an unnamed guard"
+                if out or guard == "block-poll":
+                    emit("group", "background", f"denied by {guard}", 1, 0, nctx)
+            elif out:
+                # Before its notice a read is polling a run still going; after it, the read is how
+                # the session sees the output, which the notice does not carry.
+                n = noticed.get(out.group(1))
+                when = "after its notice" if n is not None and n <= i else "before its notice"
+                emit("group", "background", f"read task output {when}", 1, len(text) * later, nctx)
+            elif name == "Bash" and re.search(r"\bsleep\b", cmd) and wait_loop(cmd):
+                # In the background a loop wakes the session once; in the foreground it holds the turn.
+                key = "background wait loop" if inp.get("run_in_background") else "sleep or until loop"
+                emit("group", "background", key, 1, len(text) * later, nctx)
+            elif name in ("Monitor", "TaskOutput"):
+                emit("group", "background", name, 1, 0, nctx)
+        # Serial: this response and the next were read-only, none of this one's calls failed and
+        # the next used nothing new from their results, so one response could have carried both.
+        # An upper bound: a model can pick its next look from a result without quoting it.
+        if win and nxt and r["calls"] and nxt["calls"] \
+                and all(readonly_call(n, x) for _, n, x in r["calls"] + nxt["calls"]) \
+                and not any(results.get(t, ("", False))[1] for t, _, _ in r["calls"]):
+            shown = " ".join(results.get(t, ("", False))[0] for t, _, _ in r["calls"])
+            words = {w for _, _, x in nxt["calls"] for w in WORD.findall(json.dumps(x))} - seen_words
+            if not any(w in shown for w in words):
+                emit("n", kind, project, "serial_batchable", 1, nxt["ctx"])
+                emit("group", "serial", bash_head(nxt["calls"][0][2].get("command") or "")
+                     if nxt["calls"][0][1] == "Bash" else nxt["calls"][0][1], 1, 0, nxt["ctx"])
+        edits += mutated
+    for p, ctx in hot.items():  # one per session, so a target's calls are the sessions that read it
+        emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
+
+
+def cmd_tool_calls(a):
+    since = window_bound(a.since or days_ago(a.days))
+    until = window_bound(a.until)[0] if a.until else "9999"
+    buckets, groups, tools, sessions = {}, {}, {}, {}
+
+    def emit(what, *v):
+        if what == "session":
+            if not a.project or a.project in v[1]:
+                for k in (f"kind:{v[0]}", f"project:{v[1]}", "all"):
+                    sessions[k] = sessions.get(k, 0) + 1
+        elif what == "n":
+            kind, project, field, n, ctx = v
+            if a.project and a.project not in project:
+                return
+            for k in (f"kind:{kind}", f"project:{project}", "all"):
+                b = buckets.setdefault(k, {})
+                b[field] = b.get(field, 0) + n
+                b[field + "_ctx"] = b.get(field + "_ctx", 0) + ctx
+        elif what == "tool":
+            name, chars, carried, nctx = v
+            t = tools.setdefault(name, {"key": name, "calls": 0, "chars": 0, "carried": 0, "next_ctx": 0})
+            t["calls"] += 1
+            t["chars"] += chars
+            t["carried"] += carried
+            t["next_ctx"] += nctx
+        else:
+            group, key, n, carried, ctx = v
+            g = groups.setdefault(group, {}).setdefault(key, {"key": key, "calls": 0, "carried": 0, "ctx": 0})
+            g["calls"] += n
+            g["carried"] += carried
+            g["ctx"] += ctx
+
+    seen, seen_msgs = set(), set()
+    for f in iter_files():
+        try:
+            real = f.resolve()
+            if real in seen or real.stat().st_mtime < since[1]:
+                continue
+        except OSError:
+            continue
+        seen.add(real)
+        tool_calls_file(real, since[0], until, seen_msgs, emit)
+    out = {"since": since[0], "until": a.until and until, "sessions": sessions, "buckets": buckets,
+           "tools": sorted(tools.values(), key=lambda t: -t["next_ctx"])[:a.top or None],
+           "groups": {g: sorted(v.values(), key=lambda r: -r["ctx"])[:a.top or None]
+                      for g, v in groups.items()}}
+    if a.json:
+        print(json.dumps(out, indent=1))
+        return 0
+    al = buckets.get("all", {})
+    resp, ctx = al.get("responses", 0), al.get("responses_ctx", 0)
+    print(c(BOLD, f"since {since[0]}: {sessions.get('all', 0):,} sessions, {resp:,} responses, "
+                  f"{al.get('calls', 0):,} tool calls"))
+    print(f"  {ctx // max(resp, 1):,} context tokens per response, {ctx:,} in all; "
+          f"{100 * al.get('parallel_responses', 0) / max(al.get('tool_responses', 0), 1):.1f}% of "
+          f"tool responses carried more than one call")
+    reads = al.get("reads", 0)
+    print(f"  {reads:,} file reads: {100 * al.get('locate_then_read', 0) / max(reads, 1):.1f}% read lines near a numbered "
+          f"hit an earlier grep printed (one rg -C could do both), {100 * al.get('reread_same_lines', 0) / max(reads, 1):.1f}% "
+          f"read lines already read with no write between")
+    print(f"  read triggers: {100 * al.get('read_after_compaction', 0) / max(reads, 1):.1f}% first re-read after a "
+          f"compaction, {100 * al.get('read_after_subagent', 0) / max(reads, 1):.1f}% a file an Agent report named, "
+          f"{100 * al.get('read_rule_doc', 0) / max(reads, 1):.1f}% a doc a rule says to read\n")
+    head = f"  {'sessions':>8} {'responses':>9} {'calls':>8} {'ctx/resp':>8} {'parallel':>8} {'serial':>7} {'failed':>7} {'repeat':>6} {'search':>6}  bucket"
+    print(c(DIM, head))
+    rows = sorted((k for k in buckets if k != "all"), key=lambda k: (k[0] != "k", -buckets[k].get("responses_ctx", 0)))
+    for k in [x for x in rows if x.startswith("kind:")] + [x for x in rows if x.startswith("project:")][:a.top or None]:
+        b = buckets[k]
+        print(f"  {sessions.get(k, 0):>8,} {b.get('responses', 0):>9,} {b.get('calls', 0):>8,} "
+              f"{b.get('responses_ctx', 0) // max(b.get('responses', 0), 1):>8,} {b.get('parallel_responses', 0):>8,} "
+              f"{b.get('serial_batchable', 0):>7,} {b.get('failed', 0):>7,} {b.get('repeat_calls', 0):>6,} "
+              f"{b.get('toolsearch', 0):>6,}  {k}")
+    print(c(DIM, f"\n  {'calls':>8} {'ctx tokens':>14} {'carried~tok':>12}  tool, by the response after it"))
+    for t in out["tools"]:
+        print(f"  {t['calls']:>8,} {t['next_ctx']:>14,} {t['carried'] // 4:>12,}  {t['key']}")
+    titles = (("serial", "serial reads one response could have carried (upper bound), by the later call"),
+              ("repeat", "exact repeats in one stretch, by call"), ("fail", "failed calls, by class"),
+              ("fail_tool", "failed calls, by tool (MCP by server)"),
+              ("fail_text", "failed calls, by message"), ("retry", "the response after a failure"),
+              ("background", "background shells and how they are waited on"),
+              ("bg_wait", "background shells by run time; ctx is the start ack plus the wake"),
+              ("bg_short_idle", "background runs under 10m with nothing else done, by command"),
+              ("agent", "Agent spawns; carried is the parent's cost of the report"),
+              ("mcp", "MCP calls by server"),
+              ("hot_target", "files by the responses their reads caused; calls are the sessions that read each"))
+    for g, title in titles:
+        if out["groups"].get(g):
+            print(c(DIM, f"\n  {'calls':>8} {'ctx tokens':>14} {'carried~tok':>12}  {title}"))
+            for r in out["groups"][g]:
+                print(f"  {r['calls']:>8,} {r['ctx']:>14,} {r['carried'] // 4:>12,}  {r['key']}")
+    return 0

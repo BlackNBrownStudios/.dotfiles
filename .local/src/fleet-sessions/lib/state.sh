@@ -378,7 +378,8 @@ end_pass() {
 # transcripts have no change event to await, so fleet-state.timer runs it every minute; a pass
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
-# compare, and writes the state document with each session's eta.
+# compare, and writes the state document with each session's eta. It then closes the agent's idle
+# and surplus Playwright browsers (agent_browsers_reap; ar-6856).
 tick() {
   export FLEET_FETCH=1
   local rows cur new now t0 rc=0
@@ -407,6 +408,7 @@ tick() {
   [ "$rc" != 3 ] || return 0
   release_left "$rows"
   write_state "$t0" "$rows" > /dev/null
+  agent_browsers_reap
 }
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
