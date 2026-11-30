@@ -307,7 +307,12 @@ pub fn run(needs: &[Need], now: i64, p: &Paths, r: &dyn Runner) -> Result<Option
     // on: take the card down. A failed clear returns before the paged file is rewritten, so
     // the next pass tries again.
     if !paged.is_empty() && d.paged.is_empty() && d.page.is_none() {
-        r.run(&["agent-notify".into(), "clear".into(), "-i".into(), FACT.into()])?;
+        r.run(&[
+            "agent-notify".into(),
+            "clear".into(),
+            "-i".into(),
+            FACT.into(),
+        ])?;
     }
     let mut now_paged: Vec<&String> = paged.iter().collect();
     now_paged.sort();
