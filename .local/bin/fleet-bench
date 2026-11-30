@@ -305,7 +305,6 @@ set -uo pipefail
 : "${BENCH_SIZES_MIN:=10}"           # items with work_min a size needs before it is calibrated
 : "${BENCH_BANDS_DAYS:=7}"           # the closes sizes --check orders the #pts bands over
 : "${LEDGER_CONF_DIR:=$HOME/.config/agentctl/agents}"
-: "${BENCH_DISPATCH_CONF:=${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}}"   # chain_held reads its switches
 : "${LEDGER_SRC:=$PUB/.local:$PUB/.config:$PUB/.claude/skills:$PRIV/.local:$PRIV/.config:$PRIV/.claude/skills}"   # colon-separated
 : "${LEDGER_BASELINE:=$HOME/.config/agentctl/ledger-baseline}"
 : "${LEDGER_PIPELINES:=$HOME/.config/agentctl/PIPELINES.md}"   # its "Model calls outside agentctl-run" table: the files allowed to launch a model outside agentctl-run
@@ -2322,8 +2321,7 @@ ledger_systems() {
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried);
-# reconcile_plans files them, so while the dispatch conf switches it off (DISPATCH_PLAN_RECONCILE=0) the count grows (chain_held).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -2443,6 +2441,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
+# shellcheck source=../src/fleet-bench/chain-held.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-held.sh"   # chain_held: a past chain KPI whose clearing step the dispatch conf switched off
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -4643,15 +4643,6 @@ chain_snapshot() {
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"
-}
-
-# chain_held <chain json> -> one line for each KPI past its bound because the dispatch conf switched off the step
-# that clears it, so the watch's evidence names a switch the human holds, not a link that broke: plans_unqueued
-# while DISPATCH_PLAN_RECONCILE=0 (ar-6523, red three times while reconcile_plans was off for ar-6672).
-chain_held() {
-  jq -e '.plans_unqueued.status == "past"' <<<"$1" >/dev/null 2>&1 || return 0
-  [ "$(sed -n 's/^DISPATCH_PLAN_RECONCILE=["'"'"']*\([0-9]*\).*/\1/p' "$BENCH_DISPATCH_CONF" 2>/dev/null | tail -1)" = 0 ] || return 0
-  echo "plans_unqueued: reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in ${BENCH_DISPATCH_CONF##*/}), so nothing files these plans; turning it back on is the human's call"
 }
 
 # chain_check <json> <counts> -> kpi_past, then an `unreadable:` line naming each bounded KPI of

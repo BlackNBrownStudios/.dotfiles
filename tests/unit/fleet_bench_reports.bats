@@ -3690,13 +3690,17 @@ epics_fixture() {
   assert_line "plans_unqueued: reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in fleet-dispatch.conf), so nothing files these plans; turning it back on is the human's call"
   run "$SUBJECT" chain
   assert_line --partial 'plans_unqueued: reconcile_plans is off'
-  # NEGATIVE CONTROL: with reconcile_plans on, the trip is a link that broke and names no switch
-  printf 'DISPATCH_PLAN_RECONCILE=1\n' > "$BENCH_DISPATCH_CONF"
+  # NEGATIVE CONTROL: with reconcile_plans on, the trip is a link that broke and names no switch; the first
+  # line of a repeated key is the one dispatch runs with (dispatch_conf_load), so a later 0 is not read
+  printf 'DISPATCH_PLAN_RECONCILE=1\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1
   refute_output --partial 'reconcile_plans is off'
+  # reconcile_plans runs only on 1, so any other value is off
+  printf "DISPATCH_PLAN_RECONCILE='no'\n" > "$BENCH_DISPATCH_CONF"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_line --partial 'reconcile_plans is off (DISPATCH_PLAN_RECONCILE=no in fleet-dispatch.conf)'
   # nothing past, nothing said, the switch off or not (the counts are a cached snapshot; the bound is graded live)
-  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
   printf '%s\n' plans_unqueued_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_success
