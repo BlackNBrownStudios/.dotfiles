@@ -76,9 +76,11 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v
         })
         .collect();
+    let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": f.today,
         "projects": f.projects,
+        "count": count,
         "rows": rows,
         "focus": f.focus,
         "errors": f.errors,
@@ -303,7 +305,7 @@ mod tests {
             .map(|r| r["label"].as_str().unwrap())
             .collect();
         assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)"]);
-        assert_eq!(all["table"]["states"][0]["name"], "open");
+        assert_eq!(all["count"], "3 rows on open, 1 on done");
         let done = shown(
             &f,
             &BoardQuery {
@@ -312,6 +314,7 @@ mod tests {
             },
         );
         assert_eq!(texts(&done), ["lint"]);
+        assert_eq!(done["count"], "1 row on done");
         assert_eq!(done["rows"][0]["label"], "DONE 11-05 (1)");
         assert_eq!(done["rows"][0]["when"], "11-05  pr 63");
         assert_eq!(all["today"], "2026-11-06");

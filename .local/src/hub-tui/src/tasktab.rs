@@ -484,15 +484,6 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
     ]
 }
 
-/// The chip a view is on: its state word, or the default chip's name when it has none.
-fn chip_name(state: &str) -> &str {
-    if state.is_empty() {
-        <Row as hub_core::table::Row>::STATES[0]
-    } else {
-        state
-    }
-}
-
 /// The page, and the line the selected row is on (the app keeps it in view).
 pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>, Option<usize>) {
     let all = scoped(f, v);
@@ -505,13 +496,13 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
                 } else {
                     "ALL PROJECTS"
                 },
-                // The rows under the chip in force, named by it: `of all` would count the closed
-                // rows and epics the default chip leaves out.
                 format!(
-                    "  {} {} row{}",
-                    rows.len(),
-                    chip_name(&v.table.view.state),
-                    if rows.len() == 1 { "" } else { "s" }
+                    "  {}",
+                    tasks::count::words(
+                        &v.table.view.state,
+                        &v.table.view.states(&all),
+                        rows.len()
+                    )
                 ) + &f
                     .agent_tiers(scope(v))
                     .map_or(String::new(), |t| format!("; {t}")),
@@ -784,7 +775,9 @@ pub(crate) mod tests {
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  4 open rows; Today 1 | Epics 0 | Epic backlog 0"),
+            s.contains(
+                "ALL PROJECTS  4 rows on open, 1 on done; Today 1 | Epics 0 | Epic backlog 0"
+            ),
             "{s}"
         );
         assert!(
@@ -799,7 +792,9 @@ pub(crate) mod tests {
         on_done.table.view.state = "done".into();
         let d = text(&f, &on_done, 120);
         assert!(
-            d.contains("1 done row;") && d.contains("DONE 11-03 (1)") && d.contains("11-03  pr 63"),
+            d.contains("1 row on done;")
+                && d.contains("DONE 11-03 (1)")
+                && d.contains("11-03  pr 63"),
             "{d}"
         );
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
@@ -861,8 +856,8 @@ pub(crate) mod tests {
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
         assert!(
-            text(&f, &v, 120).contains("  1 open row;"),
-            "the open agent row only: the closed one is on done"
+            text(&f, &v, 120).contains("  1 row on open, 1 on done;"),
+            "the open agent row, and the closed one waiting on done"
         );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
 
@@ -1160,7 +1155,10 @@ pub(crate) mod tests {
         };
         assert_eq!(shown(&f, &v).len(), 3, "only bnb/demo's open rows");
         let s = text(&f, &v, 60);
-        assert!(s.contains("ROWS  3 open rows; Today 1 | Epics 0"), "{s}");
+        assert!(
+            s.contains("ROWS  3 rows on open, 1 on done; Today 1 | Epics 0"),
+            "{s}"
+        );
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),
@@ -1174,7 +1172,7 @@ pub(crate) mod tests {
             !s.contains("SPRINTS") && !s.contains("v0.3.0"),
             "Board shows rows only; the windows are Projects' Sprints tab's:\n{s}"
         );
-        // The chip line (all .. done) clips under 66 columns; the table under it never does.
+        // The chip line (open .. done) clips under 66 columns; the table under it never does.
         let s = text(&f, &v, 60);
         let table = &s[s.find("SECTION").unwrap()..];
         assert!(!table.contains('~'), "no row is clipped:\n{s}");

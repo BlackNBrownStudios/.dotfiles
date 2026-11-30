@@ -1331,5 +1331,6 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
     runner.run(&argv(w)?)
 }
 
+pub mod count;
 #[cfg(test)]
 mod tests;
