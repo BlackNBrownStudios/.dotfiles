@@ -111,7 +111,7 @@ pub struct Briefing {
     pub at: i64,
     pub since: i64,
     /// The agent briefing's headline: needs, and yesterday's merges and spend.
-    pub headline: String,
+    pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
     pub needs: Vec<String>,
@@ -996,7 +996,7 @@ pub fn build(i: &Inputs) -> Briefing {
     Briefing {
         at: i.now,
         since: i.since,
-        headline: headline(i, n, d),
+        headline: crate::display::Shown::note(&headline(i, n, d)),
         overview: match summary {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
@@ -1076,7 +1076,7 @@ impl Briefing {
     /// The file `agentctl-briefing` writes as `agents.md`: what the briefing was before the
     /// split. Headline, Needs you, Areas, then Details.
     pub fn agents_markdown(&self) -> String {
-        let mut s = self.top("Agent briefing", &self.headline, "Details");
+        let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
         s += &self.decisions_md();
         s += "\n## Areas\n\n";

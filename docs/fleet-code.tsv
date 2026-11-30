@@ -266,13 +266,12 @@ agent-land	pr_files	.local/src/agent-land/lib/forge.sh
 agent-land	gh_pr_files	.local/src/agent-land/lib/forge.sh
 agent-land	pr_statuses	.local/src/agent-land/lib/forge.sh
 agent-land	pr_post_status	.local/src/agent-land/lib/forge.sh
-agent-land	pr_token_scopes	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_naming	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_checks_read	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs_read	.local/src/agent-land/lib/forge.sh
 agent-land	pr_rollup_read	.local/src/agent-land/lib/forge.sh
-agent-land	pr_scoped_tokens	.local/src/agent-land/lib/forge.sh
+agent-land	pr_runs_workflows	.local/src/agent-land/lib/forge.sh
 agent-land	pr_checks_watch	.local/src/agent-land/lib/forge.sh
 agent-land	pr_head_checks	.local/src/agent-land/lib/forge.sh
 agent-land	pr_wait_checks	.local/src/agent-land/lib/forge.sh
@@ -1059,6 +1058,7 @@ fleet-dispatch	dead_holds	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	low_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_idle_cap	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
@@ -1275,6 +1275,9 @@ fleet-bench	sample_rows	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_estimates	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_scores	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	cmd_sample	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	has_progress	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_cat	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_append	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	state_file_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	fleet_cost_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	budget_step	.local/src/fleet-bench/lib/sample.sh

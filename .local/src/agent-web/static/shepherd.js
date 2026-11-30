@@ -27,7 +27,7 @@ function shepWhen(stamp) {
 }
 
 function rundownCard(r) {
-  return fold("card rd", `<b>${esc(r.title)}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
+  return fold("card rd", `<b>${esc(shownFull(r.title))}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
     { attrs: ` data-file="${esc(r.file)}"`, open: shst.open.has(r.file) });
 }
 

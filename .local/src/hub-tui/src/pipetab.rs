@@ -70,7 +70,7 @@ impl PipelinesView {
             return out;
         };
         out.push(crate::fit::clip_line(
-            Line::styled(p.summary.clone(), pal.dim()),
+            Line::styled(p.summary.text().to_string(), pal.dim()),
             w,
         ));
         let mut chips = self.table.status(&p.rows, pal);
@@ -260,7 +260,7 @@ mod tests {
     fn sample() -> Pipelines {
         Pipelines {
             at: 1_800_000_000,
-            summary: "2 pipelines in 2 repos, 1 red".into(),
+            summary: hub_core::display::Shown::sub("2 pipelines in 2 repos, 1 red"),
             red: 1,
             rows: vec![
                 pipe("red", "unity-core-playground", "Tests", Some(40)),

@@ -68,8 +68,8 @@
 #                                2 with an unreadable: line for a KPI it could not count;
 #                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
 #   fleet-bench prio-defaults [--json]
-#                                the open rows that rank by default (no priority tag or no #why/<reason>) by the filer
-#                                that wrote them, most first, with sample ids: the rows behind the prio_default KPI
+#                                the open rows that rank by default (no priority tag or no #why/<reason>) that the last
+#                                priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI
 #   fleet-bench inflow [--project P] [--days N] [--json]
 #                                every open agent-lane row of a project (default agent-runtime) attributed to its source (the ingest
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
@@ -335,7 +335,6 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${RULES_CHANGED_GH_TIMEOUT:=60}"  # seconds per gh call; the briefing waits on it
 : "${ASK_STALE_DAYS:=14}"            # a pending ask older than this is stale
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
-: "${KPI_BOARD:=agent-runtime}"       # the agent board improve, retro and triage file rows on
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
 : "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
@@ -472,7 +471,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
-PROGRESS="$DIR/progress.jsonl"
+PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
 SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
@@ -493,6 +492,8 @@ NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under it
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 SAY_PREFIX='fleet-bench'; . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # say
+# shellcheck source=../src/fleet-bench/progress.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {
@@ -888,7 +889,7 @@ new_estimates() {
   [ -s "$est" ] || est=/dev/null
   [ -s "$sc" ] || sc=/dev/null
   jq -cn --argjson t "$t" --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" \
-     "${CAL_ARGS[@]}" --slurpfile p "$PROGRESS" --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
+     "${CAL_ARGS[@]}" --slurpfile p <(progress_cat) --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
     ($p | group_by(.session_id) | map({key: .[0].session_id,
           value: (group_by(.plan_file) | map(phase_minutes) | add // [])}) | from_entries) as $bys
     | ($p | group_by(.project) | map({key: .[0].project,
@@ -919,7 +920,7 @@ new_scores() {
   local sc="$SCORES"
   [ -s "$sc" ] || sc=/dev/null
   [ -s "$ESTIMATES" ] || return 0
-  jq -cn --slurpfile p "$PROGRESS" --slurpfile e "$ESTIMATES" --slurpfile s "$sc" '
+  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$ESTIMATES" --slurpfile s "$sc" '
     ($p | group_by(.session_id) | map(sort_by(.epoch)
           | {key: .[0].session_id,
              value: {first: .[0].epoch,
@@ -962,7 +963,7 @@ cmd_sample() {
     report_outcome NOOP "no live session"
     return 0
   fi
-  printf '%s\n' "$rows" >> "$PROGRESS"
+  progress_append "$rows"
   est=$(new_estimates "$t") || { report_outcome FAILED "estimate step failed"; return 1; }
   [ -n "$est" ] && printf '%s\n' "$est" >> "$ESTIMATES"
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
@@ -1028,10 +1029,10 @@ epics_step() {
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
 # which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
 latest_live() {
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   local est="$ESTIMATES"
   [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p "$PROGRESS" --slurpfile e "$est" "$JQ_LIB"'
+  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$est" "$JQ_LIB"'
     ($p | max_by(.epoch) | .epoch) as $last
     | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .})
         | from_entries) as $eta
@@ -1067,8 +1068,8 @@ cmd_eta() {
 
 cmd_report() {
   local last
-  if [ ! -s "$PROGRESS" ]; then echo "no samples yet: run fleet-bench sample"; return 0; fi
-  last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' "$PROGRESS")
+  if ! has_progress; then echo "no samples yet: run fleet-bench sample"; return 0; fi
+  last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   echo "Live sessions (sampled $last; ETA from measured phase times, x the basis's measured ratio once it has $BENCH_CAL_MIN_N scores)"
   printf '%-42s %-6s %-8s %-10s %s\n' SESSION PHASE BUCKET ETA BASIS
   latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")", .bucket,
@@ -1124,7 +1125,7 @@ cmd_accuracy() {
 window_stats() {
   local t="$1"
   jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
-     --slurpfile p "$PROGRESS" '
+     --slurpfile p <(progress_cat) '
     $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
     | [range(0; length - 1) | {b: (if $r[.].bucket == "STALLED" and $r[.].held == true then "HELD" else $r[.].bucket end),
          m: (([($r[. + 1].epoch - $r[.].epoch), $cap] | min) / 60)}] as $gaps
@@ -1221,7 +1222,7 @@ publish_window() {
     d=$(prom_textfile_target) && rm -f "$d/fleet_projects.prom"
     say "hub projects unreadable; fleet_projects.prom removed"
   fi
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"
 }
 
@@ -1257,7 +1258,7 @@ ci_window() { in_window "$CI" merged_epoch "$@" | jq -c "$JQ_LIB"'select(claimed
 
 cmd_headline() {
   local t; t=$(now)
-  [ -s "$PROGRESS" ] || { echo "bench: no samples yet"; return 0; }
+  has_progress || { echo "bench: no samples yet"; return 0; }
   jq -rn --arg win "$BENCH_WINDOW_H" --slurpfile w <(window_stats "$t") --slurpfile s <(in_window "$SCORES" done_epoch "$t") \
      --slurpfile c <(ci_window "$t") "$JQ_LIB"'
     def h: . / 60 * 10 | floor / 10;
@@ -1336,7 +1337,7 @@ session_rows() {
 
 cmd_sessions() {
   [ "${1:-}" = --json ] || { echo "usage: fleet-bench sessions --json" >&2; return 2; }
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   session_rows "$(now)"
 }
 
@@ -1355,7 +1356,7 @@ cmd_stats() {
     shift
   done
   { [ "$json" = 1 ] && [[ "$since" =~ ^[0-9]+$ ]]; } || { echo "usage: fleet-bench stats --json [--since <epoch>]" >&2; return 2; }
-  jq -cn --slurpfile w <([ -s "$PROGRESS" ] && window_stats "$(now)" "$since") \
+  jq -cn --slurpfile w <(has_progress && window_stats "$(now)" "$since") \
      --slurpfile c <(ci_window 0 "$since") '
     ($w | map({key: .session_id, value: del(.working_min, .waiting_min, .stalled_min)}) | from_entries) as $ws
     | ($c | group_by(.session_id)
@@ -1371,7 +1372,7 @@ cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
   local t day out counts kpis PAR PAR_PIDS SOURCE_ATTR_JSON=""
   t=$(now); day=$(date -d "@$t" +%F)
-  [ -s "$PROGRESS" ] || { say "no samples yet"; return 1; }
+  has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
   SOURCE_ATTR_JSON=$(source_attr "$t")   # counts, models and sources all read it: one status probe, one VictoriaMetrics read
@@ -1596,8 +1597,8 @@ bottleneck_bound() {
 bottleneck_check_stalled() {
   local t="$1" max last out since span
   max=$(bottleneck_bound stalled_session_hours_max) || { say "bottleneck --check stalled: no stalled_session_hours_max in $KPI_THRESHOLDS"; return 2; }
-  last=$(jq -s 'map(.epoch) | max // 0' "$PROGRESS" 2>/dev/null) || last=0
-  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $PROGRESS is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
+  last=$(jq -s 'map(.epoch) | max // 0' <(progress_cat) 2>/dev/null) || last=0
+  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
   if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
   out=$(bottleneck_data "$t" sessions "$since" | jq -r --argjson max "$max" --arg span "$span" "$JQ_LIB"'
@@ -2002,7 +2003,7 @@ ask_rows() {
 # asks_md <rows> -> the digest page, the same text in the terminal and in asks.md
 asks_md() {
   local last="never"
-  [ -s "$PROGRESS" ] && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' "$PROGRESS")
+  has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   jq -r --arg last "$last" '
     def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
     def cell: gsub("\\|"; "\\|") | if length > 140 then .[0:140] + "..." else . end;
@@ -2330,7 +2331,8 @@ ledger_systems() {
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board, playtest_waiting_d and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
-# normal still applies to them), by the filer that wrote each (prio_defaults); 0 when every row has both.
+# normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
+# (prio_defaults); 0 when every row it saw has both.
 # request_to_live_h: the p50 hours from request to live (lead_time_json), ? until every
 # BENCH_LEAD_TRUST KPI holds its bound (lead_untrusted).
 # wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS
@@ -2442,6 +2444,12 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
+# shellcheck source=../src/fleet-bench/upsert-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
+# shellcheck source=../src/fleet-bench/prio-defaults.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/prio-defaults.sh"   # prio_origins, prio_defaults: the rows behind prio_default
+# shellcheck source=../src/fleet-bench/runner-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
 
@@ -2467,7 +2475,7 @@ chain_notes() {
   chain_held "$2"
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
-  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
+  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
   local projects
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') && release_kpis "$t" "$projects" | jq -r '
     (.overdue | select(. != []) | "release_overdue: " + (map("\(.project) \(.version) \(if .by == "target" then "targeted for" elif .by == "tag" then "untagged, due since" else "due since" end) \(.due_on)") | join(", "))),
@@ -2549,36 +2557,6 @@ chain_counts() {
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
-}
-
-# prio_origins -> {<row id>: its filer}, the first added or filed event of each id in the ingest record: its
-# origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
-# (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not recorded.
-# rc 1 when the record cannot be read.
-# prio_defaults -> {total, origins: [{origin, n, ids}]}: the open agent and human rows that carry no
-# priority tag or no #why/<reason> (the board feed's untriaged and prio_why), grouped by the writer of the
-# row's first added or filed event in the ingest record, most first, ids sampled (PRIO_SAMPLE). An origin
-# is the event's origin, else its writer, "human" for a hand write; a row with no event is "unrecorded".
-# Nothing and rc 1 when the board feed cannot be read; an unreadable ingest record leaves every origin
-# "unrecorded", the count unchanged. Rows of a project with automation off are not counted, and nor is
-# an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
-# never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).
-prio_origins() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed)"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
-    reduce (inputs | fromjson? | select((.id // "") != "")) as $e ({};
-      if has($e.id) then . else .[$e.id] = row_source($e; null; 0; $e.id) end)'
-}
-
-prio_defaults() {
-  local origins
-  origins=$(bench_read prio_origins) || origins=null
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" '
-    select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
-        | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
-        | {id, origin: ((($o // {})[.id // ""]) // "unrecorded")}] as $r
-    | {total: ($r | length),
-       origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
@@ -4680,8 +4658,8 @@ cmd_chain() {
   esac
 }
 
-# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>), by the
-# filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
+# prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>) that the
+# last priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
 cmd_prio_defaults() {
   local pd
   case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac
@@ -5295,11 +5273,11 @@ upsert_why() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
+  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
-  closed=$(upsert_closed)
+  closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
     [[ "$text" == *'#size/'* ]] || text+=" #size/s"
@@ -5336,7 +5314,7 @@ board_upsert() {
     if [ -n "$id" ]; then
       trip=(--detail "$(date -d "@$(now)" +%F) red again after it closed")
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text" "${trip[@]}" >/dev/null; then
+        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${trip[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
           say "edit failed for reopened $p ($id)"; failed+=("$p")
@@ -5355,8 +5333,8 @@ board_upsert() {
         4) say "$p: no fault at #low, so inbox-triage judges it from the outbox" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
-    elif [ "$have" != "${text,,}" ]; then
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text" >/dev/null; then
+    elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" >/dev/null; then
         edited=$((edited + 1))
       else
         say "edit failed for $p"; failed+=("$p")
@@ -5382,17 +5360,6 @@ upsert_lock_take() {
   return 1
 }
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
-
-# upsert_closed -> "id TAB lowercased text" for each KPI_BOARD agent row of the active profile
-# (BENCH_PROFILE, else `notes config`) closed in the board feed's window (BENCH_BOARD_CMD,
-# BOARD_SHIP_DAYS), newest first. Nothing when the feed cannot be read, so board_upsert then files a
-# new row as it did before reopening existed.
-upsert_closed() {
-  bench_profile
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '[(.done // []) | .[]
-    | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")]
-    | sort_by(.closed // "") | reverse | .[] | [.id, (.text | ascii_downcase)] | @tsv' 2>/dev/null
-}
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -5564,26 +5531,14 @@ triage_alert_rows() {
 }
 
 # triage_rows -> key, text and priority (tab-separated) for each runtime fault that persists: a
-# scheduled runner whose last-outcome is FAILED or STALLED, a failed user unit, and a Sentinel
+# scheduled runner whose last-outcome is FAILED or STALLED (triage_runner_rows), a failed user unit, and a Sentinel
 # watch held at TRIP past TRIAGE_WATCH_AFTER, or TRIAGE_WATCH_HIGH_AFTER when high or urgent.
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local c name sd v detail u res load f n since sev what why t unc qowner title
+  local u res load f n since sev what why t unc qowner title
   t=$(now)
-  proof_lib && sd=$(proof_state_dir)
-  for c in "$LEDGER_CONF_DIR"/*.conf; do
-    [ -e "$c" ] && [ -n "$sd" ] || continue
-    grep -qE '^KIND=["'"'"']?call' "$c" && continue
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
-    name=$(scheduled_runner "$c") || continue
-    v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
-    case "$v" in FAILED|STALLED) ;; *) continue ;; esac
-    detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
-      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
-    printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \
-      "$([ "$v" = FAILED ] && echo '#high' || echo '#low')"
-  done
+  triage_runner_rows
   failed_units | while IFS=$'\t' read -r u res load; do
     # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
     grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue
@@ -6930,7 +6885,7 @@ prom_snapshot() {
 merge_rows() {
   local until="$1" since="${2:-$(($1 - 86400))}" p path ref
   if [ -n "${BENCH_MERGES_TSV:-}" ]; then cat "$BENCH_MERGES_TSV"; return; fi
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   [ -r "$BENCH_PROJECT_MAP" ] || { echo '!project-map'; return 0; }
   while read -r p path; do
     [ -n "$path" ] || { printf '!%s\n' "$p"; continue; }
@@ -6945,19 +6900,18 @@ merge_rows() {
     | [.[] | . as $n | ($path[$idx[$n | ascii_downcase] // $n] // "") as $direct
        | if $direct != "" then "\($n) \($direct)"
          else ([$bases[] | select(.b as $b | $n | ascii_downcase | startswith($b + "-"))] | max_by(.b | length)) as $hit
-           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' "$PROGRESS")
+           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' <(progress_cat))
 }
 
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
 # null. Demand is the time average of live sessions, so a straggler on an empty project is not a full load.
 finding_facts() {
-  local t="$1" s0 s1 s2 merges live='' src=/dev/null
+  local t="$1" s0 s1 s2 merges live=''
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
   merges=$(merge_rows "$t")
-  [ -s "$PROGRESS" ] && src=$PROGRESS
   live=$(jq -c --argjson since $((t - 86400)) --argjson t "$t" \
-    'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' "$src") || return 1
+    'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' <(progress_cat)) || return 1
   jq -cn --argjson t "$t" --argjson s0 "$s0" --argjson s1 "$s1" --argjson s2 "$s2" --rawfile m <(printf '%s\n' "$merges") \
       --argjson every "$FINDING_SAMPLE_S" --slurpfile p <(printf '%s\n' "$live") '
     def avg_live($span): map(select(.epoch > $t - $span)) | length * $every / $span;
@@ -7250,14 +7204,14 @@ queue_slots() {
 # a changed trailing field only keeps an extra row: a format change costs time, never a count. It reads
 # file order, which the sampler's appends keep equal to epoch order per session.
 progress_pace() {
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   LC_ALL=C awk '
     function after(m,   i) { i = index($0, m); return i ? substr($0, i + length(m)) : "" }
     function head(x,   i) { i = index(x, ","); return i ? substr(x, 1, i - 1) : "" }
     { s = head(after("\"session_id\":")); d = head(after("\"phases_done\":")); t = head(after("\"phases_total\":")); p = after("\"plan_file\":")
       if (s == "" || d == "" || t == "" || p == "") { print; next }
       k = s SUBSEP p; v = d SUBSEP t
-      if (!(k in last) || last[k] != v) { last[k] = v; print } }' "$PROGRESS"
+      if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
 }
 
 # forecast_json <now> [queue json lines] [items json lines|"!"] [items] -> one object: the schedule of
@@ -7268,8 +7222,8 @@ progress_pace() {
 # sample and a third of the time, is null then. The live rows and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
-  local t="$1" queue="${2:-}" items="${3:-}" drain=true live names iphases sc="$SCORES" map=/dev/null slots psrc="$PROGRESS"
-  [ "${4:-}" = items ] && { drain=false; psrc=/dev/null; }
+  local t="$1" queue="${2:-}" items="${3:-}" drain=true live names iphases sc="$SCORES" map=/dev/null slots
+  [ "${4:-}" = items ] && drain=false
   live=$(bench_read latest_live)
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
@@ -7285,7 +7239,7 @@ forecast_json() {
   jq -cn --argjson t "$t" --argjson win "$BENCH_WINDOW_H" --slurpfile nm <(printf '%s\n' "$names") --rawfile queue <(printf '%s' "$queue") \
      --rawfile items <(printf '%s' "$items") --argjson ip "${iphases:-"{}"}" --arg slots "$slots" --argjson drain "$drain" \
      --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" "${CAL_ARGS[@]}" --slurpfile map "$map" \
-     --slurpfile live <(printf '%s\n' "$live") --slurpfile p "$psrc" --slurpfile pace <(bench_read progress_pace) \
+     --slurpfile live <(printf '%s\n' "$live") --slurpfile p <([ "$drain" = false ] || progress_cat) --slurpfile pace <(bench_read progress_pace) \
      --slurpfile s "$sc" "$JQ_LIB"'
     $nm[0] as $names
     | ($s | map(select(.done_epoch >= $t - $win * 3600) | .ratio // empty) | median) as $r24
@@ -7370,7 +7324,7 @@ cmd_forecast() {
       *) say "usage: fleet-bench forecast [--json] [--queue] [--baseline <label>]"; return 2 ;;
     esac
   done
-  [ -s "$PROGRESS" ] || { say "no samples yet: run fleet-bench sample"; return 1; }
+  has_progress || { say "no samples yet: run fleet-bench sample"; return 1; }
   t=$(now)
   [ "$withq" = 0 ] || queue=$($BENCH_QUEUE_CMD 2>/dev/null) || { say "the dispatch queue could not be read; forecast without it"; queue=''; }
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { say "the agent queue could not be read; forecast without its items"; items='!'; }
@@ -7408,10 +7362,6 @@ cmd_forecast() {
       ($all | map(select(.t > $now)) | .[:10][]
         | "    \(.t | hm)  (slow \(.slow | hm))  \(.target | sub("^[^/]*/"; ""))  \(.name | if length > 70 then .[:67] + "..." else . end)")' <<<"$fc"
 }
-
-# progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
-# has the sample before it and the 9 MB history is not slurped whole.
-progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' "$PROGRESS"; }
 
 # baseline_pick [label|latest] -> the newest frozen forecast with that label, or the newest of all
 baseline_pick() {
@@ -7474,10 +7424,10 @@ cmd_flow() {
   [ -n "$to" ] || to=$(now)
   [ -n "$from" ] || from=$((to - BENCH_WINDOW_H * 3600))
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
-  [ -s "$PROGRESS" ] || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
+  has_progress || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
   if [ "$json" = 1 ]; then
     jq -cs --argjson a "$from" --argjson b "$to" --argjson hr "$hourly" "$JQ_LIB"'
-      flow($a; $b) | if $hr == 1 then . else del(.hourly) end' "$PROGRESS"
+      flow($a; $b) | if $hr == 1 then . else del(.hourly) end' <(progress_cat)
     return
   fi
   jq -rs --argjson a "$from" --argjson b "$to" --argjson hr "$hourly" "$JQ_LIB"'
@@ -7492,7 +7442,7 @@ cmd_flow() {
         | if $d > 0 then "draining \($d | round2)/h" else "not draining (in \($f.net_in_per_h)/h, out \($f.out_per_h)/h)" end),
       ($f.by_project[] | "  \(.project): \(.ticked) out, \(.in) in, \(.removed) removed"),
       (if $hr == 1 then ($f.hourly[] | "  \(.hour | hm)  +\(.in) -\(.removed) in, \(.ticked) out, scope \(.scope), done \(.done)") else empty end)
-  ' "$PROGRESS"
+  ' <(progress_cat)
 }
 
 # --- canary: a fixed eval set run weekly, so "the agents got better" reads apart from "the task
@@ -8446,7 +8396,7 @@ epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/nul
 # none); null with no samples or when the forecast fails
 epics_read_forecast() {
   local fc=null
-  if [ -s "$PROGRESS" ]; then
+  if has_progress; then
     fc=$(forecast_json "$1" "" "$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -c 'select(.state != "done")')" items | jq -c '.items') || fc=null
   fi
   printf '%s\n' "${fc:-null}"

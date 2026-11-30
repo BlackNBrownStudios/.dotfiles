@@ -481,7 +481,7 @@ collect() {
 # (the owner and fix items of fix-ci, "A red on main"), its repo its project's checkout
 # (project_repo_path), its session the Claude session it last ran in, else its tmux session. An item
 # with no session recorded owns nothing; one whose session is gone is moved off running by
-# `fleet-dispatch reap`, which each shepherd pass runs first. Why: 2026-11-15 unity-core-playground read owners [] while two
+# `fleet-dispatch reap`, which each timed dispatch pass runs. Why: 2026-11-15 unity-core-playground read owners [] while two
 # nightly-fix items ran, so a covered red read as the human's (ar-2467).
 nightly_item_owners() {
   local proj who dir slug

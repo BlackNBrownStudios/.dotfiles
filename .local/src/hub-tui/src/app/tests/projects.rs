@@ -880,7 +880,7 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     a.handle(Msg::Log(gen + 9, Ok("stale".into())));
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let opened = |title: &str| hub_core::run_detail::RunDetail {
-        title: title.into(),
+        title: hub_core::display::Shown::name(title),
         header: "end to end 46m | complete".into(),
         coverage: "complete".into(),
         ..Default::default()
@@ -892,7 +892,7 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     ));
     let s = screen(&mut a, 80, 40);
     assert!(
-        s.contains("#3 Tests  red  2m  $0.20") && !s.contains("#9 stale"),
+        s.contains("#3 Tests red 2m $0.20") && !s.contains("#9 stale"),
         "{s}"
     );
     assert!(
