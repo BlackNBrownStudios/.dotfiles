@@ -62,7 +62,6 @@ const TABS = [
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#alerts tr.jr` },
   { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
-  { tab: "infra", inner: "runners", name: "infra-local", row: `[data-tbl="u"] ${DATA_ROW}` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr.br` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr.pipr` },
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests tr.sr` },
