@@ -2984,6 +2984,7 @@ fix_item() {
 @test "triage: a watch with row: fix(tests) files one fix(tests) row a trip, refreshes it, and files a new one on a re-trip" {
   triage_setup
   watch tests-x TRIP -25200 high
+  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
   local day old
   day=$(date -d "@$((T0 - 25200))" +%F)
@@ -3019,6 +3020,7 @@ fix_item() {
   echo 'row: Fix tests' >> "$TRIAGE_WATCHES/tests-y.yaml"
   # a prefix another row kind owns would be closed on that kind's signal: the plain row too
   watch tests-z TRIP -25200 high
+  parses 'fix(logs): x' fix logs x
   echo 'row: fix(logs)' >> "$TRIAGE_WATCHES/tests-z.yaml"
   run "$SUBJECT" triage
   assert_success
@@ -3029,6 +3031,7 @@ fix_item() {
 @test "triage: a row: watch still red with no readable since keeps its row; once it recovers the row closes" {
   triage_setup
   watch tests-x TRIP -25200 high
+  parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)' >> "$TRIAGE_WATCHES/tests-x.yaml"
   board_row ' ' "fix(tests): tests-x flipped red $(date -d "@$((T0 - 25200))" +%F), expected: tests-x is healthy."
   rm "$TRIAGE_WATCH_STATE/tests-x.since"
@@ -4181,6 +4184,7 @@ liveness_runner() {
   liveness_runner tool o/r x
   cleanup near -7200 5 aaa11111 x
   watch fleet-liveness TRIP -3600 urgent
+  parses 'fix(liveness): x' fix liveness x
   echo 'row: fix(liveness)' >> "$TRIAGE_WATCHES/fleet-liveness.yaml"
   run "$SUBJECT" triage --dry-run
   assert_output --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"

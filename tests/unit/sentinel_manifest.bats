@@ -154,6 +154,8 @@ without() { sed -i "/^$1:/d" "$M"; }
 @test "--strict checks row: is a <type>(<area>) prefix; plain validate leaves it to fleet-bench's fallback" {
   # ar-6249: a row: names the board row a trip files; a value of another shape files the
   # check(watch) row instead, so only the write-time check names the typo.
+  # what `notes row parse` answers (the stub's lookup table; the grammar lives in notes-cli)
+  printf '%s\n' 'fix(tests): x	fix	tests	x	1' 'fix(logs): x	fix	logs	x	1' | sed 's/\\t/\t/g' >> "$NOTES_FIXTURE/row.parse"
   legible; echo 'row: fix(tests)' >> "$M"
   run "$SM" validate --strict "$M"
   assert_success
@@ -162,12 +164,17 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_success
   run "$SM" validate --strict "$M"
   assert_failure
-  assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix"
+  assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix \`notes row parse\` reads"
   # a prefix another row kind owns would be closed on that kind's signal (triage_retire)
   sed -i 's/^row: .*/row: fix(logs)/' "$M"
   run "$SM" validate --strict "$M"
   assert_failure
-  assert_output --partial "row 'fix(logs)' is a prefix another row kind owns"
+  assert_output --partial "row 'fix(logs)' is not a <type>(<area>) prefix"
+  # a notes that cannot answer fails the check, saying so, never a pass
+  sed -i 's/^row: .*/row: fix(tests)/' "$M"
+  BENCH_NOTES_CMD=false run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "row 'fix(tests)' could not be checked"
 }
 
 @test "--strict rejects an expiry that reads as null without saying null" {

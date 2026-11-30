@@ -5443,13 +5443,15 @@ watch_system_ids() {
 
 # watch_row <watch> -> its manifest's `row: <type>(<area>)`, the row its trip files in place of a
 # check(watch) row (sentinel SKILL.md, "How other agents register watches"); nothing when it has none
-# or a value of another shape or a prefix another row kind owns (WATCH_ROW_RESERVED_ERE), which
-# `sentinel-manifest validate --strict` refuses, so a typo files
-# the plain row, never a key no reader parses.
+# or one watch_row_ok refuses (not a row type and area by `notes row parse`, or a prefix another row
+# kind owns), as `sentinel-manifest validate --strict` does, so a typo files the plain row, never a
+# key no reader parses.
 watch_row() {
   local r
   r=$(awk '/^row:/ { sub(/^row:[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); gsub(/["'"'"']/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
-  [[ "$r" =~ ^${WATCH_ROW_ERE}$ && ! "$r" =~ $WATCH_ROW_RESERVED_ERE ]] && printf '%s\n' "$r"
+  [ -n "$r" ] || return 0
+  watch_row_ok "$r" && { printf '%s\n' "$r"; return 0; }
+  [ $? = 1 ] || say "triage: notes row parse could not read $1's row: $r, so it files the check(watch) row"
   return 0
 }
 
