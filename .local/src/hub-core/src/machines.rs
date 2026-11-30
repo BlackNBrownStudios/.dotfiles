@@ -522,6 +522,10 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
     if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
         names.insert(crate::ci::FORGEJO_POOL.to_string());
     }
+    let hosted = crate::ci::hosted_running(infra);
+    if hosted.is_some_and(|n| n > 0) {
+        names.insert(crate::ci::HOSTED.to_string());
+    }
     // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row below
     // is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
@@ -537,6 +541,8 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             running: match (p.as_str(), crate::ci::forgejo_running(infra)) {
                 // Forgejo's own count of jobs running, which no pod or runner row says.
                 (crate::ci::FORGEJO_POOL, Some(n)) => Some(n as f64),
+                // GitHub's count of its own runners' jobs, which no pod or runner row says.
+                (crate::ci::HOSTED, _) => hosted.map(f64::from),
                 _ => read.then(|| {
                     running
                         .get(p.as_str())
