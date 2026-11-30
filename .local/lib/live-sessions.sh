@@ -39,8 +39,10 @@ live_session_rows() {
     for f in "$d"/*.json; do
       [ -f "$f" ] || continue
       name="${f##*/}"; name="${name%.json}"
-      [[ "$name" =~ ^[0-9]+$ ]] || continue
-      IFS= read -r -d '' body <"$f" 2>/dev/null   # no trailing newline: read ends at EOF with status 1
+      [[ "$name" =~ ^[0-9]+$ ]] || continue   # Claude names each file for its pid; anything else is no registry file
+      body=""   # a file gone since the test above leaves no body, not the last file's
+      IFS= read -r -d '' body 2>/dev/null <"$f"   # no trailing newline: read ends at EOF with status 1
+      [ -n "$body" ] || continue
       pid="$name" sid="" start=""
       [[ "$body" =~ $pid_re ]] && pid="${BASH_REMATCH[1]}"
       [[ "$body" =~ $start_re ]] && start="${BASH_REMATCH[1]}"
