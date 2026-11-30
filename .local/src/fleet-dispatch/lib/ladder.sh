@@ -491,7 +491,7 @@ cmd_direct_land() {
     say "direct-land: #$pr waits on a second agent's review; $slug is in review"; return 0
   fi
   # agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
-  [ "$(gh pr view "$pr" --json state -q .state 2>/dev/null)" != MERGED ] ||
+  [ "$(so_pr_view "$pr" "$PWD" state .state 2>/dev/null)" != MERGED ] ||
     { say "direct-land: #$pr merged, but agent-land failed after it; $slug stays running: agent-land $pr --item $slug records it"; return 1; }
   gh pr close "$pr" --delete-branch --comment "agent-land refused or failed this direct run of $drc; the row goes back to the queue, on claude." >/dev/null ||
     say "direct-land: could not close #$pr"

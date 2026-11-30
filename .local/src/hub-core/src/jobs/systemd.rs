@@ -155,13 +155,12 @@ pub(crate) fn ledger_lines(text: &str) -> (Vec<LedgerLine>, usize) {
     (runs, bad)
 }
 
-/// Passed when systemd says success and the runner did not say FAILED or go silent. BLOCKED is
-/// neither: the run waits on a gate or a budget, as `word_ok` in fleet.rs reads it.
+/// The runner's verdict (`fleet::word_ok`) when systemd says success, else failed: a verdict
+/// that fails fails whatever systemd says, and one that waits is neither passed nor failed.
 fn ledger_ok(result: &str, outcome: &str) -> Option<bool> {
-    match (result, outcome) {
-        (_, "FAILED" | "STALLED") => Some(false),
-        ("success" | "", "BLOCKED") => None,
-        ("success" | "", _) => Some(true),
+    match crate::fleet::word_ok(outcome) {
+        Some(false) => Some(false),
+        ok if matches!(result, "success" | "") => ok,
         _ => Some(false),
     }
 }

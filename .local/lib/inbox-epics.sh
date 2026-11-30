@@ -70,7 +70,7 @@ epic_new() {
   fi
   [ "$rc" = 3 ] && EPIC_TWIN=1
   # A new epic prints its row; a twin is named on the refusal line. Either carries the id.
-  sed -nE 's/.*epic\(.*<!--(.*[^a-z])?id:([a-z0-9]+-[0-9]+).*/\2/p' <<<"$out" | tail -n 1 | grep . \
+  sed -nE 's/.*epic\(.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/\2/p' <<<"$out" | tail -n 1 | grep . \
     || { EPIC_WHY="notes printed no epic id"; return 1; }
 }
 

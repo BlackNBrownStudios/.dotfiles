@@ -783,7 +783,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD"
+  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # pr_ci reads a PR through so_pr_view
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -5196,7 +5196,7 @@ LIB
   open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_INGEST"
-  open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
+  open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore

@@ -220,7 +220,7 @@ propose_plans() {
       left=0 stories=""
       while IFS=$'\t' read -r st i name; do
         it="$(jq -r --arg n "$i" '[.[] | select((.phases // "" | split(" ")) | index($n))]
-          | (map(select(.state == "done" and .status == "ok")) + map(select(.state != "done"))) | first
+          | (map(select(.state == "done" and .outcome == "landed")) + map(select(.state != "done"))) | first
           | select(.) | [.slug, .state, (.pr // "" | tostring | split(" ")[0]), (.merged // "" | tostring | split(" ")[0])] | map(. // "" | if . == "" then "-" else . end) | @tsv' <<<"$its")"
         [ -n "$it" ] || it=$'-\t-\t-\t-'
         IFS=$'\t' read -r i_slug i_state i_pr i_merged <<<"$it"
@@ -273,7 +273,8 @@ add_row() {
     detail=(--detail "$text"); text="${text:0:80}"; [[ "$text" != *' '* ]] || text="${text% *}"
   fi
   out="$(ptask "$p" $lane add --origin credit-backfill "${detail[@]}" -- "$text${4:+ $4}" 2>&1)" || rc=$?
-  id="$(sed -nE '/.*<!--.*\bid:([a-z0-9]+-[0-9]+).*/{s//\1/p;q;}' <<<"$out")"
+  # The id token of the row's trailing marker, read whole as notes' marker_token does.
+  id="$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")"
   { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ -n "$id" ] || { echo "credit-backfill: ${out##*$'\n'}" >&2; return 1; }
   echo "$id"
 }

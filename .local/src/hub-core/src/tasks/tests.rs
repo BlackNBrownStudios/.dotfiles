@@ -384,7 +384,11 @@ fn closed_rows_run_by_the_day_they_closed_then_by_project() {
 #[test]
 fn priority_and_size_sort_by_rank_not_by_spelling() {
     use crate::table::View;
-    let f = rows();
+    let mut f = rows();
+    // The weight notes gives each row's size: unsized 1, m 3, xl 21, s 1.
+    for (r, w) in f.rows.iter_mut().zip([1, 3, 21, 1]) {
+        r.weight = w;
+    }
     let open = f.open_rows(None);
     let by = |col: &str, dir: &str| View::new::<Row>("", "all", col, dir).apply(&open);
     assert_eq!(texts(&by("priority", "desc"))[0], "water");
