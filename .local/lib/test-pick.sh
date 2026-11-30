@@ -398,7 +398,7 @@ test_picked() {
   # comments (uncomment) and @test titles (prose), `stub <name>` and the fake's own quoted body (a fake
   # stands in for it), `<name>/` (a directory of that name, such as ~/.config/agentctl/), a path
   # in another directory that ends in it (_test_pick_otherdir) and
-  # `<name>@` (a systemd unit). Without these, unit/fleet_dispatch/fleet_dispatch.bats, a third of the unit tier,
+  # `<name>@` (a systemd unit). Without these, unit/fleet_dispatch/fleet_dispatch_candidates.bats, a third of the unit tier,
   # was picked by 33 of 40 commits on main, and `stub store-sync 'echo "store-sync $*" >>calls.log'`
   # picked every fleet_dispatch*.bats file on a store-sync change (ar-3036).
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$text" && return 0

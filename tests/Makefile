@@ -28,6 +28,13 @@ ARTIFACTS := $(HERE)artifacts
 
 BATS_FLAGS ?= --print-output-on-failure --timing
 
+# The real notes binary the NOTES_BIN cases run (tests.yml's notes job), named from the checkout's
+# root so one path works in a docker run (/work) and in a job container (the workspace) alike.
+ifneq ($(filter-out /%,$(NOTES_BIN)),)
+override NOTES_BIN := $(abspath $(HERE)../$(NOTES_BIN))
+export NOTES_BIN
+endif
+
 # JUNIT=1 (CI sets it) makes each bats run also write a JUnit report.xml under
 # artifacts/junit/<run>/, which tests.yml uploads and its gate job draws per test.
 # Any other value, 0 included, leaves it off.

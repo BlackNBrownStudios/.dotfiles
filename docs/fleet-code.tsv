@@ -1,4 +1,4 @@
-# The fleet tools function by function: tool, function, the lib file it moves to in the split (epic ar-6688). Measured at 24381e1e9; the concern map is docs/architecture.md "Fleet code".
+# The fleet tools function by function: tool, function, the lib file it moves to in the split (epic ar-6688). Measured at 24381e1e9; each lib's header line says what it holds, and the concern map with its counts is plan ar-6688, "Concern map at 24381e1e9".
 agent-queue	die	.local/src/agent-queue/lib/core.sh
 agent-queue	own_session	.local/src/agent-queue/lib/core.sh
 agent-queue	claude_sid	.local/src/agent-queue/lib/core.sh

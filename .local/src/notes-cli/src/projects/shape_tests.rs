@@ -512,6 +512,11 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
     }
     // The release itself: #alpha is not refused, and no level takes the derived minor.
     fs::write(dir.join("README.md"), sheet(feature)).unwrap();
+    // The closed feature that derived the minor comes back for `release` to name.
+    let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
+    let (next, why) = next_version_of((0, 3, 0), &ix, None, None, false).unwrap();
+    assert_eq!(next, (0, 4, 0));
+    assert!(why.is_some_and(|t| t.contains("school days")));
     release(
         &s.p, &s.log, "demo", None, false, false, None, false, None, None,
     )

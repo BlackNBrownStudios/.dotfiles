@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/routes.sh
+# fleet-bench lib/routes.sh: The red routes, read only: triage_route and the `triage --route` and `--coverage` readers (triage_coverage, triage_shape, system_note, the watch and alert system ids), which reds and chain read and fleet-triage acts on.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # watch_system_ids <watch> -> the ids its manifest's `system:` names, space-separated: one line,

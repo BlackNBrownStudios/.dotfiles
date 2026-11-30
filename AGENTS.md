@@ -7,7 +7,7 @@ Rules for this repo only, read by every CLI (Claude imports this file from `CLAU
 - This public repo (`~/.dotfiles`) and the private overlay (`~/.dotfiles-private`) are both stowed into `$HOME`. Which repo a file belongs in is decided by the public `.gitignore` (`git check-ignore`) plus a grep for private content, not by taste; `dotfiles-land` routes a change, and `.githooks/sensitive-tokens.txt` is the pre-commit leak scan that backs it. The private repo has its own pre-commit, a secret scan (`.githooks/secret-patterns.txt`), wired by `setup_dotfiles_private`. A change that touches both is two PRs, always.
 - Global rule content is private: the global `CLAUDE.md`, the private repo's own `AGENTS.md` and the rulesync tree all live in `~/.dotfiles-private`.
 - Stow links point at the main checkout, so edits made in a worktree are NOT deployed. Run a script by its path inside the worktree, and do not assume the one on PATH is the one you just edited.
-- This file and `CLAUDE.md` are in `.stow-local-ignore`. Deployed to `~/AGENTS.md` or `~/CLAUDE.md`, they would load into every session under `$HOME`.
+- This file and `CLAUDE.md` are in `.stow-local-ignore`. Stowed into `$HOME`, they would load into every session under it.
 
 ## Operating model
 

@@ -4,7 +4,7 @@ The one home for CI doctrine across every repo the fleet works in. Each rule is 
 
 ## Tiers
 
-- The PR gate runs what the change can affect plus a small broad set. Why: a run-everything gate held playground PRs 3 to 15 hours (playground `docs/operations/ci.md` rule 1, #993, #1553); the platform scopes by the turbo graph (`PIPELINES.md` "CI cost policy").
+- The PR gate runs what the change can affect plus a small broad set. Why: a run-everything gate held playground PRs 3 to 15 hours (playground `docs/operations/ci.md` rule 1, #993, #1553); the platform scopes by the turbo graph (platform `.github/actions/affected`).
 - The picker fails open: a lookup failure, a root config change or a harness change runs everything, and the job summary says which. Why: a picker that fails closed reports green on work it never ran (platform `.github/actions/affected`).
 - A picker that misses a dependency is taught that dependency, with a test and a replay of past picks; the gate is never widened. Why: each widening grows the gate back to the full suite (playground rule 1).
 - Every push to main, or a nightly on main, runs the full suite. Why: branch protection does not require up-to-date branches, so the run after the merge is the only test of the merged tree (platform `PIPELINES.md`).
@@ -19,7 +19,7 @@ The one home for CI doctrine across every repo the fleet works in. Each rule is 
 
 ## Speed levers, in this order
 
-1. Pick less: affected-only, and skip heavy jobs on a docs-only change. Why: the cheapest minute is one not run (platform `.github/filters/docs.yml`; dotfiles `fleet_dispatch.bats` picked in 16 of 19 main commits by a name it only stubs).
+1. Pick less: affected-only, and skip heavy jobs on a docs-only change. Why: the cheapest minute is one not run (platform `.github/filters/docs.yml`; dotfiles's fleet_dispatch bats files picked in 16 of 19 main commits by a name it only stubs).
 2. Cut fixed per-job cost before adding shards. Why: each shard pays setup again; platform measured 4 shards at about 40 billed minutes a run against 26 for 2 (`PIPELINES.md`, 2026-09-24).
 3. Run cheap work first: before the push, then with a draft tier. Every repo commits a `.githooks/pre-push`, switched on in every clone by the global dispatcher in dotfiles (`.config/git/hooks/`, `docs/operations/git-hooks.md`), that runs the repo's offline checks picked by changed path (docs, lint, unit and compile checks), with its lint tools pinned in one file the hook and CI both read; it chains `git lfs pre-push "$@"` where the repo uses LFS, stays under about 10 seconds, and CI runs the same checks again as the authority. A session cannot skip it: `skip-guard` (`.claude/hooks/skip-guard.py`) denies `--no-verify`, a moved `core.hooksPath` and a direct push to a default branch. In CI the expensive tier starts only on a PR ready for review. Why: 289 of 1,075 playground reds in 14 days were docs budgets, actionlint and compile errors a local run finds in seconds (plan catch-cheap-reds-before-push; playground `scripts/test/checks-local.sh`, #2945); platform `.github/actions/ci-tier`; `stages.md` checks the hook at dev.
 4. Build once and fan out, with one build identity (version, target, flags) every consumer keys on. Why: a build per shard multiplies the slowest step (G2I digest, "Gate shape"; null-cookie-merry-cocke P10).

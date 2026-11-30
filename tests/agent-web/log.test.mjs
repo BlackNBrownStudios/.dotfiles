@@ -159,6 +159,13 @@ test("a day step on Day reads the day, not Work, and Work paints only on its own
   assert.equal(vm.runInContext(`$("log-work").innerHTML`, ctx), "kept", "a hidden Work table does not repaint");
 });
 
+test("Day draws its sessions table before the charts, merges by hour, then history", () => {
+  const html = draw(rec({ bench: { headline: "h", sessions: [{ target: "dotfiles-agent-1:1", plan: "p", phase: "1/1", working_h: 1, waiting_h: 0, prs_merged: 1, ci_reds: 0, cost_usd: 1 }] } }));
+  const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, `no ${s}`); return i; };
+  assert.ok(at(">Sessions <span") < at("Merged by hour"), "the table leads the chart under it");
+  assert.ok(at("Merged by hour") < at('id="sec-history"'), "history, the day picker, follows");
+});
+
 test("the day's history is drawn inside Day's group, whichever inner tab is open", () => {
   vm.runInContext(`st.tab = "log"; st.arg = "work"`, ctx);
   assert.match(draw(rec()), /<div data-in="day" hidden><div id="sec-history">/, "drawn while Work shows, it is hidden with Day");
@@ -172,7 +179,7 @@ test("History charts CI hours per day from each day's ci, gate under the rest of
     { date: "2026-11-11", live: false, merged: 0, areas: {}, repos: 0, sessions: null, ci: { pool_h: 186.6, gate_h: 161.02, runs: 204, gate_p50_min: 22 } },
   ] };
   const html = vm.runInContext(`lst.rec = input.r; lst.hist = input.hist; renderLog(); $("log-day").innerHTML`, ctx);
-  const ci = between(html, "CI hours per day", "Merged by hour");
+  const ci = between(html, "CI hours per day");
   assert.match(ci, /data-key="2026-11-11" data-tip="Wed 2026-11-11: 186.6 h on the pool, 161.0 h gating, 204 pool runs, gate p50 22 min"/);
   assert.match(ci, /data-key="2026-11-10" data-tip="Tue 2026-11-10: not measured"/);
   assert.match(ci, /<\/i>Gate<\/span>.*<\/i>Rest of the pool<\/span>/);
