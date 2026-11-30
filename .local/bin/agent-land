@@ -1504,9 +1504,12 @@ review_why() {
 # (Forgejo's own list, not so_forgejo_checks, which reads a warning as a pass), nothing when none.
 review_status() {
   local raw
-  if [ -n "$fj" ]; then raw=$(so_forgejo_get "$fj" "commits/$1/statuses") || return 1
-  else raw=$(gh api "repos/${pr_ref%#*}/commits/$1/statuses") || return 1; fi
-  jq -r --arg c "$REVIEW_CONTEXT" 'first(.[] | select(.context == $c)) | [.state // .status, .description // ""] | @tsv' <<<"$raw"
+  # every page: CI statuses posted after the verdict would push it off the first one
+  if [ -n "$fj" ]; then raw=$(so_forgejo_statuses "$fj" "$1") || return 1
+  else raw=$(gh api "repos/${pr_ref%#*}/commits/$1/statuses?per_page=100" --paginate | jq -cs 'add // []') || return 1; fi
+  # newest by id; a stable sort keeps the forge's newest-first order among entries without one
+  jq -r --arg c "$REVIEW_CONTEXT" '[.[] | select(.context == $c)] | sort_by(-(.id // 0)) | first // empty
+    | [.state // .status, .description // ""] | @tsv' <<<"$raw"
 }
 # worked_item <session id>... -> the first id among them that also worked the author item ($it), exit 1 when none did.
 worked_item() {

@@ -68,7 +68,7 @@ case "$1 $2" in
   [ -f "$NOTES_FIXTURE/protection.json" ] || { echo '{"message":"Branch not protected","status":"404"}'; echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/protection.json" ;;
 # review.json: the head's commit statuses, newest first ([] when absent); status.fail: a read or a post fails
-'api repos/o/r/commits/'*'/statuses') [ ! -f "$NOTES_FIXTURE/status.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+'api repos/o/r/commits/'*'/statuses'*) [ ! -f "$NOTES_FIXTURE/status.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/review.json" 2>/dev/null || echo '[]' ;;
 # a status post (-f state= -f context= -f description=) goes on top of review.json
 'api repos/o/r/statuses/'*) [ ! -f "$NOTES_FIXTURE/status.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }

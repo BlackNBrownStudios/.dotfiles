@@ -64,6 +64,10 @@ verdict() { jq -sc '{statusCheckRollup: .}' <<<"$(printf '%s\n' "$@")" | jq -r "
   run verdict "$(job lint SUCCESS 7 2026-11-25T15:54:24Z 2026-11-25T15:55:00Z)" \
     "{\"__typename\": \"StatusContext\", \"context\": \"${REVIEW_CONTEXT}er\", \"state\": \"FAILURE\"}"
   assert_output 'FAIL false -'
+  # A Forgejo status (so_forgejo_checks' shape: name and context, no __typename) is dropped the same way
+  run verdict "$(job lint SUCCESS 7 2026-11-25T15:54:24Z 2026-11-25T15:55:00Z)" \
+    "{\"name\": \"$REVIEW_CONTEXT\", \"context\": \"$REVIEW_CONTEXT\", \"state\": \"FAILURE\"}"
+  assert_output 'PASS false -'
 }
 
 # ann <job id> <message>... -> the failure annotations gh api answers for that check run, the runner's own
