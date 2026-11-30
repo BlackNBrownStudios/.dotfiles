@@ -416,6 +416,10 @@ struct RawProfile {
     backlog: Option<String>,
     #[serde(default = "default_carryover")]
     carryover: String,
+    /// The daily note's phone section: the heading `notes phone` writes and `notes today`
+    /// carries forward. Config rather than a constant so a profile can rename it.
+    #[serde(default = "default_phone_heading")]
+    phone_heading: String,
     /// Scheduled/deferred-task backlog (the holding pen for future-dated tasks).
     /// Optional so configs predating this field keep working — resolve() falls back
     /// to a `scheduled.md` sibling of `carryover`.
@@ -551,6 +555,22 @@ fn default_carryover() -> String {
     "backlogs/carryover.md".to_string()
 }
 
+/// A heading setting as its name: `## Phone` and `Phone` both give `Phone`; blank or a section of the note's own (Focus, Notes) gives the default.
+fn heading_name(raw: &str) -> String {
+    let name = raw.trim().trim_start_matches('#').trim();
+    // Focus and Notes are the note's own sections: the phone verbs would edit the task list.
+    let own = ["focus", "notes", "due", "priority"];
+    if name.is_empty() || own.contains(&name.to_lowercase().as_str()) {
+        default_phone_heading()
+    } else {
+        name.to_string()
+    }
+}
+
+fn default_phone_heading() -> String {
+    "Phone".to_string()
+}
+
 fn default_summaries() -> String {
     "summaries".to_string()
 }
@@ -586,6 +606,8 @@ pub struct Profile {
     pub refs_rel: String,
     pub backlog: PathBuf,
     pub carryover: PathBuf,
+    /// The daily note's phone section heading (`## Phone` by default).
+    pub phone_heading: String,
     pub scheduled: PathBuf,
     /// Standing recurring-task backlog — `(every:…)` cadence lines emitted into the
     /// daily note's Due on matching days. Sibling `recurring.md` by default.
@@ -746,6 +768,7 @@ fn builtin_default() -> RawConfig {
             refs: "journal/refs".into(),
             backlog: None,
             carryover: "journal/backlogs/carryover.md".into(),
+            phone_heading: default_phone_heading(),
             scheduled: None,
             recurring: None,
             schedule: None,
@@ -905,6 +928,8 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         }
     };
 
+    // An optional path setting, resolved as `join` does.
+    let opt = |v: &Option<String>| v.as_ref().map(|s| join(s));
     let summaries = join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
     let log_file = state_dir.join("journal.log");
@@ -912,21 +937,10 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     // Scheduled (one-shot future dates) and its recurring sibling. Both optional so
     // configs predating the fields keep working: scheduled falls back to a `scheduled.md`
     // sibling of carryover, recurring to a `recurring.md` sibling of scheduled.
-    let scheduled = rp
-        .scheduled
-        .as_ref()
-        .map(|s| join(s))
-        .unwrap_or_else(|| join(&rp.carryover).with_file_name("scheduled.md"));
-    let recurring = rp
-        .recurring
-        .as_ref()
-        .map(|s| join(s))
-        .unwrap_or_else(|| scheduled.with_file_name("recurring.md"));
-    let backlog = rp
-        .backlog
-        .as_ref()
-        .map(|s| join(s))
-        .unwrap_or_else(|| join(&rp.daily).with_file_name("backlog.md"));
+    let scheduled =
+        opt(&rp.scheduled).unwrap_or_else(|| join(&rp.carryover).with_file_name("scheduled.md"));
+    let recurring = opt(&rp.recurring).unwrap_or_else(|| scheduled.with_file_name("recurring.md"));
+    let backlog = opt(&rp.backlog).unwrap_or_else(|| join(&rp.daily).with_file_name("backlog.md"));
 
     // The SCHEDULE: one file for every task with a time trigger, `[date]` (fires once,
     // consumed) or `(every:…)` (fires each cycle, kept). `scheduled` and `recurring` were
@@ -936,11 +950,8 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     // It is its own file on purpose. A backlog is what has no time trigger; a
     // schedule is what does. Calling all three "backlogs" is what made the daily note's
     // footer list three links for two concepts.
-    let schedule = rp
-        .schedule
-        .as_ref()
-        .map(|s| join(s))
-        .unwrap_or_else(|| join(&rp.daily).with_file_name("schedule.md"));
+    let schedule =
+        opt(&rp.schedule).unwrap_or_else(|| join(&rp.daily).with_file_name("schedule.md"));
 
     // Which backlogs the daily-note footer links, in order. Known names map to their
     // resolved paths; anything else is treated as a vault-relative path. Defaults to
@@ -975,12 +986,9 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     // Sentinel watches (runtime paths OUTSIDE the vault; join honors absolute/~). Opt-in:
     // `watches` unset disables the `## Watches` section. State dir defaults to the
     // watch-companion runtime dir.
-    let watches = rp.watches.as_ref().map(|s| join(s));
-    let watches_state = rp
-        .watches_state
-        .as_ref()
-        .map(|s| join(s))
-        .unwrap_or_else(|| home().join(".local/state/watch-companion"));
+    let watches = opt(&rp.watches);
+    let watches_state =
+        opt(&rp.watches_state).unwrap_or_else(|| home().join(".local/state/watch-companion"));
 
     // Dirs scanned by `notes tags`. Explicit `tag_dirs` wins; otherwise derive a
     // sensible default from existing paths (daily, captures, permanent, backlogs, knowledge).
@@ -1017,6 +1025,7 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         refs_rel: rp.refs.trim_end_matches('/').to_string(),
         backlog,
         carryover: join(&rp.carryover),
+        phone_heading: heading_name(&rp.phone_heading),
         scheduled,
         recurring,
         schedule,
@@ -1278,6 +1287,7 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         refs_rel: "journal/refs".into(),
         backlog: r.join("journal/backlog.md"),
         carryover: r.join("journal/backlogs/carryover.md"),
+        phone_heading: "Phone".into(),
         scheduled: r.join("journal/backlogs/scheduled.md"),
         recurring: r.join("journal/backlogs/recurring.md"),
         schedule: r.join("journal/schedule.md"),
@@ -1333,6 +1343,7 @@ pub fn print(p: &Profile) {
     println!("refs        {}", p.refs.display());
     println!("backlog     {}", p.backlog.display());
     println!("carryover   {}", p.carryover.display());
+    println!("phone       ## {}", p.phone_heading);
     println!("schedule    {}", p.schedule.display());
     println!(
         "footer      {}",

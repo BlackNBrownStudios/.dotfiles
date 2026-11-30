@@ -162,7 +162,9 @@ AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
 SESSION="${FLEET_SHEPHERD_SESSION:-hub}"
 SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub; Prefix o (fleet-shepherd open) goes to the pass from any world
 WINDOW="${FLEET_SHEPHERD_WINDOW:-shepherd}"
-PASS_CWD="${FLEET_SHEPHERD_CWD:-$HOME/.dotfiles}"
+# shellcheck source=/dev/null
+. "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
+PASS_CWD="${FLEET_SHEPHERD_CWD:-$PUB}"
 ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 : "${FLEET_SHEPHERD_PASS_MAX_MIN:=30}" # a pass still working this long, with no human on it, is STALLED and closed
 : "${FLEET_SHEPHERD_LIMIT_IDLE:=5}" # minutes idle before a pane is read for the usage-limit stop

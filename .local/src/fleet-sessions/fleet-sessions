@@ -72,6 +72,8 @@ set -uo pipefail
 
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+# shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/dotfiles-repos.sh"
 
 # --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
 # shellcheck source=/dev/null

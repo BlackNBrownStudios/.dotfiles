@@ -250,7 +250,7 @@ sync_facts() {
 # which is how a session's cwd reads.
 off_default_checkouts() {
   local d cur base rem
-  for d in "${DOTFILES:-$HOME/.dotfiles}" "${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"; do
+  for d in "$PUB" "$PRIV"; do
     [ -e "$d/.git" ] || continue
     cur="$(git -C "$d" symbolic-ref -q --short HEAD)"
     rem="$(canonical_remote "$d")"
