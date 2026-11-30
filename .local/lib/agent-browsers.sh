@@ -1,0 +1,58 @@
+# shellcheck shell=bash
+# agent_browsers_reap: close the agent's Playwright browser windows that sit idle or pile up.
+# Sourced by fleet-sessions, whose tick runs it every minute (fleet-state.service).
+#
+# A Playwright MCP session opens a headed browser on a profile under ~/.cache/ms-playwright/mcp-*, and
+# it stays open after the session ends (a window per finished session, 2026-11-30, ar-6856). The tick
+# closes, in order: every browser idle for AGENT_BROWSER_IDLE_MIN, then the least recently used ones
+# beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies and session
+# store, so a page the agent is still driving keeps its window. Closing is SIGTERM to the browser's
+# main process, which is what closing its window does: the MCP opens a new one on its next call.
+# The compositor is not asked (a systemd unit has no Hyprland socket), so this runs anywhere /proc does.
+# Only processes of this user whose profile is under the Playwright root match, so the human's own browser never does.
+
+: "${AGENT_BROWSER_IDLE_MIN:=60}"   # provisional, 2026-11-30: the human's ask is 1h idle; revisit if a window closes mid-task
+: "${AGENT_BROWSER_CAP:=4}"         # provisional, 2026-11-30: the human's ask is at most 4 windows
+: "${AGENT_BROWSER_ROOT:=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}}"
+: "${AGENT_BROWSER_PROC:=/proc}"
+
+# agent_browsers_list: "<last activity epoch> <pid> <profile dir>" for each agent browser's main process.
+agent_browsers_list() {
+  local d pid prev arg profile f act t
+  for d in "$AGENT_BROWSER_PROC"/[0-9]*; do
+    pid="${d##*/}"
+    [ -O "$d" ] || continue
+    profile="" prev=""
+    while IFS= read -r -d '' arg; do
+      case "$arg" in
+        --type=*|-contentproc) profile=""; break ;;
+        --user-data-dir=*) profile="${arg#--user-data-dir=}" ;;
+        *) case "$prev" in -profile|--profile|--user-data-dir) profile="$arg" ;; esac ;;
+      esac
+      prev="$arg"
+    done < "$d/cmdline" 2>/dev/null
+    case "$profile" in "$AGENT_BROWSER_ROOT"/mcp-*) ;; *) continue ;; esac
+    act=0
+    for f in places.sqlite places.sqlite-wal cookies.sqlite-wal sessionstore-backups/recovery.jsonlz4 \
+             History Cookies "Default/History" "Default/Cookies"; do
+      t="$(stat -c %Y "$profile/$f" 2>/dev/null)" || continue
+      [ "$t" -le "$act" ] || act="$t"
+    done
+    # no profile write yet: a browser just opened counts from its start
+    [ "$act" != 0 ] || act="$(stat -c %Y "$d" 2>/dev/null)" || continue
+    printf '%s %s %s\n' "$act" "$pid" "$profile"
+  done
+}
+
+# agent_browsers_reap: one pass. Prints one line a browser closed, with the reason, on stderr.
+agent_browsers_reap() {
+  local now idle_s keep=0 act pid profile why
+  now="$(date +%s)"; idle_s=$(( AGENT_BROWSER_IDLE_MIN * 60 ))
+  while read -r act pid profile; do
+    if [ $(( now - act )) -ge "$idle_s" ]; then why="idle $(( (now - act) / 60 ))m"
+    elif [ "$keep" -ge "$AGENT_BROWSER_CAP" ]; then why="over the cap of $AGENT_BROWSER_CAP"
+    else keep=$(( keep + 1 )); continue; fi
+    echo "fleet-sessions: closed agent browser pid $pid (${profile##*/}): $why" >&2
+    kill -TERM "$pid" 2>/dev/null || true
+  done < <(agent_browsers_list | sort -rn)
+}

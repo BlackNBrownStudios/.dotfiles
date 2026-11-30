@@ -26,7 +26,9 @@
 #                                     last tick appended to watch.log (fleet-state.service, every
 #                                     minute and on each ask change); the hub Sessions tab. Only
 #                                     the fleet lease holder ticks; elsewhere it skips, exit 0.
-#                                     A write that lowers the live count wakes a fleet-dispatch kick
+#                                     A write that lowers the live count wakes a fleet-dispatch kick.
+#                                     It then closes the agent's Playwright browsers idle over 1h and
+#                                     any beyond the 4 most recent (lib/agent-browsers.sh)
 #   fleet-sessions explain <who>      one session from the state document: its task, plan, PRs,
 #                                     where its time went, and what it is doing
 #   fleet-sessions close [--json]     the close analysis from the state document: each session's
@@ -95,6 +97,8 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 . "$SESSIONS_BIN/../lib/main-state.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/origin-repo.sh"
+# shellcheck source=../lib/agent-browsers.sh
+. "$SESSIONS_BIN/../lib/agent-browsers.sh"   # agent_browsers_reap: tick closes idle and surplus Playwright browsers
 # shellcheck source=../lib/tmux-servers.sh
 . "$SESSIONS_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # A PR's check rollup as NONE, PENDING, FAIL or PASS (ci), and its red job ids (red): CI_JQ.
