@@ -19,12 +19,15 @@ setup() {
 echo "agent-queue $*" >> "$CALLS"
 [ "$1" = claim ] && exit 0
 [ "$1 $2" = "show item-1" ] || exit 1
-jq -n --arg st "$ITEM_STATE" --arg s "$ITEM_SESSIONS" --arg w "${ITEM_SESSION:-}" '{slug: "item-1", state: $st, sessions: $s, session: $w}'
+jq -n --arg st "$ITEM_STATE" --arg s "$ITEM_SESSIONS" --arg w "${ITEM_SESSION:-}" --arg x "${ITEM_WINDOW:-}" '{slug: "item-1", state: $st, sessions: $s, session: $w, window: $x}'
 EOF
-  # tmux display-message -p '#{session_name}': this pane's tmux session, from $TMUX_SESSION_NAME.
+  # tmux display-message -p -t <pane> '#{session_name} #{window_id}': this pane's tmux session and
+  # window, from $TMUX_SESSION_NAME and $TMUX_WINDOW_ID; exits 1 when $TMUX_FAIL is set.
   cat > "$SANDBOX/bin/tmux" <<'EOF'
 #!/bin/bash
-printf '%s\n' "${TMUX_SESSION_NAME:-}"
+echo "tmux $*" >> "$CALLS"
+[ -z "${TMUX_FAIL:-}" ] || exit 1
+printf '%s %s\n' "${TMUX_SESSION_NAME:-}" "${TMUX_WINDOW_ID:-@1}"
 EOF
   # fleet-sessions close --self <sid>: prints $VERDICT, exit 0 only on now.
   cat > "$SANDBOX/bin/fleet-sessions" <<'EOF'
@@ -41,7 +44,8 @@ EOF
 
 why_log() { cat "$XDG_STATE_HOME"/self-close/why-*.log 2>/dev/null; }
 
-in_window() { export TMUX="/tmp/tmux-1000/lab,123,0" TMUX_PANE=%5 TMUX_SESSION_NAME="$1" PATH="$SANDBOX/bin:$PATH"; }
+# in_window <tmux session> [window id]: run as a pane of the lab server.
+in_window() { export TMUX="/tmp/tmux-1000/lab,123,0" TMUX_PANE=%5 TMUX_SESSION_NAME="$1" TMUX_WINDOW_ID="${2:-@1}" PATH="$SANDBOX/bin:$PATH"; }
 
 stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}" "${2:-false}"; }
 
@@ -71,6 +75,8 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   assert_output ''
   ! grep -q fleet-sessions "$CALLS"
   [[ "$(why_log)" == *" sid-1 item-1 item is review, not done:"* ]]
+  ITEM_STATE=review run bash "$CHECK" <<<"$(stop_payload)"
+  [ "$(why_log | wc -l)" -eq 1 ]
 }
 
 @test "it blocks once per session: a resumed finished session is not told again" {
@@ -95,7 +101,7 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   assert_success
   assert_output ''
   ! grep -q fleet-sessions "$CALLS"
-  [[ "$(why_log)" == *" sid-1 item-1 item is done but names neither this id nor session -" ]]
+  [[ "$(why_log)" == *" sid-1 item-1 item is done but names neither this id nor session - -" ]]
 }
 
 @test "a restart in the item's own tmux session, under an id the item never claimed, claims it and is blocked" {
@@ -103,8 +109,40 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
   assert_success
   [ "$(jq -r .decision <<<"$output")" = block ]
+  grep -qxF "tmux display-message -p -t %5 #{session_name} #{window_id}" "$CALLS"
   grep -qxF "agent-queue claim item-1 --sid sid-1" "$CALLS"
   grep -qxF "fleet-sessions close --self sid-1" "$CALLS"
+}
+
+@test "a hand start in a shared tmux session matches only its own window" {
+  in_window dotfiles @7
+  ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles" ITEM_WINDOW=@7 run bash "$CHECK" <<<"$(stop_payload)"
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  : > "$CALLS"
+  in_window dotfiles @9
+  ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles" ITEM_WINDOW=@7 run bash "$CHECK" <<<"$(stop_payload sid-2)"
+  assert_success
+  assert_output ''
+  ! grep -q -e "agent-queue claim" -e fleet-sessions "$CALLS"
+  [[ "$(why_log)" == *"sid-2 item-1 item is done but names neither this id nor session lab:dotfiles @9" ]]
+}
+
+@test "a tmux that fails leaves the session unmatched, and the item passes" {
+  in_window dotfiles-agent-5; export TMUX_FAIL=1
+  ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
+  assert_success
+  assert_output ''
+  ! grep -q fleet-sessions "$CALLS"
+  [[ "$(why_log)" == *"names neither this id nor session - -" ]]
+}
+
+@test "a keep verdict on a session matched by its window claims nothing" {
+  in_window dotfiles-agent-5
+  VERDICT="keep: unlanded work: PR #12 open" ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
+  assert_success
+  assert_output ''
+  grep -qxF "fleet-sessions close --self sid-1" "$CALLS"
+  ! grep -q "agent-queue claim" "$CALLS"
 }
 
 @test "negative control: a claude in another tmux session with the same inherited item is not matched" {
@@ -113,7 +151,7 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   assert_success
   assert_output ''
   ! grep -q -e "agent-queue claim" -e fleet-sessions "$CALLS"
-  [[ "$(why_log)" == *"names neither this id nor session lab:dotfiles-agent-6" ]]
+  [[ "$(why_log)" == *"names neither this id nor session lab:dotfiles-agent-6 @1" ]]
 }
 
 @test "a keep or after verdict passes, the shepherd stays the backstop, and the verdict is logged" {
