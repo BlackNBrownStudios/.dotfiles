@@ -356,7 +356,12 @@ load 'common'
   printf '[%s] outcome=WORKED started queue item nowake on the run floor\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
   run cmd_stats --kick 7
   assert_success
-  assert_equal "$(jq -c '[.starts, .p50_s, .p95_s, .max_s, .over_60s, .wakes, .full_window]' <<<"$output")" '[10,50,100,100,4,11,false]'
+  # wakes counts distinct wake epochs in the window; coverage is the whole log's span, so its 9-day-old wake fills 7 days and not 30
+  assert_equal "$(jq -c '[.starts, .p50_s, .p95_s, .max_s, .over_60s, .wakes, .full_window]' <<<"$output")" '[10,50,100,100,4,2,true]'
+  run cmd_stats --kick 30
+  assert_equal "$(jq -c '[.starts, .full_window]' <<<"$output")" '[11,false]'
+  run cmd_stats --kick 7 7
+  assert_failure 2
   run cmd_stats --kick x
   assert_failure 2
   rm "$d/activity.log"

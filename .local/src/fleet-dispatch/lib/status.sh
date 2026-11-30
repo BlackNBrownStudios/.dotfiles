@@ -428,27 +428,27 @@ headroom_last() {
 # in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
 # time minus the wake epoch, so a start's own seconds are inside it (an upper bound on kick-to-start).
 # Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
-# covered_days is the log's span of wake-named lines in the window, because the join exists only since
+# The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
+# NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
+# covered_days is the log's whole span of wake-named lines, because the join exists only since
 # 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
 kick_lag() {
   local days=${1:-7} log
-  case "$days" in '' | *[!0-9]* | 0) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
-  # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { echo '{"error":"agent-proof.sh unreadable"}'; return 1; }
-  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
-  [ -r "$log" ] || { echo '{"error":"kick activity log unreadable"}'; return 1; }
+  case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
+  log="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch-kick/activity.log"
+  [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
   jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
     def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
       | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}
-        | select(.t >= $from)] as $ev
+        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+    | [$all[] | select(.t >= $from)] as $ev
     | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
        max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
-       wakes: ($ev | length), covered_days: (if ($ev | length) == 0 then 0 else (($now - ($ev | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
+       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
     | . + {full_window: (.covered_days >= $days)}' "$log"
 }
 
