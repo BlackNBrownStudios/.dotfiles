@@ -1,10 +1,10 @@
 {
  "plumbing": {
   ".local/src/tmux/tags.sh": "window tags: counts the windows it moves, skips or kills for its own log line",
-  ".local/src/tmux/worktree/lib/gc.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
- ".local/src/tmux/worktree/lib/new.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
- ".local/src/tmux/worktree/lib/repo.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
- ".local/src/tmux/worktree/lib/state.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
+  ".local/src/tmux/worktree/lib/gc.sh": "gc and orphan tallies of this checkout set; no fleet figure",
+  ".local/src/tmux/worktree/lib/new.sh": "the next free worktree slot number; no fleet figure",
+  ".local/src/tmux/worktree/lib/repo.sh": "a repo's own branch and dirty-file counts; no fleet figure",
+  ".local/src/tmux/worktree/lib/state.sh": "the worktrees of one repo and their counts; no fleet figure",
   ".config/waybar/fleet_pulse.sh": "machine liveness from Gatus heartbeats; no hub-core card owns it",
   ".config/waybar/load.sh": "this machine's CPU load",
   ".config/waybar/machines.sh": "the ssh host menu",
