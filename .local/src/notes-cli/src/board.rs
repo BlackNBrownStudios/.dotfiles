@@ -1726,29 +1726,95 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
         rows: Vec<FeedRow>,
     }
     let today = Local::now().date_naive();
+    let feed = IdFeed {
+        today: today.format("%Y-%m-%d").to_string(),
+        rows: rows_with_ids(ids, today)?,
+    };
+    println!("{}", serde_json::to_string(&feed)?);
+    Ok(0)
+}
+
+/// The rows with these ids wherever they sit, in every profile in board order ([`rows_by_id`]).
+fn rows_with_ids(ids: &[String], today: chrono::NaiveDate) -> Result<Vec<FeedRow>> {
     let mut rows = Vec::new();
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
         let Ok(p) = config::resolve(Some(&name)) else {
             continue;
         };
-        let automation = config::automation(&name);
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            for mut r in rows_by_id(&name, &proj, dir, today, ids) {
-                r.automation = automation;
-                rows.push(r);
-            }
+        rows.extend(profile_rows(&p, ids, today));
+    }
+    Ok(rows)
+}
+
+/// The rows of one profile with these ids ([`rows_by_id`]), project by project.
+fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<FeedRow> {
+    let automation = config::automation(&p.name);
+    let mut rows = Vec::new();
+    for (proj, summary) in daily::discover_project_dirs(p) {
+        let Some(dir) = summary.parent() else {
+            continue;
+        };
+        for mut r in rows_by_id(&p.name, &proj, dir, today, ids) {
+            r.automation = automation;
+            rows.push(r);
         }
     }
-    let feed = IdFeed {
-        today: today.format("%Y-%m-%d").to_string(),
-        rows,
+    rows
+}
+
+/// The most dup closes [`work_dropped`] follows, as `agent-queue gate` does (AQ_GATE_DUP_HOPS).
+const DUP_HOPS: usize = 4;
+
+/// Whether the work of row `id` is gone, as `agent-queue gate` reads an `#after/<id>`: the row,
+/// followed through each dup close to the row it was folded into, was dropped, or no row has that
+/// id. Each id is looked for in `p` first, then in every profile (a row id is unique across them).
+/// Open anywhere, or closed done, is not gone; nor is a chain longer than [`DUP_HOPS`], which the
+/// gate names on its own. Why: on 2026-11-29 four sheet copies were dropped `--dup` into their own
+/// dropped agent rows, and the rows gated on the copies waited for good (ar-5747).
+pub(crate) fn work_dropped(p: &Profile, id: &str) -> Result<bool> {
+    let today = Local::now().date_naive();
+    let mut id = id.trim().to_lowercase();
+    for _ in 0..=DUP_HOPS {
+        let ids = std::slice::from_ref(&id);
+        let mut rows = profile_rows(p, ids, today);
+        if rows.is_empty() {
+            rows = rows_with_ids(ids, today)?;
+        }
+        match dropped_or_dup(&rows) {
+            Gone::Kept => return Ok(false),
+            Gone::Dropped => return Ok(true),
+            Gone::Dup(d) => id = d,
+        }
+    }
+    Ok(false)
+}
+
+/// What one id's rows say of its work: kept, dropped, or folded into another row.
+enum Gone {
+    Kept,
+    Dropped,
+    Dup(String),
+}
+
+/// One id's rows read as `agent-queue gate` reads them (rows_state): open, then done, then the
+/// first dup, then dropped; no rows is dropped.
+fn dropped_or_dup(rows: &[FeedRow]) -> Gone {
+    let is_dropped = |r: &FeedRow| {
+        r.marker
+            .as_deref()
+            .is_some_and(|m| m.split_whitespace().any(|t| t == "dropped:"))
     };
-    println!("{}", serde_json::to_string(&feed)?);
-    Ok(0)
+    if rows.iter().any(|r| r.state != "done") {
+        return Gone::Kept;
+    }
+    if rows.iter().any(|r| !is_dropped(r) && r.dup.is_none()) {
+        return Gone::Kept;
+    }
+    match rows.iter().find_map(|r| r.dup.clone()) {
+        Some(d) => Gone::Dup(d.to_lowercase()),
+        None => Gone::Dropped,
+    }
 }
 
 /// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
