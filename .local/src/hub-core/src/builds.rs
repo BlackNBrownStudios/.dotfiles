@@ -17,6 +17,7 @@
 //! | the pass rate       | computed on read (`verdict`, `pass_by_repo`): the one CI pass rate |
 //! | a host's job pass   | computed on read from the job archive (`pass_by_runner`)         |
 //! | a run's jobs        | `$SCHEDULES_JOBS_LEDGER`, else `<state>/ci/jobs.jsonl` (`run_detail`) |
+//! | a run's class, minutes and $ | its ledger row, written by `schedules-sync` from `.config/ci/run-classes.toml`; the per-class totals are computed on read (`totals`) |
 //! | the test quarantine | `$SCHEDULES_QUARANTINE`, else `quarantine.json` beside the ledger (`quarantine`) |
 //! | a run's logged tag  | `$SCHEDULES_RUN_TAGS`, else `run-tags.jsonl` beside the ledger (`schedules-sync run-tags`) |
 
@@ -33,6 +34,9 @@ use crate::releases::Level;
 use crate::run_detail::{self, RunDetail};
 use crate::run_page;
 use crate::table::{Row, Val};
+
+mod totals;
+pub use totals::{class_totals, ClassTotal, Window};
 
 /// How long the ledger keeps a run, and so how far back this section reaches.
 pub const KEEP_DAYS: i64 = 30;
@@ -111,6 +115,14 @@ pub struct Run {
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub url: String,
+    /// What the run is for (`gate`, `full`, `release`, `checks`, `unclassed`, ...), stamped by
+    /// `schedules-sync`; empty on a row written before classes.
+    pub class: String,
+    /// Billed runner minutes over its jobs; none until the run's job record is complete.
+    pub cost_min: Option<f64>,
+    /// Their price at `[rate]`; none until then, and none for a run with a kind that has no rate:
+    /// unknown, never $0.
+    pub cost_usd: Option<f64>,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
     #[serde(skip_deserializing)]
     pub prs: Vec<u64>,
@@ -216,13 +228,13 @@ pub struct RunKey {
 }
 
 impl Row for Run {
-    // `forge`, `event`, `title`, `id` and `pr` filter without a column on the page: the first two
+    // `forge`, `event`, `title`, `id`, `pr` and `cost` filter without a column on the page: the first two
     // are dropdowns, the third is the open row's heading, `id:=` is one run's record
     // (`links::Kind::CiRun`) and `pr:=owner/repo#N` a PR's runs (`Kind::PrRuns`). `release` is the
     // tag the run deployed or ran on (`release_graph`), `-` for the rest.
     const COLUMNS: &'static [&'static str] = &[
-        "started", "state", "repo", "workflow", "branch", "took", "usual", "eta", "owner",
-        "release", "forge", "event", "title", "id", "pr",
+        "started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner",
+        "release", "forge", "event", "title", "id", "pr", "cost",
     ];
     const STATES: &'static [&'static str] = &["all", "running", "queued", "red", "green"];
     const FACETS: &'static [&'static str] = &["repo", "forge", "event", "state"];
@@ -239,6 +251,7 @@ impl Row for Run {
             "repo" => text(&self.project()),
             "forge" => text(&self.forge),
             "workflow" => text(&self.workflow),
+            "class" => text(&self.class),
             "branch" => text(&self.branch),
             "event" => text(&self.event),
             "state" => text(&self.state),
@@ -249,6 +262,7 @@ impl Row for Run {
             "title" => text(&self.title),
             "release" => self.release.as_ref().map_or(Val::None, |r| text(&r.tag)),
             "id" => Val::Text(self.id.to_string()),
+            "cost" => self.cost_usd.map_or(Val::None, Val::Num),
             "pr" => text(&self.pr_refs().join(" ")),
             _ => Val::None,
         }
@@ -287,6 +301,7 @@ impl Row for Run {
             &self.workflow,
             &self.branch,
             &self.event,
+            &self.class,
             &self.owner,
             &self.title,
             &self.sha,
@@ -359,6 +374,8 @@ pub struct Builds {
     /// The counts of the runs tied to a release (`Scope::Release`), taken with `counts`.
     pub released: Counts,
     pub rows: Vec<Run>,
+    /// What each class of run cost over the last 24 hours and the window (`class_totals`).
+    pub class_totals: Vec<ClassTotal>,
     /// Why the ledger or a repo could not be read: a red line, never a silent blank.
     pub errors: Vec<String>,
     /// The run ledger itself could not be read, so no count over `rows` is a count of anything.
@@ -652,6 +669,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     }
     time(&mut out.rows);
     out.counts = Counts::of(&out.rows, now);
+    out.class_totals = class_totals(&out.rows, now);
     out.released = Counts::of(out.rows_in(Scope::Release), now);
     out
 }

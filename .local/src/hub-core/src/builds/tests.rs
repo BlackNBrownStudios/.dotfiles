@@ -859,3 +859,75 @@ fn a_forgejo_job_index_is_the_end_of_its_page_url() {
     assert_eq!(at("https://git.example/o/r/actions/runs/12/jobs/x"), None);
     assert_eq!(at("https://git.example/o/r/actions/runs/12"), None);
 }
+
+#[test]
+fn a_run_row_carries_its_class_and_cost_as_a_filterable_column() {
+    let mut a: serde_json::Value =
+        serde_json::from_str(&line(1, "completed", Some("success"), 600, "a")).unwrap();
+    a["class"] = "gate".into();
+    a["cost_min"] = 12.into();
+    a["cost_usd"] = 0.096.into();
+    let b = line(2, "completed", Some("success"), 300, "b");
+    let (rows, _) = parse(&format!("{a}\n{b}"), NOW);
+    let by = |id| rows.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(
+        (by(1).class.as_str(), by(1).cost_min, by(1).cost_usd),
+        ("gate", Some(12.0), Some(0.096))
+    );
+    assert_eq!(
+        (by(2).val("class"), by(2).val("cost")),
+        (Val::None, Val::None),
+        "no class and no cost are unknown, not $0"
+    );
+    assert_eq!(
+        (by(1).val("class"), by(1).val("cost")),
+        (Val::Text("gate".into()), Val::Num(0.096))
+    );
+    assert!(
+        by(1).text().contains("gate"),
+        "a bare word searches the class"
+    );
+}
+
+#[test]
+fn the_read_totals_each_class_and_the_opened_run_names_its_class_and_cost() {
+    let start = NOW - 3000;
+    let mut gate: serde_json::Value =
+        serde_json::from_str(&line(9, "completed", Some("failure"), 3060, "b")).unwrap();
+    gate["class"] = "gate".into();
+    gate["cost_min"] = 35.into();
+    // One job of the run has no rate, so the ledger leaves the run's own dollars null.
+    gate["cost_usd"] = serde_json::Value::Null;
+    let mut priced = job("shard", "GitHub Actions 3", start, 90);
+    priced["billed_min"] = 2.into();
+    priced["cost_usd"] = 0.016.into();
+    let mut unpriced = job("pool", "x-unity-pool-1", start, 33 * 60);
+    unpriced["billed_min"] = 33.into();
+    unpriced["cost_usd"] = serde_json::Value::Null;
+    let (d, p) = opened(
+        "totals",
+        &[gate.to_string()],
+        &record(9, true, vec![priced, unpriced]),
+    );
+    let read = read(&p, None, NOW);
+    let got = det(&p, &key(9));
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(read.class_totals.len(), 1);
+    assert_eq!(read.class_totals[0].class, "gate");
+    assert_eq!(
+        read.class_totals[0].month.says(),
+        "1 run, 0.6h, 35m no rate"
+    );
+    let got = got.unwrap();
+    assert_eq!(got.class, "gate");
+    let cells: Vec<&str> = got.jobs.iter().map(|j| j.cost_text.as_str()).collect();
+    assert_eq!(cells, ["$0.02", "33m no rate"]);
+    assert_eq!(got.billed_min, 35.0);
+    assert_eq!(got.cost_text, "$0.02 + 33m no rate");
+    assert!(
+        got.header
+            .contains("| class gate | cost $0.02 + 33m no rate | tested"),
+        "{}",
+        got.header
+    );
+}
