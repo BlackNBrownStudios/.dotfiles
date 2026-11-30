@@ -98,13 +98,15 @@ run_entries() {
   done
 }
 
-# The global doc set: what loads into, or is pointed at by, every session.
+# The global doc set: what loads into, or is pointed at by, every session, plus the public
+# repo's own docs/ and path-scoped .claude/rules, which no other check reads.
 # Memory dirs exist once per config dir (~/.claude, ~/.claude-personal, ...) but
 # resolve to one tree, so they are deduped by real path.
 doc_set() {
   # readlink -e drops missing paths and unmatched globs; -f below drops directories.
   if [ -n "${DRIFT_DOCS:-}" ]; then printf '%s\n' "$DRIFT_DOCS"
-  else printf '%s\n' "$CLAUDE_MD" "$PUB/CLAUDE.md" "$PRIV/AGENTS.md" \
+  else printf '%s\n' "$CLAUDE_MD" "$PUB/CLAUDE.md" "$PUB/AGENTS.md" "$PRIV/AGENTS.md" \
+    "$PUB"/docs/*.md "$PUB"/docs/*/*.md "$PUB"/.claude/rules/*.md \
     "$HOME"/.local/src/docs/*.md "$AGENTCTL_DIR"/*.md \
     "$HOME"/.agent/anchors/*.md "$HOME"/.agent/lessons/*.md \
     "$HOME"/.claude*/projects/*/memory/*.md
