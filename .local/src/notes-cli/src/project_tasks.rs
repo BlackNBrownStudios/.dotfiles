@@ -3089,7 +3089,7 @@ pub fn drop(
     lane: Lane,
     children: Option<&Children>,
 ) -> Result<i32> {
-    let stamp = drop_stamp(why, dup)?;
+    let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
     // Read before any write, so the report cannot fail once the row is closed.
     let waiters = match (dup, sheet_and_content(p, name, lane)?) {
         (None, Some((_, content))) => {
@@ -6411,7 +6411,7 @@ Version: v0.0.1
 }
 
 #[cfg(test)]
-mod inbox_tests {
+pub(crate) mod inbox_tests {
     use super::*;
 
     /// [`super::near_twin`] for a line from no session (no `#from/` item to have siblings of).
@@ -6419,10 +6419,10 @@ mod inbox_tests {
         super::near_twin(content, text, None)
     }
 
-    struct Vault {
+    pub(crate) struct Vault {
         root: PathBuf,
-        p: Profile,
-        log: Logger,
+        pub(crate) p: Profile,
+        pub(crate) log: Logger,
     }
 
     impl Drop for Vault {
@@ -6827,7 +6827,7 @@ mod inbox_tests {
     }
 
     /// A vault with one project, `scratch`, whose sheet holds `inbox` and `tasks`.
-    fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
+    pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
         let root = std::env::temp_dir().join(format!("notes-inbox-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let dir = root.join("projects/scratch");
@@ -8236,7 +8236,7 @@ mod inbox_tests {
 
     /// The row carrying `id` on the sheet `v` reads, or in the agent
     /// versions note the sweep rolls a dropped row into.
-    fn row_of(v: &Vault, id: &str) -> String {
+    pub(crate) fn row_of(v: &Vault, id: &str) -> String {
         let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
         let text = v.read() + &fs::read_to_string(note).unwrap_or_default();
         text.lines()
@@ -8272,7 +8272,7 @@ mod inbox_tests {
         let err = go("sc-3", None).unwrap_err().to_string();
         assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
         let err = go("sc-9", None).unwrap_err().to_string();
-        assert!(err.contains("sc-9 is no open row"), "{err}");
+        assert!(err.contains("sc-9 has no row"), "{err}");
         assert_eq!(v.read(), before, "a refusal writes nothing");
 
         assert_eq!(go("sc-4", None).unwrap(), 0);

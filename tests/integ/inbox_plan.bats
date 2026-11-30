@@ -98,6 +98,29 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial '1 held by the door allowance'
 }
 
+@test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
+  printf 'intake_daily_cap = 1\n' | cat - "$NOTES_CONFIG" >"$NOTES_CONFIG.new" && mv "$NOTES_CONFIG.new" "$NOTES_CONFIG"
+  agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
+  # The cap holds an unattended writer only, and the runner is one by its AGENTCTL_NAME.
+  AGENTCTL_NAME=inbox-plan run "$PLAN"
+  assert_success
+  assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"
+  assert_output --partial 'planned 1, split into 1 rows, refused 0'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --regexp 'docs\(brand\): the brand guide #size/m .*#of/sc-1'
+  assert_output --partial '  split: 1 rows under sc-1'
+  assert_output --partial '  held split: feat(brand): the logo set #size/s'
+  refute_output --partial 'split: 2 rows'
+  refute_output --regexp '^- \[ \] feat\(brand\): the logo set'
+  # The lines sit under sc-1 itself, not under the child whose text names #of/sc-1.
+  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
+  assert_output --partial '  split: 1 rows under sc-1'
+  assert_output --partial '  held split: feat(brand): the logo set #size/s'
+  run record
+  assert_output --partial '1 held by the daily cap'
+}
+
 @test "door allowance: a door with its day spent holds every split row, and one whose rows shipped has room (negative control)" {
   door_filed inbox-plan 8
   agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'

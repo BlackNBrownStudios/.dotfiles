@@ -112,8 +112,7 @@ AFTER_MERGE_FILE=.agent-land/after-merge
 # (75, agent-queue's LOCK_BUSY) wrote nothing, so a retry is safe, and each attempt already waits
 # out agent-queue's own lock window, so there is no pause here. Without it one busy window left a
 # merged PR with no item record (#1074 needed 4 runs, 2026-11-14).
-# Only the last attempt's stderr is passed on: a caller that reads `2>&1` as one answer (show --json)
-# must not find a failed attempt's lock line in it.
+# Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
 QUEUE_BUSY=75
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}"
 aq_retry() {
@@ -126,6 +125,15 @@ aq_retry() {
   done
   [ -z "$err" ] || printf '%s\n' "$err" >&2
   return "$rc"
+}
+
+# land_item_json -> $item's JSON from agent-queue show on stdout; its stderr is read apart and passed
+# on to ours, so a warning it prints (a plan phase line that moved) never lands in the JSON jq reads.
+land_item_json() {
+  local err rc=0
+  { err=$(aq_retry show "$item" --json 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+  [ "$rc" -eq 0 ] || fail item "agent-queue show: $(lastline "$err")"
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
 }
 
 # Until a CI job starts, a PR reports no checks, and GitHub has no event for the first one: that
@@ -1307,7 +1315,7 @@ link_task_row() {
   [ -n "$hit" ] || { echo "item-row: Task: $task_id is not one open row on any board, left unlinked"; return 0; }
   IFS=$'\t' read -r prof proj lane <<<"$hit"
   out=$(aq_retry set "$item" "row=$proj:$task_id" "lane=$lane" "profile=$prof" 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
 }
@@ -2119,7 +2127,7 @@ case "$done_as" in
   fi
   # Re-read so earlier partial landings survive, including a re-run of this PR.
   # closing_pr owns a failed board step even when it is the second PR in the list.
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
@@ -2158,7 +2166,7 @@ more)
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! out=$(aq_retry claim "$item" 2>&1); then
     echo "item: could not record this session on $item: $(lastline "$out")" >&2
   fi
-  it=$(aq_retry show "$item" --json 2>&1) || fail item "agent-queue show: $(lastline "$it")"
+  it=$(land_item_json) || exit 1
   landed_by
   out=$(aq_retry set "$item" "pr=$(jq -r .pr <<<"$it") $pr_ref" "merged=$(jq -r '.merged // ""' <<<"$it") $merged" "${lb[@]}" 2>&1) ||
     fail item "$(lastline "$out")"
