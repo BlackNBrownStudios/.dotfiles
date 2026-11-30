@@ -405,12 +405,12 @@ function relPipeline(p, tag = "h2") {
   const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
     `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${p.note ? `<div class="cline muted">${esc(p.note)}</div>` : ""}</div>`;
   // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
-  const vs = (t) => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
-  const cell = (t) => `<td class="n">${esc(t.took_text)}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
+  const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
+  const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
   const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
     `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
   const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th>` +
-    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${wf}</tr>${trows}</table></div>`;
+    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>${trows}</table></div>`;
   return pipe + cuts + timings;
 }
 function releasePage() {

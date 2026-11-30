@@ -287,11 +287,25 @@ fn took_of(r: &Run) -> Option<i64> {
     r.done().then_some(r.took).flatten()
 }
 
-/// How long a started run sat before a runner took it.
+/// How long a started run sat before a runner took it. A re-run keeps its first attempt's
+/// `created_at`, so its wait is unknown: measured from there it would hold the whole first attempt.
 fn wait_of(r: &Run) -> Option<i64> {
+    if r.attempt > 1 {
+        return None;
+    }
     let began = r.started_at.as_deref().and_then(crate::fleet::ts)?;
     let made = crate::fleet::ts(&r.created_at)?;
     Some((began - made).max(0))
+}
+
+/// When a run's work began for the cut's clock: a re-run's first attempt began at its `created_at`,
+/// so a cut that was re-run reads as long as it took to ship.
+fn began_of(r: &Run) -> i64 {
+    if r.attempt > 1 {
+        crate::fleet::ts(&r.created_at).map_or(r.started, |c| c.min(r.started))
+    } else {
+        r.started
+    }
 }
 
 /// First start to last end of a cut's runs; none while any is live, or with no run.
@@ -303,7 +317,7 @@ fn wall_of(rs: &[&Run]) -> Option<i64> {
         .iter()
         .filter_map(|r| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .max()?;
-    let start = rs.iter().map(|r| r.started).min()?;
+    let start = rs.iter().map(|r| began_of(r)).min()?;
     Some((end - start).max(0))
 }
 
@@ -343,9 +357,9 @@ fn timed(rs: &[&Run], workflows: &[String], older: &[&Vec<&Run>]) -> Vec<Timing>
         .collect()
 }
 
-/// The runner wait of every run of a cut, summed; none when any run has not started or none ran.
+/// The runner wait of a cut's runs that have one, summed; none when no run has one.
 fn wait_sum(rs: &[&Run]) -> Option<i64> {
-    let waits = rs.iter().map(|r| wait_of(r)).collect::<Option<Vec<_>>>()?;
+    let waits: Vec<i64> = rs.iter().filter_map(|r| wait_of(r)).collect();
     (!waits.is_empty()).then(|| waits.iter().sum())
 }
 
@@ -367,7 +381,10 @@ fn cut_rows(
                 .collect();
             let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().collect();
             let wall = wall_of(rs);
-            let before = older.iter().find_map(|o| wall_of(o));
+            let before = older
+                .iter()
+                .find(|o| !o.is_empty())
+                .and_then(|o| wall_of(o));
             Cut {
                 tag: s.tag.clone(),
                 at_text: s.at_text.clone(),
@@ -816,14 +833,20 @@ mod tests {
         let (new, old) = (&p.cuts[0], &p.cuts[1]);
         assert_eq!(new.times[0].took_text, "11m40");
         assert_eq!(new.times[0].vs_text, "+1m40");
-        assert_eq!(new.times[0].wait_text, "30s");
+        assert_eq!(
+            new.times[0].wait_text, "-",
+            "a re-run has no wait of its own"
+        );
         assert_eq!(new.times[0].attempts, 2, "a re-run says so");
         assert_eq!(new.times[1].vs_text, "-", "no older cut ran iOS");
         assert_eq!(new.times[1].attempts, 1);
-        // First start t+1030 (builds), last end t+1730 (builds).
-        assert_eq!(new.wall, Some(700));
-        assert_eq!(new.wait_text, "2m");
-        assert_eq!(new.wall_vs_text, "+1m40");
+        // The re-run builds began at its first attempt's creation, t+1000; the last end is t+1730.
+        assert_eq!(new.wall, Some(730));
+        assert_eq!(
+            new.wait_text, "1m30",
+            "the re-run's wait is left out of the sum"
+        );
+        assert_eq!(new.wall_vs_text, "+2m10");
         assert_eq!(old.wall, Some(600));
         assert_eq!(
             old.wall_vs_text, "-",
@@ -834,7 +857,7 @@ mod tests {
             "a workflow the cut did not run"
         );
         let text = lines(&p).join("\n");
-        assert!(text.contains("wall 11m40 +1m40"), "{text}");
+        assert!(text.contains("wall 12m10 +2m10"), "{text}");
     }
 
     #[test]
