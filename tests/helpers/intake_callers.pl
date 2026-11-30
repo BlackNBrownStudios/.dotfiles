@@ -3,18 +3,28 @@
 # one path a line, relative to <root>. tests/unit/agent_queue/queue_doc.bats holds each one to a row of
 # QUEUE.md "Intake channels". A hit is a call, not text about one: a comment, a message in quotes
 # and a hint with a <placeholder> argument are skipped, and so is notes-cli, which implements the writer.
+#
+# intake_callers.pl --exit4 <root>: the `file:line` of each `ptask add` that dies on a nonzero exit
+# (`|| die`, `|| fail`, `|| exit N`, `|| return N`). The writer's exit 4 means "sent to the outbox", which
+# is filed, so a caller that must not fail on it lists the exits it takes (`case $?` or `|| rc=$?`);
+# QUEUE.md "Intake channels" ("a caller reads exit 4 as filed"). A direct filer that needs the row's id marks its
+# line `# exit4-ok: <why>`.
 use strict;
 use warnings;
 use File::Find;
 
-my $root = shift or die "usage: intake_callers.pl <root>\n";
+my $exit4 = @ARGV && $ARGV[0] eq "--exit4" ? shift : 0;
+my $root = shift or die "usage: intake_callers.pl [--exit4] <root>\n";
 my @dirs = grep { -d "$root/$_" } qw(.local/bin .local/lib .local/src .claude/hooks .claude/skills .config/hunk);
 my $skip_file = qr{\.(md|json|jsonl|conf|toml|example|tsv|ya?ml|pyc|lock|svg)$};
 my $skip_dir  = qr{(^|/)(notes-cli|target|node_modules|__pycache__|\.git)(/|$)};
 my $env  = qr/(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)*/;
-my $cmd  = qr/(?:agent-queue(?:\s+-\S+)*|"?\$AQ"?|_board|notes(?:\s+--profile\s+\S+)?\s+ptask|np\s+\S+|\$BENCH_NOTES_CMD|ptask)\b[^;&|#]*?(?<![-\w])add\b/;
+my $cmd  = qr/(?:agent-queue(?:\s+-\S+)*|"?\$AQ"?|_board|notes(?:\s+--profile\s+\S+)?\s+ptask|np\s+\S+|\$BENCH_NOTES_CMD|"?\$NOTES"?\s+ptask|ptask)\b[^;&|#]*?(?<![-\w])add\b/;
 my $sh   = qr/(?:^|[;&|({]|\$\(|\b(?:then|do|else)\b)\s*$env$cmd/;
 my $argv = qr/"ptask"[^#]*"add"|argv\(&\["add"|"ptask", &w\.project|"agent-queue"\s*,\s*"add"/;
+
+my $ptask = qr/ptask|_board|\$NOTES|\$BENCH_NOTES_CMD|\bnp\s/;
+my $dies  = qr/\|\|\s*(?:die|fail|exit\s+[1-9]|return\s+[1-9])\b/;
 
 my %seen;
 find({ no_chdir => 1, wanted => sub {
@@ -24,6 +34,11 @@ find({ no_chdir => 1, wanted => sub {
     while (my $l = <$fh>) {
         next if $l =~ m{^\s*(?:#|//|\*|///)};
         next if $l =~ /<[a-z][a-z0-9 -]*>/;
+        if ($exit4) {
+            (my $at = "$f:$.") =~ s{^\Q$root\E/}{};
+            $seen{$at} = 1 if $l =~ $sh && $l =~ $ptask && $l =~ $dies && $l !~ /# exit4-ok:/;
+            next;
+        }
         if ($l =~ $argv) { $seen{$f} = 1; last }
         while ($l =~ /($sh)/g) {
             if ($1 =~ /^\$\(/) { $seen{$f} = 1; last }
