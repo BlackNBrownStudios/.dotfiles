@@ -864,6 +864,29 @@ commit_tag() {
   assert_output --partial 'no checkout'
 }
 
+@test "released: one git process a tag, never one a commit, however many shas it is given" {
+  # Each sha ran its own cat-file and `tag --contains`: 605 merges took minutes of a fleet-bench
+  # chain count and held the Sentinel pass past every recheck's wait (2026-11-30).
+  local shas=() i real
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    echo "$i" >> "$CLONE/log.txt"; git -C "$CLONE" add -A; GIT_COMMITTER_DATE="@$((1700000000 + i * 100)) +0000" git -C "$CLONE" commit -qm "c$i (#$i)"; shas+=("$(git -C "$CLONE" rev-parse HEAD)")
+    [ $((i % 4)) -ne 0 ] || git -C "$CLONE" tag "web-v1.$i.0"
+  done
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitlog"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/gitlog/calls"\nexec "%s" "$@"\n' "$SANDBOX" "$real" > "$SANDBOX/gitlog/git"
+  chmod +x "$SANDBOX/gitlog/git"
+  PATH="$SANDBOX/gitlog:$PATH" run "$RS" released web "${shas[@]}"
+  assert_success
+  assert_equal "$(grep -c '"tag":"web-v1.4.0"' <<<"$output")" 4
+  assert_equal "$(grep -c '"tag":null' <<<"$output")" 0
+  refute_line --partial '"error"'
+  # three tags walked, so a handful of calls for twelve shas, and no per-commit lookup
+  run grep -c -- '--contains' "$SANDBOX/gitlog/calls"
+  assert_output 0
+  [ "$(wc -l < "$SANDBOX/gitlog/calls")" -lt 12 ] || fail "$(cat "$SANDBOX/gitlog/calls")"
+}
+
 @test "released: a commit a partial clone lacks is an error read locally, never fetched from its promisor remote" {
   ship "first (#1)" web-v1.0.0
   b=$(git -C "$CLONE" rev-parse HEAD)
