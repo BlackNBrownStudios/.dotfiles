@@ -74,19 +74,29 @@ for a in "$@"; do
     esac
 done
 
+AGENT_WEB="${AGENT_WEB_URL:-http://127.0.0.1:8790}"
+
+# web_key -> rc 0 and the curl options that send agent-web's widget key as a bearer header, one a
+# line, when the key file holds a key of token characters. curl reads the key from the file itself
+# (--variable), so it is never in argv.
+web_key() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/widget.token" key
+    key="$(cat "$f" 2>/dev/null)" || return 1
+    # A key with anything but token characters (a newline inside it) would forge a second header.
+    case "$key" in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    command -v curl >/dev/null 2>&1 || return 1
+    printf '%s\n' --variable "key@$f" --expand-header 'Authorization: Bearer {{key:trim}}'
+}
+WEB_AUTH=()
+mapfile -t WEB_AUTH < <(web_key)
+
 # Tilecast push: a poke to agent-web, which pushes "fetch now" to the phone widget when what it
 # draws changed, at most once every 30s (agent-web src/push.rs). It goes before the broker check,
 # since it needs no broker, and in the background with a short timeout, so a stopped agent-web
-# never slows a hook. No widget key, no poke. The key goes on stdin, out of argv.
+# never slows a hook. No widget key, no poke.
 poke_widget_push() {
-    local key
-    key="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/widget.token" 2>/dev/null)" || return 0
-    # A key with anything but token characters would break the quoted config line below.
-    case "$key" in "" | *[!A-Za-z0-9_-]*) return 0 ;; esac
-    command -v curl >/dev/null 2>&1 || return 0
-    printf 'header = "Authorization: Bearer %s"\n' "$key" |
-        curl -sS -o /dev/null -m 2 -X POST -K - "${AGENT_WEB_URL:-http://127.0.0.1:8790}/widget/push-send" \
-            >/dev/null 2>&1 &
+    [ "${#WEB_AUTH[@]}" -gt 0 ] || return 0
+    curl -sS -o /dev/null -m 2 -X POST "${WEB_AUTH[@]}" "$AGENT_WEB/widget/push-send" >/dev/null 2>&1 &
 }
 [ "$mode" = dry ] || poke_widget_push
 
@@ -242,10 +252,13 @@ bar_lines() {
         printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
 }
 
-# cards_lines <fd> -> the summary/cards lines for `hub cards --json --figures` read from <fd>: Home's
-# cards as the widget document /widget.json serves plus `figures`, their whole numbers by name, so every
-# figure on a snapshot surface is hub-core's own and carries `updated_at`. The document rides as
-# attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
+# cards_lines <fd> -> the summary/cards lines for agent-web's `/widget.json?figures=true` read from <fd>:
+# Home's cards as the widget document plus `figures`, their whole numbers by name, so every figure on a
+# snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
+# (about 0.1s); a cold `hub cards --json --figures` took 43s and 67 CPU-s at load 45, past
+# READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
+# send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
+# The document rides as attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
 # mqtt_figures_<tab>_<label>, which the waybar agents and health chips read; the queue chip reads the
 # document itself. No sections, no lines.
 cards_lines() {
@@ -270,14 +283,14 @@ feed_lines() {
 snapshot() {
     local f name st dfd='' ofd='' cfd='' bfd=''
 
-    # The slow readers (fleet-dispatch stats, hub phone, hub bar, hub cards: 2s to 21s at load, each capped
+    # The slow readers (fleet-dispatch stats, hub phone, hub bar, agent-web's cards: 2s to 21s at load, each capped
     # at READER_TIMEOUT) start here and run while the runner and watch loops do, so a run costs the slowest,
     # not the sum (ar-1753). A run within READER_TTL of a reader's last send repeats that send: hooks fire
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
     bar_here && slow_reader bfd summary/bar hub bar --json
-    bar_here && slow_reader cfd summary/cards env PROM_TIMEOUT=3 hub cards --json --figures
+    bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
     for f in "$CONFIG_DIR"/*.conf; do

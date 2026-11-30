@@ -71,6 +71,15 @@ srcs() {
   printf '%s\n' "$rows" > "$NOTES_FIXTURE/sources.json"
 }
 
+# A harness's `ready` as the real map states it (lib launch-ready.sh): a Claude TUI pane waits on the text its mode shows,
+# a headless run takes its brief as an argument. JSON, for jq --argjson or spliced into a jq program.
+READY_TUI='{"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on", "plan": "plan mode on"}}'
+READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}'
+
+# The tests dir, from this file's own place: queue_job_item.bats in tests/unit loads these fixtures too, so a path
+# relative to BATS_TEST_DIRNAME would differ per loader.
+FD_TESTS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
+
 setup() {
   # By this file's own path: a test one level up (queue_job_item.bats) loads it too.
   local tests_dir
@@ -138,6 +147,9 @@ setup() {
   # (dropped_tools) and adds no telemetry unless a test stubs getent to say it is on the LAN.
   mkdir -p "$HOME/.config/shared-hooks"
   cp "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"
+  # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
+  mkdir -p "$HOME/.config/agentctl"
+  jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
@@ -819,16 +831,17 @@ harness_ready() {
   game_ready
   printf 'sk-test\n' > "$SANDBOX/eval.key"
   printf 'sk-paid\n' > "$SANDBOX/paid.key"
-  jq -n --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
+  jq -n --argjson tui "$READY_TUI" --argjson none "$READY_NONE" --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
     gateway: {url: "https://gw.test", key_file: $k},
     capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"},
       unity_gate: {stack: "unity", why: "a unity PR needs the CI gate line"}},
     harnesses: {
-      "claude-lazer": {source: "eval", capabilities: ["code_review", "unity_gate"], timeout_min: 180, models: {sonnet: "sonnet"}},
-      opencode: {source: "eval", end_classifier: "opencode", headless: true, config: $c, timeout_min: 180, models: {sonnet: "litellm/claude-sonnet-5", qwen: "litellm/code (qwen-3-coder)"}},
-      paid: {launcher: "opencode", source: "paid", end_classifier: "opencode", headless: true, metered: true, config: $gc, key_file: $gk, timeout_min: 180, models: {glm: "litellm/reasoning (glm-5.3)"}},
-      codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
-      "claude-cloud": {launcher: "claude-cloud", capabilities: ["code_review"], timeout_min: 90, models: {cloud: "cloud"}}}}' > "$SANDBOX/harnesses.json"
+      claude: {ready: $tui},
+      "claude-lazer": {ready: $tui, source: "eval", capabilities: ["code_review", "unity_gate"], timeout_min: 180, models: {sonnet: "sonnet"}},
+      opencode: {ready: $none, source: "eval", end_classifier: "opencode", headless: true, config: $c, timeout_min: 180, models: {sonnet: "litellm/claude-sonnet-5", qwen: "litellm/code (qwen-3-coder)"}},
+      paid: {ready: $none, launcher: "opencode", source: "paid", end_classifier: "opencode", headless: true, metered: true, config: $gc, key_file: $gk, timeout_min: 180, models: {glm: "litellm/reasoning (glm-5.3)"}},
+      codex: {ready: $none, source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
+      "claude-cloud": {ready: $none, launcher: "claude-cloud", capabilities: ["code_review"], timeout_min: 90, models: {cloud: "cloud"}}}}' > "$SANDBOX/harnesses.json"
   export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"
   # The kinds route() keeps off a headless harness, at the path the script reads by default.
   mkdir -p "$HOME/.config/fleet-bench"
