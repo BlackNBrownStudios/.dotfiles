@@ -999,7 +999,14 @@ cmd_liveness() {
 }
 
 # pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE.
+# A reason that starts with a dash is a flag, never a reason: -h/--help prints the usage and any
+# other flag is refused, both without pausing. Why: a session's `agentctl pause --help` paused
+# the whole fleet with the reason "--help" and stopped dispatch (2026-11-30).
 cmd_pause() {
+    case "${1:-}" in
+        -h|--help) printf 'usage: agentctl pause [reason]   (undo: agentctl resume)\n'; return 0 ;;
+        -*) die "pause: unknown flag $1; usage: agentctl pause [reason]" ;;
+    esac
     printf '%s%s\n' "$(date -Is)" "${1:+ $*}" > "$PAUSE_FILE"
     printf 'agentctl: paused - no oneshot runner starts until: agentctl resume\n'
     local n crit=()
