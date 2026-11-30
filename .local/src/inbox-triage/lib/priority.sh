@@ -30,7 +30,7 @@ priority_batch() {
   local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
   local -a ids raws cur curwhy st redo=()
   mapfile -t ids < <(jq -r '.[] | .id // "line \(.line)"' <<<"$batch")
-  mapfile -t raws < <(jq -r '.[] | if .id == null then .raw else "" end' <<<"$batch")
+  mapfile -d '' -t raws < <(jq -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$batch")
   mapfile -t cur < <(jq -r '.[] | if .untriaged then "" else .priority end' <<<"$batch")
   mapfile -t curwhy < <(jq -r '.[] | .prio_why // ""' <<<"$batch")
   mapfile -t st < <(jq -r '.[] | .state' <<<"$batch")
@@ -73,21 +73,18 @@ priority_batch() {
     # The ingest record names the writer inbox-priority, whoever ran the pass: judge-eval scores
     # these tags as that lane's verdicts (SCORE=priority-kept), so a session or queue item must not
     # take the credit, and the triager's own score must not count them.
-    if [ -n "${raws[n - 1]}" ]; then
-      AGENTCTL_NAME=inbox-priority AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' \
-        pt "$p" "$lane" --exact tag --why "$why" -- "${raws[n - 1]}" && TAGGED=$((TAGGED + 1))
-    else
-      AGENTCTL_NAME=inbox-priority AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' \
-        pt "$p" "$lane" tag --why "$why" "${ids[n - 1]}" && TAGGED=$((TAGGED + 1))
-    fi
+    local -a sel=(tag --why "$why" "${ids[n - 1]}")
+    [ -z "${raws[n - 1]}" ] || sel=(--exact tag --why "$why" -- "${raws[n - 1]}")
+    AGENTCTL_NAME=inbox-priority AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' \
+      pt "$p" "$lane" "${sel[@]}" && TAGGED=$((TAGGED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   [ "${#redo[@]}" -gt 0 ] || return 0
   # The second ask is smaller than the batch budget_batch sized, so a cap on it is not the batch's:
   # its rows wait for the next pass, and the batch is not asked again smaller.
   local r=0
-  priority_batch "$p" "$lane" "$(jq -c --argjson i "$(printf '%s\n' "${redo[@]}" | jq -sc .)" '[.[$i[]]]' <<<"$batch")" again || r=$?
-  [ "$r" = "$CALLS_RC_CAPPED" ] && return 0
+  priority_batch "$p" "$lane" "$(jq -c '. as $b | [$ARGS.positional[] | $b[tonumber]]' --args "${redo[@]}" <<<"$batch")" again || r=$?
+  [ "$r" != "$CALLS_RC_CAPPED" ] || r=0
   return "$r"
 }
 

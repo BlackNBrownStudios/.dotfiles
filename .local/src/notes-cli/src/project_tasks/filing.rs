@@ -538,11 +538,8 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
         .into_iter()
         .filter(|t| gate_kind(&t.to_lowercase()).is_some_and(|k| !set.contains(&k)))
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")));
-    let own = md::task_priority(old).map(|t| t.trim_start_matches('#'));
-    if typed.iter().any(|t| {
-        t.starts_with(crate::reasons::TAG)
-            || (md::is_priority(t) && Some(t.to_lowercase().as_str()) != own)
-    }) {
+    let repriced = md::task_priority(new).is_some_and(|p| Some(p) != md::task_priority(old));
+    if repriced || typed.iter().any(|t| t.starts_with(crate::reasons::TAG)) {
         return out;
     }
     crate::reasons::tags_of(old)
