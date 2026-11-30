@@ -10,7 +10,7 @@
 # A job no online runner can take (hub ci's red lines) is the hover's first line under the parts.
 # Hover: the title with each CI node's cells (BAR of them, the fuller of its booked CPU and memory
 # shares, a part cell as an eighth block on the dim colour, the rest dim), then the board's head
-# line less its runner count (jobs running in runs, runs and jobs waiting, when the queue drains, the
+# line less its runner count (jobs running, GitHub-hosted ones too, runs and jobs waiting, when the queue drains and which pool last, the
 # CPU the CI nodes use, the units booked of the CI pool, done in 1h and 5h once reported, each with its
 # pass rate, done in 24h, every pass rate painted red under 70% and amber under 90%), the ci domain's
 # parts and why runner rows may be short (or that the cluster pods are unread), the jobs no online
@@ -120,10 +120,10 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
   | (.red // []) as $nobody
   | .glance as $g
   | ((if $g.runs == null then "\($g.busy) running, \($g.queued) queued"
-      else "\($g.busy) jobs running in \($g.runs.running) runs, \($g.runs.waiting) runs (\($g.queued) jobs) waiting" end)
+      else "\($g.busy) jobs running, \($g.runs.waiting) runs (\($g.queued) jobs) waiting" end)
      + (if $g.queued > 0 and $g.oldest != null then " (oldest \($g.oldest | dur))" else "" end)
      + (if $g.drain == null then ""
-        elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h"
+        elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h" + (if ($g.drain.pool // "") == "" then "" else " (\($g.drain.pool | esc) last)" end)
         else ", drain - (\($g.drain.why // "no pace"))" end)
      + (if $g.cpu == null then "" else ", CPU used \($g.cpu.used | round)/\($g.cpu.cores | round) cores (\($g.cpu.used / $g.cpu.cores * 100 | round)%)" end)
      + (if $g.units == null then "" else ", \($g.units.brief)" end)
@@ -201,7 +201,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
            else "Unity \($g.unity.running) running of \($g.unity.max) max ("
              + ($g.unity.sets | map("\(.name) \(.running)/\(.max)") | join(", ") | esc) + ")\n" end)
         + (if ($g.hosted // []) == [] then ""
-           else "github-hosted: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
+           else "github-hosted running: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),
       class: "ok"
     }

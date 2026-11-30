@@ -32,7 +32,7 @@ const LONG_RUN_SECS: i64 = 3600;
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
 /// The pool the exporter files a job GitHub runs on its own runners under.
-const HOSTED: &str = "github-hosted";
+pub const HOSTED: &str = "github-hosted";
 
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
@@ -492,6 +492,13 @@ pub struct Hosted {
     pub n: u32,
 }
 
+/// The jobs GitHub's own runners run now over every repo (`github_hosted_jobs_running`): the
+/// github-hosted kind's RUNNING, so the head counts them. The series keeps only repos above 0, so
+/// none read is 0.
+pub fn hosted_running(infra: &Infra) -> u32 {
+    hosted(infra).iter().map(|h| h.n).sum()
+}
+
 /// GitHub's own runners running jobs now, by repo, the most first.
 fn hosted(infra: &Infra) -> Vec<Hosted> {
     let mut out: Vec<Hosted> = infra
@@ -606,8 +613,8 @@ impl Glance {
     pub fn head(&self, dur: impl Fn(i64) -> String) -> String {
         let mut s = match self.runs {
             Some(r) => format!(
-                "{} jobs running in {} runs, {} runs ({} jobs) waiting",
-                self.busy, r.running, r.waiting, self.queued
+                "{} jobs running, {} runs ({} jobs) waiting",
+                self.busy, r.waiting, self.queued
             ),
             None => format!("{} running, {} queued", self.busy, self.queued),
         };
@@ -616,7 +623,12 @@ impl Glance {
         }
         if let Some(d) = &self.drain {
             s += &match (d.secs, &d.why) {
-                (Some(t), _) => format!(", drains in ~{} at {} jobs/h", dur(t), d.per_hour),
+                (Some(t), _) => format!(
+                    ", drains in ~{} at {} jobs/h ({} last)",
+                    dur(t),
+                    d.per_hour,
+                    d.pool
+                ),
                 (None, why) => format!(", drain - ({})", why.as_deref().unwrap_or("no pace")),
             };
         }
@@ -664,6 +676,8 @@ pub struct Drain {
     pub secs: Option<i64>,
     /// Jobs per hour the pool that drains last finished in the last hour (all queued pools when none has a pace).
     pub per_hour: u32,
+    /// The pool that drains last, whose pace `per_hour` is; empty when no pool has a pace.
+    pub pool: String,
     pub why: Option<String>,
 }
 
@@ -780,7 +794,7 @@ pub fn glance(infra: &Infra) -> Glance {
             .find(|p| p.pool == crate::machines::LOCAL_POOL)
             .and_then(|p| p.running)
             .unwrap_or(0.0) as u32;
-        infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates
+        infra.machines.iter().map(|m| m.busy).sum::<u32>() + gates + hosted_running(infra)
     } else {
         infra.pools.iter().filter_map(|p| p.running).sum::<f64>() as u32
     };
@@ -977,17 +991,19 @@ fn drain(infra: &Infra) -> Option<Drain> {
         return Some(Drain {
             secs: None,
             per_hour,
+            pool: String::new(),
             why: Some(why.join("; ")),
         });
     }
     // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
-    let (secs, per_hour) = queued
+    let (secs, per_hour, pool) = queued
         .iter()
-        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?)))
-        .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+        .filter_map(|p| Some((p.waiting? / p.done_1h? * HOUR_SECS, p.done_1h?, p.pool.as_str())))
+        .fold((0.0, 0.0, ""), |a, b| if b.0 > a.0 { b } else { a });
     Some(Drain {
         secs: Some(secs as i64),
         per_hour: per_hour as u32,
+        pool: pool.into(),
         why: None,
     })
 }
@@ -2811,7 +2827,7 @@ mod tests {
         assert_eq!((g.done_1h, g.done_5h, g.done), (Some(2), Some(10), 24));
         assert_eq!(
             g.head(dur),
-            "1 running, 2 queued (oldest 15m), drains in ~60m at 2 jobs/h, 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
+            "1 running, 2 queued (oldest 15m), drains in ~60m at 2 jobs/h (unity last), 3/3 runners up, 2 done 1h, 10 done 5h, 24 done 24h, 50% passed"
         );
         let unity = g.kinds.iter().find(|k| k.kind == "unity").unwrap();
         assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
@@ -3213,6 +3229,32 @@ mod tests {
         assert_eq!(g.busy, 2);
     }
 
+    /// GitHub's own runners' jobs running are the github-hosted kind's RUNNING and so part of the
+    /// head, which still equals the KIND column summed.
+    #[test]
+    fn hosted_jobs_running_count_in_the_head_and_the_kind_row() {
+        let mut i = crate::machines::tests::fleet();
+        i.instant.insert(
+            "hosted",
+            series(vec![
+                (json!({"repo": ".dotfiles"}), "32"),
+                (json!({"repo": "web"}), "8"),
+            ]),
+        );
+        i.derive();
+        let g = &i.ci.glance;
+        assert_eq!(running_of(g, HOSTED), 40);
+        let kinds: u32 = g.kinds.iter().filter_map(|k| k.running).sum::<f64>() as u32;
+        assert_eq!(g.busy, kinds);
+        assert_eq!(g.busy, 41);
+        assert!(g.head.starts_with("41 running"), "{}", g.head);
+        // Negative control: no hosted job running, no github-hosted row claims one.
+        let mut n = crate::machines::tests::fleet();
+        n.derive();
+        assert_eq!(running_of(&n.ci.glance, HOSTED), 0);
+        assert_eq!(n.ci.glance.busy, 1);
+    }
+
     /// The drain ETA is the queue over the last hour's finished jobs, `-` with the reason when
     /// the pace is unread or zero.
     #[test]
@@ -3228,7 +3270,7 @@ mod tests {
         // 2 waiting at 4 an hour: half an hour.
         assert_eq!((d.secs, d.per_hour, d.why), (Some(1800), 4, None));
         assert!(
-            i.ci.glance.head.contains("drains in ~30m at 4 jobs/h"),
+            i.ci.glance.head.contains("drains in ~30m at 4 jobs/h (unity last)"),
             "{}",
             i.ci.glance.head
         );
@@ -3288,7 +3330,7 @@ mod tests {
         i.derive();
         let d = i.ci.glance.drain.clone().unwrap();
         // unity: 2 waiting at 1 an hour is 2h; macos: 10 at 100 an hour is 6m.
-        assert_eq!((d.secs, d.per_hour), (Some(7200), 1));
+        assert_eq!((d.secs, d.per_hour, d.pool.as_str()), (Some(7200), 1, "unity"));
     }
 
     /// Runs come from the exporter's own count over every repo, and the head words runs and jobs.
@@ -3316,7 +3358,7 @@ mod tests {
         );
         assert!(
             g.head
-                .starts_with("1 jobs running in 9 runs, 32 runs (2 jobs) waiting"),
+                .starts_with("1 jobs running, 32 runs (2 jobs) waiting"),
             "{}",
             g.head
         );

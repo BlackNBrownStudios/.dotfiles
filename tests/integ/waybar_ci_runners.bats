@@ -284,13 +284,13 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 
 @test "the head says runs and jobs, when the queue drains, and the CPU the nodes really use beside the units booked" {
   glance '{"runs": {"running": 9, "waiting": 32}, "queued": 590, "oldest": 4740, "busy": 41,
-    "drain": {"secs": 6600, "per_hour": 330, "why": null}, "cpu": {"used": 91.4, "cores": 144}}'
+    "drain": {"secs": 6600, "per_hour": 330, "pool": "github-hosted", "why": null}, "cpu": {"used": 91.4, "cores": 144}}'
   run "$MODULE"
-  assert_equal "$(plain | sed -n 2p)" "41 jobs running in 9 runs, 32 runs (590 jobs) waiting (oldest 1h19m), drains in ~1h50m at 330 jobs/h, CPU used 91/144 cores (63%), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
+  assert_equal "$(plain | sed -n 2p)" "41 jobs running, 32 runs (590 jobs) waiting (oldest 1h19m), drains in ~1h50m at 330 jobs/h (github-hosted last), CPU used 91/144 cores (63%), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
   # Negative control: no pace read is a dash and its reason, never an ETA.
   glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "1h rate unread for unity"}}'
   run "$MODULE"
-  assert_equal "$(plain | sed -n 2p)" "2 jobs running in 9 runs, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
+  assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
 
 @test "the bar reads run, runs waiting and the drain ETA as 1h50m; jobs waiting and no ETA without them" {
@@ -336,11 +336,11 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 @test "GitHub's own runners are one line by repo, escaped, and none when nothing runs there" {
   glance '{"hosted": [{"repo": "web", "n": 3}, {"repo": "pl<a", "n": 1}]}'
   run "$MODULE"
-  [[ "$(tip)" == *$'\ngithub-hosted: web 3, pl&lt;a 1\n'* ]]
+  [[ "$(tip)" == *$'\ngithub-hosted running: web 3, pl&lt;a 1\n'* ]]
   glance '{"hosted": []}'
   run "$MODULE"
   run plain
-  refute_output --partial "github-hosted:"
+  refute_output --partial "github-hosted running:"
 }
 
 @test "a machine at or past the load chip's HOT_RATIO has a red name and booking; under it, or no reading, stays plain" {
