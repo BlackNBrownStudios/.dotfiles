@@ -30,7 +30,7 @@ One report per night, filed with `notes report add` (`inbox-report`) and revised
    - `watch-companion-loop list | awk '$(1)=="TRIP"{print $(2)}'`: every watch already red, at any severity (`tripped` lists only high and urgent). They are not news in the morning unless they change.
    - `agentctl status sentinel` must read `active (running)`. If it does not, tell the human now, before they sleep. The shift has nothing to run on.
    - `agent-queue list | awk '{print $(1)}' | sort | uniq -c`: items per state (column 1 is the state, column 4 the project).
-   - For each focus repo, `schedules-sync prs <owner/repo> --state open` (the PR store) for the PRs in flight.
+   - The PRs in flight in each focus repo: `schedules-sync prs <owner/repo> --state open`.
 2. **Arm the focus.** For each thing the human named:
    - Check first: `grep -il '<repo or subject>' ~/.agent/watches/*.yaml | grep -v '/night-'`, then read the `what:` of each hit. Only a watch whose `what:` asks the same question covers the focus; one that only names the repo does not. When one does, list it under the focus and write nothing. Two watches on one question page twice.
    - Otherwise write `~/.agent/watches/night-<slug>.yaml` per `sentinel` (Verb: `watch`). Prefer a `command` probe when the question has an exit code. Use `probe: agent` when the question is whether something is flowing: `interval: 90m`, `agent_max_turns: 8`, and a `signal:` list with one read-only entry per fact the check needs (gh, git, log tails). That gives about six check-ins a night, each a short Sonnet pass on the observe lane.
