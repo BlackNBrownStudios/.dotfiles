@@ -617,7 +617,8 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
 # `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
-  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid t loose="" read_loose=0 mine
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f loose="" read_loose=0 mine
+  local -A recent=()
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
@@ -625,8 +626,13 @@ plans_orphaned() {
   if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
+  # The transcripts written to inside PLAN_QUIET_MIN, read in one walk: a find per plan walked every
+  # project dir again, 106 times and 18 s of a reap (ar-6530).
+  while IFS= read -r f; do recent[$f]=1; done < <(find "$HOME"/.claude*/projects -maxdepth 2 -name '*.jsonl' -mmin "-$PLAN_QUIET_MIN" -printf '%f\n' 2>/dev/null)
   while IFS= read -r line; do
-    plan=$(jq -r .plan <<<"$line"); sid=$(jq -r .session <<<"$line")
+    plan=; sid=; { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
+    [ -n "$plan" ] || continue
+    [ -z "${recent[$sid.jsonl]-}" ] || continue
     mine=""
     if ! plan_phases "$plan" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'; then
       # no open phase: a plan file gone since its approval has no checklist to take loose rows, and the grep
@@ -640,8 +646,6 @@ plans_orphaned() {
       mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
       [ "$mine" != "[]" ] || continue
     fi
-    t=$(find "$HOME"/.claude*/projects -maxdepth 2 -name "$sid.jsonl" -mmin "-$PLAN_QUIET_MIN" -print -quit 2>/dev/null)
-    [ -z "$t" ] || continue
     if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
