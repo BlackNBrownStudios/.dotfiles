@@ -207,7 +207,7 @@ off_pool() {
 # GitHub-hosted, a job container (the registry is the home LAN's), or no image load of its own
 hosted_faults() {
   grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
-  grep -qF -- "image: \${{ matrix.runner != 'hosted' && needs.image.outputs.job-image || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
+  grep -qF -- "image: \${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
   grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
   # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
   # sends every shard hosted whatever CI_POOL_SHARDS says.
@@ -223,7 +223,7 @@ hosted_faults() {
   sed "s/matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || //" "$WF" >"$BATS_TEST_TMPDIR/pool-only.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/pool-only.yml"
   assert_output --partial "runs-on: a hosted shard"
-  sed "s/image: \${{ matrix.runner != 'hosted' \&\& needs.image.outputs.job-image || '' }}/image: \${{ needs.image.outputs.job-image }}/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
+  sed "s/image: \${{ matrix.runner != 'hosted' \&\& (matrix.kind/image: \${{ (matrix.kind/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/container.yml"
   assert_output --partial "container: a hosted shard keeps"
   sed "s/ || matrix.runner == 'hosted')/)/" "$WF" >"$BATS_TEST_TMPDIR/noload.yml"
@@ -232,6 +232,43 @@ hosted_faults() {
   sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
   assert_output --partial "weights: no fork test"
+}
+
+# front_faults <wf>: what a PR labeled ci-front (agent-queue's projection of an urgent item) still gets wrong: a runs-on
+# that ignores the label, a weights job that does not send every shard hosted, a label event that would cancel
+# another run's group (or a non-front label that would cancel this PR's own run), or no `labeled` trigger
+front_faults() {
+  local lbl="contains(github.event.pull_request.labels.*.name, 'ci-front')" n
+  grep -E 'runs-on: .*LINUX_RUNNER_LIGHT' "$1" | grep -vF -- "!$lbl" | sed -E 's/^ +//; s/^(.{40}).*/\1/; s/^/runs-on ignores the label: /'
+  n=$(grep -cE 'runs-on: .*LINUX_RUNNER_LIGHT' "$1") || true
+  [ "$n" -ge 3 ] || echo "runs-on: only $n expressions read the pool variable"
+  grep "^      SHARD_FORK:" "$1" | grep -qF -- "$lbl" || echo "weights: SHARD_FORK ignores the label"
+  grep -qF -- "group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}" "$1" ||
+    echo "concurrency: the group is not scoped by the label"
+  grep -qE '^    types: \[[a-z, _]*labeled' "$1" || echo "on: pull_request has no labeled type"
+}
+
+@test "a PR labeled ci-front runs every job and shard on GitHub-hosted runners, and only its own label event shares the PR's concurrency group" {
+  run front_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: a job that ignores the label, a weights job that keeps shards on the pool, a group with no
+  # label scope, and a workflow that never sees the label event are each named.
+  sed "0,/^    runs-on: \*pool\$/{s//    runs-on: \${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}/}" "$WF" >"$BATS_TEST_TMPDIR/job.yml"
+  run front_faults "$BATS_TEST_TMPDIR/job.yml"
+  assert_output --partial "runs-on ignores the label"
+  sed "/^  skills:\$/,/^  [a-z]/s/!contains(github.event.pull_request.labels.\*.name, 'ci-front') && //" "$WF" >"$BATS_TEST_TMPDIR/skills.yml"
+  run front_faults "$BATS_TEST_TMPDIR/skills.yml"
+  assert_output --partial "runs-on ignores the label"
+  sed "/^      SHARD_FORK:/s/ || contains(github.event.pull_request.labels.\*.name, 'ci-front')//" "$WF" >"$BATS_TEST_TMPDIR/shards.yml"
+  run front_faults "$BATS_TEST_TMPDIR/shards.yml"
+  assert_output --partial "weights: SHARD_FORK ignores the label"
+  sed "s/\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}//" "$WF" >"$BATS_TEST_TMPDIR/group.yml"
+  run front_faults "$BATS_TEST_TMPDIR/group.yml"
+  assert_output --partial "concurrency: the group is not scoped"
+  sed "s/^    types: \[opened, synchronize, reopened, labeled\]/    types: [opened, synchronize, reopened]/" "$WF" >"$BATS_TEST_TMPDIR/types.yml"
+  run front_faults "$BATS_TEST_TMPDIR/types.yml"
+  assert_output --partial "no labeled type"
 }
 
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
@@ -348,7 +385,7 @@ host_installs() {
 kinds() {
   awk '
     /^  [A-Za-z0-9_-]+:$/ { if (job != "" && uses) print job, (kind == "" ? "-" : kind); job = $1; sub(/:$/, "", job); kind = ""; uses = 0 }
-    /^( {6}| {10})TEST_IMAGE_KIND:/ { kind = (kind == "" ? $2 : kind "," $2) }
+    /^( {6}| {10})TEST_IMAGE_KIND:/ { v = ($2 == "${{" ? "matrix" : $2); kind = (kind == "" ? v : kind "," v) }
     /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
     END { if (job != "" && uses) print job, (kind == "" ? "-" : kind) }
   ' "$1" | sort
@@ -359,7 +396,8 @@ kinds() {
   assert_success
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
-  assert_output "$(printf '%s\n' 'fail-before lean' 'fast lean' 'image lean,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
+  # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
+  assert_output "$(printf '%s\n' 'fail-before editors' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
   # Negative control: a job with no kind is named "-".
   sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
@@ -724,17 +762,19 @@ EOF
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
   assert_output --partial '${{ github.event_name }}'
   # Negative control: a group without the event, as before, is caught.
-  sed 's/^  group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}$/  group: shell-tests-${{ github.ref }}/' "$WF" >"$BATS_TEST_TMPDIR/group.yml"
+  sed 's/^  group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}/  group: shell-tests-${{ github.ref }}/' "$WF" >"$BATS_TEST_TMPDIR/group.yml"
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$BATS_TEST_TMPDIR/group.yml"
   refute_output --partial 'event_name'
 }
 
-@test "the hosted image seeder builds the fast job's image kind on main, never on a pull request" {
-  local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" fast want got
-  # The fast job's kind is the one its hosted shards restore; a seeder on another kind saves a key no shard asks for.
-  fast=$(awk '/^  fast:/{f=1} f && /TEST_IMAGE_KIND:/{print $2; exit}' "$WF")
-  got=$(awk '/TEST_IMAGE_KIND:/{print $2; exit}' "$seed")
-  [ -n "$fast" ] && [ "$got" = "$fast" ] || { echo "seeder kind '$got', fast job kind '$fast'"; return 1; }
+@test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
+  local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
+  # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
+  grep -vE '^#|^$' "$BATS_TEST_DIRNAME/../editors.txt" >"$BATS_TEST_TMPDIR/none"   # a pick of the editors files: an editors shard exists only for one
+  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) | unique[]' | tr '\n' ' ')
+  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
+  [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', matrix kinds '$want'"; return 1; }
+  grep -qx '      TEST_IMAGE_KIND: ${{ matrix.kind }}' "$seed" || { echo "seeder env is not the matrix kind"; return 1; }
   # A pull_request trigger would run a fork's code with this job's cache write.
   run grep -nE '^\s*pull_request(_target)?:' "$seed"
   assert_failure
@@ -743,4 +783,28 @@ EOF
   # Each merge would cancel the cold build before its save, so main never got a copy.
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
+  # Negative control: a seeder that leaves the editors kind out is not the matrix's set.
+  sed 's/kind: \[lean, editors\]/kind: [lean]/' "$seed" >"$BATS_TEST_TMPDIR/lean-only.yml"
+  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/lean-only.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
+  [ "$got" != "$want" ] || fail "a lean-only seeder passed"
+}
+
+# needs_editors <tests dir>: the fast-tier files that run bun or nvim: a skip-on-missing guard, a headless nvim or a bun run (this file names the pattern, so it is left out).
+needs_editors() {
+  (cd "$1" && grep -lE 'command -v (nvim|bun)|need_nvim|\bnvim --headless|^\s*(run )?(PATH="[^"]*" )?(nvim|bun) ' unit/*.bats integ/*.bats | grep -vx unit/ci_gate.bats | sort)
+}
+
+@test "every fast file that runs bun or nvim is in tests/editors.txt, and every entry is a real unit or integ file" {
+  local tests="$BATS_TEST_DIRNAME/.." listed
+  listed=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
+  run needs_editors "$tests"
+  assert_success
+  [ -n "$output" ] || fail "the pattern found no file that runs bun or nvim"
+  [ "$output" = "$listed" ] || fail "editors.txt differs from the files that run bun or nvim: $(diff <(echo "$output") <(echo "$listed"))"
+  # Negative control: a file that runs nvim but is not listed is named by the same comparison.
+  mkdir -p "$BATS_TEST_TMPDIR/t/unit" "$BATS_TEST_TMPDIR/t/integ"
+  : >"$BATS_TEST_TMPDIR/t/integ/quiet.bats"
+  printf '@test "x" {\n  nvim --headless -c q\n}\n' >"$BATS_TEST_TMPDIR/t/unit/sneaky.bats"
+  run needs_editors "$BATS_TEST_TMPDIR/t"
+  assert_output 'unit/sneaky.bats'
 }

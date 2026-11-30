@@ -6,10 +6,8 @@
 
 set -euo pipefail
 
-# The installer's colours and log_info, log_warning and log_error.
+# The installer's colours and log_info, log_ok, log_warn and log_error.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/base_functions.sh"
-
-log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
 
 # ============================================================================
 # Install Dependencies
@@ -22,7 +20,7 @@ install_k3d() {
 
     log_info "Installing k3d..."
     curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
-    log_success "k3d installed successfully"
+    log_ok "k3d installed successfully"
 }
 
 install_stern() {
@@ -48,7 +46,7 @@ install_stern() {
         sudo mv /tmp/stern /usr/local/bin/
         rm /tmp/stern.tar.gz
     fi
-    log_success "stern installed successfully"
+    log_ok "stern installed successfully"
 }
 
 # ============================================================================
@@ -59,7 +57,7 @@ setup_k3d_local() {
 
     # Check if cluster already exists
     if k3d cluster list | grep -q "k3d-local"; then
-        log_warning "k3d-local cluster already exists"
+        log_warn "k3d-local cluster already exists"
         read -p "Delete and recreate? (y/N): " -n 1 -r
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then
@@ -78,7 +76,7 @@ setup_k3d_local() {
         --k3s-arg "--disable=traefik@server:0" \
         --wait
 
-    log_success "k3d-local cluster created!"
+    log_ok "k3d-local cluster created!"
     log_info "Context: k3d-local"
     log_info "Ports: 8080 -> 80, 8443 -> 443"
 
@@ -123,12 +121,12 @@ setup_home_k3s() {
     chmod 600 "$HOME/.kube/config.new"
     mv "$HOME/.kube/config.new" "$HOME/.kube/config"
     [[ -n "$current" ]] && kubectl config use-context "$current" > /dev/null
-    log_success "Context home-k3s written to ~/.kube/config"
+    log_ok "Context home-k3s written to ~/.kube/config"
 
     if kubectl cluster-info --context home-k3s &> /dev/null; then
-        log_success "Connected to home k3s."
+        log_ok "Connected to home k3s."
     else
-        log_warning "Could not reach home k3s. Check the LAN or tailnet."
+        log_warn "Could not reach home k3s. Check the LAN or tailnet."
     fi
 }
 
@@ -162,7 +160,7 @@ setup_sops_age_key() {
     done <<< "$keys"
     chmod 600 "$keyfile"
     if ((added)); then
-        log_success "Added $added SOPS age key(s) to $keyfile"
+        log_ok "Added $added SOPS age key(s) to $keyfile"
     else
         log_info "SOPS age key already in $keyfile"
     fi

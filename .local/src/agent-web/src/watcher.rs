@@ -1,0 +1,421 @@
+//! The live-event watcher: file watches, retries and the event classifier.
+
+use super::*;
+
+/// A directory just created directly under `projects`: a new project, whose transcripts need a
+/// watch of their own.
+pub(super) fn is_new_project(kind: &EventKind, p: &Path, projects: &Path) -> bool {
+    matches!(kind, EventKind::Create(_)) && p.parent() == Some(projects)
+}
+
+/// How long a failed watch waits before it is tried again, doubling up to the cap. The usual
+/// failure is a per-user inotify limit (another program holds the watches or the instances), and
+/// nothing sends an event when it frees some, so this is a retry with backoff.
+pub(super) const WATCH_RETRY_FIRST: Duration = Duration::from_secs(10);
+pub(super) const WATCH_RETRY_MAX: Duration = Duration::from_secs(300);
+
+pub(super) type WatchOff = Arc<std::sync::Mutex<Vec<String>>>;
+pub(super) type Target = (PathBuf, RecursiveMode);
+
+/// Watch each target; return the ones that failed, each logged. A failed watch is not fatal:
+/// the server still answers, the page says live updates are off, and the watch is retried.
+pub(super) fn add_watches(w: &mut impl Watcher, targets: Vec<Target>) -> Vec<Target> {
+    targets
+        .into_iter()
+        .filter(|(p, mode)| match w.watch(p, *mode) {
+            Ok(()) => false,
+            Err(e) => {
+                eprintln!("agent-web: cannot watch {}: {e}", p.display());
+                true
+            }
+        })
+        .collect()
+}
+
+/// Make the watcher if it is not up, then watch each target; return the ones still unwatched.
+/// Making it fails at the per-user inotify instance limit (`fs.inotify.max_user_instances`), and
+/// then every target stays failed for the next retry, so the server answers with live updates off.
+pub(super) fn connect<W: Watcher>(
+    w: &mut Option<W>,
+    make: impl FnOnce() -> notify::Result<W>,
+    targets: Vec<Target>,
+) -> Vec<Target> {
+    if w.is_none() {
+        match make() {
+            Ok(new) => *w = Some(new),
+            Err(e) => eprintln!("agent-web: cannot start the file watcher: {e}"),
+        }
+    }
+    match w {
+        Some(w) => add_watches(w, targets),
+        None => targets,
+    }
+}
+
+/// Each project dir under `projects`, as a flat watch target: its transcripts sit directly in it.
+pub(super) fn project_dirs(projects: &Path) -> impl Iterator<Item = Target> {
+    std::fs::read_dir(projects)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .map(|p| (p, RecursiveMode::NonRecursive))
+}
+
+/// What a retry tries: the failed targets less any project dir gone since (`now` is the project
+/// dirs there are), and, when the watcher was `down`, each project in `now` not yet a target, since
+/// no watcher sent its create. Anything else failed waits to exist.
+pub(super) fn retry_targets(
+    failed: Vec<Target>,
+    projects: &Path,
+    now: Vec<Target>,
+    down: bool,
+) -> Vec<Target> {
+    let mut out: Vec<Target> = failed
+        .into_iter()
+        .filter(|t| t.0.parent() != Some(projects) || now.contains(t))
+        .collect();
+    if down {
+        for t in now {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// The watcher started late, so every change while it was down went unsent: drop each kept read
+/// and tell the pages and the event caches to read afresh.
+pub(super) fn resync(tx: &broadcast::Sender<String>) {
+    for outdate in [
+        costs::outdate,
+        builds::outdate,
+        pipelines::outdate,
+        stages::outdate,
+    ] {
+        outdate();
+    }
+    let _ = tx.send(RESYNC_EVENT.to_string());
+}
+
+/// The SSE message that tells the page which paths are not watched (none: live updates on).
+pub(super) fn live_msg(off: &[String]) -> String {
+    serde_json::json!({"kind": "live", "off": off}).to_string()
+}
+
+/// Record the failed set and tell the pages, if it changed.
+pub(super) fn publish_off(off: &WatchOff, tx: &broadcast::Sender<String>, failed: &[Target]) {
+    let now: Vec<String> = failed
+        .iter()
+        .map(|(p, _)| p.display().to_string())
+        .collect();
+    let mut cur = off.lock().unwrap_or_else(|e| e.into_inner());
+    if *cur != now {
+        let _ = tx.send(live_msg(&now));
+        *cur = now;
+    }
+}
+
+/// inotify on the session registry and the transcripts. Each change becomes one
+/// small SSE message; the browser decides whether it cares. Transcripts sit directly in each
+/// project dir, so nothing below it is watched: a recursive watch took one inotify watch per
+/// `tool-results` and `subagents` dir.
+pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> {
+    let claude = session::home().join(".claude");
+    let projects = claude.join("projects");
+    let (new_dirs, mut new_dirs_rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
+    let (cached_events, mut cached_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let watched = projects.clone();
+    let events = tx.clone();
+    // Cloned for each watcher made, since the first may fail and a retry makes another.
+    let handler = move |res: notify::Result<notify::Event>| {
+        let Ok(ev) = res else { return };
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return;
+        }
+        for p in &ev.paths {
+            if is_new_project(&ev.kind, p, &watched) {
+                let _ = new_dirs.send(p.clone());
+            }
+            match classify(p) {
+                // Costs and Builds keep their read, so the task below drops it before it tells
+                // the page; a refresh that raced ahead would get the old snapshots back.
+                Some(msg)
+                    if [COSTS_EVENT, BUILDS_EVENT, PIPELINES_EVENT, STAGES_EVENT]
+                        .contains(&msg.as_str()) =>
+                {
+                    let _ = cached_events.send(msg);
+                }
+                Some(msg) => {
+                    let _ = events.send(msg); // no subscribers is fine
+                }
+                None => {}
+            }
+        }
+    };
+    let flat = RecursiveMode::NonRecursive;
+    let mut targets: Vec<Target> = vec![(claude.join("sessions"), flat), (projects.clone(), flat)];
+    targets.extend(project_dirs(&projects));
+    let asks = boards::asks_dir();
+    if asks.is_dir() {
+        targets.push((asks, RecursiveMode::Recursive));
+    }
+    // claude-acct's park ledgers: a parked session is a row with no live claude.
+    let parked = parked::root();
+    std::fs::create_dir_all(&parked)?;
+    targets.push((parked, flat));
+    // agent-queue's store; its states and done/<date>/ come and go, so watch it whole.
+    let queue = session::home().join(".agent").join("queue");
+    std::fs::create_dir_all(&queue)?;
+    targets.push((queue, RecursiveMode::Recursive));
+    // agent-propose's store: Home's Proposals section.
+    let proposals = boards::proposals_dir();
+    std::fs::create_dir_all(&proposals)?;
+    targets.push((proposals, flat));
+    // The nightly token snapshots: Costs' Where the tokens go. The first one must still push.
+    let tokens = boards::token_usage_dir();
+    std::fs::create_dir_all(&tokens)?;
+    targets.push((tokens, flat));
+    // release-state's snapshot, replaced by a rename: the Releases tab.
+    let snapshots = boards::releases_dir();
+    std::fs::create_dir_all(&snapshots)?;
+    targets.push((snapshots, flat));
+    // schedules-sync's run ledger and its sync record: Infra's Runs inner tab.
+    if let Some(dir) = hub_core::builds::Paths::from_env().ledger.parent() {
+        std::fs::create_dir_all(dir)?;
+        targets.push((dir.to_path_buf(), flat));
+    }
+    // schedules-sync's state.json (Infra's Pipelines) and pace-conf's overrides (Costs' Limits), each a rename.
+    for dir in renamed_state_dirs() {
+        std::fs::create_dir_all(&dir)?;
+        targets.push((dir, flat));
+    }
+    // The boards' files: watch a directory, not the file, since each is replaced by a rename.
+    for dir in [
+        boards::fleet_state().parent().map(Path::to_path_buf),
+        Some(boards::shepherd_dir()),
+        Some(boards::daylog_dir()),
+        // Sessions' Runners run ledger, and fleet-dispatch's verdicts and log.
+        Some(hub_core::jobs::Paths::from_env().agentctl),
+        Some(boards::dispatch_dir()),
+        // agent-notify's ledger, for Log's Actions section.
+        hub_core::actions::Paths::from_env()
+            .notify_log
+            .parent()
+            .map(Path::to_path_buf),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if dir.is_dir() {
+            targets.push((dir, flat));
+        }
+    }
+    // The operator audit log, for Log's Actions section. Made here, so the first line reaches an
+    // open page.
+    if let Some(dir) = hub_core::audit::path().parent() {
+        std::fs::create_dir_all(dir)?;
+        targets.push((dir.to_path_buf(), flat));
+    }
+    // fleet-dispatch's state directory, for its Candidates snapshot (replaced by a rename). Made
+    // here, as the queue's is, so the first snapshot reaches an open page.
+    let dispatch_state = boards::dispatch_state_dir();
+    std::fs::create_dir_all(&dispatch_state)?;
+    targets.push((dispatch_state, flat));
+    // The shepherd's kept rundowns: a directory of whole files, each landed by a rename.
+    // Made here, as the queue's is, so the first record reaches an open page.
+    let rundowns = boards::shepherd_dir().join("rundowns");
+    std::fs::create_dir_all(&rundowns)?;
+    targets.push((rundowns, flat));
+    // Daily's outbox: the outbox's directory, from the CLI that owns its path, and the notes
+    // state directory that holds ingest.jsonl. Both files are replaced by a rename.
+    if let Some(dir) = hub_core::outbox::doc(&hub_core::session_actions::System)
+        .ok()
+        .and_then(|d| PathBuf::from(d.path).parent().map(Path::to_path_buf))
+    {
+        targets.push((dir, flat));
+    }
+    let notes_state = agent_core::paths::home_state("notes");
+    if notes_state.is_dir() {
+        targets.push((notes_state, flat));
+    }
+    // The nightly stage pass's stages.json, replaced by a rename: Projects' Ladder.
+    if let Some(dir) = STAGES_FILE.parent().filter(|d| d.is_dir()) {
+        targets.push((dir.to_path_buf(), flat));
+    }
+    // Sentinel's state files: a watch tripping, clearing or failing pushes the Alerts tab.
+    let sentinel = hub_core::alerts::watch_dirs().1;
+    if sentinel.is_dir() {
+        targets.push((sentinel, flat));
+    }
+    let make = move || notify::recommended_watcher(handler.clone());
+    let mut w = None;
+    let mut failed = connect(&mut w, &make, targets);
+    publish_off(&off, &tx, &failed);
+    // The task owns the watcher, so it lives as long as the server. The watch calls happen here
+    // because notify must not be called from inside its own event handler.
+    tokio::spawn(async move {
+        let mut delay = WATCH_RETRY_FIRST;
+        loop {
+            let retry = !failed.is_empty();
+            tokio::select! {
+                dir = new_dirs_rx.recv() => {
+                    let Some(dir) = dir else { break };
+                    failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
+                }
+                Some(msg) = cached_rx.recv() => {
+                    if msg == BUILDS_EVENT {
+                        builds::outdate();
+                    } else if msg == PIPELINES_EVENT {
+                        pipelines::outdate();
+                    } else if msg == STAGES_EVENT {
+                        stages::outdate();
+                    } else {
+                        costs::outdate();
+                    }
+                    let _ = tx.send(msg);
+                }
+                () = tokio::time::sleep(delay), if retry => {
+                    let down = w.is_none();
+                    let now = project_dirs(&projects).collect();
+                    let targets = retry_targets(std::mem::take(&mut failed), &projects, now, down);
+                    failed = connect(&mut w, &make, targets);
+                    if down && w.is_some() {
+                        resync(&tx);
+                    }
+                    delay = if failed.is_empty() { WATCH_RETRY_FIRST } else { (delay * 2).min(WATCH_RETRY_MAX) };
+                }
+            }
+            publish_off(&off, &tx, &failed);
+        }
+    });
+    Ok(())
+}
+
+/// Events may have been missed: every page refetches and every event cache reads afresh.
+pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
+/// A new token snapshot: the Costs tab reads afresh.
+pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
+pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
+/// schedules-sync wrote state.json: the Pipelines section reads afresh.
+pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;
+
+pub(super) fn schedules_state() -> PathBuf {
+    hub_core::schedules::state_path(&session::home().to_string_lossy())
+}
+/// `pace-conf` wrote the overrides file, so Costs' Limits reads afresh. It replaces the file by a
+/// rename in `~/.agent`, which is watched for this one path.
+pub(super) fn pace_overrides() -> PathBuf {
+    std::env::var_os("PACE_OVERRIDES").map_or_else(
+        || session::home().join(".agent").join("pace-overrides"),
+        PathBuf::from,
+    )
+}
+/// The directories of the state files that are replaced by a rename, so the watcher follows the
+/// directory and not the file.
+pub(super) fn renamed_state_dirs() -> Vec<PathBuf> {
+    [schedules_state(), pace_overrides()]
+        .iter()
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .collect()
+}
+/// The nightly stage pass wrote stages.json: Projects' Ladder reads afresh.
+pub(super) const STAGES_EVENT: &str = r#"{"kind":"stages"}"#;
+pub(super) static STAGES_FILE: std::sync::LazyLock<PathBuf> =
+    std::sync::LazyLock::new(|| hub_core::stages::Paths::from_env().stages);
+/// fleet-dispatch wrote its Candidates snapshot: the Queue tab reads the counts afresh.
+pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
+/// A Sentinel watch changed state: the Alerts tab reads afresh.
+pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
+
+pub(super) fn classify(p: &Path) -> Option<String> {
+    if p == agent_core::vocab::fleet_state_file() || p.ends_with(".agent/shepherd/watch.log") {
+        return Some(r#"{"kind":"watch"}"#.to_string());
+    }
+    // The token snapshots are named by day too, so they go before day-log's rule below.
+    if p.parent()? == boards::token_usage_dir().as_path() {
+        return agent_core::paths::has_suffix(p, JSON).then(|| COSTS_EVENT.to_string());
+    }
+    if boards::is_release_snapshot(&boards::releases_dir(), p) {
+        return Some(r#"{"kind":"releases"}"#.to_string());
+    }
+    if hub_core::builds::Paths::from_env().is_ledger_file(p) {
+        return Some(BUILDS_EVENT.to_string());
+    }
+    if p == schedules_state() {
+        return Some(PIPELINES_EVENT.to_string());
+    }
+    if p == pace_overrides() {
+        return Some(COSTS_EVENT.to_string());
+    }
+    if p == *STAGES_FILE {
+        return Some(STAGES_EVENT.to_string());
+    }
+    // fleet-dispatch's ranked snapshot, replaced by a rename: the Queue tab's Candidates counts.
+    if p == boards::candidates_file() {
+        return Some(CANDIDATES_EVENT.to_string());
+    }
+    // Only day-log names its files by day; its `.tmp` and `.lock` never match.
+    if let Some(day) = agent_core::paths::strip_suffix(p.file_name()?.to_str()?, JSON) {
+        if boards::is_day(day) {
+            return Some(serde_json::json!({"kind": "log", "date": day}).to_string());
+        }
+    }
+    // A park ledger is named by its tmux session; one starting with `.` is still being written.
+    if p.parent()?.ends_with(".agent/parked") && !p.file_name()?.to_str()?.starts_with('.') {
+        return Some(r#"{"kind":"sessions"}"#.to_string());
+    }
+    // A watch's state, written only when it changes (its lastrun and out files are not news).
+    if p.extension().is_some_and(|e| e == "state")
+        && p.parent() == Some(hub_core::alerts::watch_dirs().1.as_path())
+    {
+        return Some(ALERTS_EVENT.to_string());
+    }
+    let parent = p.parent()?.file_name()?.to_str()?;
+    let name = p.file_name()?.to_str()?;
+    // fleet-shepherd's ledger: the Sessions tab's shepherd due lines, the pass running now and the last
+    // one scored. Dotfiles have no extension, so this comes before the `ext` match.
+    if parent == "shepherd" && matches!(name, ".due" | ".lease" | ".pass" | "passes.tsv") {
+        return Some(r#"{"kind":"shepherd"}"#.to_string());
+    }
+    // Log's Actions section's own ledgers: the shepherd's log, agent-notify's (which has no
+    // extension) and the audit log. The dispatch log, the run ledger and the queue reach it as
+    // their own kinds.
+    if (parent == "shepherd" && name == "log.md")
+        || (parent == "agent-notify" && name == "log")
+        || (parent == "audit" && name == "actions.jsonl")
+    {
+        return Some(r#"{"kind":"actions"}"#.to_string());
+    }
+    // Daily's outbox: the doc and the ingest record of what intake did with its lines. Before
+    // `ext`, which reads any other `.jsonl` as a transcript.
+    if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
+        return Some(r#"{"kind":"outbox"}"#.to_string());
+    }
+    let ext = p.extension()?.to_str()?;
+    if (parent == "agentctl" && name == "runs.jsonl")
+        || (parent == "dispatch" && matches!(name, "verdicts.jsonl" | "log.md"))
+    {
+        return Some(r#"{"kind":"fleet"}"#.to_string());
+    }
+    match ext {
+        JSON if parent == "sessions" => Some(r#"{"kind":"sessions"}"#.to_string()),
+        JSON if boards::is_proposal_file(&boards::proposals_dir(), p) => {
+            Some(r#"{"kind":"proposals"}"#.to_string())
+        }
+        MD if p.ancestors().any(|a| a.ends_with(".agent/queue")) => {
+            Some(r#"{"kind":"queue"}"#.to_string())
+        }
+        MD if p.ancestors().any(|a| a.ends_with(".agent/asks")) => {
+            Some(r#"{"kind":"asks"}"#.to_string())
+        }
+        MD if parent == "rundowns" => Some(r#"{"kind":"shepherd"}"#.to_string()),
+        JSONL => {
+            let stem = p.file_stem()?.to_str()?;
+            Some(serde_json::json!({"kind": "transcript", "session": stem}).to_string())
+        }
+        _ => None,
+    }
+}

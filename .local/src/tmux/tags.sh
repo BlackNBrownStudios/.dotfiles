@@ -62,10 +62,12 @@ PROTECT_TAGS=(pinned important)
 SELF="$0"
 case "$SELF" in /*) ;; *) SELF="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/$(basename "$SELF")" ;; esac
 
-# Always stderr - scripts and agents call this CLI and need the reason, not just
-# the exit code. The tmux flash is additive, for keybinding use.
-warn() {
-    printf 'tags: %s\n' "$*" >&2
+# flash: say.sh's warn, always stderr - scripts and agents call this CLI and need the reason, not
+# just the exit code - plus the same line in tmux, additive, for keybinding use.
+# shellcheck source=../../lib/say.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/say.sh"
+flash() {
+    SAY_PREFIX='tags' warn "$@"
     tmux display-message "tags: $*" 2>/dev/null || true
 }
 
@@ -73,8 +75,8 @@ warn() {
 # MUST use fail + `return 1` - an `exit` there only kills the subshell, leaving
 # the caller to continue with an empty result (and, for a filter, to silently
 # fall back to matching everything).
-fail() { warn "$@"; return 1; }
-die()  { warn "$@"; exit 1; }
+fail() { flash "$@"; return 1; }
+die()  { flash "$@"; exit 1; }
 
 in_list() {  # in_list <needle> <haystack...>
     local n="$1"; shift
@@ -428,7 +430,7 @@ cmd_gather() {
         if tmux move-window -s "$wid" -t "${into}:" 2>/dev/null; then
             moved=$((moved+1))
         else
-            warn "could not move $wid into $into"
+            flash "could not move $wid into $into"
         fi
     done <<<"$wids"
     echo "gathered $moved window(s) tagged '$tag' into '$into'"

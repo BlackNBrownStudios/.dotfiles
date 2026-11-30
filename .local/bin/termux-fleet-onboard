@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# Runs on a phone before the dotfiles clone exists, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # termux-fleet-onboard - put an Android phone on the fleet, from Termux, in one run.
 #
 # Tier A (light touch, NO Headwind MDM). Chains four opt-in pieces:

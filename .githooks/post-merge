@@ -31,10 +31,11 @@
 
 set -euo pipefail
 
-DOTFILES_ROOT="${DOTFILES_ROOT:-$HOME/.dotfiles}"
+# shellcheck source=../.local/lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "$0")")/../.local/lib/dotfiles-repos.sh"
 # Only the main checkout is stowed, so only a merge there acts; Git runs a hook at the toplevel,
 # so $PWD is it.
-[ "$PWD" -ef "$DOTFILES_ROOT" ] || exit 0
+[ "$PWD" -ef "$PUB" ] || exit 0
 
 # systemd keeps a loaded unit's old definition until a daemon-reload, and an enabled unit stays loaded,
 # so a pulled edit to one ran as the old unit until the next boot (#3792's session-snapshot-up.service
@@ -57,7 +58,7 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$NOCTALIA_PLUGINS" 2>/dev/null \
   systemctl --user --no-block restart noctalia.service || echo "post-merge: restart failed; run it by hand" >&2
 fi
 
-THEME_SWITCH="$DOTFILES_ROOT/.local/src/theme/theme-switch"
+THEME_SWITCH="$PUB/.local/src/theme/theme-switch"
 
 # Kept in step with .gitignore and tests/unit/theme_generated.bats, which fails
 # if theme-switch grows a target that is not classified in both places.
@@ -76,7 +77,7 @@ GENERATED=(
 
 missing=()
 for rel in "${GENERATED[@]}"; do
-  [ -f "$DOTFILES_ROOT/$rel" ] || missing+=("$rel")
+  [ -f "$PUB/$rel" ] || missing+=("$rel")
 done
 
 [ ${#missing[@]} -eq 0 ] && exit 0

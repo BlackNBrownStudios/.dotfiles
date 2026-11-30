@@ -96,6 +96,8 @@ FAKE
   TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --image
   [[ "$output" =~ ^cockpit-tests:lean-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
   [ "${output#cockpit-tests:lean-}" = "${full#cockpit-tests:}" ]
+  TEST_IMAGE_KIND=editors run "$T/tests/docker.sh" --image
+  [[ "$output" =~ ^cockpit-tests:editors-tmux3\.8-fzf[0-9.]+-[0-9a-f]{12}$ ]]
   TEST_IMAGE_KIND=rust run "$T/tests/docker.sh" --image
   [[ "$output" =~ ^cockpit-tests:rust-tmux3\.8- ]]
   TEST_IMAGE_KIND=lean run "$T/tests/docker.sh" --build
@@ -110,7 +112,7 @@ FAKE
 @test "a kind that is not a Dockerfile stage is refused" {
   TEST_IMAGE_KIND=slim run "$T/tests/docker.sh" --image
   assert_failure 2
-  assert_output --partial 'lean, rust or full'
+  assert_output --partial 'lean, editors, rust or full'
 }
 
 @test "a new build of one kind leaves the other kinds' images alone" {
@@ -126,7 +128,7 @@ FAKE
 }
 
 @test "tests/Dockerfile defines every stage docker.sh can target" {
-  for kind in lean rust full; do
+  for kind in lean editors rust full; do
     grep -qE "^FROM .* AS $kind\$" "$BATS_TEST_DIRNAME/../Dockerfile" || fail "no stage named $kind in tests/Dockerfile"
   done
 }
