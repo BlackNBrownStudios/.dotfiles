@@ -26,8 +26,20 @@ cmd_bump() {
   esac
 }
 
+# check_set_enum <key> <value>: the fields whose value is one of a few words or a sha; any other key passes.
+check_set_enum() {
+  case "$1" in
+    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
+    review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
+    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
+    verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
+    verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
+    effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
+  esac
+}
+
 cmd_set() {
-  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k TAKES_SET="" old_takes=""
+  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k takes_set="" old_takes=""
   shift
   [ $# -gt 0 ] || die "usage: agent-queue set <slug> <key=value>..."
   for kv in "$@"; do
@@ -36,7 +48,7 @@ cmd_set() {
     case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
     [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
     # takes: the rows it names, resolved to <board>:<id> before the lock (notes reads the board); empty clears it.
-    [ "$k" != takes ] || [ -z "${kv#*=}" ] || TAKES_SET="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
+    [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is urgent, high, normal or low, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
@@ -47,12 +59,7 @@ cmd_set() {
     # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
     [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
-    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
-    [ "$k" != review_fix ] || [[ "${kv#*=}" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not ${kv#*=}"
-    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
-    [ "$k" != verdict ] || [[ "${kv#*=}" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not ${kv#*=}"
-    [ "$k" != verdict_head ] || [[ "${kv#*=}" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not ${kv#*=}"
-    [ "$k" != effort ] || [[ "${kv#*=}" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not ${kv#*=}"
+    check_set_enum "$k" "${kv#*=}"
     # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
     # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
     [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
@@ -100,7 +107,7 @@ cmd_set() {
   old_takes="$(item_takes "$f" | paste -sd' ')"
   for kv in "$@"; do
     case "$kv" in
-      takes=*) kv="takes=$TAKES_SET" ;;
+      takes=*) kv="takes=$takes_set" ;;
       session=*) kv="session=$(qualified "${kv#*=}")" || exit 1 ;;
       after=*) kv="after=$(word_list "${kv#*=}")" ;;
       # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
@@ -173,7 +180,7 @@ set_owners() {
   for kv in "$@"; do
     case "${kv%%=*}" in
       tags) cause_owner "${kv#*=}" "$slug" ;;
-      takes) takes_owner "$TAKES_SET" "$slug" ;;
+      takes) takes_owner "$takes_set" "$slug" ;;
       plan) plan="${kv#*=}" ;;
       phases) ph="$(word_list "${kv#*=}")" ;;
     esac
