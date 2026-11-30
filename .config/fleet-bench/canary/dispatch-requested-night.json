@@ -11,13 +11,13 @@
   ],
   "oracle": {
     "paths": [
-      "tests/unit/fleet_dispatch/fleet_dispatch.bats"
+      "tests/unit/fleet_dispatch.bats"
     ],
     "cmd": [
       "tests/vendor/bats-core/bin/bats",
       "-f",
       "^(night: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out)$",
-      "tests/unit/fleet_dispatch/fleet_dispatch.bats"
+      "tests/unit/fleet_dispatch.bats"
     ]
   }
 }
