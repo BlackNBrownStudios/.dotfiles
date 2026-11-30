@@ -879,7 +879,7 @@ fn overview(
     });
     out.extend(wrapped(
         "  ",
-        &format!("{}{to}", flight.says),
+        &format!("{}{to}", flight.says()),
         p.dim(),
         p,
         w,

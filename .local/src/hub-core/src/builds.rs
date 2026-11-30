@@ -1678,7 +1678,7 @@ mod tests {
         let red = listed.iter().filter(|r| r.state == "red").count();
         let line = b.release_line();
         assert_eq!(
-            line.says,
+            line.says(),
             format!(
                 "Release runs: {} in {KEEP_DAYS}d, {red} failed",
                 listed.len()
@@ -1698,9 +1698,9 @@ mod tests {
         let b = read(&p, None, NOW);
         assert!(b.unread);
         let line = b.release_line();
-        assert_eq!(line.says, "Release runs: not read");
+        assert_eq!(line.says(), "Release runs: not read");
         assert_eq!(line.n, None);
-        assert!(!line.says.contains('0'));
+        assert!(!line.says().contains('0'));
     }
 
     /// A finished run of `workflow` that took `secs`, begun an hour before `NOW`.

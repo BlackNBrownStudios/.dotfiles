@@ -386,7 +386,7 @@ test("leaving the page for the table draws the list again", async () => {
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 // The Apps footer: the served Release runs count (hub_core::builds::release_line, Releases::release_runs).
-const RUNS_LINE = { says: "Release runs: 3 in 30d, 1 failed", n: 3, level: "bad", href: "#infra/runs?bq=release:*" };
+const RUNS_LINE = { says: { role: "note", text: "Release runs: 3 in 30d, 1 failed" }, n: 3, level: "bad", href: "#infra/runs?bq=release:*" };
 const showApps = (d = data({ release_runs: RUNS_LINE })) => { show(d); };
 
 test("the Apps table ends in the served Release runs count, linking to Infra's Runs with the release facet", () => {
@@ -399,7 +399,7 @@ test("the Apps table ends in the served Release runs count, linking to Infra's R
 
 test("a failed builds read shows the count line as not read, never a zero", () => {
   const NOT_READ = run("NOT_READ");
-  showApps(data({ release_runs: { says: `Release runs: ${NOT_READ}`, n: null, level: "warn", href: "#infra/runs?bq=release:*" } }));
+  showApps(data({ release_runs: { says: { role: "note", text: `Release runs: ${NOT_READ}` }, n: null, level: "warn", href: "#infra/runs?bq=release:*" } }));
   assert.match(box.innerHTML, new RegExp(`>Release runs: ${NOT_READ}<`));
   assert.doesNotMatch(box.innerHTML, /Release runs: 0/);
 });

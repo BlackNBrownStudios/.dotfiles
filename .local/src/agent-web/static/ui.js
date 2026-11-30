@@ -247,7 +247,7 @@ function etaText(p) {
 }
 // A linked count served by hub_core::count_line::CountLine: its words are the link to the fact's one
 // full home (`href` is the hub_core::links address), hued by its level, and an unread source says so.
-const countLine = (c) => `<div class="cline"><a${c.level === "bad" || c.level === "warn" ? ` class="${c.level}"` : ""} href="${esc(c.href)}">${esc(c.says)}</a></div>`;
+const countLine = (c) => `<div class="cline"><a${c.level === "bad" || c.level === "warn" ? ` class="${c.level}"` : ""} href="${esc(c.href)}">${esc(shownFull(c.says))}</a></div>`;
 // Redraw answer cards (sel matches them) without eating a reply being typed into one: the
 // card is found again by its session target or ask id, and the text and focus go back.
 function keepTyping(sel, draw) {

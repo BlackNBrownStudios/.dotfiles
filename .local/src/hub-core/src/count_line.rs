@@ -7,13 +7,14 @@
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::links::Link;
 use crate::reading::NOT_READ;
 use crate::vocab::Level;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct CountLine {
-    pub says: String,
+    pub says: Shown,
     /// The count the words say; None for an unread line, which has none to give.
     pub n: Option<usize>,
     pub level: Level,
@@ -26,7 +27,7 @@ pub struct CountLine {
 impl CountLine {
     pub fn new(says: impl Into<String>, n: usize, level: Level, link: Link) -> CountLine {
         CountLine {
-            says: says.into(),
+            says: Shown::note(&says.into()),
             n: Some(n),
             level,
             href: link.href(),
@@ -37,12 +38,17 @@ impl CountLine {
     /// `<what>: not read`, in the colour of a failed read, still linking to the full home.
     pub fn unread(what: &str, link: Link) -> CountLine {
         CountLine {
-            says: format!("{what}: {NOT_READ}"),
+            says: Shown::note(&format!("{what}: {NOT_READ}")),
             n: None,
             level: Level::Warn,
             href: link.href(),
             link,
         }
+    }
+
+    /// The words, as drawn.
+    pub fn says(&self) -> &str {
+        self.says.text()
     }
 
     /// Whether the line is the unread one, never a count.

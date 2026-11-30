@@ -8150,10 +8150,10 @@ mod tests {
             !s.contains("[Apps] Release runs") && s.contains("[Apps]"),
             "no Release runs inner tab: {s}"
         );
-        // A runs read that has not landed is not read, never zero.
+        // Before the first runs read lands it says reading, never zero.
         a.builds = None;
         let s = screen(&mut a, 120, 30);
-        assert!(s.contains("Release runs: not read"), "{s}");
+        assert!(s.contains("Release runs: reading..."), "{s}");
         assert!(!s.contains("Release runs: 0"), "{s}");
     }
 

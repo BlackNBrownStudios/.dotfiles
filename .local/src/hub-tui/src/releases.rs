@@ -157,7 +157,7 @@ pub fn footer(b: Option<&Builds>, p: Palette) -> Line<'static> {
         format!("  (hub --tab {t} --q '{a}')")
     });
     Line::from(vec![
-        Span::styled(line.says, level(line.level, p)),
+        Span::styled(line.says().to_string(), level(line.level, p)),
         Span::styled(to, p.dim()),
     ])
 }

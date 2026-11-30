@@ -39,7 +39,7 @@ const tbl = (rows, keys) => ({ table: { q: "", state: "", sort: "", dir: "", tot
 const SLOT_KEYS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
 const QUEUED_KEYS = ["job", "pool", "ref", "n", "wait", "needs", "can"];
 // Local Unity is one served count line (hub_core::jobs::unity_failed_line) linking to Jobs, never a table.
-const LOCAL_OK = { says: "Local Unity: 0 failed in 24h", n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
+const LOCAL_OK = { says: { role: "note", text: "Local Unity: 0 failed in 24h" }, n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
 const tables = (ci) => ({
   machines: tbl([], ["machine", "state"]), pools: tbl([], ["pool"]),
   runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS),
@@ -89,7 +89,7 @@ test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
 
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
   Object.assign(ist, { open: {} });
-  const local = { says: "Local Unity: 3 failed in 24h", n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
+  const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
   const base = { hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [] };
   const h = section({ ...base, local });
   assert.match(h, /id="sec-local">Local Unity <span class="n">3<\/span><\/h3><div class="cline"><a class="bad" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 3 failed in 24h<\/a><\/div>/);

@@ -250,7 +250,7 @@ fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
         format!("  (hub --tab {t} --q '{a}')")
     });
     vec![Line::from(vec![
-        Span::styled(line.says, p.hue(line.level)),
+        Span::styled(line.says().to_string(), p.hue(line.level)),
         Span::styled(to, p.dim()),
     ])]
 }
