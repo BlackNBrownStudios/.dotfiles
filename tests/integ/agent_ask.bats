@@ -2574,6 +2574,33 @@ ASK-JUDGE-END'
   assert_line 'judge_rule: ci_capacity_ops'
 }
 
+@test "judge: a gate past an hour is answered investigate at repo level; the same ask at fleet level, and the policy's hour rule, are pinned" {
+  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
+  unset AGENT_ASK_NO_JUDGE
+  local policy="$REPO_ROOT/.config/agent-ask/policy.md"
+  # the rule names the hour, the cause fix and the doc, and leaves a young gate alone
+  run grep -E '^- A merge gate that has queued or run past about an hour' "$policy"
+  assert_success
+  assert_output --partial 'investigate and fix its cause'
+  assert_output --partial '~/.local/src/docs/ci.md'
+  assert_output --partial 'A gate only minutes old is not this rule.'
+  refute_output --regexp '[^ -~]'
+  # a gate past an hour, grounded and reversible at repo level: the judge answers the recommendation
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=repo score ci_capacity_ops)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the gate queued over an hour' --recommend investigate 'PR 12 gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+  assert_line 'answer: investigate'
+  assert_line 'judge_type: ci_capacity_ops'
+  # negative control: the same gate scored fleet-wide is not answered, since only repo is live
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
+  id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the pool queued over an hour' --recommend investigate 'every gate queued over an hour: wait or investigate?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge_type: ci_capacity_ops'
+}
+
 @test "judge: other is never live, even when DELAY_RULES names it" {
   export AGENT_ASK_DELAY_RULES='other@self=0 ship_deploy@repo=0'
   unset AGENT_ASK_NO_JUDGE

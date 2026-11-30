@@ -73,6 +73,7 @@ An ask naming any of these is `fleet` at least.
 - Work the agent was already given continues when it recommends continuing.
 - Between a simpler and a more complex way to do the same thing, with no product effect, the simpler one.
 - A fact the ask itself states, with nothing left to choose.
+- A merge gate that has queued or run past about an hour, as the ask states its age, is a CI bug: the answer is to investigate and fix its cause, never wait, rerun or reroute it (`~/.local/src/docs/ci.md`, the hour rule). A gate only minutes old is not this rule.
 
 ## Types
 
