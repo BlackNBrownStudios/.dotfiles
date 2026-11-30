@@ -4,9 +4,11 @@
 // again shuts it); none is open at first. Amber is past its age bound, red is nothing can leave, and a problem alone is
 // neither. The hub draws the same builder (`flowline.rs`).
 
-// A step's view: the Queue's section for its state, or the tab it names.
+// A step's view: the Queue's section for its state, or the tab it names on its chip. A tab can
+// carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
 function flowHref(to) {
-  return to.section ? hrefTo("section", to.tab + "/" + to.section) : hrefTo("tab", to.tab);
+  if (to.section) return hrefTo("section", to.tab + "/" + to.section);
+  return hrefTo("section", to.tab) + (to.state ? "?s=" + encodeURIComponent(to.state) : "");
 }
 
 function railNode(n, open) {
