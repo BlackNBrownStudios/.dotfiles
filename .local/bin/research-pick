@@ -113,7 +113,7 @@ item_project() {
 # The row is research-pick's own, not a follow-up for the outbox: the add runs as
 # AGENTCTL_NAME=research-pick with no session or item, a name on notes' agent_direct_filers (under
 # dream it read as dream, whose rows inbox-triage filed #low). Tagged `interrupt`, the row carries
-# #interrupt, so a locked sprint keeps it off tier:backlog, which dispatch never starts; cmd_run picks
+# #interrupt, so a locked sprint takes it into its window, not the next one; cmd_run picks
 # one a night and none while one is in flight (in_flight), which bounds what that lane takes; a filed
 # row not yet started holds only its own facet, so the next one is picked behind it.
 queue() {

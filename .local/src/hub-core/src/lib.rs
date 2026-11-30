@@ -30,6 +30,8 @@ pub mod display;
 pub mod epics;
 pub mod fix_owner;
 pub mod flake;
+pub mod flake_read;
+pub mod flake_watch;
 pub mod fleet;
 pub mod fleet_cost;
 pub mod flow;

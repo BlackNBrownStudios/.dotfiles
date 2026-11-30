@@ -517,6 +517,17 @@ const testLane = (workflow, runs, rows, o = {}) => ({
   table: table(rows.length, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], {}), ...o,
 });
 const histOf = (i) => (i % 2 ? ["passed", "failed", "passed", "failed", "failed"] : ["passed", "passed", "passed", "passed", "passed"]);
+// Flake: hub_core::flake_read's cases of the picked repo, worst first, the gate's false-red line under them.
+const FLAKE_COLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
+const flakeCase = (i) => {
+  const broken = i === 0, flaky = i % 2 === 1, f = broken ? 50 : flaky ? 9 + i : 0, n = broken ? 50 : 400;
+  return { case: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests.${pick(["JoinsAfterTheHostLeavesOnASlowLink", "KeepsItsPlace", "DropsTheSecondPlayer"], i)}`, class: "Game.Core.Tests", verdict: broken ? "broken" : flaky ? "flaky" : "stable", level: broken ? "bad" : flaky ? "warn" : "ok", f, n, fails: `${f}/${n}`, upper: broken ? 1 : 0.04, bound: broken ? "100.0%" : "4.1%", flip_count: broken ? 0 : i, flips: broken ? "0" : i % 3 === 1 ? `${i}o` : `${i}`, cause: broken ? "" : pick(["clock", "order", "network"], i), patterns: broken ? [] : ["wait", "clock", "static"].slice(0, 1 + (i % 3)) };
+};
+const flake = {
+  repo: "studio/game-core-playground", scored: ago(120), cases: 240, gate: { says: "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%", level: "bad" }, stale: null, error: null,
+  rows: rows(6, flakeCase),
+  table: { ...table(240, FLAKE_COLS, ["flagged", "flaky", "broken", "thin", "stable", "all"], { verdict: ["flaky", "broken"], cause: ["clock", "order", "network"] }), shown: 6 },
+};
 const tests = {
   at: NOW, stale_after: 1800, repos: ["studio/game-core-playground", "Kblack0610/.dotfiles"], repo: "studio/game-core-playground",
   totals: { suites: 5, tests: 200, passed: 193, failed: 2, skipped: 5, failed_suites: 2, time: 380 },
@@ -527,6 +538,7 @@ const tests = {
   ],
   errors: [],
   table: table(5, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], { tier: ["EditMode", "PlayMode"] }),
+  flake,
 };
 
 // /api/home/cards: Needs you, then hub_core::cards::grid (Main red is the widgets' only; cards.rs PAGE_SKIPS), one card per tab, a link as its href.
