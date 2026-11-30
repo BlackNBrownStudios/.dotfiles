@@ -1209,7 +1209,7 @@ load 'common'
   # Negative control: an item filed before the refusal, past check_tags, is held and never starts.
   legacy bg-d "tags: at/2026-11-30/0900" --project game "d"
   run bash -c "'$AQ' show bg-d --json | jq -r .hold"
-  assert_output --partial "at/2026-11-30/0900 (a board gate"
+  assert_output --partial "at/2026-11-30/0900 (not in the queue form"
 }
 
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {

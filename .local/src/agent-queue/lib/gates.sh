@@ -186,12 +186,11 @@ hold_for() {
         [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; }
         [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
         [ -z "$HOLD" ] || return 0 ;;
-      # The board form of a gate on an item is read by nothing: it holds, as the wrong shape of rbw: does.
-      # 2026-11-29: ci-truth-p4 carried at/2026-11-30/0900, started five times before its time (ar-6837).
-      at/?* | rbw/?* | ask/?* | pr/?* | hold/?* | nightly/?*) HOLD_DEAD=1 HOLD="$tag (a board gate, not an item's hold, never releases: set tags= to its queue form)"; return ;;
-      rbw:*)
+      # The board form of a gate (at/..., rbw/...) is read by nothing on an item: it holds with the wrong shape of rbw:
+      # (ar-6837: ci-truth-p4 carried at/2026-11-30/0900 and started five times before its time).
+      at/?* | rbw/?* | ask/?* | pr/?* | hold/?* | nightly/?* | rbw:*)
         # A tag edited past check_tags into the wrong shape holds rather than starting before its key.
-        [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not rbw:<folder>/<name>, never releases)"; return; }
+        [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"; return; }
         # One rbw list a listing or gate call, however many rbw: tags it reads.
         memo rbw rbw_listing
         MEMO_V="$(rbw_pending "${tag#rbw:}" "$MEMO_V")"
