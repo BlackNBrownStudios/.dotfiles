@@ -8,6 +8,7 @@ HARNESS_HEADLESS_RULE="You are running headless with no human present. Never ask
 # harness_prompt <claude-dialect args...> -> sets HARNESS_INPUT (the prompt under the headless rule)
 # and HARNESS_REST (every other arg, in order). The prompt is -p/--print's value, else the first
 # bare word, else stdin when it is not a terminal.
+# shellcheck disable=SC2034 # HARNESS_INPUT and HARNESS_REST are read by the harness that calls it
 harness_prompt() {
   local a input="" rest=() i args=("$@")
   for ((i = 0; i < ${#args[@]}; i++)); do
