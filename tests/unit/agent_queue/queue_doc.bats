@@ -10,9 +10,9 @@
 # .github/workflows/queue-doc.yml, on its PRs and pushes and daily, where no case may skip (ar-4243).
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  PUB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  PUB="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
@@ -55,7 +55,7 @@ doc_states() {
 
 @test "Admission: every add source the cap never holds is named in the section" {
   local srcs s body
-  srcs=$(sed -nE 's/^ *case "\$from" in ([a-z: |]+)\) capped=.*/\1/p' "$AQ" | tr -d ' ' | tr '|' '\n')
+  srcs=$(sed -nE 's/^ *case "\$from" in ([a-z: |]+)\) capped=.*/\1/p' "$PUB/.local/src/agent-queue/lib/add.sh" | tr -d ' ' | tr '|' '\n')
   [ -n "$srcs" ]
   body=$(section Admission)
   for s in $srcs; do
