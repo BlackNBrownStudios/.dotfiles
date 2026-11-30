@@ -297,9 +297,12 @@ settle_answered_gates() {
 # drop names its copy ("on the <sheet> sheet as <id>", file_row), and both are read by id (`notes board
 # --json --id`), which finds a row in any version: the open board lists only the open release's rows,
 # so a copy aimed past it (its body kept a #vX tag) was never found and the gate stayed dead (ar-4825).
-# A drop that moved the work by hand names where it went after "moved:" ("dropped: moved: agent rows
-# ucp-4026, ucp-4027", a split): the gate follows every open row id it names, in any lane, so the row
-# waits on each part. A row dropped before its drop named the copy is found by the open board's text.
+# A drop that moved the work by hand names where it went in a list after "moved:" ("dropped: moved:
+# agent rows ucp-4026, ucp-4027", a split; an id later in free text is not one): the gate follows each
+# open or in-progress row it names, so the row waits on each part. A named copy of either kind is
+# followed in any lane and while doing, since that is where its work is; a row that is itself one of
+# the named parts follows none, so split siblings never wait on each other. A row dropped before its
+# drop named the copy is found by the open board's text.
 # A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
 # to a file ("moved: improvements.md"), stays for dead_holds and a person. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
@@ -323,7 +326,7 @@ follow_moved_gates() {
     for c in $to; do ids+=(--id "$c"); done
   done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
     | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
-       ($m | capture("dropped: moved: (?<r>.*)") | .r | scan("(?<![A-Za-z0-9_-])[a-z]{2,4}-[0-9]+(?![A-Za-z0-9_-])"))]
+       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
     | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
   # A read that fails moves nothing this pass, as the open board's does: an empty read would look like a closed copy.
   copy_json='{}'
@@ -333,7 +336,7 @@ follow_moved_gates() {
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       old=${g#after/}
       to=$(jq -r --arg c "${COPY[$old]:-}" --arg self "$id" '($c | split(" ")) as $cs | [.rows[]?
-        | select(.id != null and .id != $self and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
+        | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
         | unique | join(" ")' <<<"$copy_json")
       [ -n "$to" ] || [ -n "${COPY[$old]:-}" ] || to=$(jq -r --arg m "(agent row $old)" --arg self "$id" 'first(.rows[]?
         | select(.lane == "human" and .state == "open" and .id != null and .id != $self

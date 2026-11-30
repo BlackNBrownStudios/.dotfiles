@@ -1495,6 +1495,14 @@ esac'
   row game agent gm-38 "- [ ] feat(game): waits on its own move $T #after/hm-37 <!-- id:gm-38 -->"
   row game human hm-39 "- [x] feat(game): finished elsewhere <!-- id:hm-39 dropped: moved: agent rows gm-33 -->"
   row game agent gm-40 "- [ ] feat(game): waits on closed work $T #after/hm-39 <!-- id:gm-40 -->"
+  # NEGATIVE CONTROL: split siblings that kept the dead gate never wait on each other; an outside row still follows both
+  row game human hm-41 "- [x] feat(game): siblings <!-- id:hm-41 dropped: moved: agent rows gm-42 and gm-43 -->"
+  row game agent gm-42 "- [ ] feat(game): first half $T #after/hm-41 <!-- id:gm-42 -->"
+  row game agent gm-43 "- [ ] feat(game): second half $T #after/hm-41 <!-- id:gm-43 -->"
+  row game agent gm-44 "- [ ] feat(game): after both halves $T #after/hm-41 <!-- id:gm-44 -->"
+  # NEGATIVE CONTROL: an id in the drop's free text is not where the work went
+  row game human hm-45 "- [x] feat(game): parked <!-- id:hm-45 dropped: moved: improvements.md (superseded by gm-31) -->"
+  row game agent gm-46 "- [ ] feat(game): waits on parked $T #after/hm-45 <!-- id:gm-46 -->"
   run follow_moved_gates
   assert_success
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
@@ -1505,6 +1513,10 @@ esac'
   grep -q '^- \[ \] feat(game): pin bump for the clip .*#after/hm-35 <!-- id:gm-36 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on its own move .*#after/hm-37 <!-- id:gm-38 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on closed work .*#after/hm-39 <!-- id:gm-40 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): first half .*#after/hm-41 <!-- id:gm-42 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
   run cmd_starved
   refute_output --partial 'gm-34 ('
   assert_output --partial 'gm-36 (game, #after/hm-35: '
