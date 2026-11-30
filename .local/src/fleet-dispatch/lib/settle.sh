@@ -476,7 +476,8 @@ after_cleared_since() {
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
-# review instead of looping: with its last PR open, own_parked_pr owns that PR from there; else a row. A parked one that waits after another item was held,
+# review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped
+# partial_parked); else a row. A parked one that waits after another item was held,
 # not failed: once its last after: item closes after it parked, it goes back for one more start (ucp-2350 sat
 # in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), and a run that ends without
 # the landing again parks for good. Like the two below, it runs inside settle_item and reads its st and it,
@@ -512,7 +513,7 @@ settle_partial() {
     return 0
   fi
   [ "$st" != review ] || cleared=$(after_cleared_since "$it" "$(jq -r '.review // ""' <<<"$it")") || cleared=''
-  if [ -n "$cleared" ] || [[ "$(jq -r '.note // ""' <<<"$it")" != *"ended: its final landing"* ]]; then
+  if [ -n "$cleared" ] || { [[ "$(jq -r '.note // ""' <<<"$it")" != *"ended: its final landing"* ]] && [ -z "$(jq -r '.partial_parked // ""' <<<"$it")" ]; }; then
     set_end; requeue_blocked "$1" "$2" "its final landing, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}"
     [ -z "$cleared" ] || reap_unstuck "$1"
     return 0
@@ -521,9 +522,16 @@ settle_partial() {
   # Its last PR still open (agent-land --partial keeps the unmerged ones in pr:), it is a parked PR like any
   # other: own_parked_pr gives it fix-ci on a red and a lander on a green or a conflict, then its own
   # escalation row. Without this a parked partial's PR had no owner: tilecast#24 sat red behind ar-5454
-  # and held pr-blocked red (ar-6986). An unreadable forge, or a pr: that merged, files the row below.
+  # and held pr-blocked red (ar-6986). own_parked_pr rewrites the note, so the marker above would not hold
+  # it parked: partial_parked does, or each fix-ci run, admission hold or twin note would requeue another
+  # final landing. A pending PR waits for its checks, as any parked PR does. An unreadable forge, or a pr:
+  # that merged, files the row below.
   info=$(item_pr_state "$1" "$it") && read -r state oid head ci mergeable reruns redjobs <<<"$info" || state=''
-  [ "$state" != OPEN ] || { own_parked_pr "$1" "$2" "$it" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
+  if [ "$state" = OPEN ]; then
+    [ -n "$(jq -r '.partial_parked // ""' <<<"$it")" ] || agent-queue set "$1" "partial_parked=$(date -u +%FT%TZ)" >/dev/null || return 0
+    own_parked_pr "$1" "$2" "$it" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs"
+    return 0
+  fi
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
