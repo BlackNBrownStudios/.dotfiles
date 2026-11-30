@@ -12,7 +12,7 @@ candidates_drop() {
     && mv -f "$CANDIDATES.$$" "$CANDIDATES" || rm -f "$CANDIDATES.$$"
 }
 
-# picks <candidates> <room> -> the rows to launch: the row's latest verdict is a dispatch made
+# picks <candidates> <room> -> the rows to launch, never a triage_queued red (triage_promote's): the row's latest verdict is a dispatch made
 # under a policy that still defines its rule, for its current text, S or M, clear, agent-only, naming one area, and
 # judged no higher a tier than the row counts as (all checked here too, so a lax verdict cannot
 # launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
@@ -26,7 +26,7 @@ picks() {
     --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | map(. as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | if $c.gated == true then
           select(($d == null or $d.verdict != "failed") and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
         else
@@ -718,7 +718,7 @@ t3_rows() {
   done
 }
 
-# t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
+# t3_ready <rows> -> the t3_rows, but a triage_queued red (picks), whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that
 # area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks).
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
@@ -726,7 +726,7 @@ t3_ready() {
   [ -n "$1" ] || return 0
   jq -sc --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | .[] | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}
       else
         select($d != null and $d.verdict == "dispatch" and $d.tier == 3
