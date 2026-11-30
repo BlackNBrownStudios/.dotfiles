@@ -16,7 +16,9 @@ setup() {
   export FLEET_STATE_FILE="$HOME/state.json" FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   # every run may start a pass; the debounce has its own test
   export FLEET_SHEPHERD_DEBOUNCE_MIN=0
-  mkdir -p "$FLEET_SHEPHERD_DIR"
+  mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
+  # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
+  echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
   stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
   stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT live"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
@@ -41,7 +43,9 @@ case "$*" in
   *) printf "%b" "${STUB_PANE:-}" ;;
 esac'
   # The one typer: close_sample's keystrokes go through it (agent-core send, under the pane lock).
-  stub agent-panel 'echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
+  # `list` is close_sample's fresh quiet read (still_quiet): no row by default, which keeps the verdict.
+  stub agent-panel '[ "$1" = list ] && { printf "%s" "${STUB_PANEL_LIST:-}"; exit "${STUB_PANEL_LIST_RC:-0}"; }
+echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
   stub systemd-run 'echo "$*" >> "$HOME/systemd-run.calls"'
   # The window close close_sample runs last: wind-down.sh close is tested in tests/unit/wind_down.bats.
   stub wind-down 'echo "$*" >> "$HOME/wind-down.calls"; [ -z "${STUB_WD_FAIL:-}" ]'
@@ -99,7 +103,7 @@ windows() { grep -c new-window "$HOME/tmux.calls"; }
 # live <id> <status> [tmux field]: claude's session file for the pass, on a live pid (this test's).
 live() {
   mkdir -p "$HOME/.claude/sessions"
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$1.json"
+  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
 }
 # idle_pass: the running pass was handed nothing (its due count 0), so replacing it scores NOOP.
 idle_pass() {
@@ -643,6 +647,15 @@ esac'
   run "$SH" due
   assert_failure
   assert_output ''
+  # A row in manual permission mode is the human's as the label is (kept.jq).
+  doc "[$(row d STALLED false false | jq -c '. + {in_manual_mode: true}')]"
+  run "$SH" due
+  assert_failure
+  assert_output ''
+  # Negative control: out of the mode, the same row is due.
+  doc "[$(row d STALLED false false | jq -c '. + {in_manual_mode: false}')]"
+  run "$SH" due
+  assert_success
 }
 
 @test "a hold on a CLEAR machine and a HOLD machine with no hold are pace decisions" {
@@ -728,14 +741,14 @@ worker_ssh() {
 wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   '{target:"razer-laptop@lab/dotfiles-agent-\($s):1", host:"razer-laptop"} + $x')"; }
 
-@test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down into a CHAT one, then refreshes the document" {
+@test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down quiet into a CHAT one, then refreshes the document" {
   doc "[$(crow 1 DONE now), $(crow 2 CHAT now), $(crow 3 NEEDS now '{"own_asks":1}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   # Typed, it writes the document again, so cmd_due reads those rows as close_sent.
   [ "$(grep -c -- '--write' "$HOME/sessions.calls")" = 2 ]
   run typed
   assert_line 'send --wait 0 --pane lab/%1 /wind-down auto'
-  assert_line 'send --wait 0 --pane lab/%2 /wind-down'
+  assert_line 'send --wait 0 --pane lab/%2 /wind-down quiet'
   assert_line 'send --wait 0 --pane lab/%3 /wind-down auto'
   [ "$(typed | wc -l)" = 3 ]
   # No keys of its own: agent-panel send presses the Enter once the paste is drawn.
@@ -766,17 +779,27 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   grep -q 'close: lab/2:1 DONE: typed /wind-down auto, but its Enter was not taken; the window close, 60m on if it is still due, carries it' "$FLEET_SHEPHERD_DIR/log.md"
 }
 
-@test "a close-now row in manual (investigate-only) mode has its window closed, typed nothing (ar-4046)" {
-  : > "$HOME/wind-down.calls"; doc "[$(crow 1 DONE now '{"in_manual_mode":true}')]"
-  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  run closes; assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'close: lab/1:1: closed its window, manual (investigate-only) mode' "$FLEET_SHEPHERD_DIR/log.md"
+@test "close_sample reads the quiet again before it acts: a prompt since the pass read it keeps the session (2026-11-30)" {
+  # hub/dotfiles:1 was closed within two minutes of the human typing: the pass read its idle first.
+  fresh() { printf '{"pane":"lab/%%%s","idle_since":%s}' "$1" "$(( $(date +%s) - $2 ))"; }
+  : > "$HOME/wind-down.calls"; doc "[$(crow 1 DONE now)]"
+  STUB_PANEL_LIST="$(fresh 1 120)" STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
   ! grep -q '^mark ' "$HOME/sessions.calls"
-  # Negative control: the same row outside manual mode is typed /wind-down auto.
-  : > "$HOME/wind-down.calls"; doc "[$(crow 2 DONE now '{"in_manual_mode":false}')]"
-  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  run typed; assert_output 'send --wait 0 --pane lab/%2 /wind-down auto'
+  grep -q 'close: lab/1:1: active since this pass read it' "$FLEET_SHEPHERD_DIR/log.md"
+  # Its window close (a prompt that takes no keys) is held the same way.
+  doc "[$(crow 2 DONE now)]"
+  STUB_PANEL_LIST="$(fresh 2 120)" STUB_PANE='a dialog: 1. Yes  2. No' "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  # A failed list with no row for the pane is no news of activity: the verdict stands, typed as before.
+  doc "[$(crow 3 DONE now)]"
+  STUB_PANEL_LIST_RC=3 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run typed; assert_output 'send --wait 0 --pane lab/%3 /wind-down auto'
+  : > "$HOME/panel.calls"
+  # Negative control: quiet past the timer on the fresh read, it is typed its close as before.
+  doc "[$(crow 4 DONE now)]"
+  STUB_PANEL_LIST="$(fresh 4 7200)" STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run typed; assert_output 'send --wait 0 --pane lab/%4 /wind-down auto'
 }
 
 @test "a close-now row whose prompt takes no keys (a draft, copy mode, a dialog) has its window closed, typed nothing, handing a pass no line" {
@@ -818,7 +841,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   # ssh failing (255): nothing typed, the claim is given back for the next check.
   : > "$HOME/panel.calls"
   doc "[$(crow 8 DONE now '{"target":"razer@lab/8:1","host":"razer"}')]"
-  STUB_SSH_FAIL=agent-panel STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  STUB_SSH_FAIL='agent-panel send' STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
   grep -qx 'mark --release 8' "$HOME/sessions.calls"
   grep -q 'close: razer@lab/8:1 DONE: its machine did not answer over ssh; the next check types it' "$FLEET_SHEPHERD_DIR/log.md"
@@ -1468,6 +1491,15 @@ prow() { jq -n --arg t "$1" --arg d "${2:-}" '{target:$t, bucket:"PARKED", nudge
   assert_line --index 3 "$id"
   refute_output --partial --max-turns
   assert_equal "$(cat "$HOME/run.env")" "holder=runner account=$HOME/.claude-acct2"
+}
+
+@test "run says so and does not wait on the pass pane when the harness map states no ready for claude" {
+  doc "[$(row a STALLED false false)]"
+  echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
+  run "$SH" run
+  assert_success
+  assert_output --partial "the pass pane is not waited on, claude's ready is unknown: it states no ready"
+  [ ! -e "$HOME/trust.calls" ] || fail "trust ran with no ready to wait for: $(cat "$HOME/trust.calls")"
 }
 
 @test "a run while another holds the run lock starts nothing and touches no tmux; with the lock free it starts a pass" {

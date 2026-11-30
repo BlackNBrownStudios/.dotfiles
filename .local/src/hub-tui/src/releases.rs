@@ -330,7 +330,7 @@ impl ReleasesView {
     /// The tab's question, the summary with the snapshot's age, the channels it could not read,
     /// the view, and what stopped a read.
     pub fn status(&self, s: &Releases, p: Palette, now: i64) -> Vec<Line<'static>> {
-        let mut head = vec![Span::styled(s.summary.clone(), p.head())];
+        let mut head = vec![Span::styled(s.summary.text().to_string(), p.head())];
         if s.at > 0 {
             let age = age(now - s.at);
             head.push(Span::styled(
@@ -429,9 +429,9 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
         cell(a.status_text.clone(), level(a.level, p)),
         // `no check` is the blank; `not read` is a failed read and keeps its amber.
         if a.checks.says == "no check" {
-            cell(a.checks.says.clone(), p.dim())
+            cell(a.checks.says.text(), p.dim())
         } else {
-            tinted(&a.checks.says, a.checks.level)
+            tinted(a.checks.says.text(), a.checks.level)
         },
         channels,
         cell(a.released_text.clone(), p.dim()),

@@ -426,7 +426,7 @@ pub(super) fn overnight(i: &Inputs) -> Vec<String> {
         })
         .map(|it| {
             cap(
-                &format!("{}: {} failed.", it.project, plain_title(&it.title)),
+                &format!("{}: {} failed.", it.project, it.title.full()),
                 ITEM_MAX,
             )
         })

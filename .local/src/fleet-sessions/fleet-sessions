@@ -26,7 +26,9 @@
 #                                     last tick appended to watch.log (fleet-state.service, every
 #                                     minute and on each ask change); the hub Sessions tab. Only
 #                                     the fleet lease holder ticks; elsewhere it skips, exit 0.
-#                                     A write that lowers the live count wakes a fleet-dispatch kick
+#                                     A write that lowers the live count wakes a fleet-dispatch kick.
+#                                     It then closes the agent's Playwright browsers idle over 1h and
+#                                     any beyond the 4 most recent (lib/browsers.sh)
 #   fleet-sessions explain <who>      one session from the state document: its task, plan, PRs,
 #                                     where its time went, and what it is doing
 #   fleet-sessions close [--json]     the close analysis from the state document: each session's
@@ -56,6 +58,8 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/bucket.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/browsers.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/state.sh"
 # shellcheck source=/dev/null
@@ -123,7 +127,8 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # The close verdict (CLOSE_JQ): a session with nothing left to land or answer in its pane closes
 # once quiet this long, quiet being the smaller of idle and age (provisional, 2026-11-17: the human
 # asked for one static timer in place of the human and coordinator keeps; revisit if a window closes
-# while the human is mid-way through it).
+# while the human is mid-way through it). A session in manual permission mode is not on it: #2377
+# dropped that keep unasked, and it closed the human's chat three times on 2026-11-30.
 : "${FLEET_IDLE_CLOSE_MIN:=60}"
 # A session the human labelled `chat` (fleet-sessions label <who> +chat) is their conversation and
 # stays until quiet this many hours, then closes like any other (provisional, 2026-11-18: the human
@@ -324,7 +329,7 @@ CLOSE_JQ='
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
       elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
-      elif ((.labels // []) | index("manual")) then {verdict: "keep", why: "manual: the human keeps it"} # step:manual
+      elif ((.labels // []) | index("manual")) or .in_manual_mode then {verdict: "keep", why: "manual: the human keeps it"} # step:manual
       elif ((.labels // []) | index("stay")) and $quiet < $chat_close_h * 60 # step:stay
         then {verdict: "keep", why: "stay: kept open as the human asked, quiet \($quiet)m of \($chat_close_h)h"}
       elif ((.labels // []) | index("chat")) and ($me | not) and $quiet < $chat_close_h * 60 # step:chat

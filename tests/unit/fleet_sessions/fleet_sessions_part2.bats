@@ -2298,8 +2298,17 @@ GH
   # The human asked for one timer: typing in a window keeps it from going quiet, so presence is not
   # read, and critical work is queued, not watched. These facts no longer change a verdict.
   [ "$(verdict '{human_ago_min: 5, on_screen: true}')" = "now: quiet 90m, nothing to land" ]
-  [ "$(verdict '{manual_mode: true}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{bucket: "DONE", blockers: ["coordinating its plan while its phases run as items: p2"]}')" = "now: quiet 90m, nothing to land" ]
+}
+
+@test "close verdict: a session in manual permission mode is kept as the manual label is, however quiet (2026-11-30)" {
+  [ "$(verdict '{in_manual_mode: true}')" = "keep: manual: the human keeps it" ]
+  [ "$(verdict '{bucket: "LANDED", in_manual_mode: true, idle_min: 5000, age_min: 6000}')" = "keep: manual: the human keeps it" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", idle_min: 0, in_manual_mode: true}')" = "keep: manual: the human keeps it" ]
+  [ "$(verdict '{labels: ["manual"]}')" = "keep: manual: the human keeps it" ]
+  # Negative control: out of the mode, the same rows close on the 60-minute timer.
+  [ "$(verdict '{in_manual_mode: false}')" = "now: quiet 90m, nothing to land" ]
+  [ "$(verdict '{bucket: "LANDED", in_manual_mode: false, idle_min: 5000, age_min: 6000}')" = "now: quiet 5000m, nothing to land" ]
 }
 
 @test "close verdict: a session labelled chat stays until quiet FLEET_CHAT_CLOSE_H, then closes like any other (2026-11-18)" {
@@ -3527,4 +3536,37 @@ GH
   [ "$(read_plan)" = "[\"$cp\",1,3]" ]
   panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   [ "$(read_plan | jq -r '.[0]')" = "$SANDBOX/plan.md" ]
+}
+
+# A fake agent browser: a process whose arguments carry `-profile <dir>`, as Playwright launches Firefox. $1 is the
+# profile dir, $2 how many minutes ago its history was last written.
+fake_browser() {
+  local prof="$1" ago="$2"
+  mkdir -p "$prof"; touch -d "$ago minutes ago" "$prof/places.sqlite-wal"
+  python3 -c 'import time; time.sleep(300)' firefox -profile "$prof" &
+  LIVE_PIDS="${LIVE_PIDS:-} $!"
+}
+
+@test "tick closes agent Playwright browsers idle over 1h and the surplus past 4 once idle 10m (ar-6856)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export AGENT_BROWSER_ROOT="$SANDBOX/ms-playwright"
+  local root="$AGENT_BROWSER_ROOT" i
+  # 61m idle is closed, 59m is past the cap; five used within 5m all stay, though that is one over the cap;
+  # two used 11m and 12m ago are past the cap and its grace; the human's own profile is left
+  fake_browser "$root/mcp-firefox-idle" 61
+  fake_browser "$root/mcp-firefox-edge" 59
+  for i in 1 2 3 4 5 11 12; do fake_browser "$root/mcp-firefox-m$i" "$i"; done
+  fake_browser "$SANDBOX/human-profile" 500
+  # a content process of a browser is no browser of its own
+  python3 -c 'import time; time.sleep(300)' firefox -contentproc -profile "$root/mcp-firefox-m1" &
+  LIVE_PIDS="${LIVE_PIDS:-} $!"
+  "$REPO_ROOT/.local/bin/fleet-sessions" tick 2>"$SANDBOX/tick.err"
+  # the closing line is logged before the kill, so the log is the proof and nothing waits on a process
+  grep -q "closed agent browser .*mcp-firefox-idle).*: idle 61m" "$SANDBOX/tick.err"
+  grep -q "closed agent browser .*mcp-firefox-edge).*: over the cap of 4" "$SANDBOX/tick.err"
+  grep -q "closed agent browser .*mcp-firefox-m11).*: over the cap of 4" "$SANDBOX/tick.err"
+  grep -q "closed agent browser .*mcp-firefox-m12).*: over the cap of 4" "$SANDBOX/tick.err"
+  [ "$(grep -c 'closed agent browser' "$SANDBOX/tick.err")" = 4 ]
+  run ! grep -q "human-profile" "$SANDBOX/tick.err"
 }

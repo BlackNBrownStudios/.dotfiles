@@ -450,6 +450,39 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_output --partial "already has pending ask $id"
 }
 
+@test "post: two sessions asking for the same human-only action share one ask, with no --blocker" {
+  export AGENT_ASK_ACTIONS_CONF="$REPO_ROOT/.config/agent-ask/human-actions.conf"
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  local first id
+  scope() { # <sid> <project> [more post flags...] <question>: the same action, worded two ways
+    local sid="$1" project="$2"; shift 2
+    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --options 'run=you run it|skip=leave it' "$@"
+  }
+  first="$(scope sid-1 demo 'Run gh auth refresh -s workflow on the workstation so PR 1413 can merge?' 2>/dev/null)"
+  run --separate-stderr scope sid-2 other 'Add the workflow scope to the workstation GitHub login?'
+  assert_success
+  assert_output "$first"
+  [[ "$stderr" == *"already ask $first"* ]]
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
+  run "$AGENT_ASK" show "$first"
+  assert_line 'blocker: kblack0610/fleet:gh-workflow-scope'
+  # A question that only mentions the scope, and a post the human floor makes an approval, stay their own ask.
+  id="$(scope sid-8 demo 'Should the release workflow scope cover the docs job?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-9 demo 'Run gh auth refresh -s workflow and raise the DELAY_RULES limit?' 2>/dev/null)"; [ "$id" != "$first" ]
+  assert_line 'claude_session: sid-2'
+  # Negative controls: another action, one ask naming two actions, a post with its own resume,
+  # and an unrelated question each stay their own ask.
+  id="$(scope sid-3 demo 'Label PR 3737 with the gate-change label?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-4 demo 'Run gh auth refresh -s workflow and apply the gate-change label?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-5 demo --resume 'run: agent-land 9' 'Run gh auth refresh -s workflow on the workstation?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-6 demo 'Which name should the new queue lane take?' 2>/dev/null)"; [ "$id" != "$first" ]
+  run "$AGENT_ASK" show "$id"
+  refute_line --regexp '^blocker: '
+  # With no conf the post is its own ask, as before.
+  id="$(AGENT_ASK_ACTIONS_CONF=/nonexistent scope sid-7 demo 'Run gh auth refresh -s workflow on the workstation?' 2>/dev/null)"
+  [ "$id" != "$first" ]
+}
+
 @test "sessions that hit one blocker at once file one ask between them" {
   local s
   for s in 1 2 3 4 5 6; do blocked "sid-$s" demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1 & done
@@ -838,9 +871,12 @@ SH
   waiting_item live sid-6 sid-8
   waiting_item history sid-8 sid-4
   waiting_item tasked sid-5
+  # A session a shared blocker attached to the task ask goes back with it (join_blocker's line).
+  printf 'claude_session: sid-10\n' >> "$(ask_file "$task")"
+  waiting_item joined sid-10
   "$AGENT_ASK" answer "$id" go 2>/dev/null; "$AGENT_ASK" answer "$task" left 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
-  for s in asker:"$id" named:"$task"; do
+  for s in asker:"$id" named:"$task" joined:"$task"; do
     run "$AQ" show "${s%%:*}" --json
     assert_equal "${s%%:*} $(jq -r .state <<<"$output")" "${s%%:*} queued"
     [[ " $(jq -r .tags <<<"$output") " == *" ask:${s#*:} "* ]] || fail "${s%%:*} went back without the ask:${s#*:} tag its brief reads the decision from"

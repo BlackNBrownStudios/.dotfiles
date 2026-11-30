@@ -41,11 +41,10 @@ every_writer_typed() {
 
 @test "the shell reader and claude-recall agree with the shared golden" {
   local want p t got
-  run python3 -I - "$REPO_ROOT/.local/bin/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("claude_recall", sys.argv[1])
-mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_recall", loader))
-loader.exec_module(mod)
+  run python3 -I - "$REPO_ROOT/.local/src/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+from claude_recall import classify as mod
 for ln in open(sys.argv[2], encoding="utf-8"):
     ln = ln.rstrip("\n")
     if ln and not ln.startswith("#"):
@@ -99,4 +98,26 @@ EOF
 @test "a missing harness table says so with its own status" {
   HARNESS_PREFIXES="$SANDBOX/none.conf" run -2 harness_text "[Cross-session idle notice] x"
   assert_output --partial 'typed-prefixes: no entries'
+}
+
+# Each /wind-down form the shepherd types has its mode in the wind-down skill, or the session reads
+# it as the human's own close (2026-11-24: a bare /wind-down closed a window told to keep watching).
+shepherd_modes_in_skill() {
+  local skill="$1" t n=0
+  while IFS= read -r t; do
+    n=$((n + 1))
+    grep -qF "\`$t\`" "$skill" || { echo "wind-down skill names no mode for: $t"; return 1; }
+  done < <(grep -oh 'cmd="/wind-down[^"]*"' "$REPO_ROOT"/.local/src/fleet-shepherd/lib/*.sh | sed 's/^cmd="//; s/"$//' | sort -u)
+  [ "$n" -ge 2 ] || { echo "found $n typed wind-down forms, want 2"; return 1; }
+}
+
+@test "every wind-down form the shepherd types is a mode the wind-down skill names" {
+  local skill="$REPO_ROOT/.claude/skills/memory/wind-down/SKILL.md"
+  run shepherd_modes_in_skill "$skill"
+  assert_success
+  # Negative control: a skill without the quiet mode fails.
+  sed 's|`/wind-down quiet`|wind-down|g' "$skill" > "$SANDBOX/skill.md"
+  run shepherd_modes_in_skill "$SANDBOX/skill.md"
+  assert_failure
+  assert_output --partial 'no mode for: /wind-down quiet'
 }

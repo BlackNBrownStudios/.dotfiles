@@ -153,8 +153,12 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
+# shellcheck source=../lib/launch-ready.sh
+. "$SHEPHERD_BIN/../lib/launch-ready.sh"   # launch_ready: what the pass pane shows once bypass is on
 # shellcheck source=../lib/board-keys.sh
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
+# shellcheck source=../lib/live-sessions.sh
+. "$SHEPHERD_BIN/../lib/live-sessions.sh" || exit 1   # live_session_rows: pass_entry's running pass
 # agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
 # budget.sh checks the conf's day and hour caps over those lines before a pass starts.
 AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
@@ -247,7 +251,7 @@ GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429,
 
 # The shepherd skill's nudge rules (steps 3 and 4), over the document, by each bucket's actor in
 # the fleet-states.md bucket table and the row's close verdict (`close`, the close flow there): a
-# kept row (KEPT_JQ: manual or stay) is not nudged (its close verdict keeps manual for good and stay until quiet FLEET_CHAT_CLOSE_H, then close_sample owns it); a row whose close verdict is now is close_sample's alone (it types the
+# kept row (KEPT_JQ: manual label or mode, or stay) is not nudged (its close verdict keeps manual for good and stay until quiet FLEET_CHAT_CLOSE_H, then close_sample owns it); a row whose close verdict is now is close_sample's alone (it types the
 # close; a pass sends none), and a row holding an open ask it filed is otherwise left alone, its window
 # being where the question waits; a STALLED row not yet closable gets its bucket nudge once, and so
 # does a DONE or LANDED row the close flow keeps for work left here (`close.left`: its own item still
@@ -286,7 +290,7 @@ CLOSE_NUDGE_JQ='def close_nudge:
 CLOSE_REFUSED_JQ='def close_refused:
   .close_sent and (.close.verdict // "") == "now"
   and (finished or (.bucket | IN("STALLED","CHAT","NEEDS","PARKED")));'
-# KEPT_JQ: kept -> true for a row held open on the human's word (`manual` or `stay`; the one definition is
+# KEPT_JQ: kept -> true for a row held open on the human's word (`manual` label or mode, or `stay`; the one definition is
 # .local/lib/kept.jq, which fleet-bench reads too). The shepherd sends such a row no nudge, overdue,
 # landing, critical, limit, park or budget line, and takes none over; whether it closes is its close
 # verdict's (CLOSE_JQ in fleet-sessions: manual never, stay once quiet FLEET_CHAT_CLOSE_H).

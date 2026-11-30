@@ -166,6 +166,31 @@ J
   assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
 }
 
+@test "skip TTL: a skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one holds (ar-1282)" {
+  # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
+  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
+  project game alpha "$SANDBOX/repos/game"
+  row game agent 'fresh' "- [ ] fresh $T"
+  row game agent 'old' "- [ ] old $T"
+  row game agent 'exited' "- [ ] exited $T"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  for k in fresh old exited; do
+    if [ "$k" = fresh ]; then at=$(date -d '-1 hour' '+%Y-%m-%dT%H:%M:%S%:z'); else at=$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z'); fi
+    jq -cn --arg sig "$(policy_sig)" --arg k "$k" --arg l "$(line_of game agent "$k")" --arg at "$at" \
+      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
+       + (if $k == "exited" then {exit: "sheet"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  done
+  # a skip skip_exits stamped with `exit` holds past the TTL: it is what stops a second copy
+  DISPATCH_SKIP_TTL_HOURS=12 run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'old'
+  DISPATCH_SKIP_TTL_HOURS=12 run cmd_suggest --json
+  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'fresh=skip old=unjudged exited=skip'
+  # 0 is off: both skips hold
+  DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
+  assert_equal "$output" ''
+}
+
 @test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
   stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"game\",\"lane\":\"agent\",\"key\":\"olddisp\",\"verdict\":\"skip\",\"rule\":\"nope\"}]}"'
   project game beta "$SANDBOX/repos/game"
@@ -259,6 +284,16 @@ J
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
   assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
+  # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
+  agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
+  agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
+  cmd_start --item f2 >/dev/null || fail "start f2"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
+  assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
+  refute_output --partial 'this is its escalation'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
@@ -458,6 +493,65 @@ J
   run cmd_sprint_stalled
   assert_failure 1
   assert_output --partial '  gm-1 (game, 61 min)'
+}
+
+@test "requested-stalled: a human-asked #requested agent row 72h or more old with no queue item trips, named with why; fresh, unrequested, agent-asked, started, queued, gated and held rows do not (ar-6888)" {
+  NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  local old fresh; old=$(date -u -d '-4 days' +%F) fresh=$(date -u -d '-2 days' +%F)
+  row game agent gm-1 "- [ ] fix(game): old ask, skipped #requested since:$old $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): old ask, never judged #requested since:$old $T <!-- id:gm-2 -->"
+  row game agent gm-3 "- [ ] fix(game): fresh ask #requested since:$fresh $T <!-- id:gm-3 -->"
+  row game agent gm-4 "- [ ] fix(game): old, not asked for since:$old $T <!-- id:gm-4 -->"
+  row game agent gm-5 "- [ ] fix(game): old ask an agent filed #requested since:$old $T <!-- id:gm-5 -->"
+  row game agent gm-6 "- [/] fix(game): old ask a session holds #requested since:$old $T <!-- id:gm-6 -->"
+  row game agent gm-7 "- [ ] fix(game): old ask, queued #requested since:$old $T <!-- id:gm-7 -->"
+  row game agent gm-8 "- [ ] fix(game): old ask, waits on gm-1 #requested since:$old $T #after/gm-1 <!-- id:gm-8 -->"
+  row game agent gm-9 "- [ ] feat(game): old ask, a parent #requested since:$old $T <!-- id:gm-9 -->"
+  row game agent gm-10 "- [ ] fix(game): old ask, a child #requested since:$old $T #of/gm-9 #after/gm-1 <!-- id:gm-10 -->"
+  row game agent gm-11 "- [ ] fix(game): old ask, a human hold #requested since:$old $T #hold/critical <!-- id:gm-11 -->"
+  verdict game agent gm-1 skip
+  jq -cn '{id: "gm-5", action: "added", want: "human", by: "agent", session_id: "s-1"}' > "$NOTES_INGEST"
+  board_item gm-7 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  gm-1 \(game, (9[6-9]|1[0-1][0-9])h\): .*; last verdict skip: r'
+  assert_output --regexp '  gm-2 \(game, (9[6-9]|1[0-1][0-9])h\): .*; never judged'
+  assert_line --index -1 '2 requested row(s) unstarted past 72h: gm-1, gm-2 (fleet-dispatch suggest says why each waits)'
+  for k in gm-3 gm-4 gm-5 gm-6 gm-7 gm-8 gm-9 gm-10 gm-11; do refute_output --partial "  $k ("; done
+  # Negative control: the same rows aged under the line trip nothing.
+  sed -i "s/since:$old/since:$fresh/" "$NOTES_FIXTURE"/rows.game.agent
+  run cmd_requested_stalled
+  assert_success
+  assert_output --partial 'no open requested row has sat 72h unstarted'
+}
+
+@test "requested-stalled: names a project no worker covers, a dispatch hold is deliberate, and a failed read is unreadable (rc 2), never a trip (ar-6888)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
+  DISPATCH_OFF_PROJECTS=game run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): no worker takes it: no worker covers game'
+  stub agent-hold 'exit 1'
+  run cmd_requested_stalled
+  assert_success
+  assert_output --partial 'dispatch is held (agent-hold)'
+  stub agent-hold 'exit 0'
+  cp "$SANDBOX/bin/notes" "$SANDBOX/notes.keep"
+  stub notes 'case "$1" in board) echo "{}" ;; *) exit 1 ;; esac'
+  run cmd_requested_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: notes board --json failed or has no rows'
+  cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  # A candidates read that fails is unreadable, not "dispatch does not list it" for every row.
+  cmd_candidates() { return 1; }
+  run cmd_requested_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: fleet-dispatch candidates failed'
+  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
+  stub agent-queue 'exit 1'
+  run cmd_requested_stalled
+  assert_failure 2
 }
 
 @test "idle pool rank: fill reads the pool from prometheus and picks a row on an idle pool ahead of another project's on a tie, naming and logging it; a busy pool or no knob gives no boost" {

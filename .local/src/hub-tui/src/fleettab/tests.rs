@@ -1,5 +1,6 @@
 use super::*;
 use crate::fit::plain;
+use hub_core::display::Shown;
 use hub_core::fleet::{Call, Calls, JudgeWeek, Outcome, RunnerScore, Score, Verdict, Worker};
 
 pub const NOW: i64 = 1_793_661_428;
@@ -48,7 +49,7 @@ pub fn fixture() -> Fleet {
                 next: Some(NOW + 3600),
                 score: Some(RunnerScore {
                     text: "81% kept".into(),
-                    title: "7d, 34 of 42 right, 0 pending, lessons-kept".into(),
+                    title: Shown::note("7d, 34 of 42 right, 0 pending, lessons-kept"),
                 }),
                 registry: Registry {
                     kind: "oneshot".into(),
@@ -434,7 +435,7 @@ fn a_search_that_keeps_nothing_says_so() {
 fn an_empty_fleet_says_so() {
     let s = text(&Fleet::default(), 100);
     for want in [
-        "No runners configured",
+        "No runners without a timer",
         "No verdicts yet.",
         "No verdicts here.",
         "agree 0  disagree 0",

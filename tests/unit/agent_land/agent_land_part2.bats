@@ -649,11 +649,21 @@ EOS
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
-@test "after-merge: a {role} step names every role the merge changed in one item, and a queued one carries only the roles it names (ar-5918)" {
-  local tpl='apply ansible to the hosts that run roles: {role}' sha s
+# hc-1185: one item a role, each naming the hosts and tags its apply runs.
+@test "after-merge: a {role} step adds one item per changed role with its role-targets command, and a queued one carries only the roles it names (ar-5918, hc-1185)" {
+  local tpl='apply ansible role {role}' sha
   sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
-  s=after-merge-$sha-42-r
+  s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
   printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
+  # role-targets runs in the merged commit's tree with the merge's files on stdin
+  mkdir -p "$NOTES_FIXTURE/tree"
+  cat >"$NOTES_FIXTURE/tree/targets.sh" <<'EOS'
+sed -n 's|^ansible/roles/\([^/]*\)/.*|\1|p' | sort -u | while read -r r; do
+  case "$r" in ghost) echo "# $r: no site.yml play applies it to an inventory host" ;;
+  *) echo "ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
+done
+EOS
+  printf '%s\n' '# the targets command' 'bash targets.sh' >"$NOTES_FIXTURE/role-targets"
   aq_add_stub
   # NEGATIVE CONTROL: a merge that touches no role and no other named path adds nothing
   printf '%s\n' ansible/README.md docs/roles/x.md >"$NOTES_FIXTURE/files"
@@ -661,50 +671,79 @@ EOS
   assert_success
   refute_output --partial 'after-merge: added'
   [ ! -e "$SANDBOX/aq.add" ]
-  # two roles changed in one PR are both named, sorted and once each, in one item whose task says them
-  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml >"$NOTES_FIXTURE/files"
+  # two roles changed in one PR file two items, one each, each task naming its role and its command
+  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: ci-host time-sync"
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  assert_line "after-merge: added $(s time-sync): apply ansible role time-sync"
+  # a role no play runs files no item: there is nothing to apply
+  assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
-  run grep -cx 'Roles: ci-host time-sync' "$SANDBOX/aq.task"
-  assert_output 1
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(after-merge): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(after-merge): apply ansible role time-sync (left by o/r#42)"
+  for r in ci-host time-sync; do
+    run grep -cx "Roles: $r" "$SANDBOX/aq.task"
+    assert_output 1
+    run grep -cx "Command: ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
+    assert_output 1
+  done
+  # a second run on the same merge files nothing new
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $(s ci-host) already queued: apply ansible role ci-host"
+  run grep -c . "$SANDBOX/aq.add"
+  assert_output 2
+  # a role-targets command that fails is said, and the items still go out, with no command
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' 'echo broken >&2; exit 3' >"$NOTES_FIXTURE/role-targets"
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: .agent-land/role-targets exited 3 (broken), so its roles' items carry no command"
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  run grep -c '^Command:' "$SANDBOX/aq.task"
+  assert_output 0
+  # with no role-targets file the role items still go out, one each, with no command
+  rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(after-merge): earlier\n\nRoles: ci-host time-sync' >/dev/null
   printf '%s\n' ansible/roles/ci-host/handlers/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible to the hosts that run roles: ci-host"
+  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
   [ ! -s "$SANDBOX/aq.add" ]
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: fleet-worker"
+  assert_line "after-merge: added $(s fleet-worker): apply ansible role fleet-worker"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
-  # a change outside a role directory (the inventory) can reach any role's hosts: all, which the queued item does not cover
+  # a change outside a role directory (the inventory) can reach any role's hosts: one item for all, which the queued item does not cover
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   printf '%s\n' ansible/inventory.yml ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: all"
+  assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
+  run grep -c . "$SANDBOX/aq.add"
+  assert_output 1
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(after-merge): by hand' >/dev/null
   printf '%s\n' ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: fleet-worker"
+  assert_line "after-merge: added $(s fleet-worker): apply ansible role fleet-worker"
   # a line naming one role's directory gives that role, and a role name with a quote passes whole
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   printf '%s\n' "ansible/roles/it's/ $tpl" >"$NOTES_FIXTURE/after-merge"
   printf '%s\n' "ansible/roles/it's/tasks/main.yml" >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $s: apply ansible to the hosts that run roles: it's"
+  assert_line --partial "after-merge: added after-merge-"
+  assert_line --partial ": apply ansible role it's"
 }
 
 @test "partial landing holds after items and the board until the other repo lands" {
@@ -1915,6 +1954,27 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'read the diff, tests green'
 }
 
+@test "validate: a long item's validate item is filed under the name its validate: records, and that session's pass lands it (ar-6952)" {
+  local long=red-arc-org-light-no-data-the-home-healt v=validate-red-arc-org-lig-fd5f28-01234567
+  item "$long"
+  fm "$long" 'sessions: s-author'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item "$long"
+  assert_failure 5
+  assert_output --partial "queued $v"
+  run agent-queue show "$long" --json
+  assert_equal "$(jq -r .validate <<<"$output")" "$v"
+  run agent-queue show "$v" --json
+  assert_success
+  assert_equal "$(jq -r .after <<<"$output")" "$long"
+  fm "$v" 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=$v run "$LAND" 42 --item "$long" --verdict pass --note 'read the diff'
+  assert_success
+  assert_line "validate: posted review pass on 01234567 for $v"
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+}
+
 @test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -2044,11 +2104,11 @@ EOF
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
-@test "validate: files that cannot be read on an open PR refuse the merge" {
+@test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "validate failed: could not read #42's changed files"
+  assert_output --partial "workflow failed: could not read #42's changed files"
   assert_equal "$(merges)" 0
 }
 
@@ -2079,37 +2139,53 @@ EOF
   assert_equal "$(merges)" 0
 }
 
-# GitHub refuses to merge a PR that changes .github/workflows for an OAuth token with no workflow scope,
-# and says so only at the merge, after the checks (platform#1672, ar-5191).
-@test "a PR that changes .github/workflows fails before the checks when the token lacks the workflow scope, and lands once it has it (ar-5191)" {
+# The human merges a PR that changes .github/workflows (capabilities.md workflow-merge, row ar-6313):
+# agent-land stops before the checks and parks the item in review for them (ar-6896).
+@test "a PR that changes .github/workflows stops before the checks: the item waits in review with pr_owner human, exit 7 (ar-6896)" {
   item ship
   printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: admin:org, gist, repo\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
   run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'agent-land: workflow failed: #42 changes .github/workflows and this gh token'"'"'s scopes (admin:org,gist,repo) have no workflow'
+  assert_failure 7
+  assert_output --partial 'agent-land: #42 changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: ship waits in review on it, and reap closes it on the merge'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
-  # Negative control: the same PR with a token that has the scope lands.
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: gist, repo, workflow\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr) \(.pr_owner)"' <<<"$output")" 'review o/r#42 human'
+  # Run again from review (a fix-ci session's landing): it stops the same way and lists the PR once.
   run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
+  assert_failure 7
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'review o/r#42'
 }
 
-@test "a token whose scopes lack workflow lands a PR that changes no workflow file (ar-5191)" {
-  item ship
-  printf '%s\n' README.md .github/actions/x.yml >"$NOTES_FIXTURE/files"
-  printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n' >"$NOTES_FIXTURE/user.headers"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
-}
-
-@test "a workflow PR lands when the token's scopes cannot be read: the merge itself says what it lacks (ar-5191)" {
+@test "a --partial workflow PR, or one on an item recording another PR, stops with the record left as it is (ar-6896)" {
   item ship
   printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  touch "$NOTES_FIXTURE/user.fail"
+  run "$LAND" 42 --item ship --partial
+  assert_failure 7
+  assert_output --partial 'ship is left as it is: once #42 is merged, agent-land 42 --item ship --partial records it'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr // "") \(.pr_owner // "")"' <<<"$output")" 'running  '
+  agent-queue set ship pr=o/other#7 merged=1111111111111111111111111111111111111111 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_failure 7
+  assert_output --partial 'ship is left as it is'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'running o/other#7'
+}
+
+@test "a workflow PR the human merged is recorded and closes the item (ar-6896)" {
+  item ship
+  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
+@test "a PR that changes no workflow file lands: .github/actions is not .github/workflows (ar-6896)" {
+  item ship
+  printf '%s\n' README.md .github/actions/x.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
@@ -2144,4 +2220,82 @@ EOF
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
+}
+
+# --- the wait handoff: a dispatched session's checks wait ends before the prompt cache TTL (ar-6496) ---
+
+# handoff_stub <rc>: the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
+handoff_stub() {
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = handoff ]; then
+  echo "\$*" >>"$SANDBOX/handoff.log"
+  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
+  echo "ship: handed off (1 of 2) to wait on \$6 in review"
+  exit 0
+fi
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
+pending_checks() {
+  printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+}
+
+@test "a dispatched session whose checks wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, with the landing command in the note (ar-6496)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial 'is handed off, end this session now (/wind-down, not auto)'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+  run grep -o -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output '--await o/r#42'
+  note="$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  run cat "$note"
+  assert_output --partial 'agent-land 42 --item ship --plan'
+  assert_output --partial "--phase the\\ phase"
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "NEGATIVE CONTROL: a hand session and a short wait are left alone: the checks wait runs to its own bound with no handoff (ar-6496)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  # a hand session: no AGENT_QUEUE_ITEM, however long it waits
+  AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: timed out waiting for checks after 2s'
+  # a dispatched session whose wait ends before HANDOFF_AFTER
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_CHECKS_WAIT_TIMEOUT=1 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: timed out waiting for checks after 1s'
+  # another session's item: this session's launch item is not the one landing
+  AGENT_QUEUE_ITEM=other AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  # HANDOFF_AFTER=0 turns it off
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=0 AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  [ ! -e "$SANDBOX/handoff.log" ]
+}
+
+@test "a handoff agent-queue refuses (AGENT_HANDOFF_MAX spent) is asked once and the wait goes on to its bound (ar-6496)" {
+  item ship
+  handoff_stub 2
+  pending_checks
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_CHECKS_WAIT_TIMEOUT=3 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_output --partial 'checks failed: timed out waiting for checks after 3s'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
 }

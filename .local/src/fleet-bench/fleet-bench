@@ -66,10 +66,10 @@
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;
-#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old (its chain-<key> watch)
+#                                --kpi one key, from a count up to CHAIN_SNAPSHOT_MAX_S old and since SENTINEL_RECHECK_AT (its chain-<key> watch)
 #   fleet-bench prio-defaults [--json]
-#                                the open rows that rank by default (no priority tag or no #why/<reason>) by the filer
-#                                that wrote them, most first, with sample ids: the rows behind the prio_default KPI
+#                                the open rows that rank by default (no priority tag or no #why/<reason>) that the last
+#                                priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI
 #   fleet-bench inflow [--project P] [--days N] [--json]
 #                                every open agent-lane row of a project (default agent-runtime) attributed to its source (the ingest
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
@@ -212,8 +212,8 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_ADMISSION_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DOCS_CLEANUP_DIR, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, CHAIN_DAYS,
-# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_BUDGET_CMD, BENCH_BUDGET_FILE,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_DOCS_CLEANUP_DIR, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, CHAIN_DAYS,
+# BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_BUDGET_CMD, BENCH_BUDGET_FILE,
 #                                BENCH_BUDGET_EVERY_MIN, BENCH_BUDGET_TIMEOUT.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
@@ -338,7 +338,6 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${RULES_CHANGED_GH_TIMEOUT:=60}"  # seconds per gh call; the briefing waits on it
 : "${ASK_STALE_DAYS:=14}"            # a pending ask older than this is stale
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
-: "${KPI_BOARD:=agent-runtime}"       # the agent board improve, retro and triage file rows on
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
 : "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
@@ -431,6 +430,7 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
+: "${BENCH_DUPS_CMD:=timeout 60 skill-drift --dups --json}"   # dup_pairs: the restated pairs over every home, counted now (about 3 s)
 : "${BENCH_DOCS_CLEANUP_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/docs-cleanup}"   # the nightly docs-cleanup baselines, one dated dir each
 : "${BENCH_DOCTOR_LAST:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/project-index/doctor.last}"   # the nightly notes doctor
 : "${BENCH_STEPS_CMD:=notes log --steps --json}"   # the record replayed per step: flows, dwell, the items it holds
@@ -451,7 +451,7 @@ CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe w
 # events before its fix; a row with no readable time still counts, so a watermark never hides it. The step
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check
 # pools keeps its whole window: it shares a watch with the stall check, and a sessions fix must not clear it.
-FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi
+FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi; RECHECK_AT=0; if [[ "${SENTINEL_RECHECK_AT:-}" =~ ^[0-9]+$ ]]; then RECHECK_AT=$SENTINEL_RECHECK_AT; fi
 : "${BENCH_LEAD_DAYS:=28}"            # request_to_live_h: days of done items read back, so a merge released this week counts
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
@@ -474,7 +474,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
-PROGRESS="$DIR/progress.jsonl"
+PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
 SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
@@ -493,6 +493,8 @@ SHEPHERD_PASSES="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/passes.tsv"   # on
 DREAM_TRIAL="${DREAM_TRIAL_FILE:-$HOME/.agent/dreams/trial.tsv}"   # one counted sweep a row, agentctl-dream the writer
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
+# shellcheck source=../src/fleet-bench/progress.sh
+. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb.
@@ -520,12 +522,12 @@ def canary_ran: .pass != null;
 # canary_batch: the ISO week a score ran in, as its run slug names it (canary_slug), else as its epoch falls.
 def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w) // (.epoch // 0 | strflocaltime("%Gw%V"));
 # canary_graded: the score rows with every instrument fault made not run (pass null, instrument true), so no
-# rate reads one: a runner not found (rc 127), and every run in a batch whose positive control (control
+# rate reads one: a runner not found (rc 127), an oracle canary score could not lay or run (rc 98), and every run in a batch whose positive control (control
 # true, canary_score) failed on its latest run of a task, since the oracle or the sandbox, not the model, is what
 # that week measured; a rerun that passes clears the week.
 def canary_graded: (map(select(.control == true and .pass != null)) | group_by([canary_batch, .id])
     | map(max_by(.epoch) | select(.pass == false) | canary_batch) | unique) as $bad
-  | map(if .rc == 127 or (canary_batch | IN($bad[])) then . + {pass: null, instrument: true} else . end);
+  | map(if .rc == 127 or .rc == 98 or (canary_batch | IN($bad[])) then . + {pass: null, instrument: true} else . end);
 # wilson($k; $n): the Wilson 95% interval of $k passes in $n trials, {lo, hi} to 2 places; null over none, or
 # when $k is past $n (no proportion, so no interval).
 def wilson($k; $n): if ($n // 0) == 0 or $k == null or $k > $n then null else 3.8416 as $z2 | ($k / $n) as $p | (1 + $z2 / $n) as $d
@@ -843,12 +845,12 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome; not a standing epic, which
 # stays open by design, nor one an open row in another project names as its #of/ parent, which a per-project
 # rollup cannot see (ar-6771: home-config's hc-913 under ar-4938). doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
-# dup_pairs: instructions two homes restate, from the newest nightly docs-cleanup night's dups.json
-# (skill-drift --dups); the bound is dup_pairs_max, the same row skill-drift --dups --check holds.
+# dup_pairs: instructions two homes restate, counted now (BENCH_DUPS_CMD; no count read is ?), never the nightly dups.json, whose
+# pre-fix count kept a merged fix red and reopened its row (ar-6519); the bound is dup_pairs_max, as skill-drift --dups --check holds.
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90, in minutes.
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held); a daily cap's plans are left out (chain_capped).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -856,7 +858,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board, playtest_waiting_d and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
-# normal still applies to them), by the filer that wrote each (prio_defaults); 0 when every row has both.
+# normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
+# (prio_defaults); 0 when every row it saw has both.
 # request_to_live_h: the p50 hours from request to live (lead_time_json), ? until every
 # BENCH_LEAD_TRUST KPI holds its bound (lead_untrusted).
 # wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS
@@ -884,6 +887,16 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
+# shellcheck source=../src/fleet-bench/upsert-rows.sh
+. "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
+# shellcheck source=../src/fleet-bench/prio-defaults.sh
+. "$BENCH_BIN/../src/fleet-bench/prio-defaults.sh"   # prio_origins, prio_defaults: the rows behind prio_default
+# shellcheck source=../src/fleet-bench/runner-rows.sh
+. "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
+# shellcheck source=../src/fleet-bench/chain-check.sh
+. "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
+# shellcheck source=../src/fleet-bench/chain-plans.sh
+. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, chain_capped: the plan KPIs
 
 # The work chain's steps, in order: an untriaged line, an open agent-board row, a row held out of
 # the queue (admission), a queue item queued, the start dispatch makes (dispatch), running, on its PR
@@ -1186,8 +1199,6 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
 def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];'
 
-TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench triage)'
-
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming
 # every merge it could be, because one red that queued a fix per merge would be a stampede.
@@ -1249,10 +1260,8 @@ CANARY_RELEASE_CANCEL="canary: back to its lane"
 # shellcheck source=../src/fleet-bench/canary-lanes.sh
 . "$BENCH_BIN/../src/fleet-bench/canary-lanes.sh"   # canary_source_why, canary_retire, canary_release
 
-# OUTSIDE_ENDS (lib/end-reasons.sh): a session end that leaves a canary run not run (pass null), out of every pass rate:
-# UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the
-# lane's minutes already show a slow model. 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19
-# were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
+# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate: UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the lane's minutes already show a slow model.
+# 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19 were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
 
 # canary matrix [--harness h] [--days N] [--json]: the task matrix for one harness (default codex),
 # from BENCH_MATRIX. A kind-by-stack cell counts that harness's canary scores on tasks of the kind and

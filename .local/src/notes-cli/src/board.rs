@@ -41,7 +41,10 @@ mod release;
 pub use release::*;
 
 mod ids;
+// The open rows by their #of/ parent in any release: the feed's `open_of`.
+mod open_of;
 pub use ids::*;
+use open_of::open_parents;
 
 pub(crate) mod id_rows;
 
@@ -110,9 +113,14 @@ fn link_for(name: &str, vault: &std::path::Path, sheet: Option<&std::path::Path>
 /// The lane names a DIRECTORY, so this is one parser pointed at one of two sheets rather
 /// than one sheet split by a tag. A board can no longer hide a row from the human's own
 /// list, which is what a filtered human lane did.
+/// Tasks only: an epic is a deliverable, listed by `notes ptask <p> epics` and the web's epics chip.
 fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)> {
     let w = project_tasks::current_rows_for_dir(&lane.dir(dir))?;
-    Some((w.version, w.rows.into_iter().map(|r| r.text).collect()))
+    let rows = w.rows.into_iter().map(|r| r.text);
+    Some((
+        w.version,
+        rows.filter(|t| !crate::epics::is_epic(t)).collect(),
+    ))
 }
 
 /// The one line the human board gives a project's playtest.md: how many checks wait, linked
@@ -375,6 +383,8 @@ fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
 
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
+/// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
+/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let today = Local::now().date_naive().format("%Y-%m-%d");
     let (id, title, blurb) = match lane {
@@ -397,7 +407,7 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
         ),
     };
     let mut s = format!(
-        "---\nid: {id}\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
+        "---\nid: {id}\ngenerated: true\ntags: [board, projects]\n---\n\n# {title} — {today}\n\n{blurb}\n\n"
     );
 
     // Order and fold are read from config, not decided here. A board whose lead org depends
@@ -683,8 +693,8 @@ impl FeedProject {
     }
 }
 
-/// The board's one count: every open row (open or doing) on the human, agent and playtest
-/// sheets of every profile, never a Focus or closed row. Home's Board card and the waybar
+/// The board's one count: every open task (open or doing) on the human, agent and playtest
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from, so none counts
 /// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
@@ -721,7 +731,10 @@ impl Totals {
         {
             t.sprint += s;
         }
-        for r in rows.iter().filter(|r| r.state != "done") {
+        for r in rows
+            .iter()
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+        {
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => t.agent += 1,
@@ -748,6 +761,11 @@ struct Feed {
     /// and every rolled `versions/` note, never windowed: `done` is a window, so a count of an
     /// epic's closed rows reads this. Epics and dropped rows are not counted.
     closed_of: std::collections::BTreeMap<String, usize>,
+    /// Every open row by the parent its `of/<id>` tag names (lower-cased id), on every sheet and
+    /// in any release ([`open_parents`]), so a parent whose children were all aimed at a later
+    /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
+    /// with its children.
+    open_of: std::collections::BTreeMap<String, usize>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,

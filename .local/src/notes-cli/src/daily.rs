@@ -788,6 +788,205 @@ fn read_bounded(
     }
 }
 
+/// What the intake sweep did on one day and what still waits, read from the record, the outbox
+/// and the sheets. [`collect_inbox`] fills it; [`render_inbox`] turns it into the page and
+/// reads nothing.
+struct InboxDay {
+    today: String,
+    /// The day's intake events, the record's order.
+    events: Vec<crate::ingest::Event>,
+    filed: usize,
+    joined: usize,
+    planned: usize,
+    added: usize,
+    moved: usize,
+    left: usize,
+    refused: usize,
+    /// Each ask intake made of the human, once per text.
+    asks: Vec<InboxAsk>,
+    /// What intake last did with each outbox line it did not file (`refused` or `not filed`),
+    /// and why, by the line's text.
+    outbox_why: std::collections::HashMap<String, (&'static str, String)>,
+    /// The outbox lines, once per text, oldest first.
+    waiting: Vec<crate::sheet::InboxLine>,
+    /// Today's quick-captures, as page heads.
+    captures: Vec<String>,
+    /// Each sheet's `## Inbox` that holds lines: (project, agent lane, count).
+    inboxes: Vec<(String, bool, usize)>,
+    links: InboxLinks,
+    reports: Vec<String>,
+    decisions: Vec<String>,
+}
+
+/// Each project's sheet on a lane (project, agent lane), as the wikilink target.
+type InboxLinks = std::collections::HashMap<(String, bool), String>;
+
+/// One ask intake made of the human: `i` is the event's place in the record.
+struct InboxAsk {
+    i: usize,
+    at: String,
+    from: String,
+    text: String,
+    /// The ask's id: answer it there and the line files itself.
+    id: String,
+}
+
+/// Project `n` as a link to its sheet on the agent or the human lane; as written when it has none.
+fn inbox_name(links: &InboxLinks, n: &str, agent: bool) -> String {
+    match links.get(&(n.to_string(), agent)) {
+        Some(s) => format!("[[{s}|{n}]]"),
+        None => n.to_string(),
+    }
+}
+
+/// Each project's sheet on each lane, keyed (project, agent lane). A name that two dirs share
+/// is read from the first.
+fn inbox_sheets(dirs: &[(String, PathBuf)]) -> std::collections::HashMap<(String, bool), PathBuf> {
+    use crate::agent_sheet::Lane;
+    let mut sheets = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for (n, d) in dirs.iter().filter(|(n, _)| seen.insert(n.as_str())) {
+        for lane in [Lane::Human, Lane::Agent] {
+            if let Some(s) = crate::project_tasks::task_sheet(&lane.dir(d)) {
+                sheets.insert((n.clone(), lane == Lane::Agent), s);
+            }
+        }
+    }
+    sheets
+}
+
+/// The day's intake counts and what intake asked, left and refused, from the record's events.
+fn tally_intake(day: &mut InboxDay) {
+    // A line a later sweep leaves, refuses or asks again counts once: each set holds
+    // (where, text).
+    let mut left_lines: std::collections::HashSet<(&str, &str)> = Default::default();
+    let mut refused_lines = left_lines.clone();
+    let mut asked: std::collections::HashSet<&str> = Default::default();
+    let events = &day.events;
+    for (i, ev) in events.iter().enumerate() {
+        match ev.action.as_str() {
+            "moved" => {
+                let filed_later = |e: &crate::ingest::Event| {
+                    matches!(e.action.as_str(), "filed" | "dup")
+                        && e.from == ev.to
+                        && e.text == ev.text
+                };
+                if !events[i + 1..].iter().any(filed_later) {
+                    day.moved += 1;
+                }
+            }
+            "filed" => day.filed += 1,
+            "dup" => day.joined += 1,
+            "added" if session_intake(ev) => day.added += 1,
+            "planned" => day.planned += 1,
+            "refused" => {
+                refused_lines.insert((&ev.from, &ev.text));
+                if ev.from == "outbox" {
+                    day.outbox_why.insert(
+                        ev.text.clone(),
+                        (
+                            "refused",
+                            ev.why.clone().unwrap_or_else(|| "no reason given".into()),
+                        ),
+                    );
+                }
+            }
+            "left" => {
+                left_lines.insert((&ev.from, &ev.text));
+                if ev.from == "outbox" {
+                    day.outbox_why.insert(
+                        ev.text.clone(),
+                        (
+                            "not filed",
+                            ev.why.clone().unwrap_or_else(|| "no reason given".into()),
+                        ),
+                    );
+                }
+            }
+            "asked" if asked.insert(&ev.text) => day.asks.push(InboxAsk {
+                i,
+                at: ev.ts.get(11..16).unwrap_or("--:--").to_string(),
+                from: ev.from.clone(),
+                text: ev.text.clone(),
+                id: ev.why.clone().unwrap_or_default(),
+            }),
+            _ => {}
+        }
+    }
+    (day.left, day.refused) = (left_lines.len(), refused_lines.len());
+}
+
+/// Today's quick-captures: the bullet lines in `captures/<today>.md`, each with a short
+/// `(sess <id>)` suffix when it carried a session marker.
+fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
+    fs::read_to_string(p.captures.join(format!("{today}.md")))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.trim_start().starts_with("- "))
+        .filter_map(|line| {
+            let core = inbox_core(line)?;
+            let suffix = inbox_session(line)
+                .map(|id| format!(" (sess {})", id.split('-').next().unwrap_or(&id)))
+                .unwrap_or_default();
+            Some(format!("captured: {core}{suffix}"))
+        })
+        .collect()
+}
+
+/// Every read the inbox page needs for today: the record, the outbox, the captures, the
+/// sheets, the reports and the open decisions. Each project is found in `dirs` (name, dir).
+fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
+    use crate::agent_sheet::Lane;
+    let today_date = Local::now().date_naive();
+    let today = today_date.format("%Y-%m-%d").to_string();
+    // The queue, dispatch and land steps share the record but are not intake.
+    let mut events = crate::ingest::on_day(p, &today);
+    events.retain(crate::ingest::Event::is_intake);
+    let sheets = inbox_sheets(dirs);
+    let links: InboxLinks = sheets
+        .iter()
+        .map(|(k, s)| (k.clone(), config::wikilink(&p.vault, s)))
+        .collect();
+    let mut waiting = crate::outbox::lines(p).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    waiting.retain(|l| seen.insert(l.text.clone()));
+    // Each sheet's `## Inbox` that holds lines, both lanes.
+    let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
+    for (n, _) in dirs {
+        for lane in [Lane::Human, Lane::Agent] {
+            let count = sheets
+                .get(&(n.clone(), lane == Lane::Agent))
+                .and_then(|s| fs::read_to_string(s).ok())
+                .map(|c| crate::sheet::inbox_lines(&c).len())
+                .unwrap_or(0);
+            if count > 0 {
+                inboxes.push((n.clone(), lane == Lane::Agent, count));
+            }
+        }
+    }
+    let mut day = InboxDay {
+        captures: inbox_captures(p, &today),
+        reports: crate::report::inbox_lines(p, today_date),
+        decisions: decisions(dirs, &|n, lane| inbox_name(&links, n, lane == "agent")),
+        today,
+        events,
+        filed: 0,
+        joined: 0,
+        planned: 0,
+        added: 0,
+        moved: 0,
+        left: 0,
+        refused: 0,
+        asks: Vec::new(),
+        outbox_why: Default::default(),
+        waiting,
+        inboxes,
+        links,
+    };
+    tally_intake(&mut day);
+    day
+}
+
 /// The inbox status page: the reports filed for the human, what waits on them, and what the
 /// intake sweep did today, counted. `notes log` keeps every line and where it went.
 ///
@@ -804,134 +1003,65 @@ fn read_bounded(
 /// Each project is found in `dirs` (project name, dir). The stat line ends with `score`, the
 /// triage lane's score from [`triage_score`], when there is one.
 fn inbox_page_in(p: &Profile, dirs: &[(String, PathBuf)], score: Option<&str>) -> status::Page {
-    use crate::agent_sheet::Lane;
-    let today_date = Local::now().date_naive();
-    let today = today_date.format("%Y-%m-%d").to_string();
-    // The queue, dispatch and land steps share the record but are not intake.
-    let mut events = crate::ingest::on_day(p, &today);
-    events.retain(crate::ingest::Event::is_intake);
-    let sheet = |name: &str, lane: Lane| {
-        dirs.iter()
-            .find(|(n, _)| n == name)
-            .and_then(|(_, d)| crate::project_tasks::task_sheet(&lane.dir(d)))
-    };
-    // Project `n` as a link to its sheet on `lane`; as written when it has none.
-    let name = |n: &str, lane: &str| {
-        let lane = if lane == "agent" {
-            Lane::Agent
-        } else {
-            Lane::Human
-        };
-        match sheet(n, lane) {
-            Some(s) => format!("[[{}|{n}]]", config::wikilink(&p.vault, &s)),
-            None => n.to_string(),
-        }
-    };
-    let mut rows: Vec<status::Row> = Vec::new();
-    let (mut filed, mut joined, mut planned, mut added, mut moved) = (0, 0, 0, 0, 0);
-    // A line a later sweep leaves, refuses or asks again counts once: each set holds
-    // (where, text).
-    let mut left_lines: std::collections::HashSet<(&str, &str)> = Default::default();
-    let mut refused_lines = left_lines.clone();
-    // What intake last did with each outbox line it did not file, and why, by the line's text.
-    let mut outbox_why: std::collections::HashMap<&str, (&str, &str)> = Default::default();
-    let mut asks_shown: std::collections::HashSet<&str> = Default::default();
-    for (i, ev) in events.iter().enumerate() {
-        match ev.action.as_str() {
-            "moved" => {
-                let filed_later = |e: &crate::ingest::Event| {
-                    matches!(e.action.as_str(), "filed" | "dup")
-                        && e.from == ev.to
-                        && e.text == ev.text
-                };
-                if !events[i + 1..].iter().any(filed_later) {
-                    moved += 1;
-                }
+    render_inbox(&collect_inbox(p, dirs), score)
+}
+
+/// The Needs you rows from the outbox: each line once, with intake's why when it left it.
+/// A line intake asked about is listed once, as its ask.
+fn outbox_rows(day: &InboxDay) -> Vec<status::Row> {
+    let asked: std::collections::HashSet<&str> = day.asks.iter().map(|a| a.text.as_str()).collect();
+    let waiting = day.waiting.iter().enumerate();
+    waiting
+        .filter(|(_, l)| !asked.contains(l.text.as_str()))
+        .map(|(i, l)| {
+            let (head, detail) = match day.outbox_why.get(l.text.as_str()) {
+                Some((verb, why)) => (
+                    format!("in the outbox, {verb}: {}", l.text),
+                    vec![("why".to_string(), why.to_string())],
+                ),
+                None => (format!("waiting in the outbox: {}", l.text), vec![]),
+            };
+            status::Row {
+                attention: true,
+                sort: (0, format!("o{i:04}")),
+                head,
+                detail,
             }
-            "filed" => filed += 1,
-            "dup" => joined += 1,
-            "added" if session_intake(ev) => added += 1,
-            "planned" => planned += 1,
-            "refused" => {
-                refused_lines.insert((&ev.from, &ev.text));
-                if ev.from == "outbox" {
-                    outbox_why.insert(
-                        &ev.text,
-                        ("refused", ev.why.as_deref().unwrap_or("no reason given")),
-                    );
-                }
-            }
-            "left" => {
-                left_lines.insert((&ev.from, &ev.text));
-                if ev.from == "outbox" {
-                    outbox_why.insert(
-                        &ev.text,
-                        ("not filed", ev.why.as_deref().unwrap_or("no reason given")),
-                    );
-                }
-            }
-            "asked" => {
-                if !asks_shown.insert(&ev.text) {
-                    continue;
-                }
-                let at = ev.ts.get(11..16).unwrap_or("--:--");
-                // `why` is the ask's id: answer it there and the line files itself.
-                let card = format!("agent-ask card {}", ev.why.as_deref().unwrap_or_default());
-                rows.push(row(
-                    true,
-                    i,
-                    format!("{at} asked you ({}): {}", name(&ev.from, ""), ev.text),
-                    vec![("answer".into(), card)],
-                ));
-            }
-            _ => {}
-        }
-    }
-    let (left, refused, asked) = (left_lines.len(), refused_lines.len(), asks_shown.len());
-    let mut waiting = crate::outbox::lines(p).unwrap_or_default();
-    let mut seen = std::collections::HashSet::new();
-    waiting.retain(|l| seen.insert(l.text.clone()));
-    // A line intake asked about is listed once, as the ask above.
-    for (i, l) in waiting
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| !asks_shown.contains(l.text.as_str()))
-    {
-        let (head, detail) = match outbox_why.get(l.text.as_str()) {
-            Some((verb, why)) => (
-                format!("in the outbox, {verb}: {}", l.text),
-                vec![("why".to_string(), why.to_string())],
-            ),
-            None => (format!("waiting in the outbox: {}", l.text), vec![]),
-        };
-        rows.push(status::Row {
-            attention: true,
-            sort: (0, format!("o{i:04}")),
-            head,
-            detail,
-        });
-    }
-    let captures: Vec<String> = fs::read_to_string(p.captures.join(format!("{today}.md")))
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| l.trim_start().starts_with("- "))
-        .filter_map(|line| {
-            let core = inbox_core(line)?;
-            let suffix = inbox_session(line)
-                .map(|id| format!(" (sess {})", id.split('-').next().unwrap_or(&id)))
-                .unwrap_or_default();
-            Some(format!("captured: {core}{suffix}"))
         })
-        .collect();
-    let captured = captures.len();
-    for (i, head) in captures.into_iter().enumerate() {
+        .collect()
+}
+
+/// The inbox page for the day [`collect_inbox`] read. It reads nothing itself.
+fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
+    let mut rows: Vec<status::Row> = Vec::new();
+    for ask in &day.asks {
+        let from = inbox_name(&day.links, &ask.from, false);
+        rows.push(row(
+            true,
+            ask.i,
+            format!("{} asked you ({from}): {}", ask.at, ask.text),
+            vec![("answer".into(), format!("agent-ask card {}", ask.id))],
+        ));
+    }
+    rows.extend(outbox_rows(day));
+    for (i, head) in day.captures.iter().enumerate() {
         rows.push(status::Row {
             attention: true,
             sort: (1, format!("{i:04}")),
-            head,
+            head: head.clone(),
             detail: vec![],
         });
     }
+    let InboxDay {
+        filed,
+        joined,
+        planned,
+        added,
+        moved,
+        left,
+        refused,
+        ..
+    } = *day;
     if filed + joined + planned + added + moved + left + refused > 0 {
         rows.push(status::Row {
             attention: false,
@@ -942,26 +1072,21 @@ fn inbox_page_in(p: &Profile, dirs: &[(String, PathBuf)], score: Option<&str>) -
             detail: vec![],
         });
     }
-    // Each sheet's `## Inbox` that holds lines, both lanes, by project name.
-    let mut inboxes: Vec<String> = Vec::new();
-    for (n, _) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
-            let count = sheet(n, lane)
-                .and_then(|s| fs::read_to_string(s).ok())
-                .map(|c| crate::sheet::inbox_lines(&c).len())
-                .unwrap_or(0);
-            if count > 0 {
-                inboxes.push(format!("{}: {count} waiting", name(n, lane.name())));
-            }
-        }
-    }
+    let mut inboxes: Vec<String> = day
+        .inboxes
+        .iter()
+        .map(|(n, agent, count)| format!("{}: {count} waiting", inbox_name(&day.links, n, *agent)))
+        .collect();
     inboxes.sort();
     inboxes.dedup();
     status::Page {
         feed: status::Feed::Inbox,
         stat: Some(format!(
-            "{today}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {asked} asked you, {refused} refused, {} in the outbox, {captured} captured{}",
-            waiting.len(),
+            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {} in the outbox, {} captured{}",
+            day.today,
+            day.asks.len(),
+            day.waiting.len(),
+            day.captures.len(),
             score.map(|s| format!("; triage score {s}")).unwrap_or_default()
         )),
         rows,
@@ -971,16 +1096,16 @@ fn inbox_page_in(p: &Profile, dirs: &[(String, PathBuf)], score: Option<&str>) -
                 "Filed for you to read. Older ones: `notes report list`, or agent-web Today -> Reports."
                     .into(),
             ),
-            lines: crate::report::inbox_lines(p, today_date),
+            lines: day.reports.clone(),
         }],
         lead: vec![status::Section {
             heading: "Decisions for you".into(),
             guide: Some("Answer in the outbox: `<id>: <your answer>`".into()),
-            lines: decisions(dirs, &name),
+            lines: day.decisions.clone(),
         }],
         more: vec![
             ("Waiting in project inboxes".into(), inboxes),
-            ("Your sheets, changed by sessions".into(), sheet_actions(&events)),
+            ("Your sheets, changed by sessions".into(), sheet_actions(&day.events)),
         ],
     }
 }

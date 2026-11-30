@@ -37,6 +37,7 @@ EOF
 
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1 $2" = "projects --stages" ]; then echo "draft dev alpha beta prod"; exit 0; fi
 echo "notes $*" >> "$LOG"
 if [ "$1 $2" = "config --profiles" ]; then printf 'alpha\nbeta\n'; exit 0; fi
 exit "${NOTES_NEW_RC:-0}"
@@ -51,7 +52,14 @@ EOF
 #!/usr/bin/env bash
 echo "regen $*" >> "$LOG"
 EOF
-  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR"
+  cat > "$SANDBOX/bin/project-stage-check" <<'EOF'
+#!/usr/bin/env bash
+echo "stage-check $*" >> "$LOG"
+[ "$2" = "--stage" ] || { echo "declares no stage; pass --stage"; exit 2; }
+echo "FAIL a brief"
+exit "${STAGE_RC:-0}"
+EOF
+  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/project-map-doctor" "$REGEN_ANCHOR" "$SANDBOX/bin/project-stage-check"
   export REGEN_ANCHOR
 }
 
@@ -62,6 +70,7 @@ refused() {
   cp "$REAL_MAP" "$SANDBOX/before.json"
   run "$PM" add "$@"
   assert_failure
+  REFUSED_OUT="$output"
   cmp -s "$REAL_MAP" "$SANDBOX/before.json"
   [ -L "$MAP" ]
   run grep -c 'projects --new' "$LOG"
@@ -186,3 +195,205 @@ doctor"
 @test "refused: --repo-dir below a checkout root" { refused epsilon --type app --repo-dir "$SANDBOX/repos/solo/sub"; }
 @test "refused: --repo-dir already registered" { refused epsilon --type app --repo-dir "$REPO"; }
 @test "refused: a repo key cannot also be part of another repo" { refused tools --type app --repo mono; }
+
+assert_refusal_contains() { [[ "$REFUSED_OUT" == *"$1"* ]] || { echo "refusal said: $REFUSED_OUT" >&2; return 1; }; }
+
+# --scaffold: the type's template cuts the code first, then the entry is written.
+# scaffold_conf <json> -- the template file project-map reads (PROJECT_MAP_SCAFFOLD).
+scaffold_conf() {
+  printf '%s\n' "$1" > "$SANDBOX/scaffold.json"
+  export PROJECT_MAP_SCAFFOLD="$SANDBOX/scaffold.json"
+}
+
+# a generator that makes apps/<slug>/mobile under the cwd, or fails when GEN_RC is set
+make_generator() {
+  cat > "$SANDBOX/bin/gen" <<'EOF'
+#!/usr/bin/env bash
+echo "gen $* in $PWD" >> "$LOG"
+mkdir -p "apps/$1/mobile"
+exit "${GEN_RC:-0}"
+EOF
+  chmod +x "$SANDBOX/bin/gen"
+}
+
+@test "scaffold, run template: the generator runs in the repo, then the entry, lab, anchor, doctor" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "branch": "main", "run": ["gen", "{name}"]}}'
+  run "$PM" add zeta --type app --lab beta --scaffold
+  assert_success
+  [ -d "$REPO/apps/zeta/mobile" ]
+  assert_equal "$(entry zeta)" '{"repo":"mono","path":"apps/zeta","branch":"main","lab":"beta","type":"app"}'
+  run grep -v 'config --profiles' "$LOG"
+  assert_output "gen zeta in $REPO
+notes --profile beta projects --new zeta
+regen zeta
+doctor
+stage-check zeta --stage draft"
+}
+
+@test "scaffold: a blocking stage gap is named, not an error; the entry stays" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  STAGE_RC=1 run "$PM" add zeta --type app --scaffold
+  assert_success
+  assert_output --partial "FAIL a brief"
+  assert_output --partial "found a gap or an error for zeta (rows above); fix it before its first commit"
+  [ -n "$(entry zeta)" ]
+}
+
+@test "scaffold: a stage check that cannot run fails the add and the entry stays" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  STAGE_RC=2 run "$PM" add zeta --type app --scaffold
+  assert_failure
+  assert_output --partial "project-stage-check could not run for zeta (exit 2; the entry stays)"
+  [ -d "$REPO/apps/zeta" ]
+  [ -n "$(entry zeta)" ]
+}
+
+@test "scaffold: a missing stage check fails the add, the entry stays" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  STAGE_CHECK=no-such-stage-check run "$PM" add zeta --type app --scaffold
+  assert_failure
+  assert_output --partial "no-such-stage-check not found; zeta was not stage-checked (the entry stays)"
+  [ -n "$(entry zeta)" ]
+}
+
+@test "scaffold, run template: a failing generator leaves no folder and the registry alone" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  GEN_RC=3 refused zeta --type app --scaffold
+  [ ! -e "$REPO/apps/zeta" ]
+}
+
+@test "scaffold, run template: a failed lab scaffold removes what the generator cut" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  cp "$REAL_MAP" "$SANDBOX/before.json"
+  NOTES_NEW_RC=1 run "$PM" add zeta --type app --lab alpha --scaffold
+  assert_failure
+  [ ! -e "$REPO/apps/zeta" ]
+  cmp "$REAL_MAP" "$SANDBOX/before.json"
+}
+
+@test "scaffold, git template: cloned with history dropped, registered under paths" {
+  src="$SANDBOX/template-src"
+  git init -q -b main "$src"
+  echo hello > "$src/README.md"
+  git -C "$src" -c user.name=t -c user.email=t@t add .
+  git -C "$src" -c user.name=t -c user.email=t@t commit -q -m seed
+  scaffold_conf "{\"infra\": {\"git\": \"$src\", \"dest\": \"$SANDBOX/repos\"}}"
+  run "$PM" add omega --type infra --scaffold
+  assert_success
+  dest="$SANDBOX/repos/omega"
+  [ -f "$dest/README.md" ]
+  assert_equal "$(git -C "$dest" rev-parse --show-toplevel)" "$(realpath "$dest")"
+  run git -C "$dest" rev-list --all
+  assert_output ""
+  assert_equal "$(jq -r --arg p "$(realpath "$dest")" '.paths[$p]' "$REAL_MAP")" omega
+  assert_equal "$(entry omega)" '{"type":"infra"}'
+}
+
+@test "scaffold, git template: --repo-dir picks the destination; a bad source leaves nothing" {
+  scaffold_conf "{\"infra\": {\"git\": \"$SANDBOX/no-such-source\"}}"
+  refused omega --type infra --scaffold --repo-dir "$SANDBOX/repos/omega"
+  [ ! -e "$SANDBOX/repos/omega" ]
+}
+
+@test "refused: --scaffold for a type with no template" {
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  refused omega --type game --scaffold
+  assert_refusal_contains 'no template for type "game"'
+}
+
+@test "refused: --scaffold with no template file" {
+  export PROJECT_MAP_SCAFFOLD="$SANDBOX/absent.json"
+  refused omega --type app --scaffold
+  assert_refusal_contains 'no template file'
+}
+
+@test "refused: --scaffold into a folder that exists" {
+  make_generator
+  mkdir -p "$REPO/apps/zeta"
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  refused zeta --type app --scaffold
+  assert_refusal_contains 'already exists'
+}
+
+@test "refused: --scaffold with --repo, which the template sets" {
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  refused zeta --type app --scaffold --repo mono
+  assert_refusal_contains 'sets the repo and path'
+}
+
+@test "refused: --scaffold on a key paths already holds" {
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  refused tools --type app --scaffold
+  assert_refusal_contains 'already a key in paths'
+}
+
+@test "refused: a git template with no dest and no --repo-dir" {
+  scaffold_conf '{"infra": {"git": "/x"}}'
+  refused omega --type infra --scaffold
+  assert_refusal_contains 'names no dest'
+}
+
+@test "refused: a run template on a checkout with uncommitted changes" {
+  make_generator
+  echo wip > "$REPO/wip.txt"
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  refused zeta --type app --scaffold
+  assert_refusal_contains 'uncommitted changes'
+  [ ! -e "$REPO/apps/zeta" ]
+}
+
+@test "refused: a run template whose branch is not the checked-out one" {
+  make_generator
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "branch": "develop", "run": ["gen", "{name}"]}}'
+  refused zeta --type app --scaffold
+  assert_refusal_contains 'is not on develop'
+}
+
+@test "scaffold, run template: files the generator changed outside its folder are named, not reset" {
+  cat > "$SANDBOX/bin/gen" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "apps/$1"
+echo locked > lockfile.txt
+EOF
+  chmod +x "$SANDBOX/bin/gen"
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  NOTES_NEW_RC=1 run "$PM" add zeta --type app --lab alpha --scaffold
+  assert_failure
+  assert_output --partial "review git -C $REPO status"
+  [ ! -e "$REPO/apps/zeta" ]
+  [ -f "$REPO/lockfile.txt" ]
+}
+
+@test "scaffold: an interrupt after the cut removes it" {
+  cat > "$SANDBOX/bin/gen" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "apps/$1"
+kill -TERM "$PPID"
+sleep 5
+EOF
+  chmod +x "$SANDBOX/bin/gen"
+  scaffold_conf '{"app": {"repo": "mono", "path": "apps/{name}", "run": ["gen", "{name}"]}}'
+  cp "$REAL_MAP" "$SANDBOX/before.json"
+  run "$PM" add zeta --type app --scaffold
+  assert_failure
+  [ ! -e "$REPO/apps/zeta" ]
+  cmp "$REAL_MAP" "$SANDBOX/before.json"
+}
+
+@test "refused: a git template that uses submodules" {
+  src="$SANDBOX/sub-src"
+  git init -q -b main "$src"
+  echo '[submodule "x"]' > "$src/.gitmodules"
+  git -C "$src" -c user.name=t -c user.email=t@t add .
+  git -C "$src" -c user.name=t -c user.email=t@t commit -q -m seed
+  scaffold_conf "{\"infra\": {\"git\": \"$src\", \"dest\": \"$SANDBOX/repos\"}}"
+  refused omega --type infra --scaffold
+  assert_refusal_contains 'submodules'
+  [ ! -e "$SANDBOX/repos/omega" ]
+}

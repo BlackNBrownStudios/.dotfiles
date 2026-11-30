@@ -45,6 +45,8 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/triage.sh"
 # shellcheck source=/dev/null
+. "$TRIAGE_DIR/lib/spent-asks.sh"
+# shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/canary-queue.sh"
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/core.sh"

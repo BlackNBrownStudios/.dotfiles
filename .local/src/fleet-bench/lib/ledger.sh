@@ -18,7 +18,7 @@ ask_rows() {
 # asks_md <rows> -> the digest page, the same text in the terminal and in asks.md
 asks_md() {
   local last="never"
-  [ -s "$PROGRESS" ] && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' "$PROGRESS")
+  has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   jq -r --arg last "$last" '
     def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
     def cell: gsub("\\|"; "\\|") | if length > 140 then .[0:140] + "..." else . end;
@@ -123,13 +123,13 @@ launch_files() {
 }
 
 # launches_unlisted -> one line per launch file (launch_files) with no launch_rows row (by file
-# name, as the table names them), and per row no launch file has that name; exit 1 on any, 2 with
+# name, as the table names them, or for a lib of a tool folder, .local/src/<tool>/lib/, by the tool's name), and per row no launch file has that name; exit 1 on any, 2 with
 # no table. The rows are the per-file allowlist of launches outside agentctl-run.
 launches_unlisted() {
   local rows
   rows=$(launch_rows) || return 2
   launch_files | awk 'NR == FNR { if ($0 != "") row[$0] = 1; next }
-    $0 != "" { b = $0; sub(/.*\//, "", b); seen[b] = 1; if (!(b in row)) { print "launch with no PIPELINES.md row: " $0; bad = 1 } }
+    $0 != "" { b = $0; sub(/.*\//, "", b); t = ""; if (match($0, /\/\.local\/src\/[^\/]+\/lib\//)) t = substr($0, RSTART + 12, RLENGTH - 17); seen[b] = 1; if (t != "") seen[t] = 1; if (!(b in row) && !(t != "" && (t in row))) { print "launch with no PIPELINES.md row: " $0; bad = 1 } }
     END { for (k in row) if (!(k in seen)) { print "PIPELINES.md row with no launch: " k; bad = 1 }; exit bad }' <(printf '%s\n' "$rows") -
   return "${PIPESTATUS[1]}"   # awk's word: an empty scan exits 1 from its grep -v, and that is no fault
 }

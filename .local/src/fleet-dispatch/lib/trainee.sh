@@ -528,7 +528,7 @@ trainee_reason_key() {
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
 # gated; an area a verdict
 # named and an active item holds (queue_areas) is skipped, except on a tier-3 row, which gets
-# t3_picks' worker and no area hold.
+# t3_picks' worker and no area hold. A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w i k projects=() order
   d=$(mktemp -d) || return 1
@@ -577,7 +577,7 @@ trainee_rows() {
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
-    | map(select(.lane == "agent") | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select(.lane == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}

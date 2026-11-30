@@ -5,7 +5,9 @@
 //! registry so a session shows the day it ends; each row names its source.
 //! Filtering, sorting and the chips are `crate::table`'s; this module is the join.
 
+mod count;
 mod live;
+pub use count::{count, tile_text, Count};
 pub use live::{join_agents, split_worker, worker_pane, Live, RowAgent, Sidebar, WorkerPane};
 
 use std::collections::{HashMap, HashSet};
@@ -237,7 +239,9 @@ impl Row for SessionRow {
 pub struct Ended {
     pub session_id: String,
     pub project: String,
-    pub title: String,
+    /// The session's words as the row gives them: read here only, to word the row's `task`, so a
+    /// prose string no surface draws.
+    title: String,
     pub account: Option<String>,
     pub harness: Option<String>,
     pub cost_usd: Option<f64>,
@@ -273,22 +277,41 @@ pub fn read_state(path: &Path) -> (Vec<Value>, Vocab, Vec<String>) {
     )
 }
 
+/// `count` of the state document at `path`; none when it is missing, not JSON, has no `sessions`
+/// array or is older than `FLEET_STATE_STALE_SECS` (a stopped fleet-state.timer), so a reader
+/// draws `?`, never a made-up 0 or a frozen figure shown as live.
+pub fn read_count(path: &Path, now: i64) -> Option<Count> {
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let live = crate::reading::State::of_age(
+        doc["generated_epoch"].as_i64(),
+        now,
+        crate::home::FLEET_STATE_STALE_SECS,
+    ) == crate::reading::State::Live;
+    (live && doc["sessions"].is_array()).then(|| count(&doc))
+}
+
 /// One line per fleet worker that did not answer the pass (the state document's `silent`): its
 /// sessions are missing from the table, which must say so rather than show fewer rows as if
 /// that were all there is (dashboards.md rule 6).
 pub fn silent(doc: &Value) -> Vec<String> {
+    silent_hosts(doc)
+        .into_iter()
+        .zip(doc["silent"].as_array().into_iter().flatten())
+        .map(|(host, s)| {
+            let why = s["why"].as_str().unwrap_or("?");
+            crate::reading::State::NotRead(format!("{host} {why}, so its sessions are not shown"))
+                .words(&host)
+        })
+        .collect()
+}
+
+/// The hosts of the document's `silent` lines, in order (`?` for one with no name).
+pub fn silent_hosts(doc: &Value) -> Vec<String> {
     doc["silent"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| {
-            let (host, why) = (
-                s["host"].as_str().unwrap_or("?"),
-                s["why"].as_str().unwrap_or("?"),
-            );
-            crate::reading::State::NotRead(format!("{host} {why}, so its sessions are not shown"))
-                .words(host)
-        })
+        .map(|s| s["host"].as_str().unwrap_or("?").to_string())
         .collect()
 }
 
@@ -1069,6 +1092,20 @@ mod tests {
         assert_eq!(ended, ["h1"]);
         assert!(keys("source:outcome").is_empty());
         assert_eq!(keys("item:own"), ["lab/d:1"]);
+    }
+
+    #[test]
+    fn a_stale_state_document_counts_none() {
+        let dir = std::env::temp_dir().join(format!("hub-count-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let doc = json!({"generated_epoch": 1000, "sessions": [{"target": "a/b:1", "bucket": "WORKING"}]});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let fresh = read_count(&path, 1000 + crate::home::FLEET_STATE_STALE_SECS);
+        let stale = read_count(&path, 1001 + crate::home::FLEET_STATE_STALE_SECS);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fresh.map(|c| c.total), Some(1));
+        assert_eq!(stale, None);
     }
 
     #[test]

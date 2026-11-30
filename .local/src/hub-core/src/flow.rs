@@ -19,8 +19,8 @@ use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, Section, State};
 
 /// The tab a chip opens, as a tab or `tab/inner` (`projects/all`, the agent backlog chip's Board),
-/// and, for the Queue, the state chip it filters to on the hub TUI (`""` for none) and the section
-/// agent-web opens it at (`queue::Section::id`, `""` for none).
+/// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
+/// on agent-web) and the section agent-web opens it at (`queue::Section::id`, `""` for none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub tab: &'static str,
@@ -101,14 +101,15 @@ impl Strip {
         Strip {
             chips: vec![
                 chip("inbox", "inbox", None, None),
-                // Agent rows no item has picked up yet: a slice of Board, not Board's count.
+                // Agent rows no item has picked up yet: a slice of Board, not Board's count, on
+                // its `agents` chip (Board opens on `mine`).
                 chip(
                     "backlog",
                     "agent backlog",
                     None,
                     Some(Target {
                         tab: "projects/all",
-                        state: "",
+                        state: "agents",
                         section: "",
                     }),
                 ),
@@ -486,7 +487,7 @@ pub(crate) mod tests {
             to,
             vec![
                 None,
-                Some(("projects/all", "")),
+                Some(("projects/all", "agents")),
                 Some(("queue", "ready")),
                 Some(("queue", "running")),
                 Some(("queue", "on a PR")),

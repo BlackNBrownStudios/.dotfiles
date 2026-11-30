@@ -284,6 +284,7 @@ fn cmd_ptask(
         None
         | Some(
             PtaskCmd::List { .. }
+            | PtaskCmd::Epics
             | PtaskCmd::Inbox { .. }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
@@ -326,6 +327,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
+        PtaskCmd::Epics if matches!(lane, Lane::Agent) => {
+            bail!("epics live on the human sheet only: drop --agent")
+        }
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move { to, project, query } => {
             ptask_move(prof, log, name, &pick(&query)?, to, project, lane, writer)
@@ -617,6 +622,11 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     }
     if let Some(n) = &a.prio {
         projects::prio(prof, log, n, set, a.hours)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.intake {
+        projects::intake(prof, log, n, set)?;
         kick_if(set.is_some());
         return Ok(Some(0));
     }

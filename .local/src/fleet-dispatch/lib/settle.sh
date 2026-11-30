@@ -20,10 +20,30 @@ item_sessions() {
   return 0
 }
 
-# panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: Claude, and
-# a harness claude-lazer launches. Another agent's `sessions:` ids (a codex thread) are on the panel
-# too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
-panel_lists() { [ "$1" = claude ] || [ "$(harness_launcher "$1")" = claude-lazer ]; }
+# run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
+# `liveness` (panel, process, none); none for an agent no profile takes or a profile file that fails its check
+# (said once on stderr, and no run is then reaped on a witness: cmd_run holds the pass). An item with no agent is the
+# default run type's. It writes the caller's variable, not prints, so the profile file is validated once in the
+# caller's shell, not in each $(...), and the answer is kept per agent while the file is unchanged: live_runs and
+# reap ask it for every item.
+declare -gA _liveness_memo=()
+run_liveness() {
+  local h='' key v=none
+  if run_types_ok; then
+    key="$_RUN_TYPES_OK|$1"
+    if [ -n "${_liveness_memo[$key]+set}" ]; then v=${_liveness_memo[$key]}
+    else
+      if [ -z "$1" ] || h=$(harness_profiled "$1"); then v=$(run_type_liveness "$h") || v=none; fi
+      _liveness_memo[$key]=$v
+    fi
+  fi
+  printf -v "$2" %s "$v"
+}
+
+# panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: its run type's liveness is
+# `panel` (Claude, and a harness claude-lazer launches). Another agent's `sessions:` ids (a codex thread) are on
+# the panel too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
+panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 
 # claude_rows -- stdin's `agent-panel list --json` lines that are Claude conversations (an old line has no harness).
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
@@ -68,25 +88,31 @@ claude_gone() {
   [ -z "$sids" ] || ! claude_pid_live "$sids"
 }
 
-# codex_gone <slug> <agent> <started> -- exit 0 when the item runs on a Codex launcher, started past
-# DISPATCH_REAP_GRACE ago, and its run is no longer live (codex_run_live). The tmux session is no
-# witness for a Codex item: wt recycles worktree lanes, so a Claude item can take the same session
-# name, and the Claude rows of the panel never hold the Codex run (ar-1087). Like claude_gone it is one
-# witness, and reap settles on it only when the reap before also read it gone (reap_confirm).
-codex_gone() {
-  [ "$(harness_launcher "$2")" = codex ] || return 1
+# run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
+run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo "$1")" 2>/dev/null) && printf '%s\n' "${t^}"; }
+
+# process_gone <slug> <agent> <started> -- exit 0 when the item's run type is watched by its process (liveness
+# `process`: codex), started past DISPATCH_REAP_GRACE ago, and its run is no longer live (process_run_live). The tmux
+# session is no witness for such an item: wt recycles worktree lanes, so a Claude item can take the same session
+# name, and the Claude rows of the panel never hold the run (ar-1087). Like claude_gone it is one witness, and reap
+# settles on it only when the reap before also read it gone (reap_confirm).
+process_gone() {
+  local lv; run_liveness "$2" lv; [ "$lv" = process ] || return 1
   past_reap_grace "$3" || return 1
-  ! codex_run_live "$1"
+  ! process_run_live "$1" "$2"
 }
 
-# codex_run_live <slug> -- exit 0 while a process running `agent-codex run` or `resume` (the launch line's timeout,
-# or agent-codex itself) has AGENT_QUEUE_ITEM=<slug> in its environment. Only the launcher's own
-# processes count: a daemon a Codex command started inherits the variable and may outlive the run. Only
+# process_run_live <slug> <agent> -- exit 0 while a process matching the run type's `process_match` (codex: `agent-codex run`
+# or `resume`, the launch line's timeout or agent-codex itself) has AGENT_QUEUE_ITEM=<slug> in its environment. Only the
+# launcher's own processes count: a daemon a Codex command started inherits the variable and may outlive the run. Only
 # this user's processes are read (pgrep -u), and one that exited since pgrep listed it is skipped. A
-# pgrep that fails, or a live process whose environment will not read, cannot tell, and cannot-tell is live.
-codex_run_live() {
-  local pids p
-  pids=$(pgrep -u "$(id -u)" -f 'agent-codex (run|resume)' 2>/dev/null); [ $? -le 1 ] || return 0
+# pgrep that fails, a live process whose environment will not read, or a profile file that fails its check, cannot tell,
+# and cannot-tell is live.
+process_run_live() {
+  local pids p pat
+  run_types_ok || return 0
+  pat=$(run_type_process_match "$(harness_profiled "$2")" 2>/dev/null) && [ -n "$pat" ] || return 1   # no process to read: nothing live
+  pids=$(pgrep -u "$(id -u)" -f "$pat" 2>/dev/null); [ $? -le 1 ] || return 0
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
     [ -r "$DISPATCH_PROC/$p/environ" ] || return 0
@@ -122,7 +148,7 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one
 # agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
 # human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
-# once when the fix does not hold). A refused row is filed again on the next pass (file_row says each
+# only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
 # refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
@@ -688,19 +714,19 @@ settle_item() {
 }
 
 # branch_pr <item json> -> `<owner>/<repo>#<N>` of the newest open or merged PR whose head is exactly the item's
-# recorded branch and sha (`branch: <name>@<sha>`, push_item), read from the project's checkout. A PR at an older
+# recorded branch and sha (`branch: <name>@<sha>`, push_item), read from the project's checkout through
+# so_branch_prs (gh on GitHub, the API on a Forgejo-canonical checkout). A PR at an older
 # head (the run pushed more after it) or one closed unmerged is no proof for that work: takeover_branch owns it.
-# Fails when there is none, the item has no branch, or the checkout is a Forgejo repo (gh sees only its mirror,
-# which has no PRs). Only the project's primary checkout is read, as takeover_branch does.
+# Fails when there is none, the item has no branch, or the forge cannot be read. Only the project's primary
+# checkout is read, as takeover_branch does.
 branch_pr() {
   local br project dir
   IFS=$'\x1f' read -r br project < <(jq -r '[.branch // "", .project // ""] | join("\u001f")' <<<"$1")
   [[ "$br" == ?*@?* ]] || return 1
   dir=$(repo_dir "$project")
-  [ -n "$dir" ] && ! forge_canonical "$dir" || return 1
-  (cd "$dir" && gh pr list --head "${br%@*}" --state all --json number,url,state,headRefOid 2>/dev/null) |
-    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number)
-      | (.url | capture("github.com/(?<r>[^/]+/[^/]+)/pull/") | .r) + "#\(.number)"' 2>/dev/null
+  [ -n "$dir" ] || return 1
+  so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
+    jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
 # item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item. An item with
@@ -907,7 +933,7 @@ reap_once() {
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
     elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
-    elif codex_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "Codex run is not live" || continue; gone=1
+    elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"
     fi
     if [ -n "$gone" ]; then

@@ -461,14 +461,11 @@ def consts(lang, text):
     content (empty, 0/1, true/false and the like are left out)."""
     out = {}
     pat = CONST[lang]
-    generated = False  # inside a block fleet-split writes, the same in every tool's entry by design
+    gen = False
     for i, raw in enumerate(text.split('\n'), 1):
-        if raw.startswith(SPLIT_BLOCK):
-            generated = True
-        elif raw.startswith('# <<< fleet-split'):
-            generated = False
-        m = None if generated else pat.match(raw)
-        if not m:
+        gen = in_generated(raw, gen)
+        m = pat.match(raw)
+        if gen or not m:
             continue
         val = m.group(2).strip()
         if lang != 'rs':

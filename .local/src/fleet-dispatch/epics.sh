@@ -14,9 +14,12 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # however deep the queue: one item per landed epic. Its story row carries `#of/<epic>` (--epic), so
 # the item links the epic it checks; notes reads a `check(epics)` row as no leaf (epics::is_epic_check),
 # so it neither holds the epic open nor raises the done count that would key a second verify.
+# The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
+# is queued: the pass logs the held epics by reason once, and the next pass tries again.
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
-  local board lib landed prof project id done_ title slug out rc it
+  local board lib landed prof project id done_ title slug out rc it why r
+  local -A held=() nheld=()
   # the open board: an open row in another project can hold an epic open (epic_landed)
   board=$(notes board --json 2>/dev/null | jq -ce '.rows | arrays') || return 0
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
@@ -39,8 +42,17 @@ reconcile_epics() {
       --title "check(epics): verify $id $title" --priority high --tags verify --from auto:epics 2>&1); rc=$?
     if [ "$rc" -eq 0 ]; then
       logline "queued $slug: every leaf of epic $id on $project has landed"
+    elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
+      # agent-queue's last line only points "above"; the reason is its `no story row filed` line
+      why=$(sed -n 's/^agent-queue: no story row filed on [^:]*: //p' <<<"$out" | head -n 1)
+      why=${why:-agent-queue printed no reason}
+      held[$why]+="${held[$why]:+ }$id"; nheld[$why]=$(( ${nheld[$why]:-0} + 1 ))
     elif [ "$rc" -ne "$AQ_EX_FINISHED" ]; then
       say "could not queue the verify of epic $id on $project: ${out##*$'\n'}"
     fi
   done <<<"$landed"
+  # One line a reason a pass: the cap holds the same epics on every pass until its day resets (#3975, ar-6520).
+  for r in "${!held[@]}"; do
+    say "the board's gate or daily cap held the verify of ${nheld[$r]} landed epic(s) (${held[$r]}): $r"
+  done
 }

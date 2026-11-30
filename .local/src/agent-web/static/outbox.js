@@ -168,15 +168,17 @@ function send() {
   sync();
 }
 
-// Drawn once: a redraw would drop the cursor and the selection out of the box. Daily's nav is
-// the way back, so the head is the title alone.
+// Drawn once: a redraw would drop the cursor and the selection out of the box. The box is the
+// page, so it stays inline (ui.md rule 7): the head carries its one action, Send, and the save's
+// state is the line under the head.
 function build() {
   if (obx.built) return;
   obx.built = true;
   $("outbox").innerHTML =
-    secHead("", "Outbox") +
+    pageHead("outbox", "Outbox", null, `<button type="button" class="btn primary" id="o-send">Send</button>`) +
+    `<div class="cline muted" id="o-said"></div>` +
     `<textarea id="o-doc" spellcheck="true" placeholder="One ask per line, tags anywhere on it."></textarea>` +
-    `<div class="o-send"><button class="btn primary" id="o-send">Send</button><div id="o-said"></div></div><div id="o-tags"></div><div id="o-handled"></div>`;
+    `<div id="o-tags"></div><div id="o-handled"></div>`;
   const b = box();
   b.addEventListener("input", soon);
   b.addEventListener("keydown", (e) => {

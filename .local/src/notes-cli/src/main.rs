@@ -570,6 +570,11 @@ struct ProjectsArgs {
     /// own priority orders work. The retired high and low are refused
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
+    /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
+    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// still works the rows already there
+    #[arg(long, value_name = "NAME")]
+    intake: Option<String>,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
     #[arg(long)]
     prios: bool,
@@ -586,7 +591,8 @@ struct ProjectsArgs {
     commit: Option<String>,
     /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
-    /// weight, #urgent and in-progress rows first, and records the cut (`cut=` in the head).
+    /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
+    /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
     /// end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
@@ -597,7 +603,7 @@ struct ProjectsArgs {
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,
@@ -718,8 +724,8 @@ struct TagArgs {
 /// `notes ptask <name> ...` verbs - the project analog of `FocusCmd`, on the sheet's `## Tasks`.
 #[derive(clap::Subcommand)]
 enum PtaskCmd {
-    /// List the open version's rows (TSV: `path<TAB>line<TAB>key<TAB>text`;
-    /// with --version/--all a fifth `version` column is appended)
+    /// List the open version's tasks (TSV: `path<TAB>line<TAB>key<TAB>text`;
+    /// with --version/--all a fifth `version` column is appended). Epics are listed by `epics`
     List {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
@@ -862,8 +868,9 @@ enum PtaskCmd {
     },
     /// Change the first matching open task's text in place: its place on the sheet,
     /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
-    /// stay as they were, and a #c or #of/ tag typed in --text is dropped when the row has one;
-    /// any other tag is what --text types
+    /// stay as they were, and so does its reason (#why/) unless --text types a reason or a
+    /// priority; a #c or #of/ tag typed in --text is dropped when the row has one; any other
+    /// tag is what --text types
     Edit {
         /// The task's new text
         #[arg(
@@ -922,6 +929,8 @@ enum PtaskCmd {
     },
     /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
     Split,
+    /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
+    Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead

@@ -22,6 +22,7 @@
 #     becomes a hold plus a human-sheet row, with no ask (exit 2, the hold on stderr).
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
+#   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
 #   agent-ask card <id>                 the ask as the human reads it: question, numbered
 #                                       options with meanings, recommendation, context, and
 #                                       last the judge line, a deferral included
@@ -244,6 +245,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_JUDGE_BOARD:=agent-runtime}"
 # PARK_DAYS: how long `park` with no --until keeps an ask off the boards, by the held item's priority.
 : "${AGENT_ASK_PARK_CONF:=$HOME/.config/agent-ask/park.conf}"
+# human-actions.conf: the human-only actions whose posts share one ask (post, "One ask per blocker").
+: "${AGENT_ASK_ACTIONS_CONF:=$HOME/.config/agent-ask/human-actions.conf}"
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
 # shellcheck source=../lib/fmt.sh
@@ -432,6 +435,7 @@ case "$sub" in
   card)   cmd_card "$@" ;;
   decision) cmd_decision "$@" ;;
   answer-names) cmd_answer_names "$@" ;;
+  capability-keys) human_only_keys ;;   # fleet-bench triage reads them; the parser is judge.sh's
   target) cmd_target "$@" ;;
   reopen-on-answer) cmd_reopen_on_answer "$@" ;;
   reopen) cmd_reopen "$@" ;;

@@ -161,7 +161,7 @@ overflow_row() {
     echo "inboxed $8 -> inbox"
   elif [ "$kept" = gated ]; then
     echo "agent-queue: $1's board refused $8 (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve $1" >&2
-    return 6
+    return "$AQ_EX_GATED"
   elif [ -n "$kept" ]; then
     IFS=$'\t' read -r board prof id <<<"$kept"
     if [ -n "$gates" ]; then
@@ -237,7 +237,7 @@ add_cap_hold() {
   if [ -n "$held_row" ]; then
     echo "agent-queue: row $held_row is left un-started where it is: dispatch promotes it as the queue drains" >&2
     echo "held $slug -> $held_row"
-  else overflow_row "$project" "$hold_title" "$priority" "$epic" "${want:-$(requested_tag "$tags" && echo human)}" "$text" "" "$slug" "$tags" || { [ "$?" != 6 ] || exit 6; }; fi
+  else overflow_row "$project" "$hold_title" "$priority" "$epic" "${want:-$(requested_tag "$tags" && echo human)}" "$text" "" "$slug" "$tags" || { [ "$?" != "$AQ_EX_GATED" ] || exit "$AQ_EX_GATED"; }; fi
   exit "$AQ_EX_HELD"
 }
 
@@ -272,10 +272,10 @@ client_set_guard() {
 }
 
 # story_refused <story> <slug> <project>: an add whose own story row was refused queues nothing and exits:
-# 6 for the daily cap or a gate (file_story's `gated`), AQ_EX_SIMILAR for notes' similar-rows shortlist (`similar`).
+# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`), AQ_EX_SIMILAR for notes' similar-rows shortlist (`similar`).
 story_refused() {
   case "$1" in
-    gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit 6 ;;
+    gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
     similar) echo "agent-queue: $2 is not queued: notes lists similar open rows on $3 (above). Join the one that is this work with agent-queue add --row <id>, or rerun this add with --checked <the ids listed> when none is" >&2
       exit "$AQ_EX_SIMILAR" ;;
   esac

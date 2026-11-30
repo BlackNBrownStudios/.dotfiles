@@ -34,7 +34,21 @@ run_types_check() {
              (if $p.kind == "mode" and (($p.harnesses | type) == "array") and ($p.harnesses | length) > 0 then "\($k): a mode names no harness" else empty end),
              (if $p.kind == "mode" and ($p.item_match // "") == "" then "\($k): a mode needs an item_match" else empty end),
              (if $p.kind == "agent-run" and (($p.item_match // "") != "" or (($p.harnesses | type) == "array" and ($p.harnesses | length) > 0)) then "\($k): an agent-run type has no harnesses or item_match" else empty end),
-             (if $p.default == true and $p.kind != "harness" then "\($k): the default profile must be a harness type" else empty end)
+             (if $p.default == true and $p.kind != "harness" then "\($k): the default profile must be a harness type" else empty end),
+             (if ($p.process_match // null | type) != "string" then "\($k): process_match is not a string"
+              elif $p.liveness == "process" and $p.process_match == "" then "\($k): process liveness needs a process_match"
+              elif $p.liveness != "process" and $p.process_match != "" then "\($k): only process liveness has a process_match" else empty end),
+             (($p.ready_probe // null) as $r
+              | if $r == null then empty
+                elif ($r | type) != "object" then "\($k): ready_probe is not null or an object"
+                else (($s.ready_probe_keys - ($r | keys)) | map("\($k): ready_probe lacks \(.)")[]),
+                     ((($r | keys) - $s.ready_probe_keys) | map("\($k): ready_probe has an extra \(.)")[]),
+                     (if ($r.tools | type) != "array" or ($r.tools | map(type != "string") | any) then "\($k): ready_probe.tools is not a list of commands" else empty end),
+                     (if ($r.cmd | type) != "array" or ($r.cmd | length) == 0 or ($r.cmd | map(type != "string") | any) then "\($k): ready_probe.cmd is not a non-empty argv" else empty end),
+                     (if ($r.timeout | type) != "number" or $r.timeout <= 0 then "\($k): ready_probe.timeout is not a positive number of seconds" else empty end),
+                     (if ($r.sandboxed | type) != "boolean" then "\($k): ready_probe.sandboxed is not true or false" else empty end),
+                     (["tools_missing", "no_answer", "failed"][] as $m | select(($r[$m] | type) != "string" or $r[$m] == "") | "\($k): ready_probe.\($m) is not a message")
+                end)
            end)),
       ([$t[] | select(type == "object" and (.harnesses | type) == "array") | .harnesses[]] | group_by(.) | map(select(length > 1) | "harness \(.[0]) is in two profiles")[]),
       (([$t[] | select(type == "object" and .default == true)] | length) as $n | if $n != 1 then "\($n) default profiles, want 1" else empty end)
@@ -43,6 +57,9 @@ run_types_check() {
   # The text is compiled in the position a reader will give it, inside parentheses.
   local k m
   for k in $(jq -r '.run_types | keys[]' "$DISPATCH_RUN_TYPES" 2>/dev/null); do
+    m=$(jq -r --arg k "$k" '.run_types[$k].process_match // "" | strings' "$DISPATCH_RUN_TYPES" 2>/dev/null)
+    # pgrep reads process_match as an extended regex and exits 2 on a bad one, which a reader takes as cannot-tell.
+    [ -z "$m" ] || { grep -E -- "$m" </dev/null >/dev/null 2>&1; [ $? -le 1 ]; } || out+=${out:+$'\n'}"$k: process_match is not an extended regex: $m"
     m=$(jq -r --arg k "$k" '.run_types[$k].item_match // "" | strings' "$DISPATCH_RUN_TYPES" 2>/dev/null)
     [ -n "$m" ] || continue
     jq -n "($m) as \$x | 0" >/dev/null 2>&1 || out+=${out:+$'\n'}"$k: item_match is not a jq filter: $m"
@@ -56,7 +73,8 @@ run_types_ok() {
   local sig
   sig="$DISPATCH_RUN_TYPES $(stat -c '%y %s' "$DISPATCH_RUN_TYPES" 2>/dev/null)"
   [ "${_RUN_TYPES_OK:-}" = "$sig" ] && return 0
-  run_types_check || return 1
+  [ "${_RUN_TYPES_BAD:-}" != "$sig" ] || return 1   # a file that failed is said once, not at every reader
+  run_types_check || { _RUN_TYPES_BAD=$sig; return 1; }
   _RUN_TYPES_OK=$sig
 }
 
@@ -127,6 +145,30 @@ run_type_item_outside_end() {
   run_type_outside_end "$t" "$2"
 }
 
+# run_type_liveness <harness> -> `panel`, `process` or `none`: the witness that a run of that harness is gone (its
+# run type's `liveness`). A harness no profile takes has none: nothing, rc 1.
+run_type_liveness() {
+  local t
+  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
+  run_type_get "$t" liveness
+}
+
+# run_type_process_match <harness> -> the pgrep pattern of the processes a run of that harness leaves while live
+# (its type's `process_match`; empty unless its liveness is `process`). Unknown harness: nothing, rc 1.
+run_type_process_match() {
+  local t
+  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
+  run_type_get "$t" process_match
+}
+
+# run_type_ready_probe <harness> -> the type's `ready_probe` as one JSON line, or nothing when its type has none (or no
+# profile takes the harness): what a fleet worker checks before it runs the harness.
+run_type_ready_probe() {
+  local t
+  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 0
+  run_type_get "$t" ready_probe | jq -c 'select(. != null)'
+}
+
 # run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness the
 # harness map has no entry for (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
 run_type_end_classifier() {
@@ -135,10 +177,28 @@ run_type_end_classifier() {
   run_type_get "$t" end_classifier
 }
 
+# run_type_jq -> the profiles as jq defs, for a reader that keys records inside jq (fleet-bench): run_type_default, the
+# default profile's name; run_type_of($h), the run type of harness $h (the default for none, `unprofiled` for a harness no
+# profile takes, so a record keys to exactly one name); run_type, a record's own key, from .harness (a model-lane run) or
+# .agent (a queue item); run_type_harnesses, each harness type's harness list by name, so a reader keyed by harness (hub-core
+# Costs) matches a run type without parsing the profiles; and run_mode_is($k), whether the item satisfies mode $k's
+# item_match, each mode on its own so the file's order cannot change an answer (an unknown mode is a jq error).
+run_type_jq() {
+  run_types_ok || return 1
+  jq -r '.run_types | to_entries as $t
+    | ([$t[] | select(.value.kind == "harness") | .key as $k | .value.harnesses[] | {key: ., value: $k}] | from_entries) as $m
+    | ([$t[] | select(.value.kind == "mode") | "if $k == \(.key | tojson) then (\(.value.item_match))"]) as $modes
+    | "def run_type_default: \([$t[] | select(.value.default) | .key][0] | tojson);",
+      "def run_type_of($h): ($h // \"\") as $h | if $h == \"\" then run_type_default else (\($m | tojson)[$h] // \"unprofiled\") end;",
+      "def run_type: run_type_of(.harness // .agent);",
+      "def run_type_harnesses: \([$t[] | select(.value.kind == "harness") | {key, value: .value.harnesses}] | from_entries | tojson);",
+      "def run_mode_is($k): \(($modes + ["error(\"run-types: no mode \\($k)\")"]) | join(" else ") + ($modes | map(" end") | join("")));"' "$DISPATCH_RUN_TYPES"
+}
+
 # cmd_profiles [--json] -- one line per run type: its name, kind and fields; --json is the file's run_types.
 cmd_profiles() {
   run_types_check || return 1
   if [ "${1:-}" = --json ]; then jq -c '.run_types' "$DISPATCH_RUN_TYPES"; return; fi
   jq -r '.run_types | to_entries[] | .value as $p
-    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
+    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\(if $p.process_match != "" then "(\($p.process_match))" else "" end)\tready_probe=\($p.ready_probe | if . == null then "-" else (.cmd | join(" ")) end)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
 }

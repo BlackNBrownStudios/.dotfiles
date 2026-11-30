@@ -14,7 +14,7 @@ ci_window() { in_window "$CI" merged_epoch "$@" | jq -c "$JQ_LIB"'select(claimed
 
 cmd_headline() {
   local t; t=$(now)
-  [ -s "$PROGRESS" ] || { echo "bench: no samples yet"; return 0; }
+  has_progress || { echo "bench: no samples yet"; return 0; }
   jq -rn --arg win "$BENCH_WINDOW_H" --slurpfile w <(window_stats "$t") --slurpfile s <(in_window "$SCORES" done_epoch "$t") \
      --slurpfile c <(ci_window "$t") "$JQ_LIB"'
     def h: . / 60 * 10 | floor / 10;
@@ -86,7 +86,7 @@ session_rows() {
 
 cmd_sessions() {
   [ "${1:-}" = --json ] || { echo "usage: fleet-bench sessions --json" >&2; return 2; }
-  [ -s "$PROGRESS" ] || return 0
+  has_progress || return 0
   session_rows "$(now)"
 }
 
@@ -105,7 +105,7 @@ cmd_stats() {
     shift
   done
   { [ "$json" = 1 ] && [[ "$since" =~ ^[0-9]+$ ]]; } || { echo "usage: fleet-bench stats --json [--since <epoch>]" >&2; return 2; }
-  jq -cn --slurpfile w <([ -s "$PROGRESS" ] && window_stats "$(now)" "$since") \
+  jq -cn --slurpfile w <(has_progress && window_stats "$(now)" "$since") \
      --slurpfile c <(ci_window 0 "$since") '
     ($w | map({key: .session_id, value: del(.working_min, .waiting_min, .stalled_min)}) | from_entries) as $ws
     | ($c | group_by(.session_id)
@@ -121,7 +121,7 @@ cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
   local t day out counts kpis PAR PAR_PIDS SOURCE_ATTR_JSON=""
   t=$(now); day=$(date -d "@$t" +%F)
-  [ -s "$PROGRESS" ] || { say "no samples yet"; return 1; }
+  has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
   SOURCE_ATTR_JSON=$(source_attr "$t")   # counts, models and sources all read it: one status probe, one VictoriaMetrics read
@@ -346,8 +346,8 @@ bottleneck_bound() {
 bottleneck_check_stalled() {
   local t="$1" max last out since span
   max=$(bottleneck_bound stalled_session_hours_max) || { say "bottleneck --check stalled: no stalled_session_hours_max in $KPI_THRESHOLDS"; return 2; }
-  last=$(jq -s 'map(.epoch) | max // 0' "$PROGRESS" 2>/dev/null) || last=0
-  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $PROGRESS is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
+  last=$(jq -s 'map(.epoch) | max // 0' <(progress_cat) 2>/dev/null) || last=0
+  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
   if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
   out=$(bottleneck_data "$t" sessions "$since" | jq -r --argjson max "$max" --arg span "$span" "$JQ_LIB"'

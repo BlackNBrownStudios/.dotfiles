@@ -28,7 +28,7 @@ const agent = (o) => ({ target: "lab:w-1", short: "w-1", session: "c1", project:
   question: { kind: "tool", text: "Run `rm x`?" }, wrote: now() - 300, need: { kind: "perm", label: "Permission" }, ...o });
 // An ask as hub_core::boards::Ask serves it: `session` is the tmux session that filed it,
 // `claude_session` the Claude session, `judge_line` the server's wording of the judge's verdict.
-const ask = (o) => ({ id: "a1", project: "p", kind: "question", question: "Ship it? CI is green.", title: "Ship it?", body: "CI is green.",
+const ask = (o) => ({ id: "a1", project: "p", kind: "question", question: "Ship it? CI is green.", title: { role: "title", text: "Ship it?" }, body: "CI is green.",
   options: ["yes", "no"], recommend: "no", session: "shepherd", claude_session: "", judge: "", judge_line: "", created: now() - 3 * 3600, ...o });
 // A Needs you row for an ask: the label and holds line come from hub_core::home::NeedRow.
 const needRow = (a, o) => ({ ask: a, label: "Question", holds_line: "", ...o });

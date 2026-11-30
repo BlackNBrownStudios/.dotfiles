@@ -48,11 +48,11 @@ upsert_why() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
+  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
-  closed=$(upsert_closed)
+  closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
     [[ "$text" == *'#size/'* ]] || text+=" #size/s"
@@ -89,7 +89,7 @@ board_upsert() {
     if [ -n "$id" ]; then
       trip=(--detail "$(date -d "@$(now)" +%F) red again after it closed")
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text" "${trip[@]}" >/dev/null; then
+        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${trip[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
           say "edit failed for reopened $p ($id)"; failed+=("$p")
@@ -106,10 +106,11 @@ board_upsert() {
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
         # The board's daily cap (intake_daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
+        4) say "$p: no fault at #low, so inbox-triage judges it from the outbox" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
-    elif [ "$have" != "${text,,}" ]; then
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text" >/dev/null; then
+    elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" >/dev/null; then
         edited=$((edited + 1))
       else
         say "edit failed for $p"; failed+=("$p")
@@ -136,17 +137,6 @@ upsert_lock_take() {
 }
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
-
-# upsert_closed -> "id TAB lowercased text" for each KPI_BOARD agent row of the active profile
-# (BENCH_PROFILE, else `notes config`) closed in the board feed's window (BENCH_BOARD_CMD,
-# BOARD_SHIP_DAYS), newest first. Nothing when the feed cannot be read, so board_upsert then files a
-# new row as it did before reopening existed.
-upsert_closed() {
-  bench_profile
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '[(.done // []) | .[]
-    | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")]
-    | sort_by(.closed // "") | reverse | .[] | [.id, (.text | ascii_downcase)] | @tsv' 2>/dev/null
-}
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -305,8 +295,6 @@ watch_trip() {
   n=$(key_watch "$1") || return 0
   watch_since "$n"
 }
-# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
-watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
 # other row, or when the state dir cannot be read.
@@ -320,6 +308,18 @@ runner_verdict_at() {
 # cause_slugs <items> <cause> [trip] -> the slugs of the tries cause_tries counts, oldest first, comma-joined
 cause_slugs() {
   jq -r --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | sort_by((.queued | ep) // 0) | map(.slug) | join(",")' <<<"$1"
+}
+
+# cause_final <items> <cause> [trip] -> the newest of the tries cause_tries counts that is tagged `final` (triage
+# queues one once a cause's escalation did not hold), as `<slug> TAB <capability keys> TAB <what it found>`: the
+# keys are each `capability: <key>` its note or cancel reason names (capabilities.md's form for a human-only
+# action), space-joined, and what it found is that text on one line. Rc 1 when the cause has no final try.
+cause_final() {
+  jq -er --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries
+    | map(select(tagged("final"))) | sort_by((.queued | ep) // 0) | last // empty
+    | ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ")) as $f
+    | [.slug, ([$f | scan("(?:^|[^A-Za-z0-9_-])capability: *([A-Za-z0-9-]+)") | .[0]] | join(" ")),
+       ($f | gsub("[\t\n\r]+"; " ") | gsub("; "; ", "))] | @tsv' <<<"$1"
 }
 
 # cause_backs <items> <cause> <trip> -> the cause's fixes that merged in the last TRIAGE_FIX_DAYS and finished
@@ -359,18 +359,21 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # promote that refuses is said with its reason (ar-4654).
 # A later try is tagged `retry:<earlier slugs>` so its session starts from what did not hold. Once its
 # TRIAGE_FIX_TRIES did not hold, a cause gets one escalation: an item tagged `escalate`, pinned to
-# TRIAGE_ESCALATE_MODEL, whose brief is fix-red's root-cause pass. Only when that did not hold either is
-# the cause spent: it stays on its agent row, counted by the reds_spent KPI, and one ask carries it
-# (triage_spent_ask), so Needs you holds a red only once the agent system has nothing left to try
-# (ask UfRZaR, 2026-11-20, on the human's "needs me should only be what needs me"). An alert route's
-# cause whose ask still stands (triage_ask_stands) queues nothing: that ask owns the trip.
+# TRIAGE_ESCALATE_MODEL, whose brief is fix-red's root-cause pass. When that did not hold either it gets
+# one last item, tagged `final` and pinned the same way, whose brief carries what each earlier item found
+# (fleet-dispatch final_line). Only once that closed with the red still here is the cause spent: it stays
+# on its agent row, counted by the reds_spent KPI, and gets an ask only when the final item named a
+# human-only action (`capability: <key>`, cause_final), so Needs you holds a red only for a step an agent
+# cannot take (ask UfRZaR, 2026-11-20, "needs me should only be what needs me"; ask j3Ukdl, 2026-11-30:
+# "what should the next fix do?" is an agent's question). An alert route's cause whose ask still stands
+# (triage_ask_stands) queues nothing: that ask owns the trip.
 # A tripped watch whose red came back after TRIAGE_CAUSE_BACKS or more merged fixes in the window (cause_backs)
 # gets no fresh try a trip: it gets one item tagged `cause`, pinned to TRIAGE_ESCALATE_MODEL, its retry:
 # naming those items; its brief (fleet-dispatch item_brief) lists each fix's PR. While it is open it stands for
-# the cause (cause_tries); once it closed this trip, or held under TRIAGE_PROVES_MAX before it, the cause is
-# spent. Not on an alert or owned route, whose merges are beside the red.
+# the cause (cause_tries); once it closed this trip, or held under TRIAGE_PROVES_MAX before it, the cause
+# gets its final item, as above. Not on an alert or owned route, whose merges are beside the red.
 triage_promote() {
-  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' '
+  local board key raw route cause tags items citems used trip ftrip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey
   $TRIAGE_HOLD_CMD >/dev/null 2>&1 || { echo 0; return 0; }
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
@@ -409,7 +412,7 @@ triage_promote() {
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an
     # unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
-    backs=''
+    backs='' ftrip=$trip
     # an alert or owned route's merges were beside its red (cause_tries), so none came back
     case "$route" in alert | owned:?*) ;; *)
       if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then
@@ -417,16 +420,25 @@ triage_promote() {
         if [ "$(grep -c . <<<"$backs")" -lt "$TRIAGE_CAUSE_BACKS" ]; then backs=''
         elif jq -e --arg c " cause:$cause " --argjson after "$(( trip - TRIAGE_PROVES_MAX ))" "$JQ_LIB$CAUSE_JQ"'
             any(cause_items[]; tagged("cause") and ((.finished | ep) // 0) >= $after)' <<<"$items" >/dev/null; then
-          # its cause item closed this trip or held under TRIAGE_PROVES_MAX before it: spent, never a second,
-          # and its ask names every item of the window. One that held longer leaves room for one new cause item.
+          # its cause item closed this trip or held under TRIAGE_PROVES_MAX before it: never a second, only the
+          # final item, which names every item of the window. One that held longer leaves room for one new cause item.
           tries=$((TRIAGE_FIX_TRIES + 1)) trip=''
         fi
       fi ;;
     esac
+    final=''
     if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ]; then
-      [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one ask a cause, however many rows it has
-      spent+="$cause"$'\t'"$key"$'\t'"$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items")"$'\n'
-      continue
+      # its escalation did not hold: one final item, then spent. The final item is looked for in the trip
+      # (ftrip), so a cause item's spent read above, which widens trip to the window, finds only this trip's.
+      if last=$(cause_final "$citems" "$cause" "$ftrip"); then
+        [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
+        ask=''
+        hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
+        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
+        spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
+        continue
+      fi
+      final=1
     fi
     [ -n "$kind" ] || [ $((used + capped)) -lt "$TRIAGE_FIX_CAP" ] || continue
     [[ "$seen" != *" $cause "* ]] || continue
@@ -435,6 +447,7 @@ triage_promote() {
     more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip")"
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
+    [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     raw=$(awk -F'\t' -v p="${key,,}" 'index($3, p) == 1 { print $4; exit }' <<<"$board")
     # A row its own fix item (slug = its id) left started when it closed, with no live item behind it, is
     # queued again with --restart, as a todo one is (ar-4654): it waited 72h for the orphan pass. A row
@@ -478,32 +491,6 @@ triage_ask_stands() {
   printf '%s' "$id"
 }
 
-# triage_spent_ask <cause> <key> <slugs> <items> -> the id of the one ask a spent cause gets: the one the
-# last pass recorded in TRIAGE_SPENT_FILE, else the one it had when it left the spent set (TRIAGE_HELD_FILE)
-# while that still holds it (triage_ask_held), else one posted now; nothing when the post failed, so the
-# next pass posts it. An ask the human closed is not posted again while the cause stays: its answer went
-# to a board row, its owner. A cause that clears leaves the file, so its next spell of red is asked
-# again, unless its last ask still holds it (ar-6233). An ask agent-ask cannot show is kept, never
-# posted twice.
-triage_spent_ask() {
-  local id ask
-  id=$(awk -F'\t' -v c="$1" '$1 == c && $3 != "" { print $3; exit }' "$TRIAGE_SPENT_FILE" 2>/dev/null)
-  if [ -z "$id" ]; then
-    id=$(awk -F'\t' -v c="$1" '$1 == c && $2 != "" { print $2; exit }' "$TRIAGE_HELD_FILE" 2>/dev/null)
-    if [ -n "$id" ] && ask=$($TRIAGE_ASK_CMD show "$id" 2>/dev/null) && [ -n "$ask" ]; then
-      triage_ask_held "$ask" "$4" || id=''
-    fi
-  fi
-  if [ -z "$id" ]; then
-    # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
-    id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" \
-      --context "A red is a check the fleet reads as failing; this one is \"$2\". Triage (fleet-triage, which queues a fix item for each red) queued $3 for it, the last a root-cause pass on $TRIAGE_ESCALATE_MODEL, and none held, so it queues no more. What each found is on its item (agent-queue show <slug>)." \
-      "Red \"${2:0:70}\" outlasted every fix tried: what should the next fix do?" 2>/dev/null </dev/null | tail -n 1)
-    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
-  fi
-  printf '%s' "$id"
-}
-
 # triage_ask_held <agent-ask show output> <items> -> rc 0 while a returning cause's last ask holds it
 # off the human: still pending, or cancelled by anyone but triage (TRIAGE_CANCEL_WHY) under
 # TRIAGE_ASK_HOLD_SEC ago or while a queue item in <items> or an ask its reason names is still open.
@@ -530,39 +517,6 @@ triage_ask_held() {
     grep -qx 'status: pending' <<<"$at" && return 0
   done
   return 1
-}
-
-# triage_spent_write <cause TAB key TAB ask lines>: the causes red now whose tries and escalation are
-# spent, one a cause, as TRIAGE_SPENT_FILE; the reds_spent KPI counts it. Every triage pass that reads
-# the queue rewrites it, so a cause that cleared or got a try back leaves it.
-triage_spent_write() {
-  mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")" || return 0
-  # The ask of a cause that left (it cleared, or its tries aged out so agents try again) needs the human
-  # no longer: cancel it while it is still pending, so Needs you never holds a red that needs nobody.
-  local id left
-  left=$(awk -F'\t' 'NR == FNR { if (NF) now[$1] = 1; next } $3 != "" && !($1 in now) { print $1 "\t" $3 }' <(printf '%s\n' "$1") "$TRIAGE_SPENT_FILE" 2>/dev/null)
-  while IFS=$'\t' read -r _ id; do
-    [ -n "$id" ] || continue
-    $TRIAGE_ASK_CMD show "$id" 2>/dev/null | grep -q '^status: pending' || continue
-    $TRIAGE_ASK_CMD cancel "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
-      say "triage: could not cancel the ask $id of a red that left"
-  done <<<"$left"
-  triage_held_write "$1" "$left"
-  # A failed write says so and leaves no temp file; the old file then ages into reds_spent=?.
-  printf '%s' "$1" | awk -F'\t' 'NF && !seen[$1]++' > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" \
-    || { rm -f "$TRIAGE_SPENT_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE"; }
-}
-
-# triage_held_write <spent lines> <left: cause TAB ask lines>: TRIAGE_HELD_FILE keeps the ask of each cause
-# that left the spent set, stamped now, for triage_spent_ask to take again when the cause returns. A cause
-# spent again drops its line (TRIAGE_SPENT_FILE has its ask), and a line older than TRIAGE_FIX_DAYS goes.
-triage_held_write() {
-  local f=$TRIAGE_HELD_FILE
-  mkdir -p "$(dirname "$f")" || return 0
-  { awk -F'\t' -v t="$(now)" 'NF && $2 != "" { print $1 "\t" $2 "\t" t }' <<<"$2"
-    [ ! -s "$f" ] || awk -F'\t' -v cut="$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
-      'NR == FNR { if (NF) drop[$1] = 1; next } !($1 in drop) && $3 >= cut' <(printf '%s\n%s\n' "$1" "$2") "$f"
-  } > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; say "triage: could not write $f"; }
 }
 
 # triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge

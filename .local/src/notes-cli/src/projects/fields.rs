@@ -176,6 +176,10 @@ pub fn stages() {
 /// `DISPATCH_PROJECT_SHARE`. The `prio/` prefix keeps it apart from a row's priority words.
 pub(crate) const PRIOS: [&str; 1] = ["prio/focus"];
 
+/// The head tag of a project whose board takes no new agent row (`notes projects --intake`): the
+/// gate's `cap_refusal` reads it, so it is the daily cap at 0 for one board and no second gate.
+pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
+
 /// What a `--prio` write strips from the head: the focus, and the retired ladder's words, so a
 /// page still carrying `#prio/high` or `#prio/low` loses it on its next set, and `--set normal`
 /// clears one. Nothing reads them.
@@ -552,6 +556,53 @@ pub fn prio(
     Ok(())
 }
 
+/// `notes projects --intake <name> [--set paused|open]`: read, pause or reopen a project's intake.
+/// `paused` tags the project page head `#intake/paused`; `open` drops the tag. Reading prints
+/// `paused` or `open`. Dispatch keeps working the rows already on the board.
+pub fn intake(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
+    let dir = project_dir(p, name)?;
+    let page = front_page(&dir);
+    let content =
+        fs::read_to_string(&page).map_err(|e| anyhow::anyhow!("{}: {e}", page.display()))?;
+    let Some(v) = value else {
+        println!("{}", intake_word(&content));
+        return Ok(());
+    };
+    let tag = match v {
+        "paused" => Some("intake/paused"),
+        "open" => None,
+        _ => bail!("unknown value '{v}' (want: paused, open)"),
+    };
+    let updated = replace_head_tag(&content, &INTAKES, tag)?;
+    if updated != content {
+        md::write_atomic(&page, &updated)?;
+        log.info("projects", &format!("{name}: intake {v}"));
+    }
+    println!("{} intake {v}", page.display());
+    Ok(())
+}
+
+/// `paused` while the head carries `#intake/paused`, else `open`.
+pub(super) fn intake_word(content: &str) -> &'static str {
+    if head_tag(content, &INTAKES).is_some() {
+        "paused"
+    } else {
+        "open"
+    }
+}
+
+/// `paused` or `open`, by the project's front page; a project with none reads open.
+pub(crate) fn intake_of(dir: &Path) -> &'static str {
+    fs::read_to_string(front_page(dir))
+        .map(|c| intake_word(&c))
+        .unwrap_or("open")
+}
+
+/// Whether the named project's intake is paused. A name that is no project reads open.
+pub(crate) fn intake_paused(p: &Profile, name: &str) -> bool {
+    project_dir(p, name).is_ok_and(|d| intake_of(&d) == "paused")
+}
+
 /// `notes projects --prios`: every profile's indexed projects on a live focus, as
 /// `name<TAB>focus`, one a line. The cheap read `fleet-dispatch` takes for its focus line: it
 /// reads only each front page's head, where `--stats` counts every sheet.
@@ -606,7 +657,8 @@ pub(crate) fn prio_of(dir: &Path) -> String {
 }
 
 /// The head line a project's release promise sits on: `Target: vX.Y.Z YYYY-MM-DD`, under
-/// `Version:`. The human sets it; the cadence's `due_on` stays the auto-cut rule.
+/// `Version:`. The human sets it; for the open version it brings the auto-cut day forward when it is
+/// earlier than the cadence's (`window::due_on`).
 pub(super) const TARGET: &str = "Target:";
 
 /// A targeted version and the day it is promised for.

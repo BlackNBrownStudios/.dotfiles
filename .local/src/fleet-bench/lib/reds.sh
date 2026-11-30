@@ -15,11 +15,11 @@ watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) 
 # files nor keeps a row for it.
 watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
 
-# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience
+# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience. A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
 watch_tripped_since() {
   local since
   ! watch_paused "$1" || return 1
-  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] || return 1
+  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" || return 1
   since=$(cat "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null) || return 1
   [[ "$since" =~ ^[0-9]+$ ]] && [ $(($2 - since)) -ge "$(watch_after "$(watch_severity "$TRIAGE_WATCHES/$1.yaml")")" ] || return 1
   printf '%s\n' "$since"
@@ -62,26 +62,14 @@ triage_alert_rows() {
 }
 
 # triage_rows -> key, text and priority (tab-separated) for each runtime fault that persists: a
-# scheduled runner whose last-outcome is FAILED or STALLED, a failed user unit, and a Sentinel
+# scheduled runner whose last-outcome is FAILED or STALLED (triage_runner_rows), a failed user unit, and a Sentinel
 # watch held at TRIP past TRIAGE_WATCH_AFTER, or TRIAGE_WATCH_HIGH_AFTER when high or urgent.
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local c name sd v detail u res load f n since sev what why t unc qowner title
+  local u res load f n since sev what why t unc qowner title
   t=$(now)
-  proof_lib && sd=$(proof_state_dir)
-  for c in "$LEDGER_CONF_DIR"/*.conf; do
-    [ -e "$c" ] && [ -n "$sd" ] || continue
-    grep -qE '^KIND=["'"'"']?call' "$c" && continue
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
-    name=$(scheduled_runner "$c") || continue
-    v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
-    case "$v" in FAILED|STALLED) ;; *) continue ;; esac
-    detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
-      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
-    printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \
-      "$([ "$v" = FAILED ] && echo '#high' || echo '#low')"
-  done
+  triage_runner_rows
   failed_units | while IFS=$'\t' read -r u res load; do
     # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
     grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue
@@ -403,6 +391,9 @@ reds_live() {
   jq -r "$JQ_LIB"'hold_key' <<<"$1"
   watch_keys TRIP
 }
+
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
+watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
 watch_keys() {

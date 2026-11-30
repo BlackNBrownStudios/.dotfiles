@@ -42,7 +42,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", hot: false, stopped: false, to: null, stop: null, facts: [], problems_n: 0, problems: [], gap: null, elsewhere: null, ...o });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
-  node("backlog", "agent backlog", { count: "312" }),
+  node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
   node("queued", "queued", { count: "272", hot: true, stopped: true, stop: "Dispatch stopped 9h50m", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
   node("needs", "needs you", { count: "2", hot: true }),
@@ -64,6 +64,8 @@ test("the line draws a point per step and opens no detail until one is picked", 
   assert.match(open, /272 items, bound 12h \(5\.7x\)/);
   assert.match(open, /<a class="glink" href="#queue\/next">open<\/a>/, "a step with no problems links its section");
   assert.equal((open.match(/rdetail/g) || []).length, 1);
+  // NEGATIVE CONTROL: the tab slot encoded the slash, `#projects%2Fall`, which no route names.
+  assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#projects\/all\?s=agents">open<\/a>/, "agent backlog opens Board's agents chip");
 });
 
 test("amber is a step past its bound, red one nothing can leave, and a problem alone is neither", () => {
@@ -115,7 +117,7 @@ const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort:
 const tab = (n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], ...o });
 // The one search bar's summary: the search and the facets, no chips and no columns.
 const table = { q: "", state: "", sort: "", dir: "", total: 4, shown: 3, states: [], columns: [], facets: [] };
-const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: `title ${slug}`, priority: "high", ...o });
+const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: { role: "title", text: `title ${slug}` }, priority: "high", ...o });
 // The section that holds an item (hub_core::queue::Section), worst first.
 const SECS = [["needs", "Needs you", "nd"], ["stuck", "Stuck", "sk"], ["running", "Running", "rn"], ["pr", "On a PR", "pr"], ["next", "Up next", "nx"]];
 const secOf = (i) => (i.state === "waiting" ? "needs" : i.stuck ? "stuck" : i.state === "running" ? "running" : i.state === "review" ? "pr" : i.state === "queued" ? "next" : null);
@@ -640,18 +642,18 @@ test("the badge counts everything waiting on the human, whatever the view keeps"
 
 test("the title cell is a record cell where a second fact helps: the title over what it needs or why it is stuck, each one line, the whole on hover", () => {
   const long = "x".repeat(400);
-  load({ items: [item("n1", { state: "waiting", title: long, waits_for: "ask OBAJTo" }), item("n2", { state: "waiting" }), item("n3", { state: "waiting", title: "" })] });
+  load({ items: [item("n1", { state: "waiting", title: { role: "title", text: long }, waits_for: "ask OBAJTo" }), item("n2", { state: "waiting" }), item("n3", { state: "waiting", title: undefined })] });
   let h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c1" title="${long}"><span class="bt">${long}</span></div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo</div></td>`));
   assert.match(h, /data-slug="n2">.*?<div class="c1 muted" title="">&nbsp;<\/div>/, "no fact: the row keeps its two lines");
   assert.match(h, /data-slug="n3">.*?<div class="c1" title="n3"><span class="bt">n3<\/span><\/div>/, "the slug stands for a title that is not there");
   assert.doesNotMatch(h, /class="(bsum|c2)/, "no clamped block in the queue's cells");
   // Up next says nothing under the title: one line.
-  load({ items: [item("u1", { title: long, note: "held for the release" })] });
+  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] });
   h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
   // The opened row says the note in full.
-  load({ items: [item("u1", { title: long, note: "held for the release" })] }, { sel: "u1" });
+  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] }, { sel: "u1" });
   assert.match(draw(), /<tr class="wdet">.*held for the release/s);
 });
 
@@ -821,6 +823,24 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#queue\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
   load({ items: rows }, { flow: [{ line: "Flowing.", level: "ok" }] });
   assert.match(draw(), /<div class="cline qverdict ">Flowing\.<\/div>/, "a flowing line wears no warn hue");
+});
+
+// ui.md rule 7: the page opens on one head, its title and count with Add to queue, which opens the
+// kit dialog; the old inline composer is gone, and a refused add answers inside the dialog.
+test("the head is the page head with Add to queue; the add form is the dialog's, and a refusal stays in it", async () => {
+  load({ items: [item("q1", {})] }, { msg: "", bad: false });
+  const h = draw();
+  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-queue">Queue <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
+  assert.doesNotMatch(h + parts["q-list"].innerHTML, /qadd|id="q-task"|q-add/, "no inline composer");
+  const f = run("qst.draft = { project: '', mode: 'plan', priority: 'low', tags: 'ui', task: 'half typed' }; qFields()");
+  assert.match(f, /<label>Task<textarea id="q-task"[^>]*autofocus>half typed<\/textarea><\/label>/, "the draft fills it again");
+  assert.match(f, /<option value="plan" selected>Plan first<\/option>/);
+  // NEGATIVE CONTROL: no project picked, nothing is posted and the reason is the dialog's.
+  parts["q-new-msg"] = part();
+  run("(() => { const was = qSaveDraft; qSaveDraft = () => {}; qAdd(); qSaveDraft = was; })()");
+  await settle();
+  assert.equal(parts["q-new-msg"].textContent, "Pick a project.");
+  assert.equal(posted.filter((p) => p.startsWith("/api/queue ")).length, 0);
 });
 
 // A page opened on a linked Queue view reads /api/queue once, with that view; any other tab still

@@ -33,7 +33,7 @@ const relst = tblTab({
   // The open page's app is read whatever the view hides; its changelog is read each time its
   // page opens (a read with no app closes it), so a reopened app shows its newest tags.
   params: (p) => { if (relApp()) p.set("app", relApp()); },
-  got: (t) => { const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; loadChangelog(a.project); } },
+  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; loadChangelog(a.project); } },
   draw: (html) => paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
@@ -68,7 +68,7 @@ function releaseRow(a, i) {
   return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
     `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(a.stage_text)}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
     `<td class="${relDim(a.live_text, "wrap")}">${esc(a.live_text)}</td><td>${statePill(a.status_text, relPill(a.level))}</td>` +
-    `<td${a.checks.says === "no check" ? ` class="muted"` : ""}>${a.checks.says === "no check" ? esc(a.checks.says) : statePill(a.checks.says, relPill(a.checks.level))}</td>` +
+    ((c) => `<td${c === "no check" ? ` class="muted"` : ""}>${c === "no check" ? esc(c) : statePill(c, relPill(a.checks.level))}</td>`)(shownFull(a.checks.says)) +
     `<td class="wrap${a.unread ? " warn" : ""}">${esc(a.channels_text)}</td><td class="${relDim(a.released_text)}">${esc(a.released_text)}</td>` +
     `<td class="${relDim(a.last_deploy_text, levelClass(a.deploy_level))}">${esc(a.last_deploy_text)}</td></tr>`;
 }
@@ -218,11 +218,12 @@ const releasesTiles = (d) =>
 
 function releasesHead(d) {
   const t = d.table;
-  let html = secHead("", "Releases", t && tblCount(t), d.gaps || relStale(d) ? "warn" : "");
+  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), d.gaps || relStale(d) ? "warn" : "");
+  if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
   if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html + relBuildFold(d);
+  return html;
 }
 
 // Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
@@ -233,7 +234,8 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false, key: null };
+const REL_DLG = "rel-new";
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
 function relBuildRun(b) {
@@ -253,45 +255,74 @@ function relBuildTags(b) {
 // The tags the page has seen on its apps' histories, newest first, for the resend field's list.
 const relBuildTagList = (d) => [...new Set((d.rows || []).flatMap((a) => (a.history || []).slice(0, 6).map((h) => h.tag)))];
 
-function relBuildForm(d) {
+// The dialog's fields, from relBuild, so a close and reopen keeps what was typed. A cut asks for its
+// version and sha, a resend for its tag (the tags the page has seen offered) and players.
+function relBuildFields() {
   const b = relBuild, cut = b.action === "cut";
   const sel = (f, list, cur) => `<select data-bf="${f}">${list.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  const inp = (f, label, ph, more = "") => `<label>${label}<input data-bf="${f}" placeholder="${ph}" value="${esc(b[f])}" autocomplete="off"${more}></label>`;
   const field = cut
-    ? `<input data-bf="version" placeholder="version 0.5.6" size="12" value="${esc(b.version)}"><input data-bf="sha" placeholder="sha (default: newest green main)" size="26" value="${esc(b.sha)}">`
-    : `<input data-bf="tag" list="rel-build-tags" placeholder="tag v0.5.5" size="22" value="${esc(b.tag)}"><datalist id="rel-build-tags">${relBuildTagList(d).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
-      REL_BUILD_PLAYERS.map((p) => `<label class="muted"><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join(" ");
-  const at = b.when === "at" ? `<input data-bf="at" type="time" value="${esc(b.at)}">` : "";
+    ? `<div class="kb-dlg-row">${inp("version", "Version", "0.5.6", " autofocus")}${inp("sha", "Commit", "newest green main")}</div>`
+    : inp("tag", "Tag", "v0.5.5", ' list="rel-build-tags" autofocus') +
+      `<datalist id="rel-build-tags">${relBuildTagList(relst.data || {}).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
+      `<fieldset class="kb-dlg-checks"><legend>Players</legend>${REL_BUILD_PLAYERS.map((p) => `<label><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join("")}</fieldset>`;
   const hint = cut
-    ? "A cut tags the newest green Tests (all) commit of main (or the sha), then builds every player and uploads."
+    ? "A cut tags the newest green Tests (all) commit of main (or the commit), then builds every player and uploads."
     : "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.";
-  return `<div class="card qadd relbuild" id="rel-build"><div class="opts">${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}${field}` +
-    `${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}${at}` +
-    `<button class="btn primary" data-bqueue${b.busy ? " disabled" : ""}>${b.busy ? "Queueing..." : "Queue"}</button></div>` +
-    `${errPanel(b.msg, { id: "rel-build-msg" })}${b.done ? `<div class="cline muted">${esc(b.done)}</div>` : ""}<div class="muted qhint">${esc(hint)} Held while urgent game work holds the pool. ` +
-    `Queued builds are the Queue tab's job items (search mode:job).</div></div>`;
+  return `<div class="kb-dlg-row"><label>Build${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}</label>` +
+    `<label>When${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}</label>` +
+    (b.when === "at" ? `<label>Time<input data-bf="at" type="time" value="${esc(b.at)}"></label>` : "") + `</div>` + field +
+    `<div class="muted">${esc(hint)} Held while urgent game work holds the pool. Queued builds are the Queue tab's job items (search mode:job).</div>`;
 }
-// The fold stays shut until opened (a phone sees one line); a repaint with focus in the form puts it back.
-function relBuildFold(d) {
-  const f = document.activeElement;
-  if (f?.closest?.("#rel-build")) {
-    const key = f.dataset.bf ? `[data-bf="${f.dataset.bf}"]` : f.dataset.bplayer ? `[data-bplayer="${f.dataset.bplayer}"]` : "";
-    const a = f.selectionStart, z = f.selectionEnd;
-    queueMicrotask(() => { const n = key && document.querySelector(`#rel-build ${key}`); if (!n) return; n.focus(); if (a != null) n.setSelectionRange?.(a, z); });
+// Mount the dialog once; draw its fields again when the tags read change, never while it is open (a
+// change that came while it was open is drawn when it closes).
+function relDialog() {
+  const dlg = dialogMount(REL_DLG, "Queue build", "", { submit: "Queue" });
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(REL_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); relBuildQueue(); });
+    dlg.addEventListener("input", relBuildInput);
+    dlg.addEventListener("change", relBuildChange);
+    dlg.addEventListener("close", relDialog);
   }
-  return cfold("rel-build-fold", "Queue build", relBuildForm(d), REL_OPEN);
+  const key = relBuildTagList(relst.data || {}).join(",");
+  if ((key === relBuild.key && $(REL_DLG + "-body").innerHTML) || dlg.open) return;
+  relBuild.key = key;
+  $(REL_DLG + "-body").innerHTML = relBuildFields();
 }
+// The fields are kept as typed, so a close and reopen keeps them. A select that changes which fields
+// show draws them again in the open dialog, with focus back on it.
+function relBuildInput(e) {
+  const f = e.target.dataset?.bf;
+  if (f && e.target.tagName === "INPUT") { relBuild[f] = e.target.value.trim(); relBuild.done = ""; }
+}
+function relBuildChange(e) {
+  const d = e.target.dataset || {};
+  if (d.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#${REL_DLG} [data-bplayer="${p}"]`)?.checked); return; }
+  if (d.bf && e.target.tagName === "SELECT") {
+    relBuild[d.bf] = e.target.value;
+    relSay("");
+    $(REL_DLG + "-body").innerHTML = relBuildFields();
+    document.querySelector(`#${REL_DLG} [data-bf="${d.bf}"]`)?.focus();
+  }
+}
+const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
+// Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
 async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
-  if (!r.run) { b.msg = r.err; relst.render(); return; }
-  if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { b.msg = "Pick the time."; relst.render(); return; }
-  b.busy = true; b.msg = b.done = ""; relst.render();
+  if (b.busy) return;
+  if (!r.run) { relSay(r.err); return; }
+  if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
+  b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
   try {
     const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
-    // The item is queued: a second click would queue the same build again, so the fields start over.
+    // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
+    $(REL_DLG + "-body").innerHTML = relBuildFields();
+    dialogClose(REL_DLG);
   } catch (e) {
-    b.msg = e.message;
+    relSay(e.message);
   }
   b.busy = false;
   relst.render();
@@ -321,7 +352,7 @@ const relFlowRefresh = coalesce(async () => {
   relFlow.err = err;
   relst.render();
 });
-const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, segs: l.segs.map((s) => ({ ...s, a: s.a * 1e3, b: s.b * 1e3 })) })), d.t0 * 1e3, d.t1 * 1e3, relFlowColor);
+const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, segs: l.segs.map((s) => ({ ...s, title: shownFull(s.title), a: s.a * 1e3, b: s.b * 1e3 })) })), d.t0 * 1e3, d.t1 * 1e3, relFlowColor);
 // The day pair a window names (`2026-11-10..2026-11-12`, or one day), else two empty days.
 const relFlowDays = (w) => (/^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/.test(w) ? [w.slice(0, 10), w.slice(-10)] : ["", ""]);
 function relFlowBlock() {
@@ -403,8 +434,15 @@ function relPipeline(p, tag = "h2") {
   const rows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td><td class="n">${esc(c.at_text)}</td>` +
     `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
   const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
-    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${p.note ? `<div class="cline muted">${esc(p.note)}</div>` : ""}</div>`;
-  return pipe + cuts;
+    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note))}</div>`;
+  // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
+  const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
+  const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
+  const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
+    `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
+  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th>` +
+    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>${trows}</table></div>`;
+  return pipe + cuts + timings;
 }
 function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
@@ -517,14 +555,8 @@ function appStatus() {
 }
 $("releases").addEventListener("toggle", (e) => { if (e.target.dataset?.k) REL_OPEN[e.target.dataset.k] = e.target.open; }, true);
 
-// The form's fields are kept as typed, so a repaint (a new snapshot) never empties it.
-$("releases").addEventListener("input", (e) => {
-  const f = e.target.dataset?.bf;
-  if (f && e.target.closest("#rel-build") && e.target.tagName === "INPUT") { relBuild[f] = e.target.value.trim(); relBuild.done = ""; }
-});
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
-  if (t.dataset?.bqueue !== undefined) { relBuildQueue(); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
@@ -541,9 +573,6 @@ $("releases").addEventListener("click", (e) => {
 });
 
 $("releases").addEventListener("change", (e) => {
-  const bf = e.target.closest("#rel-build") && e.target.dataset;
-  if (bf?.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#rel-build [data-bplayer="${p}"]`)?.checked); return; }
-  if (bf?.bf && e.target.tagName === "SELECT") { relBuild[bf.bf] = e.target.value; relBuild.msg = relBuild.done = ""; relst.render(); return; }
   const pick = e.target.closest("select.rel-tag");
   if (pick) loadChangelog(pick.dataset.project, pick.value);
   const flow = e.target.closest("select.rel-flow");

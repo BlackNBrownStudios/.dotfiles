@@ -582,8 +582,10 @@ fn briefing(args: Vec<String>) -> i32 {
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
 /// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
-/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for the
-/// readers that keep numbers and drop text (mqtt2prom, so the waybar chips).
+/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for a
+/// reader that keeps numbers and drops text (`hub-figure`). Every read here runs cold, 28s to 58s
+/// at load 45, so a reader that ticks takes agent-web's `/widget.json?figures=true`, the same
+/// document over its kept reads (agent-mqtt-publish's summary/cards, ar-6913).
 fn cards(args: Vec<String>) -> i32 {
     let figures = args.iter().any(|a| a == "--figures");
     if !args.iter().any(|a| a == "--json") || args.iter().any(|a| a != "--json" && a != "--figures")
@@ -592,25 +594,38 @@ fn cards(args: Vec<String>) -> i32 {
     }
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(Tab::Home, tx);
-    a.proposals = Some(hub_core::proposals::read(
-        &hub_core::session_actions::System,
-    ));
-    a.pipeline = Some(hub_core::pipeline::read());
-    a.boards = Some(app::Boards::read(&a.files, None));
-    a.queue = Some(hub_core::queue::Queue::read(
-        &hub_core::session_actions::System,
-    ));
-    a.infra = Some(hub_core::infra::gather());
-    a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
+    let sys = &hub_core::session_actions::System;
+    // Side by side, as `read_home_cards_now` reads the rest: in turn they were 11s at load 17.
+    std::thread::scope(|s| {
+        let files = &a.files;
+        let proposals = s.spawn(|| hub_core::proposals::read(sys));
+        let pipeline = s.spawn(hub_core::pipeline::read);
+        let boards = s.spawn(|| app::Boards::read(files, None));
+        let queue = s.spawn(|| hub_core::queue::Queue::read(sys));
+        let infra = s.spawn(hub_core::infra::gather);
+        let tasks = s.spawn(|| hub_core::tasks::feed(sys));
+        // A read that panicked fails the run, as it did when they ran in turn.
+        fn got<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> Option<T> {
+            Some(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+        }
+        let (proposals, pipeline, boards, queue, infra, tasks) = (
+            got(proposals),
+            got(pipeline),
+            got(boards),
+            got(queue),
+            got(infra),
+            got(tasks),
+        );
+        (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
+        (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
+    });
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
-    let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
-    let mut out = serde_json::to_value(&doc).unwrap_or_default();
-    if figures {
-        out["figures"] = serde_json::json!(hub_core::widget_doc::figures(&cards));
-    }
-    println!("{out}");
+    let mut doc =
+        hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
+    doc.figures = figures.then(|| hub_core::widget_doc::figures(&cards));
+    println!("{}", serde_json::to_string(&doc).unwrap_or_default());
     0
 }
 

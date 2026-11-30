@@ -15,6 +15,10 @@
 # launchers. A mode with a use case no test proves for the harness's launcher fails here, so a new harness or mode
 # (interactive Codex, P10) is held until its tests exist. A use case that `needs` a fact (reports.end_reason,
 # resume) is declined by a harness that states it false, whose why_not the facts contract already requires.
+# `claude` is an entry too, for its `ready` and the capabilities it has (P4 of the harness-adapters plan, ar-6693): it is
+# the baseline, so the facts, modes and launcher clauses skip it, and the Claude baseline test below holds it to them.
+# Every harness, claude included, states `ready` (lib launch-ready.sh: when its launched pane takes the brief), checked
+# by ready_problems: a Claude TUI pane waits on pane-text, every other launcher's run has its brief as an argument (none).
 # The real map is checked where the private overlay is (the Stop fast tier); public CI skips that one
 # test, and the fixture map and negative controls below run everywhere.
 
@@ -103,7 +107,7 @@ PROVED='def read: if type == "object" then any(.[]; read) else . != null and . !
 # problems <map> -> one line per broken clause of the contract; nothing when the map keeps it.
 problems() {
   local map="$1" h l facts k v
-  for h in $(jq -r '.harnesses | keys[]' "$map"); do
+  for h in $(jq -r '.harnesses | keys[] | select(. != "claude")' "$map"); do
     l=$(jq -r --arg h "$h" '.harnesses[$h].launcher // $h' "$map")
     facts=$(reader "$l" "$map")
     for k in resume $KEYS; do
@@ -129,6 +133,35 @@ problems() {
   jq -r '.harnesses | to_entries | sort_by(.key) | group_by(.value.launcher // .key)[] | select(length > 1)
     | (.[0] | {key, f: {resume: .value.resume, reports: .value.reports}}) as $a | .[1:][]
     | select({resume: .value.resume, reports: .value.reports} != $a.f) | "\(.key): states other facts than \($a.key) on the same launcher"' "$map"
+}
+
+# ready_problems <map> -> one line per harness whose `ready` launch_ready cannot read, or does not fit its launcher:
+# a Claude TUI pane (claude, claude-lazer and its siblings) waits on the text its bypass mode shows, and every other
+# launcher's run takes its brief as an argument, so it states `none`.
+ready_problems() {
+  local map="$1" h out s l
+  for h in $(jq -r '.harnesses | keys[]' "$map"); do
+    out=$(bash -c '. "$1/.local/lib/launch-ready.sh"; launch_ready "$2" "$3" bypassPermissions' _ "$REPO_ROOT" "$map" "$h") ||
+      { echo "$h ready: $out"; continue; }
+    l=$(jq -r --arg h "$h" '.harnesses[$h].launcher // $h' "$map")
+    s=$(jq -r --arg h "$h" '.harnesses[$h].ready.signal' "$map")
+    case "$l" in
+      claude|claude-lazer) [ "$s" = pane-text ] && [ -n "$out" ] || echo "$h ready: a Claude TUI pane waits on the text bypass mode shows (pane-text), not ${s}${out:+ }" ;;
+      *) [ "$s" = none ] || echo "$h ready: a $l run takes its brief as an argument, so it states none, not $s" ;;
+    esac
+  done
+}
+
+# ready_map -> a map with Claude's entry (ready and capabilities only), its lazer harnesses and one headless harness
+# per launcher, each stating its ready as the real map does; the facts clauses are not under test here.
+ready_map() {
+  local tui='{signal: "pane-text", text: {bypassPermissions: "bypass permissions on", plan: "plan mode on"}}'
+  local none='{signal: "none", why: "its brief is an argument of its command"}'
+  jq -n "{capabilities: {code_review: {why: \"w\"}}, harnesses: {
+    claude: {capabilities: [\"code_review\"], ready: $tui},
+    \"claude-lazer\": {ready: $tui}, \"lazer-reserve\": {launcher: \"claude-lazer\", ready: $tui},
+    codex: {launcher: \"codex\", ready: $none}, \"opencode-go\": {launcher: \"opencode\", ready: $none},
+    agy: {launcher: \"agy\", ready: $none}, \"claude-cloud\": {launcher: \"claude-cloud\", ready: $none}}}" > "$SANDBOX/ready.json"
 }
 
 # fixture_map -> a map with one harness of each reader kept, to doctor in the negative controls.
@@ -298,7 +331,7 @@ uc_catalog_problems() {
 # harness's launcher and no `use_case_gaps` entry owns; a gap on a use case that has a proof (stale) or that does
 # not exist; and a `modes` that is missing, outside the vocabulary or at odds with `headless`.
 uc_problems() {
-  jq -r --slurpfile uc "${2:-$UC}" '$uc[0] as $c | .harnesses | to_entries[] | .key as $h | .value as $e | ($e.launcher // $h) as $l
+  jq -r --slurpfile uc "${2:-$UC}" '$uc[0] as $c | .harnesses | to_entries[] | select(.key != "claude") | .key as $h | .value as $e | ($e.launcher // $h) as $l
     | ($e.modes // null) as $ms | ($e.use_case_gaps // {}) as $g
     | if ($ms | type) != "array" or ($ms | length) == 0 then "\($h) modes: not stated (\($ms | tojson))"
       else
@@ -314,7 +347,7 @@ uc_problems() {
       end' "$1"
 }
 
-# Claude is the baseline and has no entry in the real map: a stub holding it as an interactive run that reports
+# Claude is the baseline, and its entry in the real map states only its ready and capabilities: a stub holding it as an interactive run that reports
 # its end and resumes, so every interactive use case applies to it.
 claude_map() {
   jq -n '{harnesses: {claude: {modes: ["interactive"], resume: true, reports: {end_reason: true}}}}' > "$SANDBOX/claude.json"
@@ -328,6 +361,48 @@ modes_map() {
       | .harnesses.agy.headless = true | .harnesses.agy.modes = ["headless"]
       | .harnesses.agy.use_case_gaps = {liveness: "g", limit_end: "g", ended_before_close: "g"}
       | .harnesses["claude-lazer"].modes = ["interactive"] | .harnesses["lazer-reserve"].modes = ["interactive"]' "$SANDBOX/harnesses.json" > "$SANDBOX/m.json"
+}
+
+@test "the real harnesses.json states a ready for every harness, claude included, that launch_ready reads and the launcher fits" {
+  [ -f "$MAP" ] || skip "no private overlay map at $MAP"
+  run ready_problems "$MAP"
+  assert_success
+  assert_output ''
+  jq -e '.harnesses.claude | .ready.signal == "pane-text" and (.capabilities | sort) == (input | .capabilities | keys | sort)' "$MAP" "$MAP"
+}
+
+@test "ready: a map with a Claude TUI pane, its lazer siblings and headless runs of each launcher keeps it" {
+  ready_map
+  run ready_problems "$SANDBOX/ready.json"
+  assert_success
+  assert_output ''
+}
+
+@test "negative control: a harness with no ready, an unknown signal, a none with no why, a pane-text with no bypass text, a text that is no string, a TUI that states none and a headless run that waits on a pane each fail" {
+  ready_map
+  jq 'del(.harnesses.codex.ready)
+      | .harnesses["opencode-go"].ready.signal = "sleep"
+      | .harnesses.agy.ready.why = "  "
+      | .harnesses["lazer-reserve"].ready.text |= del(.bypassPermissions)
+      | .harnesses["claude-lazer"].ready.text.plan = 1
+      | .harnesses.claude.ready = {signal: "none", why: "w"}
+      | .harnesses["claude-cloud"].ready = {signal: "pane-text", text: {bypassPermissions: "up"}}' "$SANDBOX/ready.json" > "$SANDBOX/bad.json"
+  run ready_problems "$SANDBOX/bad.json"
+  assert_line --partial 'codex ready: it states no ready'
+  assert_line --partial 'opencode-go ready: its ready signal is not pane-text or none'
+  assert_line --partial 'agy ready: its ready none names no why'
+  assert_line --partial 'lazer-reserve ready: a Claude TUI pane waits on the text bypass mode shows'
+  assert_line --partial 'claude-lazer ready: its ready text is not an object of strings'
+  assert_line --partial 'claude ready: a Claude TUI pane waits on the text bypass mode shows (pane-text), not none'
+  assert_line --partial 'claude-cloud ready: a claude-cloud run takes its brief as an argument, so it states none, not pane-text'
+  assert_equal "${#lines[@]}" 7
+}
+
+@test "negative control: claude is skipped by the facts clauses, any other harness without them is not" {
+  ready_map
+  run problems "$SANDBOX/ready.json"
+  assert_line 'codex resume: not stated (null)'
+  refute_line --regexp '^claude '
 }
 
 @test "the use-case file's proofs exist: each names a bats file with a test of that exact name, and each use case lists every mode" {

@@ -45,10 +45,10 @@ pub fn load(runner: &dyn Runner) -> Loaded {
 }
 
 /// The list's columns, `Card`'s `Row::COLUMNS` in order, so the sort's mark lands on its header.
-const HEADER: [&str; 22] = [
-    "PROJECT", "STATE", "PROFILE", "STAGE", "VERSION", "PRIO", "OPEN", "NET7D", "DOING", "HOT",
-    "DONE", "7D", "PTS", "PTS7D", "WINDOW", "DUE", "PACE/WK", "RUN", "WAIT", "QUEUED", "SHIPPED",
-    "OLDEST",
+const HEADER: [&str; 23] = [
+    "PROJECT", "STATE", "PROFILE", "STAGE", "VERSION", "PRIO", "INTAKE", "OPEN", "NET7D", "DOING",
+    "HOT", "DONE", "7D", "PTS", "PTS7D", "WINDOW", "DUE", "PACE/WK", "RUN", "WAIT", "QUEUED",
+    "SHIPPED", "OLDEST",
 ];
 
 #[derive(Debug)]
@@ -423,13 +423,19 @@ impl ProjView {
             self.set_top(tv, id);
             return;
         }
-        // `all <search>` (links::Link::tab_args for a row): Board searched to it, as the web's
-        // `#projects/all?q=<search>`.
+        // `all <search>` (links::Link::tab_args for a row or an epic's rows): Board searched to it,
+        // as the web's `#projects/all?q=<search>`.
         if let Some((first, q)) = name.split_once(char::is_whitespace) {
             if crate::innertabs::named(projects_tab(), first) == Some(ALL) {
                 self.set_top(tv, ALL);
-                // The default chip, which lists the row an `id:=` term names (hub-core `Row::PIN`).
-                tv.table.view.state.clear();
+                // A row's link opens on the default chip, which lists the row an `id:=` term names
+                // (hub-core `Row::PIN`); any other search spans every lane, as `Kind::Children`'s
+                // `&s=all` does on the web.
+                tv.table.view.state = if q.contains("id:=") {
+                    String::new()
+                } else {
+                    "all".into()
+                };
                 tv.table.view.q = q.trim().to_string();
                 return;
             }
@@ -707,6 +713,14 @@ fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
             },
             if c.prio == "focus" { p.head() } else { p.dim() },
         ),
+        Span::styled(
+            if c.intake == "paused" {
+                ", intake paused"
+            } else {
+                ""
+            },
+            p.dim(),
+        ),
     ];
     clip_line(Line::from(spans), w)
 }
@@ -764,7 +778,7 @@ fn sys_row(s: &System, p: Palette) -> Vec<Cell> {
         }
     };
     let wave = s.wave.as_ref().map_or("-".to_string(), |v| {
-        let mut t = v.title.clone();
+        let mut t = v.title.text().to_string();
         if let Some(pc) = v.percent {
             t += &format!(" {pc}%");
         }
@@ -902,7 +916,7 @@ pub fn open_lines(
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
                 "  releases ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -911,7 +925,7 @@ pub fn open_lines(
         if let Some(b) = &pg.checks {
             out.extend(wrapped(
                 "  checks   ",
-                &format!("{} (R opens)", b.says),
+                &format!("{} (R opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -920,7 +934,7 @@ pub fn open_lines(
         if let Some(b) = &pg.alerts {
             out.extend(wrapped(
                 "  alerts   ",
-                &format!("{} (A opens)", b.says),
+                &format!("{} (A opens)", b.says.full()),
                 crate::releases::alert(b.level, p),
                 p,
                 w,
@@ -1021,6 +1035,14 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
             dash(&c.prio),
             if c.prio == "focus" { p.head() } else { p.dim() },
         ),
+        cell(
+            dash(if c.intake == "paused" { "paused" } else { "" }),
+            if c.intake == "paused" {
+                p.warn()
+            } else {
+                p.dim()
+            },
+        ),
         c.progress.open.to_string().into(),
         cell(projects::net_cell(c), warn_if(c.growing(), p)),
         c.doing.to_string().into(),
@@ -1043,7 +1065,9 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
 /// How many deliverables show at once; the rest scroll under the selection once `d` has the keys.
 const DELIVERABLE_ROWS: usize = 12;
 
-const DHEADER: [&str; 6] = ["PROJECT", "EPIC", "SYS", "DONE", "ETA", "TRACK"];
+const DHEADER: [&str; 10] = [
+    "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
+];
 
 /// The Deliverables section: its head, the chips, the table, the coverage line, a blank line;
 /// and the line the selected row is on when `d` has the keys. A failed read says so, never an
@@ -1096,8 +1120,8 @@ fn deliverables(
                 let mut t = Table {
                     header: DHEADER.to_vec(),
                     rows: seen.iter().map(|r| drow(r, p)).collect(),
-                    keep: vec![1, 0, 5, 3, 4, 2],
-                    right: vec![3, 4],
+                    keep: vec![1, 0, 9, 6, 8, 2, 3, 5, 4, 7],
+                    right: vec![5, 6, 7, 8],
                     cap: vec![(0, 16), (1, 44)],
                     mark: dv.mark::<Deliverable>(),
                     ..Default::default()
@@ -1141,7 +1165,11 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         r.project.clone().into(),
         r.title.text().into(),
         dash(&r.system).into(),
+        dash(&r.step).into(),
+        r.brief_says.clone().into(),
+        dash(&r.plan_says).into(),
         r.done_says.clone().into(),
+        r.prs.to_string().into(),
         dash(&r.eta_day).into(),
         cell(dash(&r.track), warn_if(r.track == "behind", p)),
     ]
@@ -1236,9 +1264,9 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
             header: HEADER.to_vec(),
             rows: shown.iter().map(|c| row(c, p)).collect(),
             keep: vec![
-                0, 1, 14, 17, 18, 19, 9, 21, 6, 7, 3, 16, 20, 8, 10, 12, 13, 11, 15, 4, 5, 2,
+                0, 1, 15, 18, 19, 20, 10, 22, 7, 8, 3, 17, 21, 9, 11, 13, 14, 12, 16, 4, 5, 2, 6,
             ],
-            right: (6..HEADER.len()).collect(),
+            right: (7..HEADER.len()).collect(),
             mark: pv.table.mark::<Card>(),
             ..Default::default()
         }

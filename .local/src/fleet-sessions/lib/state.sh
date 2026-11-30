@@ -105,7 +105,8 @@ labels_of() {
 
 # resolve_sid <who> -> a session id: `self` is the live session in this tmux pane (its row's
 # pane, <server>/$TMUX_PANE); anything else matches a live session's id, target (lab/s1:1), tmux
-# target (s1:1) or tmux session (s1). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
+# target (s1:1) or tmux session (s1), else the one live id it starts, 8 characters or more (the short
+# id the list views print: `label a34ec339` matched nothing on 2026-11-30). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
 # transcript id the row carries, and a label filed under it lands on no row (hub/dotfiles:3,
 # 2026-11-20, ar-4148). A pane no row holds (a run-shell or popup pane) falls back to the env id only
 # when a live row carries it. Outside tmux there is no pane, so the env id is the only identity.
@@ -123,8 +124,13 @@ resolve_sid() {
     [inputs] as $r
     | if $p != "" then ([$r[] | select(.pane == $p)] | if length > 0 then . else [$r[] | select($env != "" and .session_id == $env)] end)
       else [$r[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)] end | map(.session_id) | .[:1][]')"
+             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)]
+        | if length > 0 or ($w | length) < 8 then .
+          else [$r[] | select(.session_id | startswith($w))]
+            | if length > 1 then [{session_id: "ambiguous:\(length)"}] else . end end end
+      | map(.session_id) | .[:1][]')"
   [ -n "$sid" ] || { echo "fleet-sessions: no live session matches '${pane:-$who}'" >&2; return 2; }
+  [[ "$sid" != ambiguous:* ]] || { echo "fleet-sessions: '$who' starts ${sid#ambiguous:} live session ids; give more of it" >&2; return 2; }
   echo "$sid"
 }
 
@@ -378,7 +384,8 @@ end_pass() {
 # transcripts have no change event to await, so fleet-state.timer runs it every minute; a pass
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
-# compare, and writes the state document with each session's eta.
+# compare, and writes the state document with each session's eta. It then closes the agent's idle
+# and surplus Playwright browsers (agent_browsers_reap; ar-6856).
 tick() {
   export FLEET_FETCH=1
   local rows cur new now t0 rc=0
@@ -407,6 +414,7 @@ tick() {
   [ "$rc" != 3 ] || return 0
   release_left "$rows"
   write_state "$t0" "$rows" > /dev/null
+  agent_browsers_reap
 }
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
@@ -655,7 +663,7 @@ json_rows() {
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
       attached: ((.[64] // "0") == "1"),
-      # The manual (default) permission mode is investigate-only, so the session cannot write a wind-down note.
+      # The manual (default) permission mode is investigate-only and set by the human: the close verdict keeps it (step:manual).
       in_manual_mode: ((.[65] // "0") == "1"),
       # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
