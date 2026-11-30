@@ -348,6 +348,12 @@ return {
       -- One lane with its in-progress `[/]` rows moved below its open `[ ]` rows, each kind in
       -- its own order, inside every group a break (a blank or a `---`) marks off. A row's
       -- indented lines move with it. Mirrors sweep::in_progress_last.
+      -- A Focus subsection (sweep::is_subsection): a column-0 `#### <name>` line, kept in the lane
+      -- it sits in, at its place, opening a group for the rows after it. Indented, it is a note.
+      local function is_subsection(l)
+        return l:match "^####%s+%S" ~= nil
+      end
+
       local function in_progress_last(lane)
         local out, open, started, cur = {}, {}, {}, nil
         local function flush()
@@ -362,6 +368,11 @@ return {
           if l == "" or l == "---" then
             flush()
             out[#out + 1] = l
+          elseif is_subsection(l) then
+            -- A subsection opens a group: its rows sort below it, never across it.
+            flush()
+            cur = { l }
+            open[#open + 1] = cur
           elseif l:match "^%s" and cur then
             cur[#cur + 1] = l
           else
@@ -442,6 +453,12 @@ return {
             cur_lane = scaffold_lane(l)
             last = nil
             pending, last_open = {}, nil
+          elseif daily and is_subsection(l) and (cur_lane or last_open) then
+            -- A subsection lands in its lane like a row, after the break pending there. Above
+            -- every lane and below no row it has no lane, and stays above the lanes as before.
+            local i = cur_lane or last_open
+            land(i, l)
+            last = i
           elseif l:match "^%s" and l:match "%S" and last then
             pending = {} -- a blank before a row's indented note is no break
             -- An indented line belongs to the task above it: a wrapped continuation, or a
