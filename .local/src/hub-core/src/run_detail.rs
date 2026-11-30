@@ -2,13 +2,16 @@
 //! their steps, from `schedules-sync`'s job archive joined to the run ledger on `RunKey`.
 //! `builds::detail` reads it only when a run is opened (docs/dashboards.md rule 10), and only from
 //! local files, so neither a list render nor an open asks GitHub anything, and a complete record
-//! is never fetched again. No job is priced: the per-host rates came from the retired
-//! ci-runner-governor (hc-955), and an ARC or KEDA job pod has no host rate of its own.
+//! is never fetched again. A job is priced by `schedules-sync` (`.config/ci/run-classes.toml`
+//! `[[kind]]` and `[rate]`, ar-1952) and read here as written: this file never prices one. A job
+//! with minutes and no rate shows its minutes, never $0 (`cost_text`).
 //!
 //! | fact                    | home                                                              |
 //! |-------------------------|-------------------------------------------------------------------|
 //! | the jobs and steps      | `$SCHEDULES_JOBS_LEDGER`, else `<state>/ci/jobs.jsonl`; last line per key |
 //! | the run's own fields    | the run ledger (`builds`), joined on forge, repo, run id, attempt  |
+//! | a job's kind, minutes, $ | the same archive line, written by `schedules-sync` (`kind`, `billed_min`, `cost_usd`) |
+//! | the run's class         | the run ledger row's `class` (`Run::class`)                        |
 
 use std::collections::HashMap;
 
@@ -63,6 +66,11 @@ pub struct Job {
     #[serde(alias = "html_url")]
     pub url: Option<String>,
     pub steps: Vec<Step>,
+    /// Minutes `schedules-sync` billed it, each job rounded up to a whole one; none when its end
+    /// is not known or the archive has not priced it yet (a job read live).
+    pub billed_min: Option<f64>,
+    /// `billed_min` times its kind's rate; none when either is unknown.
+    pub cost_usd: Option<f64>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -139,6 +147,11 @@ pub struct JobRow {
     pub took_text: String,
     /// The runner's name, or `github-hosted`.
     pub runner: String,
+    /// Minutes billed and their price (`cost_text`), as `schedules-sync` wrote them.
+    pub billed_min: Option<f64>,
+    pub cost_usd: Option<f64>,
+    /// `$0.02`, `12m no rate` (minutes with no price), or `-` (not known).
+    pub cost_text: String,
     pub url: String,
     pub steps: Vec<StepRow>,
     /// `checkout 2s, submodules 11s, PlayMode 43m10`.
@@ -158,6 +171,16 @@ pub struct RunDetail {
     pub before_first_job: Option<i64>,
     /// Every job's run time added up.
     pub runner_time: i64,
+    /// The run's class from its ledger row (`gate`, `full`, `unclassed`, ...).
+    pub class: String,
+    /// Billed minutes added up over the jobs that have them.
+    pub billed_min: f64,
+    /// The price of the jobs that have one; none when no job has.
+    pub cost_usd: Option<f64>,
+    /// Billed minutes of the jobs with minutes and no price.
+    pub unpriced_min: f64,
+    /// `$0.03`, `$0.03 + 12m no rate`, `12m no rate` or `-`: never $0 for a run nothing priced.
+    pub cost_text: String,
     /// `complete`, `partial`, `pending` or `unavailable`.
     pub coverage: String,
     pub coverage_text: String,
@@ -166,7 +189,7 @@ pub struct RunDetail {
     pub attempts: Vec<u32>,
     /// `#42871773354 Tests (affected)  red  46m`.
     pub title: String,
-    /// `end to end 46m | before first job 2m | runner time 1h42 | tested a1b2c3 | complete`.
+    /// `end to end 46m | before first job 2m | runner time 1h42 | class gate | cost $0.82 | tested a1b2c3 | complete`.
     pub header: String,
     /// The run page's sections, filled when the run is opened (`builds::detail`).
     pub page: Option<crate::run_page::Page>,
@@ -205,6 +228,33 @@ fn kind_of(j: &Job) -> String {
             })
             .cloned()
             .unwrap_or_else(|| "runner".into())
+    }
+}
+
+/// What a set of billed minutes and their price read as: the price when there is one, else the
+/// minutes with `no rate`, else `-`. Both halves of a mix are said (`$0.03 + 12m no rate`), so an
+/// unpriced minute is never counted as $0 (the plan's negative control).
+pub fn money_text(cost_usd: Option<f64>, unpriced_min: f64) -> String {
+    let rest = (unpriced_min > 0.0).then(|| format!("{} no rate", mins_text(unpriced_min)));
+    match (cost_usd, rest) {
+        (Some(c), Some(r)) => format!("{} + {r}", crate::display::fmt::usd(c)),
+        (Some(c), None) => crate::display::fmt::usd(c),
+        (None, Some(r)) => r,
+        (None, None) => "-".into(),
+    }
+}
+
+fn mins_text(m: f64) -> String {
+    format!("{}m", m.round() as i64)
+}
+
+/// One job's cost cell: its price, its minutes when it has no rate, `-` when its end is unknown.
+fn cost_text(billed_min: Option<f64>, cost_usd: Option<f64>) -> String {
+    match (billed_min, cost_usd) {
+        (None, None) => "-".into(),
+        (None, Some(c)) => crate::display::fmt::usd(c),
+        (Some(m), None) => money_text(None, m),
+        (Some(_), Some(c)) => money_text(Some(c), 0.0),
     }
 }
 
@@ -248,6 +298,9 @@ fn job_row(j: &Job) -> JobRow {
         } else {
             runner
         },
+        billed_min: j.billed_min,
+        cost_usd: j.cost_usd,
+        cost_text: cost_text(j.billed_min, j.cost_usd),
         url: j.url.clone().unwrap_or_default(),
         steps,
         steps_text,
@@ -262,6 +315,16 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
     let first = jobs.iter().filter_map(|j| ts(&j.started_at)).min();
     let last = jobs.iter().filter_map(|j| ts(&j.completed_at)).max();
     let runner_time = rows.iter().filter_map(|r| r.took).sum();
+    let billed_min: f64 = rows.iter().filter_map(|r| r.billed_min).sum();
+    let priced: Vec<f64> = rows.iter().filter_map(|r| r.cost_usd).collect();
+    let cost_usd = (!priced.is_empty()).then(|| priced.iter().sum());
+    let unpriced_min: f64 = rows
+        .iter()
+        .filter(|r| r.cost_usd.is_none())
+        .filter_map(|r| r.billed_min)
+        .sum();
+    let cost_line = money_text(cost_usd, unpriced_min);
+    let class = run.class_label().to_string();
     let ended = run.ended_at.as_deref().and_then(crate::fleet::ts);
     let (coverage, coverage_text) = match rec {
         Some(r) if r.source == crate::run_page::LIVE_SOURCE => (
@@ -306,6 +369,8 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         format!("end to end {}", took_text(end_to_end)),
         format!("before first job {}", took_text(before_first_job)),
         format!("runner time {}", took_text(Some(runner_time))),
+        format!("class {class}"),
+        format!("cost {cost_line}"),
         sha,
         coverage.to_string(),
     ]
@@ -325,6 +390,11 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         end_to_end,
         before_first_job,
         runner_time,
+        class,
+        billed_min,
+        cost_usd,
+        unpriced_min,
+        cost_text: cost_line,
         coverage: coverage.into(),
         coverage_text,
         jobs: rows,
@@ -347,6 +417,20 @@ mod tests {
             ["12s", "1m24", "21m", "43m10", "1h42"]
         );
         assert_eq!(took_text(None), "-");
+    }
+
+    #[test]
+    fn a_job_cost_cell_is_its_price_its_minutes_with_no_rate_or_unknown_never_zero() {
+        assert_eq!(cost_text(Some(2.0), Some(0.016)), "$0.02");
+        assert_eq!(
+            cost_text(Some(0.0), Some(0.0)),
+            "$0.00",
+            "a configured rate of 0 is a price"
+        );
+        assert_eq!(cost_text(Some(33.0), None), "33m no rate");
+        assert_eq!(cost_text(None, None), "-", "a job with no end is unknown");
+        assert_eq!(money_text(Some(1.5), 12.0), "$1.50 + 12m no rate");
+        assert_eq!(money_text(None, 0.0), "-");
     }
 
     #[test]
