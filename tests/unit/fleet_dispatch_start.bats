@@ -2459,3 +2459,22 @@ EOF
   refute_output --partial 'already merged'
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"
 }
+
+@test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {
+  pr_item MERGED
+  agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
+  echo 75 > "$NOTES_FIXTURE/watch.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
+  assert_failure 4
+  assert_equal "$(cat "$NOTES_FIXTURE/watch.waits")" 'wait=30'
+  assert_output --partial 'land-12 not started: its PR o/game#13 merged but its close found a lock busy; it stays queued'
+  assert_equal "$(agent-queue show land-12 --json | jq -r '[.state, (.merged // "")] | join("|")')" 'queued|'
+  assert_not_called 'claude'
+  # NEGATIVE CONTROL: the lock free, the same start closes it done ok.
+  echo 0 > "$NOTES_FIXTURE/watch.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
+  assert_failure 4
+  assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
+  assert_equal "$(agent-queue show land-12 --json | jq -r .state)" done
+}
