@@ -24,11 +24,12 @@
 # which `notes ptask add` files when it is missing (standing.rs). A stage's target is --stage,
 # else the highest of the stage after the declared one and the stages open `epic(stage):` rows
 # name; with no open epic for it, `epic(stage): <stage> to standard` is filed on the human sheet
-# first. A gap whose row on either sheet, matched by title or from line, was closed or dropped by
-# hand is never filed again, unless it was dropped as a dup of another row for that gap. Each
-# open agent row of a row that now PASSes is closed with the check as proof. With --systems, a repo
-# with no sheet of its own files on the board project-map names for it (`project_board`, as
-# dotfiles-private on agent-runtime), each row and its from line prefixed with the repo's name.
+# first. A gap whose row on either sheet, matched by title, its `was:` title or from line, was
+# closed or dropped by hand is never filed again, unless it was dropped as a dup of another row
+# for that gap. Each open agent row of a row that now PASSes is closed with the check as proof.
+# With --systems, a repo with no sheet of its own files on the board project-map names for it
+# (`project_board`, as dotfiles-private on agent-runtime), each row and its from line prefixed
+# with the repo's name.
 # Exit 0, 1 when a write failed, 2 as above. With --json those lines go to stderr, and stdout gets
 # the check's own --json (`stage` is the target) plus filed_open and filed_closed: the gaps the
 # agent sheet holds open (a rollup line or a row of its own) and the agent rows of its rows closed.
@@ -133,7 +134,7 @@ requirements() {
 }
 
 # sheet_rows: one line per task row on both lanes' sheets and their frozen version notes, its
-# fields tab-separated: state, title, lane, id, mark, close, kids, prio, from. State is `open`,
+# fields tab-separated: state, title, lane, id, mark, close, kids, prio, from, was. State is `open`,
 # or `closed` for a ticked row, done or dropped; the title is from `notes row parse` (the
 # grammar's home, so it reads as `projects::row_title` does: marker, stamps, `#` words and the
 # `type(area): ` prefix dropped, spaces collapsed); the lane is `agent` for the agent sheet and
@@ -141,11 +142,13 @@ requirements() {
 # closed: `dup:<id>`, `dropped`, `met` (closed with this check's own PASS proof) or `done`. Kids
 # is 1 for a row with child rows (indented under it, or naming it in `#of/`), prio its `#urgent`,
 # `#high`, `#normal` or `#low`, and from the rest of its `from project-stage-check <name> --file` detail
-# line, which a reworded row keeps. An empty field is `-`: tab is IFS whitespace, so `read` would
-# shift the rest. The roadmap leaves dropped rows out, so it cannot be this reader. Fails, saying
-# so, when the verb does or answers short.
+# line, which a reworded row keeps; was is the titles of its `was:` lines (the words it was
+# reworded or joined from) joined by \036, so a row whose from line names a Check cell since
+# edited still holds its gap. An empty field is `-`: tab is IFS whitespace, so `read` would shift
+# the rest. The roadmap leaves dropped rows out, so it cannot be this reader. Fails, saying so,
+# when the verb does or answers short.
 sheet_rows() {
-  local f files=() rows titles
+  local f files=() rows titles was
   for f in "$FILE_LAB/README.md" "$FILE_LAB/agent/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
@@ -169,31 +172,40 @@ sheet_rows() {
         else if ($0 ~ /dropped:/) cl[n] = "dropped"
         else if ($0 ~ /check:project-stage-check /) cl[n] = "met"
       }
-      fr[n] = "-"; cur = n; next
+      fr[n] = "-"; wa[n] = "-"; cur = n; next
     }
     cur && fr[cur] == "-" && /^[ \t]+from project-stage-check [^ ]+ --file[,:] / {
       s = $0; sub(/^[ \t]+from project-stage-check [^ ]+ --file[,:] /, "", s); fr[cur] = s; next
     }
+    cur && /^[ \t]+was: ./ { s = $0; sub(/^[ \t]+was: /, "", s); wa[cur] = (wa[cur] == "-" ? "" : wa[cur] "\036") s; next }
     /^[^ \t]/ { cur = 0; sp = 0 }
     END {
       for (i = 1; i <= n; i++)
         print (mk[i] == "done" ? "closed" : "open") "\t" ln[i] "\t" id[i] "\t" mk[i] "\t" cl[i] "\t" \
-          ((kid[i] || (id[i] in of)) ? 1 : 0) "\t" pr[i] "\t" fr[i] "\t" txt[i]
+          ((kid[i] || (id[i] in of)) ? 1 : 0) "\t" pr[i] "\t" fr[i] "\t" wa[i] "\t" txt[i]
     }' "${files[@]}")"
   [ -n "$rows" ] || return 0
-  titles="$(cut -f9- <<<"$rows" | notes row parse | cut -f3)" && [ "$(wc -l <<<"$titles")" = "$(wc -l <<<"$rows")" ] \
+  # Each `was:` line on a line of its own, after its row's number; it is row words without the
+  # marker, so it parses as an open row. A row with none keeps `-`.
+  was="$(cut -f9 <<<"$rows" | awk -F'\036' '{ for (i = 1; i <= NF; i++) print NR "\t" $i }')"
+  titles="$(cut -f10- <<<"$rows" | notes row parse | cut -f3)" \
+    && was="$(paste <(printf '%s\n' "$was") <(cut -f2 <<<"$was" | sed 's/^/- [ ] /' | notes row parse | cut -f3) \
+      | awk -F'\t' '{ t = ($2 == "-" ? "-" : $3); w[$1] = ($1 in w) ? w[$1] "\036" t : t; n = $1 }
+          END { for (i = 1; i <= n; i++) print w[i] }')" \
+    && [ "$(wc -l <<<"$titles")" = "$(wc -l <<<"$rows")" ] && [ "$(wc -l <<<"$was")" = "$(wc -l <<<"$rows")" ] \
     || { echo "project-stage-check: notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)" >&2; return 1; }
-  paste <(cut -f1 <<<"$rows") - <(cut -f2-8 <<<"$rows") <<<"$titles"
+  paste <(cut -f1 <<<"$rows") <(printf '%s\n' "$titles") <(cut -f2-8 <<<"$rows") <(printf '%s\n' "$was")
 }
 
-# twins <title> <key>: the rows of $have that hold one check row: its title, or a from line
-# naming its stage or system and check (`key`), which a row the triager reworded keeps. A rollup
+# twins <title> <key>: the rows of $have that hold one check row: its title or a title it was
+# reworded or joined from (exact, so a joined line holds only the gap it names), or a from line
+# naming its stage or system and check (`key`). A rollup
 # row is never a twin, nor a row closed as `dup:` of a rollup (from $ROLLUP_IDS) or of another
 # twin, followed down its dup chain: the row the chain ends on holds the gap now, so a twin
 # merged into an open one leaves the gap open. A chain that leaves the twins, or loops, closes it.
 twins() {
   awk -F'\t' -v t="$1" -v k="$2" -v r=" $ROLLUP_IDS " '
-    ($2 == t || $9 == k) && !index(r, " " $4 " ") { n++; row[n] = $0; to[n] = ($6 ~ /^dup:/ ? substr($6, 5) : ""); at[$4] = n }
+    ($2 == t || index("\036" $10 "\036", "\036" t "\036") || $9 == k) && !index(r, " " $4 " ") { n++; row[n] = $0; to[n] = ($6 ~ /^dup:/ ? substr($6, 5) : ""); at[$4] = n }
     END {
       for (i = 1; i <= n; i++) {
         j = to[i]; hide = 0
@@ -584,6 +596,8 @@ DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
 . "${LAB_FEED_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/lab-feed.sh}"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # so_forge_remote
 # lab_roots lives in the private overlay; without it there is no lab dir and no declared stage.
 # shellcheck source=/dev/null
 [ -r "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}" ] && . "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}"
@@ -633,12 +647,23 @@ REPO="${REPO/#\~/$HOME}"
 # README, docs and CHANGELOG there; the predicates run from that root.
 sub="$(project_field "$NAME" path)"
 ROOT="${REPO:+$REPO${sub:+/$sub}}"
-# DOC_REF: the tree the doc helpers read, the remote default branch as last fetched, since a clone can be
-# weeks behind it. A repo with no origin has no other copy, so it reads its working tree.
-DOC_REF="" DOC_SUB="$sub"
-if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url origin >/dev/null 2>&1; then
-  DOC_REF="$(merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \
-    || { DOC_REF=""; echo "project-stage-check: $REPO has an origin but no default branch fetched (merge_proof_ref), so docs are read from its working tree (git -C $REPO fetch origin)" >&2; }
+# DOC_REF: the tree the doc helpers read, the default branch of the remote the checkout lands on
+# (so_forge_remote, the rule agent-land shares: home-config's is `forgejo`, else origin) as last
+# fetched, since a clone can be weeks behind it. A repo without that remote has no other copy, so it
+# reads its working tree.
+DOC_REF="" DOC_SUB="$sub" DOC_REMOTE=origin
+if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
+  DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
+  case "$?" in
+    0) DOC_REMOTE="${DOC_REMOTE%% *}" ;;
+    2) DOC_REMOTE=origin
+       echo "project-stage-check: $REPO lands on Forgejo, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)), so docs are read from origin, which can lag it" >&2 ;;
+    *) DOC_REMOTE=origin ;;
+  esac
+fi
+if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then
+  DOC_REF="$(MERGE_PROOF_REMOTE="$DOC_REMOTE" merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \
+    || { DOC_REF=""; echo "project-stage-check: $REPO: its $DOC_REMOTE remote has no default branch fetched (merge_proof_ref), so docs are read from its working tree (git -C $REPO fetch $DOC_REMOTE)" >&2; }
 fi
 [ -n "$LIST" ] || [ -z "$REPO" ] || [ -d "$REPO" ] || { echo "project-stage-check: $REPO is not checked out here" >&2; exit 2; }
 [ -n "$LAB" ] || [ -n "$TYPE" ] || { echo "project-stage-check: no lab dir and no project-map type for \"$NAME\"" >&2; exit 2; }

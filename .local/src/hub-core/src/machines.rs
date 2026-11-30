@@ -388,10 +388,14 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     for (h, b) in crate::jobpods::booked(infra, &infra.pods) {
         at(&mut by, h).booked = Some(b);
     }
+    // A pod counts as a job only once its runner reports one: a pod placed and starting books its
+    // node and is a `starting` row, a Forgejo pod polling for work is idle (`ci::Glance::idle`).
+    let busy = crate::ci::busy_runners(infra);
     for p in infra
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
+        .filter(|p| busy.contains(p.name.as_str()))
     {
         at(&mut by, p.node.clone()).busy += 1;
     }
@@ -437,19 +441,11 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
                 c.sort_by(|a, b| a.0.cmp(&b.0));
                 mm.core_busy = c.into_iter().map(|(_, v)| v).collect();
             }
-            mm.state = match node_state.get(&h) {
-                Some(n) => n.clone(),
-                None if [mm.cpu, mm.load, mm.cores, mm.mem]
-                    .iter()
-                    .any(Option::is_some) =>
-                {
-                    "up".into()
-                }
-                None => NO_DATA.into(),
-            };
+            mm.state = state_of(&mm, node_state.get(&h));
             mm.level = mm.levels();
             mm
         })
+        .chain(hosted_machine(infra))
         .collect();
     out.sort_by(|a, b| {
         b.carries_ci()
@@ -460,37 +456,102 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     (out, pools)
 }
 
+/// Its cluster node's state when it is one, else `up` with any reading and `NO_DATA` with none.
+fn state_of(m: &Machine, node: Option<&String>) -> String {
+    match node {
+        Some(n) => n.clone(),
+        None if [m.cpu, m.load, m.cores, m.mem].iter().any(Option::is_some) => "up".into(),
+        None => NO_DATA.into(),
+    }
+}
+
+/// GitHub's own runners as one machine, `ci::HOSTED`: its jobs by kind and repo
+/// (`github_hosted_jobs_running{pool}`) and no readings, since GitHub's hosts are not ours to
+/// scrape, so its state says whose they are and its disk is muted rather than amber. None while
+/// none run or the `hosted` query is unread, so the row never reads 0 on a guess.
+fn hosted_machine(infra: &Infra) -> Option<Machine> {
+    let busy = crate::ci::hosted_running(infra).filter(|n| *n > 0)?;
+    let mut jobs: BTreeMap<String, u32> = BTreeMap::new();
+    for s in infra.get("hosted") {
+        let kind = match s.label("pool") {
+            "" => "other",
+            k => k,
+        };
+        *jobs
+            .entry(format!("[{kind}] {}", s.label("repo")))
+            .or_default() += s.value.unwrap_or(0.0).max(0.0).round() as u32;
+    }
+    jobs.retain(|_, n| *n > 0);
+    let mut m = Machine {
+        host: crate::ci::HOSTED.into(),
+        place: "cloud".into(),
+        state: "github".into(),
+        busy,
+        running: crate::ci::job_lines(jobs),
+        ..Default::default()
+    };
+    m.level = Levels {
+        disk: Level::Neutral,
+        ..m.levels()
+    };
+    Some(m)
+}
+
 /// The jobs running now by kind and machine: each running job pod by the kind its runner reports
-/// (`Infra::job_kinds`; one with no job yet is no kind's), and each busy fixed slot by the kind
-/// of job it runs (`Slot::pool`). Needs the CI board built (`Infra::derive` builds it first).
+/// (`Infra::job_kinds`; one with no job yet is no kind's), each busy fixed slot by the kind
+/// of job it runs (`Slot::pool`), and GitHub's own runners' jobs by the kind the exporter gives
+/// them (`github_hosted_jobs_running{pool}`) on machine `ci::HOSTED`. Needs the CI board built
+/// (`Infra::derive` builds it first).
 pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>> {
     let kinds = infra.job_kinds();
     let mut by: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
-    let mut add = |kind: &str, host: &str| {
+    let mut add = |kind: &str, host: &str, n: u32| {
         *by.entry(kind.into())
             .or_default()
             .entry(host.into())
-            .or_default() += 1;
+            .or_default() += n;
     };
+    // A job whose labels name no kind is `other`'s: it runs, so the table counts it as the head does.
+    let busy = crate::ci::busy_runners(infra);
     for p in infra
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
+        .filter(|p| busy.contains(p.name.as_str()))
     {
-        if let Some(k) = kinds.get(p.name.as_str()) {
-            add(k, &p.node);
-        }
+        add(
+            kinds.get(p.name.as_str()).map_or(OTHER_POOL, |k| k),
+            &p.node,
+            1,
+        );
     }
-    for r in infra
-        .ci
-        .rows
-        .iter()
-        .filter(|r| r.state == "busy" && !r.pod && !r.pool.is_empty())
-    {
-        add(&r.pool, &r.host);
+    for r in infra.ci.rows.iter().filter(|r| r.state == "busy" && !r.pod) {
+        add(
+            if r.pool.is_empty() {
+                OTHER_POOL
+            } else {
+                &r.pool
+            },
+            &r.host,
+            1,
+        );
+    }
+    for s in infra.get("hosted") {
+        let n = s.value.unwrap_or(0.0).max(0.0).round() as u32;
+        if n > 0 {
+            let kind = s.label("pool");
+            add(
+                if kind.is_empty() { OTHER_POOL } else { kind },
+                crate::ci::HOSTED,
+                n,
+            );
+        }
     }
     by
 }
+
+/// The exporter's bucket for a job no kind's label names (`cc:pool_*{pool="other"}`).
+const OTHER_POOL: &str = "other";
 
 /// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
 /// that run them; the longest queue first.
@@ -503,24 +564,34 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
                 .filter_map(|k| k.strip_prefix(&pre).map(String::from)),
         );
     }
+    // A kind with a job running is a row, named by the series or not (`other`).
+    let running = running_by_kind(infra);
+    names.extend(running.keys().cloned());
+    if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
+        names.insert(crate::ci::FORGEJO_POOL.to_string());
+    }
     // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row below
     // is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
-    let running = running_by_kind(infra);
     // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
-    // 0 would be a guess, so the kinds read nothing.
+    // 0 would be a guess, so the kinds read nothing. So too with GitHub's own runners' jobs unread.
     let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
     let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
-        && (!pods_running || !infra.get("job_kind").is_empty());
+        && (!pods_running || !infra.get("job_kind").is_empty())
+        && !crate::ci::hosted_unread(infra);
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
     let mut out: Vec<Pool> = names
         .into_iter()
         .map(|p| Pool {
-            running: read.then(|| {
-                running
-                    .get(p.as_str())
-                    .map_or(0, |by| by.values().sum::<u32>()) as f64
-            }),
+            running: match (p.as_str(), crate::ci::forgejo_running(infra)) {
+                // Forgejo's own count of jobs running, which no pod or runner row says.
+                (crate::ci::FORGEJO_POOL, Some(n)) => Some(n as f64),
+                _ => read.then(|| {
+                    running
+                        .get(p.as_str())
+                        .map_or(0, |by| by.values().sum::<u32>()) as f64
+                }),
+            },
             waiting: get("cc:pool_waiting", &p),
             oldest: get("cc:pool_oldest_wait_seconds", &p),
             done_1h: get("cc:pool_done_1h", &p),
@@ -588,8 +659,12 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
         p.pass_level = pass_level(p.pass);
     }
     // `other` is the exporter's bucket for a job no kind's label names: a kind only while
-    // something waits there, since its few finished jobs say nothing to act on.
-    out.retain(|p| p.pool != "other" || p.waiting.is_some_and(|w| w > 0.0));
+    // something waits or runs there, since its few finished jobs say nothing to act on.
+    out.retain(|p| {
+        p.pool != OTHER_POOL
+            || p.waiting.is_some_and(|w| w > 0.0)
+            || p.running.is_some_and(|r| r > 0.0)
+    });
     out.sort_by(|a, b| {
         b.waiting
             .unwrap_or(0.0)

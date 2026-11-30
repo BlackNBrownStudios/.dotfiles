@@ -24,7 +24,11 @@ Each Claude account in `~/.config/claude-acct/accounts` holds one long-lived tok
 
 ## Expiry
 
-`claude-acct check tokens` prints one line and exits 1 when a token is expired or within `TOKEN_WARN_DAYS` (`.config/claude-acct/pace.conf`, 30), 2 when rbw cannot be read. An account with no token trips it too, since the token is its only sign-in. The `claude-acct-tokens` Sentinel watch runs it hourly. Renew with `claude-acct setup-token --renew <account>`.
+`token-expiry` is the one reader of expiry: it walks every rbw entry, takes the `expires: YYYY-MM-DD` line of its notes, and prints one line per token that is expired or within `TOKEN_WARN_DAYS` (`.config/claude-acct/pace.conf`, 30), naming the token, its date and the renew command, then exits 1. It exits 2 (`unreadable:`) when rbw cannot be read, and `expires: never` is skipped. The renew command per entry-name prefix is the data file `.config/token-expiry/renew`.
+
+`claude-acct check tokens` runs it and adds the Claude fact it cannot know: every account in the accounts file must hold a token (`no token: claude-oauth-<account>`), since the token is the account's only sign-in. The `claude-acct-tokens` Sentinel watch runs that hourly, so one watch covers every tracked token. Renew a Claude account with `claude-acct setup-token --renew <account>`.
+
+Tracked today: the four Claude setup tokens, the only entries whose rbw notes carry a date. The gh PATs and the Forgejo token carry none and no vendor read gives their date, so they are not covered until an expiry source exists (ar-3936, 2026-11-30). To track another token, put `expires: YYYY-MM-DD` in its notes and add a row to the renew file.
 
 ## Other machines
 
@@ -40,6 +44,7 @@ Claude may run on any of the human's machines (the 2026-11-12 "no Claude on any 
 | `the token did not run a call; nothing stored` | The token was cut off or the account has no plan. Re-run, signed in to an account with a plan. |
 | `rbw is locked and this machine has no pushed copy, so <acct> starts with no setup token` | The unattended start found rbw locked. `rbw unlock`, or `claude-acct token push <host>` from a machine where it is unlocked; running sessions are not affected. |
 | Session still stops with a login error | The account has no entry (`claude-acct check tokens` names it) or the token expired; run `setup-token --renew`. |
+| `claude-oauth-<acct> carries no expires date` or `has an unreadable expiry` | The rbw entry's notes lack a line `expires: YYYY-MM-DD` (or it holds another text). Add it to the notes; a token whose note says `expires: never` or has no note is not tracked, so a token that does expire needs the date. |
 | `check tokens` exits 2 (`unreadable:`) | rbw is missing or locked on this machine, usually since a reboot: `rbw unlock`. |
 | `token push: <host>: <acct> failed` | ssh to the host failed, or its dotfiles are too old to read the copy: pull them there, re-run. |
 | An account reads unread (`fetch failed` in `status`, "usage unreadable" on the Costs tab) | It has no token (`claude-acct check tokens`), or rbw is locked with no pushed copy; `rbw unlock`. If both are fine, the probe call was refused without rate-limit headers: check the probe's model id, harnesses.json `models.claude.haiku` (a file without it reads "names no models.claude.haiku for the probe"). |

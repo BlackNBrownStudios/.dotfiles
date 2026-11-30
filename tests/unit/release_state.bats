@@ -850,15 +850,59 @@ commit_tag() {
   echo more >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "fourth (#4)"
   d=$(git -C "$CLONE" rev-parse HEAD)
   at=$(git -C "$CLONE" log -1 --format=%ct web-v1.1.0)
-  run "$RS" released web "$b" "$d" 0123456789abcdef '--all'
+  # one walk places them all: a short sha reads as its commit, and a repeat answers again
+  run "$RS" released web "$b" "$d" 0123456789abcdef '--all' "${b:0:10}" "$d"
   assert_success
   assert_line --index 0 "{\"sha\":\"$b\",\"tag\":\"web-v1.1.0\",\"at\":$at}"
   assert_line --index 1 "{\"sha\":\"$d\",\"tag\":null,\"at\":null}"
   assert_line --index 2 '{"sha":"0123456789abcdef","tag":null,"at":null,"error":"commit not in the checkout"}'
   assert_line --index 3 '{"sha":"--all","tag":null,"at":null,"error":"not a commit sha"}'
+  assert_line --index 4 "{\"sha\":\"${b:0:10}\",\"tag\":\"web-v1.1.0\",\"at\":$at}"
+  assert_line --index 5 "{\"sha\":\"$d\",\"tag\":null,\"at\":null}"
   run "$RS" released lonely "$b"
   assert_failure 2
   assert_output --partial 'no checkout'
+}
+
+@test "released: one git process a tag, never one a commit, however many shas it is given" {
+  # Each sha ran its own cat-file and `tag --contains`: 605 merges took minutes of a fleet-bench
+  # chain count and held the Sentinel pass past every recheck's wait (2026-11-30).
+  local shas=() i real
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    echo "$i" >> "$CLONE/log.txt"; git -C "$CLONE" add -A; GIT_COMMITTER_DATE="@$((1700000000 + i * 100)) +0000" git -C "$CLONE" commit -qm "c$i (#$i)"; shas+=("$(git -C "$CLONE" rev-parse HEAD)")
+    [ $((i % 4)) -ne 0 ] || git -C "$CLONE" tag "web-v1.$i.0"
+  done
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitlog"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/gitlog/calls"\nexec "%s" "$@"\n' "$SANDBOX" "$real" > "$SANDBOX/gitlog/git"
+  chmod +x "$SANDBOX/gitlog/git"
+  PATH="$SANDBOX/gitlog:$PATH" run "$RS" released web "${shas[@]}"
+  assert_success
+  assert_equal "$(grep -c '"tag":"web-v1.4.0"' <<<"$output")" 4
+  assert_equal "$(grep -c '"tag":null' <<<"$output")" 0
+  refute_line --partial '"error"'
+  # three tags walked, so a handful of calls for twelve shas, and no per-commit lookup
+  run grep -c -- '--contains' "$SANDBOX/gitlog/calls"
+  assert_output 0
+  [ "$(wc -l < "$SANDBOX/gitlog/calls")" -lt 12 ] || fail "$(cat "$SANDBOX/gitlog/calls")"
+}
+
+@test "released: a commit a partial clone lacks is an error read locally, never fetched from its promisor remote" {
+  ship "first (#1)" web-v1.0.0
+  b=$(git -C "$CLONE" rev-parse HEAD)
+  printf '#!/bin/sh\ntouch "%s/fetched"\nexit 1\n' "$SANDBOX" > "$SANDBOX/fake-upload-pack"; chmod +x "$SANDBOX/fake-upload-pack"
+  git -C "$CLONE" config core.repositoryformatversion 1
+  git -C "$CLONE" config extensions.partialClone origin
+  git -C "$CLONE" config remote.origin.promisor true
+  git -C "$CLONE" config remote.origin.uploadpack "'$SANDBOX/fake-upload-pack'"
+  run "$RS" released web "$b" 0123456789abcdef0123456789abcdef01234567
+  assert_success
+  assert_line --index 0 "{\"sha\":\"$b\",\"tag\":\"web-v1.0.0\",\"at\":$(git -C "$CLONE" log -1 --format=%ct web-v1.0.0)}"
+  assert_line --index 1 '{"sha":"0123456789abcdef0123456789abcdef01234567","tag":null,"at":null,"error":"commit not in the checkout"}'
+  [ ! -e "$SANDBOX/fetched" ] || fail "released fetched a missing commit from the promisor remote"
+  # NEGATIVE CONTROL: the same lookup with lazy fetch on reaches the remote.
+  git -C "$CLONE" cat-file -e 0123456789abcdef0123456789abcdef01234567^{commit} 2>/dev/null || true
+  [ -e "$SANDBOX/fetched" ] || fail "the fake promisor remote was never reached, so the check above proves nothing"
 }
 
 @test "changelog: a heading that only starts with the version is not its section" {

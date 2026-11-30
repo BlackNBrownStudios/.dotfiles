@@ -228,6 +228,24 @@ mod tests {
 
     use crate::fit::plain_text as text;
 
+    #[test]
+    fn the_dispatch_table_heads_its_judge_column_defined() {
+        use crate::fleettab::{
+            tests::{fixture, NOW},
+            verdicts,
+        };
+        let p = Palette { no_color: true };
+        for w in [60, 160] {
+            let s = text(&verdicts(&fixture(), "all", p, NOW, w));
+            let head = s.lines().find(|l| l.starts_with("WHEN")).unwrap();
+            assert!(!head.contains("CLEAR"), "{s}");
+            if w == 160 {
+                assert!(head.contains("DEFINED"), "{s}");
+                assert!(s.lines().any(|l| l.contains("yes")), "{s}");
+            }
+        }
+    }
+
     fn act(at: i64, verb: &str) -> Action {
         Action {
             at,

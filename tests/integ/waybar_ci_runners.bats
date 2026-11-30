@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # ci_runners.sh: the waybar CI chip. It renders `hub ci --json` .glance, the slot model
 # hub-core computes for every CI surface. What these pin: the bar is
-# `CI r:<running> q:<queued>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
+# `CI run <running> wait <waiting>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block) and the next waiting job that fits it (red past the load chip's HOT_RATIO), under it one line per
-# run there in words, the 1h and 5h pass rates in the head, the unplaced ARC runners, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
+# run there in words, the 1h and 5h pass rates in the head, the idle Forgejo pods, the RUNS WAITING table, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
 # long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
 
 setup() {
@@ -65,17 +65,17 @@ bare() { bar | sed -E 's/<[^>]+>//g'; }
 tip()  { jq -r .tooltip <<< "$output"; }
 plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 
-@test "the bar is CI r:<running> q:<queued> behind dim labels, nothing else" {
+@test "the bar is CI run <running> wait <waiting> behind dim labels, nothing else" {
   run "$MODULE"
   assert_success
-  assert_equal "$(bar)" "<span color='#7f7f7f'>CI r:</span>2 <span color='#7f7f7f'>q:</span>2"
+  assert_equal "$(bar)" "<span color='#7f7f7f'>CI run </span>2 <span color='#7f7f7f'>wait </span>2"
   assert_equal "$(jq -r .class <<< "$output")" ok
 }
 
-@test "an empty queue reads q:0" {
+@test "an empty queue reads wait 0" {
   glance '{"level": "ok", "queued": 0, "busy": 0}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI r:0 q:0"
+  assert_equal "$(bare)" "CI run 0 wait 0"
   assert_equal "$(jq -r .class <<< "$output")" ok
 }
 
@@ -119,7 +119,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 @test "the bar never shows the units taken; the hover head does" {
   glance '{"level": "ok", "busy": 6, "queued": 9, "units": {"total": 64, "taken": 6.4, "brief": "taken 6.4/64 units (10%)"}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI r:6 q:9"
+  assert_equal "$(bare)" "CI run 6 wait 9"
   assert_equal "$(plain | sed -n 2p)" "6 running, 9 queued (oldest 15m), taken 6.4/64 units (10%), 4 done 24h, 75% passed"
 }
 
@@ -156,7 +156,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   jq '.red = ["Build desktop (game) needs [unity-build]: no online runner holds unity-build"]' "$FX/ci.json" > "$FX/x" && mv "$FX/x" "$FX/ci.json"
   run "$MODULE"
   assert_equal "$(jq -r .class <<< "$output")" ok
-  assert_equal "$(bare)" "CI r:2 q:2"
+  assert_equal "$(bare)" "CI run 2 wait 2"
   [[ "$(bar)" != *"#ef5734"* ]]
   assert_equal "$(tip | sed -n 4p)" "<span color='#ef5734'>Build desktop (game) needs [unity-build]: no online runner holds unity-build</span>"
   run plain
@@ -168,7 +168,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   glance '{"level": "nodata", "alert": "nodata", "up": 0, "expected": 0, "parts": []}'
   run "$MODULE"
   assert_equal "$(jq -r .class <<< "$output")" ok
-  assert_equal "$(bare)" "CI r:2 q:2"
+  assert_equal "$(bare)" "CI run 2 wait 2"
   assert_equal "$(tip | sed -n 3p)" "ci: no data"
 }
 
@@ -251,10 +251,10 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   run plain
   assert_line "  Tests shard: 3 of 3 shards on arc-org-light"
   # A runner that names no job reads its repo and count, never a trailing space.
-  glance '{"machines": [{"host": "ms-a2", "busy": 2, "work": [{"set": "arc-repo-dotfiles", "repo": "(not watched)", "job": "", "n": 2}], "next": null, "load": 0.2, "booked": null}]}'
+  glance '{"machines": [{"host": "ms-a2", "busy": 2, "work": [{"set": "arc-repo-dotfiles", "repo": "dotfiles", "job": "", "n": 2}], "next": null, "load": 0.2, "booked": null}]}'
   run "$MODULE"
   run plain
-  assert_line "  (not watched): x2 on arc-repo-dotfiles"
+  assert_line "  dotfiles: x2 on arc-repo-dotfiles"
 }
 
 @test "the head carries each window's pass rate beside its count, painted like the 24h one, and none with no rate" {
@@ -266,18 +266,60 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_equal "$(plain | sed -n 2p)" "2 running, 2 queued (oldest 15m), taken 4.4/32 units (14%), 0 done 1h, 12 done 5h (80% passed), 4 done 24h, 75% passed"
 }
 
-@test "busy ARC runners with no pod series are one amber line under the parts, and the bar stays ok" {
-  glance '{"unplaced": 3}'
+@test "idle Forgejo pods are one line saying they wait for a job, and none when none is idle" {
+  glance '{"idle": 3}'
   run "$MODULE"
   assert_equal "$(jq -r .class <<< "$output")" ok
-  assert_equal "$(tip | sed -n 4p)" "<span color='#ffcc2f'>pod series missing for 3 busy ARC runners: on no machine row or unit</span>"
-  glance '{"unplaced": 1}'
-  run "$MODULE"
-  assert_equal "$(plain | sed -n 4p)" "pod series missing for 1 busy ARC runner: on no machine row or unit"
-  glance '{"unplaced": 0}'
+  assert_equal "$(plain | sed -n 4p)" "Forgejo 3 idle, waiting for a job"
+  refute_output --partial "starting"
+  glance '{"idle": 0}'
   run "$MODULE"
   run plain
-  refute_output --partial "pod series missing"
+  refute_output --partial "Forgejo"
+  glance '{}'
+  run "$MODULE"
+  run plain
+  refute_output --partial "Forgejo"
+}
+
+@test "the head says runs and jobs, when the queue drains, and the CPU the nodes really use beside the units booked" {
+  glance '{"runs": {"running": 9, "waiting": 32}, "queued": 590, "oldest": 4740, "busy": 41,
+    "drain": {"secs": 6600, "per_hour": 330, "pool": "github-hosted", "why": null}, "cpu": {"used": 91.4, "cores": 144}}'
+  run "$MODULE"
+  assert_equal "$(plain | sed -n 2p)" "41 jobs running, 32 runs (590 jobs) waiting (oldest 1h19m), drains in ~1h50m at 330 jobs/h (github-hosted last), CPU used 91/144 cores (63%), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
+  # Negative control: no pace read is a dash and its reason, never an ETA.
+  glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "1h rate unread for unity"}}'
+  run "$MODULE"
+  assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
+}
+
+@test "the bar reads run, runs waiting and the drain ETA as 1h50m; jobs waiting and no ETA without them" {
+  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 6600, "per_hour": 330, "why": null}}'
+  run "$MODULE"
+  assert_equal "$(bare)" "CI run 41 wait 32 (~1h50m)"
+  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 1500, "per_hour": 330, "why": null}}'
+  run "$MODULE"
+  assert_equal "$(bare)" "CI run 41 wait 32 (~25m)"
+  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "no unity job done in 1h"}}'
+  run "$MODULE"
+  assert_equal "$(bare)" "CI run 41 wait 32"
+}
+
+@test "RUNS WAITING is one row per run, oldest first, its title cut, and a count of the rest" {
+  glance '{"waiting": [
+    {"repo": ".dotfiles", "pr": "3952", "branch": "a", "title": "fix(dispatch): a very long title that is cut before the end of the line", "jobs": 37, "running": 6, "wait": 4740},
+    {"repo": ".dotfiles", "pr": "", "branch": "main", "title": "", "jobs": 12, "running": 0, "wait": 300}], "waiting_more": 30}'
+  run "$MODULE"
+  run plain
+  assert_line --partial "RUNS WAITING"
+  assert_line ".dotfiles #3952 fix(dispatch): a very l~    37       6  1h19m"
+  assert_line ".dotfiles main                              12       0     5m"
+  assert_line "+30 more runs"
+  # Negative control: nothing waiting draws no table.
+  glance '{}'
+  run "$MODULE"
+  run plain
+  refute_output --partial "RUNS WAITING"
 }
 
 @test "the Unity pool is one line of jobs running of its most, each set as hub-core sums it, and none with no pool" {
@@ -294,11 +336,11 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 @test "GitHub's own runners are one line by repo, escaped, and none when nothing runs there" {
   glance '{"hosted": [{"repo": "web", "n": 3}, {"repo": "pl<a", "n": 1}]}'
   run "$MODULE"
-  [[ "$(tip)" == *$'\ngithub-hosted: web 3, pl&lt;a 1\n'* ]]
+  [[ "$(tip)" == *$'\ngithub-hosted running: web 3, pl&lt;a 1\n'* ]]
   glance '{"hosted": []}'
   run "$MODULE"
   run plain
-  refute_output --partial "github-hosted:"
+  refute_output --partial "github-hosted running:"
 }
 
 @test "a machine at or past the load chip's HOT_RATIO has a red name and booking; under it, or no reading, stays plain" {

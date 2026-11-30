@@ -11,7 +11,8 @@
 # agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ on the lease holder),
 # fleet-dispatch record (a worker's close or add, read on the lease holder: worker_wake), a fleet-sessions
 # write of the state document (its live count dropped: a session that just finished is live in it until a
-# write drops it). The 15-minute `fleet-dispatch run` stays the resync that catches a wake the rounds missed.
+# write drops it), schedules-sync's PR sync (a PR merged or closed, or a red head: a session parked on it
+# resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync that catches a wake the rounds missed.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 dispatch_wake() {

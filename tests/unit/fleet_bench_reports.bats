@@ -114,6 +114,24 @@ lead_fixture() {
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
 }
 
+@test "chain: copy_stock_over counts the over lines of the newest night's stock.txt; a night with none reads ?" {
+  chain_fixture
+  printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
+  printf 'a_sites=9\nover a_sites 9 (baseline 8)\nover b_sites 3 (no baseline line)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
+  printf 'a_sites=8\nlower b_sites to 2\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_success
+  printf 'a_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_failure
+  assert_output --partial 'copy_stock_over 1 (max 0)'
+  # a newest night with no stock.txt is a scan that stopped: ?, never the older night's count
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+}
+
 @test "chain: a CI row with no repo is a PR no item names, and the other KPIs still count" {
   # NEGATIVE CONTROL: `.repo | ascii_downcase` on a repo-less row failed the whole jq program, and every chain KPI read ?
   chain_fixture
@@ -1464,6 +1482,23 @@ live_samples() {
   grep -v '^cc:pool_slots	' "$FX/prom.tsv" > "$SANDBOX/noslots.tsv"
   BENCH_PROM_TSV="$SANDBOX/noslots.tsv" run fired 09:30
   assert_output --partial 'blind prom:cc:pool_slots'
+}
+
+@test "findings: the local gates pool (busy row, no slots) adds no taken slots to the fleet total" {
+  use_fixture
+  # ar-1836: cc:pool_busy{pool="gates"} counts running gates, which hold no pool slot. Summed in, 5/6 read 9/6.
+  { cat "$FX/prom.tsv"; printf 'cc:pool_busy\tgates\t%s\t4\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # The matching-slots wording prints the fleet total too: 5 of 6, never the gates' 4 on top.
+  { cat "$SANDBOX/prom.tsv"
+    printf 'cc:pool_match_slots\tunity\t%s\t2\ncc:pool_match_busy\tunity\t%s\t2\ncc:pool_match_runners\tunity\t%s\t2\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/match.tsv"
+  BENCH_PROM_TSV="$SANDBOX/match.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.fleet_taken)/\(.evidence.numbers.fleet_units)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "5/6"
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {
@@ -3229,6 +3264,20 @@ epics_fixture() {
   assert_output '["ui",""]'
 }
 
+@test "epics: a plan whose epic: line is removed is no longer joined to its epic (negative control for the join)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[1,1]'
+  sed -i '/^epic: /d' "$SANDBOX/plans/p.md"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0] | [.flow.plans, (.epics | INDEX(.id) | .["gm-1"].plans | length)]' <<<"$output"
+  assert_output '[0,0]'
+}
+
 @test "epics gives an open epic an ETA from its queued rows plus its unqueued work, and none to an epic with nothing filed" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
@@ -4239,6 +4288,50 @@ STUB
   done
 }
 
+# 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h behind their own source's weekly pace.
+@test "canary release: cancels a queued canary as sent back to its lane, which queues it again in its week however often; refuses a non-canary and a bad call" {
+  canary_fixture
+  QLOG="$SANDBOX/q.log"; export BENCH_CANARY_QUEUE_CMD=aq-stub
+  printf '#!/usr/bin/env bash\nL=%q\n' "$QLOG" > "$SANDBOX/bin/aq-stub"
+  cat >> "$SANDBOX/bin/aq-stub" <<'STUB'
+case "$1" in
+  list) cat "$L.list" ;;
+  show) cat "$L.show.$2" 2>/dev/null || exit 1 ;;
+  cancel|add) printf '%s\n' "$*" >> "$L" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/aq-stub"
+  week=$(date -d "@$T0" +%Gw%V)
+  title="check(canary): greet $week" slug="canary-greet-$week"
+  echo '{"slug":"'"$slug"'","from":"canary","state":"queued"}' > "$QLOG.show.$slug"
+  run "$SUBJECT" canary release "$slug" --why "held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  assert_success
+  run cat "$QLOG"
+  assert_output "cancel $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  # Released twice, past BENCH_CANARY_RETRIES=1: a release spends no retry, so the lane queues it again.
+  rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
+  jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
+  rm -f "$QLOG"
+  run "$SUBJECT" canary queue
+  assert_success
+  assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
+  run grep -c "^add " "$QLOG"
+  assert_output 1
+  # Refused, nothing cancelled: a board item, a running canary, no such item, no --why, no slug.
+  rm -f "$QLOG"
+  echo '{"slug":"fix-x","from":"board:game:gm-1","state":"queued"}' > "$QLOG.show.fix-x"
+  echo '{"slug":"c-run","from":"canary","state":"running"}' > "$QLOG.show.c-run"
+  for s in fix-x c-run gone; do
+    run "$SUBJECT" canary release "$s" --why x
+    assert_failure 1
+  done
+  run "$SUBJECT" canary release "$slug"
+  assert_failure 2
+  run "$SUBJECT" canary release --why x
+  assert_failure 2
+  [ ! -e "$QLOG" ] || fail "a refused release cancelled: $(cat "$QLOG")"
+}
+
 # 2026-11-17: 22 week-46 codex canaries were still queued beside the week-47 set (ar-2774).
 @test "canary retire: cancels the queued canaries of an earlier week, keeps this week's and every other item; the top-up runs it, retro does not" {
   canary_fixture
@@ -4496,6 +4589,27 @@ echo "$2: room"; exit 0
   [ ! -f "$CQ/canary-greet-$week-ocfree-beam.json" ]
   [ -f "$CQ/canary-greet-$week-opencode-go-glm.json" ]
   assert_equal "$(tr '\n' '|' < "$SANDBOX/room.log")" '--source ocfree --model beam-free|--source go --model glm-go|'
+}
+
+@test "canary lanes: a lane whose source a provider hold holds queues nothing, though it has room, so a canary sent back to its lane is not queued again while the hold stands (ar-4554)" {
+  kpi_setup; kpi_fixture; canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_LANES="$SANDBOX/canary-lanes" BENCH_HARNESSES="$SANDBOX/harnesses.json" BENCH_ROOM_CMD=true
+  printf 'agy-claude sonnet\ncodex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"agy-claude":{"source":"agy-3p"},"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho '"'"'{"agy-3p":"a run on agy-3p ended on a provider refusal"}'"'"'\n' "$SANDBOX/holds.log" > "$SANDBOX/bin/holds-stub"
+  chmod +x "$SANDBOX/bin/holds-stub"
+  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: agy-claude/sonnet not queued, agy-3p: a run on agy-3p ended on a provider refusal"
+  [ ! -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
+  [ -f "$CQ/canary-greet-$week-codex-sol.json" ]
+  assert_equal "$(wc -l < "$SANDBOX/holds.log")" 1   # read once a top-up, not once a lane
+  # negative control: no hold stands (an unreadable holds read counts as none), so the lane queues
+  rm "$CQ"/*.json
+  BENCH_HOLDS_CMD=false run "$SUBJECT" canary queue --max 9
+  assert_success
+  [ -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
 }
 
 @test "canary top-up: --max N queues at most N, one task a lane a round, so lanes run together; a rerun queues the rest and a full week queues nothing" {
@@ -5382,8 +5496,10 @@ alert_setup() {
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
-  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row
-  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' \
+  # the probe's `page:` line (its trip's level, watch-companion-loop) is not an alert row, nor its
+  # `since:` lines (each row's firing start, alert_trip)
+  local t=$((T0 - 25200))
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nConvergenceDrift razer-laptop\nHomelabCronJobFailed nas/bark-archive\nTraderRunFailed trader-web walkforward\nsince: %s ConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift razer-laptop\nsince: %s HomelabCronJobFailed nas/bark-archive\nsince: %s TraderRunFailed trader-web walkforward\nsystems: ConvergenceDrift=deploy HomelabCronJobFailed=deploy,ci TraderRunFailed=Bad!\npage: urgent\nfleet=fix firing: ConvergenceDrift deskslim-1; x\n' "$t" "$t" "$t" "$t" \
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
 }
 
@@ -5427,6 +5543,44 @@ alert_setup() {
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
   refute_line --regexp '^check\(alert\): .*system'
+}
+
+# 2026-11-30: ConvergenceDrift fired on five hosts at 05:05Z from a merge an hour old; its tries were
+# counted over the 7-day window, so earlier firings' fixes spent it, and triage asked the human two hours in.
+@test "triage: an alert's tries count from its firing's since line, so a fresh firing gets an owner, not an ask" {
+  alert_setup
+  local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause before this
+  printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift deskslim-1\nfleet=fix firing: x\n' "$((T0 - 3600))" > "$o"
+  cause=$("$SUBJECT" triage --causes | awk -F'\t' '/ConvergenceDrift deskslim-1/ { sub(/.*cause:/, "", $1); print $1 }')
+  [ -n "$cause" ]
+  before=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); this=$(date -u -d "@$((T0 - 1800))" +%FT%TZ)
+  for s in ar-1 ar-2 ar-3; do
+    jq -cn --arg t "red alert cause:$cause" --arg s "$s" --arg q "$before" \
+      '{slug: $s, tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  done
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  refute_output --partial 'for the human'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause --raw "
+  # a try this firing is the retry's, not the earlier firings'
+  : > "$PLOG"
+  jq -cn --arg t "red alert cause:$cause" --arg q "$this" \
+    '{slug: "ar-4", tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause retry:ar-4 --raw "
+  # NEGATIVE CONTROL: no since line, so no firing start: no item, and no ask that the earlier firings'
+  # tries would have spent it into
+  : > "$PLOG"; sed -i '/^since: /d' "$o"
+  run "$SUBJECT" triage
+  assert_success
+  assert_output --partial 'has no firing start in alertmanager-fleet'
+  refute_output --partial 'queued as red fixes'
+  refute_output --partial 'for the human'
+  [ ! -s "$PLOG" ]
 }
 
 @test "triage: an alert row files at the trip's level, not the watch's fixed severity" {

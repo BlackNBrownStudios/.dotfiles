@@ -37,6 +37,8 @@ use chrono::Local;
 use std::fs;
 use std::path::PathBuf;
 
+pub(crate) mod id_rows;
+
 /// THE board — one file, one address, the same for every org.
 ///
 /// This used to derive from the profile's own `project_index`, which made a cross-org artifact
@@ -1726,26 +1728,9 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
         rows: Vec<FeedRow>,
     }
     let today = Local::now().date_naive();
-    let mut rows = Vec::new();
-    let layout = config::board_layout().unwrap_or_default();
-    for name in layout.sort(config::all_profile_names()?) {
-        let Ok(p) = config::resolve(Some(&name)) else {
-            continue;
-        };
-        let automation = config::automation(&name);
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            for mut r in rows_by_id(&name, &proj, dir, today, ids) {
-                r.automation = automation;
-                rows.push(r);
-            }
-        }
-    }
     let feed = IdFeed {
         today: today.format("%Y-%m-%d").to_string(),
-        rows,
+        rows: id_rows::rows_with_ids(ids, today)?,
     };
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)

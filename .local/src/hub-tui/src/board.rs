@@ -134,10 +134,9 @@ impl<'a> Board<'a> {
     /// naming the missing label.
     pub fn ci_head(&self, failed: Option<usize>, w: usize) -> Vec<Line<'static>> {
         let ci = &self.infra.ci;
-        let mut head = vec![
-            Span::styled("CI RUNNERS", self.p.head()),
-            Span::raw(format!("  {}", ci.glance.head)),
-        ];
+        // The red and green chips lead the head: it is long (runs, drain, CPU, units) and a clip
+        // at the terminal's edge must cost its tail, never the failed runs.
+        let mut head = vec![Span::styled("CI RUNNERS", self.p.head())];
         if let Some(n) = failed.filter(|n| *n > 0) {
             head.push(Span::styled(
                 format!("  failed 24h {n} (Runs, red)"),
@@ -152,6 +151,7 @@ impl<'a> Board<'a> {
                 self.p.good(),
             ));
         }
+        head.push(Span::raw(format!("  {}", ci.glance.head)));
         let mut out = vec![clip_line(Line::from(head), w)];
         for line in &ci.red {
             out.push(clip_line(
@@ -719,9 +719,9 @@ pub(crate) mod tests {
     #[test]
     fn the_ci_runners_section_leads_with_one_row_per_machine_and_folds_the_pod_rows() {
         let i = fixture();
-        let ci = tab(&i, "ci", 160);
+        let ci = tab(&i, "ci", 260);
         assert!(
-            ci.starts_with("CI RUNNERS  3 running, 4 queued (oldest 2h28m), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed  failed 24h 2 (Runs, red)\n\nCI MACHINES  all 1  busy 1\nMACHINE"),
+            ci.starts_with("CI RUNNERS  failed 24h 2 (Runs, red)  3 running, 4 queued (oldest 2h28m), drain - (1h rate unread for light), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed\n\nCI MACHINES  all 1  busy 1\nMACHINE"),
             "{ci}"
         );
         // One row for the machine, its jobs by kind; the pod rows stay folded behind `e`.
@@ -783,7 +783,10 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
-        assert!(ci.starts_with("CI RUNNERS  3 running, 4 queued"), "{ci}");
+        assert!(
+            ci.starts_with("CI RUNNERS  failed 24h 2 (Runs, red)  3 running, 4 queued"),
+            "{ci}"
+        );
         assert!(has(&ci, "failed 24h 2"), "{ci}");
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING  all "));
@@ -819,7 +822,7 @@ pub(crate) mod tests {
         let ci = section(Some(0), "ci");
         assert_line(
             &ci,
-            "CI RUNNERS 0 running, 0 queued, -/- runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed green: nothing waiting or failed in 24h",
+            "CI RUNNERS green: nothing waiting or failed in 24h 0 running, 0 queued, -/- runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed",
         );
         // Before the runs read lands, nothing says green: their failures are not known yet.
         assert_line(
@@ -886,7 +889,7 @@ pub(crate) mod tests {
             "ci_other",
             series(vec![o("cpu", "0.5"), o("memory", "1073741824")]),
         );
-        let ci = tab(&i, "ci", 160);
+        let ci = tab(&i, "ci", 260);
         assert!(
             ci.contains(", taken 3.0/4 units (75%), 4/5 runners up"),
             "{ci}"
@@ -905,7 +908,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &ci,
-                "razer-laptop up 4 3.0 75% 91% 1.0 cpu 2.0G/16G 5 [starting] x2"
+                "razer-laptop up 4 3.0 75% 91% 1.0 cpu 2.0G/16G 3 [starting] x2"
             ),
             "{ci}"
         );

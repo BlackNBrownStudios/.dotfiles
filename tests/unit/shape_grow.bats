@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# shape-grow: a function over 150 lines that a change makes longer is listed, in each language it
-# reads; with the repo's copy.conf at base, a copy the change adds is listed too. The copy fixtures
+# shape-grow: a function over 150 lines (or its size.conf cap) that a change makes longer is listed,
+# in each language it reads, and so is a file over its size.conf cap; with the repo's copy.conf at
+# base, a copy the change adds is listed too. The copy fixtures
 # model the 11-18b stack-review copies the gate can see (~/.agent/evals/dotfiles/stack-review-2026-11-18b):
 # a helper re-added under its name in a second tool, a pasted block, a constant set twice. The
 # stack-review skill adds one here for each copy a review finds that this missed.
@@ -119,6 +120,80 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   assert_output 'd.sh:2 decide 152->172'
 }
 
+# size <line>... -> the repo's size.conf; flat <file> <n> -> a shell script of n lines and no function
+size() { mkdir -p "$R/.config/shape-grow"; printf '%s\n' "$@" >"$R/.config/shape-grow/size.conf"; }
+flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do printf 'echo %s\n' "$i"; done; } >"$R/$1"; }
+
+@test "size: a file over its cap that grows is listed; one that shrinks, or a new file under the cap, is clean" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/tool file 25->30 lines, over 20'
+  # negative control: the same five lines moved to a new file under the cap
+  flat bin/tool 25; flat bin/part 6; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+  flat bin/fresh 21; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/fresh file 0->21 lines, over 20'
+}
+
+@test "size: a path no glob matches, or a file that is not code, has no file cap" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat other 25; seq 25 >"$R/bin/notes.txt"; a=$(commit)
+  flat other 30; seq 30 >"$R/bin/notes.txt"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "size: a functions line caps functions on its paths; other paths keep 150" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; py bin/a.py decide 59; py b.py decide 59; a=$(commit)
+  py bin/a.py decide 61; py b.py decide 61; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'bin/a.py:1 decide 60->62'
+}
+
+@test "size: a function moved to another file keeps its old length as its base; lengthened, it is listed" {
+  size 'functions 60 bin/*'; mkdir -p "$R/bin"; shf bin/a.sh decide 98; shf bin/b.sh other 1; a=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 98; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf bin/a.sh decide 98; shf bin/b.sh other 1; c=$(commit)
+  shf bin/a.sh keep 1; shf bin/b.sh decide 108; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'bin/b.sh:2 decide 100->110'
+}
+
+@test "size: a Split: line naming the file's base name covers a grown file" {
+  size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-6694 tool'
+  assert_success
+  assert_output 'bin/tool file 25->30 lines, over 20 [Split: ar-6694]'
+}
+
+@test "size: the caps are read at the base, so a change cannot set or loosen its own; a bad line exits 2" {
+  mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
+  size 'files 20 bin/*'; flat bin/tool 30; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  size 'files 100 bin/*'; flat bin/tool 35; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'bin/tool file 30->35 lines, over 20'
+  size 'files many bin/*'; d=$(commit)
+  size 'files 20 bin/*'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'size.conf:1: not "files <n> <glob>..."'* ]]
+}
+
 # cnf <line>... -> the repo's copy.conf
 cnf() { mkdir -p "$R/.config/shape-grow"; printf '%s\n' "$@" >"$R/.config/shape-grow/copy.conf"; }
 # blk -> six significant shell lines, the default-branch lookup N4 found pasted across tools
@@ -190,6 +265,21 @@ EOF
   assert_output ''
 }
 
+@test "copy: a file split in two that already repeated a block adds no copy; a third repeat does (negative control)" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'echo tail'; } >"$R/a.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/b.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '#!/usr/bin/env bash'; echo 'echo tail'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/c.sh"; rm "$R/b.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output --partial 'copy block of 6 lines'
+}
+
 @test "copy: the checks run only when the base has copy.conf, so a change cannot turn its own off or on" {
   shf lib.sh helper 1; a=$(commit)
   cnf 'block-lines 6'; shf b.sh helper 1; b=$(commit)
@@ -214,6 +304,60 @@ EOF
   shf c.sh main 2; shf d.sh cmd_go 2; mkdir -p "$R/vendor"; shf vendor/x.sh helper 2
   { printf 'fn parse() -> u8 {\n    2\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/b.rs"
   { echo '#!/usr/bin/env bash'; blk; } >"$R/u.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
+  cnf 'block-lines 6'
+  mkdir -p "$R/c/src/a/tests" "$R/c/src/a/inbox_tests" "$R/c/tests"
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | t; blk | t; printf '}\n'; } >"$R/c/src/a.rs"; a=$(commit)
+  printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests;\n' >"$R/c/src/a.rs"
+  { printf 'const LIMIT: &str = "abcdef";\n'; blk | t; blk | t; } >"$R/c/src/a/tests.rs"
+  { blk | t; } >"$R/c/src/a/tests/part.rs"; { blk | t; } >"$R/c/src/a/inbox_tests/part.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/tests/x.rs"; printf 'const LIMIT: &str = "abcdef";\n' >"$R/c/src/lib.rs"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'c/tests/x.rs:1 copy constant LIMIT, also c/src/lib.rs:1'
+}
+
+@test "copy: a Rust block that differs only by pub(super) is the same block, so a struct moved to a child module adds none" {
+  cnf 'block-lines 6'
+  f() { printf 'struct %s {\n' "$1"; for n in open done urgent high normal low planned; do printf '    %s%s: usize,\n' "$2" "$n"; done; printf '}\n'; }
+  { f A ''; f B ''; } >"$R/a.rs"; a=$(commit)
+  { printf 'mod b;\n'; } >"$R/a.rs"; mkdir -p "$R/a"; { f A 'pub(super) '; f B 'pub(super) '; } >"$R/a/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: pub, pub(crate) and pub(in path) read as the same block, and a file named x_tests.rs or tests_x.rs is a test file" {
+  cnf 'block-lines 6'
+  f() { printf 'struct %s {\n' "$1"; for n in open done urgent high normal low planned; do printf '    %s%s: usize,\n' "$2" "$n"; done; printf '}\n'; }
+  mkdir -p "$R/c/src"
+  f A '' >"$R/c/src/a.rs"; a=$(commit)
+  f B 'pub ' >"$R/c/src/b.rs"; f C 'pub(crate) ' >"$R/c/src/c.rs"; f D 'pub(in crate::x) ' >"$R/c/src/d.rs"
+  f E '' >"$R/c/src/x_tests.rs"; f F '' >"$R/c/src/tests_x.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output --partial 'c/src/b.rs:2 copy block of 7 lines, also c/src/a.rs:2'
+  assert_output --partial 'c/src/c.rs:2'
+  assert_output --partial 'c/src/d.rs:2'
+  refute_output --partial 'x_tests.rs'
+  refute_output --partial 'tests_x.rs'
+}
+
+@test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
+  cnf 'block-lines 6'
+  { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'two() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/z.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; echo 'echo gone'; } >"$R/x.sh"
+  { echo '#!/usr/bin/env bash'; echo 'three() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/y.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
@@ -254,4 +398,207 @@ EOF
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Dup: ar-5-x helper'
   assert_failure 1
   assert_output 'b.sh:2 copy function helper, also lib.sh:2'
+}
+
+# --- --stock: the copies already in a tree, counted with the same indexes ---------------------------
+
+# stock_repo -> one repo: a function and a constant copied across two shell files, a pasted block, and a
+# namesake function with another body (never a copy); the two files also share a 6-line block
+stock_repo() {
+  { echo '#!/usr/bin/env bash'; echo 'BASE_URL=https://example.test/api'; printf 'helper() {\n  echo one\n  echo two\n  echo three\n}\n'
+    printf 'other() {\n  echo alpha\n  echo beta\n  echo gamma\n}\n'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'BASE_URL=https://example.test/api'; printf 'helper() {\n  echo one\n  echo two\n  echo three\n}\n'
+    printf 'other() {\n  grep -q zzz /dev/null\n  sed -n 1p /dev/null\n  wc -l /dev/null\n}\n'; } >"$R/b.sh"
+  commit >/dev/null
+}
+
+@test "stock: counts the function, constant and block copies already at HEAD as key=N lines" {
+  stock_repo
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_functions=1'
+  assert_line 'demo_constants=1'
+  assert_line 'demo_blocks=1'
+  assert_line 'demo_sites=3'
+}
+
+@test "stock: a namesake with another body is no copy (negative control)" {
+  { echo '#!/usr/bin/env bash'; printf 'other() {\n  echo alpha\n  echo beta\n  echo gamma\n}\n'; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; printf 'other() {\n  grep -q zzz /dev/null\n  sed -n 1p /dev/null\n  wc -l /dev/null\n}\n'; } >"$R/b.sh"
+  commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_functions=0'
+  assert_line 'demo_sites=0'
+}
+
+@test "stock: a pasted block that stands in two files is one cluster, one site to remove" {
+  { echo '#!/usr/bin/env bash'; for i in 1 2 3 4 5 6 7 8; do echo "  run_step_$i --flag"; done; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; echo 'x=1'; for i in 1 2 3 4 5 6 7 8; do echo "  run_step_$i --flag"; done; } >"$R/b.sh"
+  commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_blocks=1'
+  assert_line 'demo_sites=1'
+}
+
+@test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
+  stock_repo
+  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  refute_output --partial 'over '
+  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  assert_line 'lower demo_sites to 3'
+  printf 'demo_functions=0\ndemo_constants=1\ndemo_blocks=1\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_failure 1
+  assert_line 'over demo_functions 1 (baseline 0)'
+  assert_line 'over demo_sites 3 (no baseline line)'
+}
+
+@test "stock: the repo's copy.conf names and skips apply" {
+  stock_repo
+  mkdir -p "$R/.config/shape-grow"
+  printf 'block-lines 6\nname helper BASE_URL\n' >"$R/.config/shape-grow/copy.conf"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_functions=0'
+  assert_line 'demo_constants=0'
+}
+
+# real -> the repo's coupling.conf in the fixture, so the cases check the table that ships
+real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
+# fn <path> <name> <line>... -> a bash file of one function with those lines
+fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
+EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (dispatch-wake.sh) for the tool above'
+
+@test "coupling: a new fleet-bench -> fleet-dispatch call is listed (the P1 check); a call on an allow line is not" {
+  real; fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json'; a=$(commit)
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'x=$(fleet-dispatch promote "$r")'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'agent-queue show "$s"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: an upward call and a call across a layer are listed; removing one is clean (negative control)" {
+  real; fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"'; fn .local/bin/fleet-dispatch go 'claude-acct pick'; a=$(commit)
+  fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"' 'fleet-dispatch start --item "$s"'
+  fn .local/bin/fleet-dispatch go 'claude-acct pick' 'claude-acct park "$s"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_line "agent-queue edge agent-queue -> fleet-dispatch 1->2 calls, $EDGE"
+  assert_line "fleet-dispatch edge fleet-dispatch -> claude-acct 1->2 calls, $EDGE"
+  fn .local/bin/agent-queue add 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a comment, a quoted literal or a heredoc is no call; a \"\$DIR/tool\" path and a \${VAR:-tool} default are" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '# fleet-dispatch promote' 'echo "fleet-dispatch promote"' \
+    "x='fleet-dispatch promote'" 'cat <<EOF' 'fleet-dispatch promote' 'EOF' 'f=.config/fleet-dispatch/x .local/bin/fleet-dispatch'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '"$BIN/fleet-dispatch" promote' ': "${PROMOTE_CMD:=timeout 9 fleet-dispatch promote}"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
+}
+
+@test "coupling: a call after \${#x} or a \$((1<<n)) shift counts, a <<\\EOF body does not, and \$HOME/.local/bin/tool is a call" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'n=${#ids[@]}; fleet-dispatch kick' 'echo $((1<<n))' 'fleet-dispatch fill' \
+    '"$HOME/.local/bin/fleet-dispatch" stopped' '"$HOME"/.local/bin/fleet-dispatch stopped' 'cat <<\EOF' 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->4 calls, $EDGE"
+}
+
+@test "coupling: code in the tool's .local/src folder is the tool's; a move there is clean, a call added there is listed" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
+  fn .local/bin/fleet-bench main 'show'; fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+}
+
+@test "coupling: a Split: line naming the pair covers its edge; one naming the tool (its file cap's key) does not" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench->fleet-dispatch'
+  assert_success
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE [Split: ar-7]"
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
+}
+
+@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
+  real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
+    'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 0->5 un-local UPPER writes: make each local, or return the value'
+  fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: the conf is read at the base, so a change cannot set or loosen its own; an allow line up a layer exits 2" {
+  fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  echo 'allow fleet-bench fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; fn .local/bin/fleet-bench show 'fleet-dispatch promote' 'fleet-dispatch fill'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
+  echo 'allow agent-queue fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; d=$(commit)
+  fn .local/bin/fleet-bench show 'true'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  assert_failure 2
+  [[ "$stderr" == *'allow agent-queue fleet-dispatch: both must have a layer'* ]]
+}
+
+@test "coupling: a new .local/lib/*.sh needs two tools that source it" {
+  real; fn .local/bin/a run 'true'; a=$(commit)
+  fn .local/lib/share.sh helper 'true'; fn .local/bin/a run '. "$HOME/.local/lib/share.sh"'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output ".local/lib/share.sh new lib sourced by 1 tool(s) (.local/bin/a), needs 2: code one tool sources goes in that tool's folder, .local/src/<tool>/lib/"
+  fn .local/bin/b run 'source "$HOME/.local/lib/share.sh"'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a new .local/bin file named for a tool that has a folder is listed; in the folder, or for a tool with none, it is not" {
+  real; fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
+  fn .local/bin/foo-extra main 'true'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output '.local/bin/foo-extra new file of foo, which has a folder: put it in .local/src/foo/'
+  rm "$R/.local/bin/foo-extra"; fn .local/src/foo/extra main 'true'; fn .local/bin/bar-extra main 'true'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: --coupling prints each ratcheted pair's call sites and each tool's UPPER writes" {
+  real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped' 'fleet-dispatch fill' 'agent-queue list' 'X=1'; commit >/dev/null
+  run --separate-stderr "$SG" --coupling -C "$R"
+  assert_success
+  assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1'
 }

@@ -131,17 +131,24 @@ pub struct Row {
     pub oldest_min: Option<i64>,
     pub in_1h: usize,
     pub out_1h: usize,
+    pub in_6h: usize,
+    pub out_6h: usize,
+    /// Over the whole window, which is the 24 hours before `to` unless `--from` says otherwise.
     pub in_24h: usize,
     pub out_24h: usize,
-    /// Minutes in the step of the subjects that left it in the last 24 hours, where the record
-    /// saw them arrive.
+    /// On `done` only: the arrivals in the window that ended well, and those that ended
+    /// `(failed)`; together they are `in_24h`.
+    pub done_ok: Option<usize>,
+    pub done_failed: Option<usize>,
+    /// Minutes in the step of the subjects that left it in the window, where the record saw them
+    /// arrive.
     pub dwell_n: usize,
     pub dwell_p50_min: Option<i64>,
     pub dwell_p90_min: Option<i64>,
     /// The queue items the record holds in the step, by slug, so a reader can set each against
     /// the queue folders.
     pub items: Vec<String>,
-    /// How many subjects went wrong at this step in the last 24 hours.
+    /// How many subjects went wrong at this step in the window.
     pub problems_n: usize,
     /// The newest [`MAX_PROBLEMS`] of them, newest first.
     pub problems: Vec<Problem>,
@@ -162,13 +169,21 @@ pub struct Problem {
     pub n: usize,
 }
 
+/// Whether `e` moves an item to done with a failed status, its `why` being
+/// "<from> -> done (failed)".
+fn ended_failed(e: &Event) -> bool {
+    e.action == "item-moved"
+        && e.to == "done"
+        && e.why.as_deref().is_some_and(|w| w.ends_with("(failed)"))
+}
+
 /// What an event says went wrong: the step, the kind and the cause. The action-to-problem table
 /// lives here and only here. `dropped` is absent because a person or a dedupe chose it, and a
 /// reap of a waiting item is absent because a parked session closing is the normal case.
 fn problem(e: &Event) -> Option<(&'static str, &'static str, String)> {
     let why = e.why.clone().unwrap_or_default();
     match e.action.as_str() {
-        "item-moved" if e.to == "done" && why.ends_with("(failed)") => {
+        "item-moved" if ended_failed(e) => {
             step(why.split(" -> ").next()?).map(|s| (s, "failed", String::new()))
         }
         "reaped" if why == "item was running" => Some(("running", "reaped", e.text.clone())),
@@ -247,25 +262,69 @@ fn pct(v: &[i64], p: usize) -> Option<i64> {
     (!v.is_empty()).then(|| v[((v.len() * p).div_ceil(100)).max(1) - 1])
 }
 
-/// Replay `events`, oldest first, as of `now`.
-pub fn replay(events: &[Event], now: DateTime<FixedOffset>) -> Vec<Row> {
-    let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
-    let mut rows: Vec<Row> = STEPS
+/// One empty row per step; `done` also holds its ok and failed counts.
+fn blank_rows() -> Vec<Row> {
+    STEPS
         .iter()
         .map(|s| Row {
             step: s,
+            done_ok: (*s == "done").then_some(0),
+            done_failed: (*s == "done").then_some(0),
             ..Default::default()
         })
-        .collect();
+        .collect()
+}
+
+/// Count an arrival at `r` by `e` as ok or failed, on the `done` row only.
+fn count_done(r: &mut Row, e: &Event) {
+    let (ok, failed) = (&mut r.done_ok, &mut r.done_failed);
+    if let Some(n) = if ended_failed(e) { failed } else { ok } {
+        *n += 1;
+    }
+}
+
+/// What the record holds in each step at `to`: the count, the oldest and the queue items.
+fn hold_open(
+    rows: &mut [Row],
+    at: &HashMap<Key, (&'static str, DateTime<FixedOffset>)>,
+    to: DateTime<FixedOffset>,
+) {
+    for (key, (s, since)) in at.iter().filter(|(_, (s, _))| *s != "done") {
+        let Some(r) = rows.iter_mut().find(|r| r.step == *s) else {
+            continue;
+        };
+        r.open += 1;
+        let age = (to - *since).num_minutes();
+        r.oldest_min = Some(r.oldest_min.map_or(age, |o| o.max(age)));
+        if let Key::Item(slug) = key {
+            r.items.push(slug.clone());
+        }
+    }
+}
+
+/// Replay `events`, oldest first, over the window (`from`, `to`]: events after `to` are not
+/// read, so open and oldest are the state at `to`. The 1h and 6h figures measure back from `to`
+/// and stop at `from`; the 24h figures, dwell and problems are the whole window.
+pub fn replay(
+    events: &[Event],
+    from: DateTime<FixedOffset>,
+    to: DateTime<FixedOffset>,
+) -> Vec<Row> {
+    let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
+    let mut rows = blank_rows();
     let mut dwell: Vec<Vec<i64>> = vec![vec![]; STEPS.len()];
     let idx = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
-    let (h1, h24) = (now - Duration::hours(1), now - Duration::hours(24));
+    let back = |h| (to - Duration::hours(h)).max(from);
+    let (h1, h6, h24) = (back(1), back(6), from);
     let mut notes: HashMap<String, String> = HashMap::new();
     let mut stories: HashSet<String> = HashSet::new();
     for e in events {
         let Ok(ts) = DateTime::parse_from_rfc3339(&e.ts) else {
             continue;
         };
+        if ts > to {
+            continue;
+        }
         if ts > h24 {
             note_problem(&mut rows, e);
         }
@@ -293,6 +352,7 @@ pub fn replay(events: &[Event], now: DateTime<FixedOffset>) -> Vec<Row> {
             if let Some(s) = left {
                 let r = &mut rows[idx(s)];
                 r.out_24h += usize::from(ts > h24);
+                r.out_6h += usize::from(ts > h6);
                 r.out_1h += usize::from(ts > h1);
                 if let Some((_, since)) = was.filter(|_| ts > h24) {
                     dwell[idx(s)].push((ts - since).num_minutes());
@@ -302,7 +362,11 @@ pub fn replay(events: &[Event], now: DateTime<FixedOffset>) -> Vec<Row> {
                 Some(s) => {
                     let r = &mut rows[idx(s)];
                     r.in_24h += usize::from(ts > h24);
+                    r.in_6h += usize::from(ts > h6);
                     r.in_1h += usize::from(ts > h1);
+                    if ts > h24 {
+                        count_done(r, e);
+                    }
                     at.insert(m.key, (s, ts));
                 }
                 None => {
@@ -311,18 +375,7 @@ pub fn replay(events: &[Event], now: DateTime<FixedOffset>) -> Vec<Row> {
             }
         }
     }
-    for (key, (s, since)) in &at {
-        if *s == "done" {
-            continue;
-        }
-        let r = &mut rows[idx(s)];
-        r.open += 1;
-        let age = (now - *since).num_minutes();
-        r.oldest_min = Some(r.oldest_min.map_or(age, |o| o.max(age)));
-        if let Key::Item(slug) = key {
-            r.items.push(slug.clone());
-        }
-    }
+    hold_open(&mut rows, &at, to);
     for (r, d) in rows.iter_mut().zip(dwell.iter_mut()) {
         r.items.sort_unstable();
         d.sort_unstable();
@@ -353,28 +406,84 @@ fn since(events: &[Event], items: bool) -> Option<String> {
         })
 }
 
-/// `notes log --steps`: one line per step, or with `--json` one object, `{since, items_since, steps}`.
-pub fn print(p: &crate::config::Profile, json: bool) -> anyhow::Result<i32> {
+/// `--from` and `--to` of `notes log --steps`: the window (from, to], `to` defaulting to now and
+/// `from` to 24 hours before `to`.
+#[derive(clap::Args, Debug, Default)]
+pub struct Window {
+    /// The window's start: an RFC 3339 time or a YYYY-MM-DD day (its local midnight)
+    #[arg(long, requires = "steps", value_parser = parse_when)]
+    pub from: Option<DateTime<FixedOffset>>,
+    /// The window's end, same forms, so a bare-day --to ends at that day's midnight and leaves
+    /// the day out; default now. Later events are not read, so open and oldest are the state
+    /// then; the 1h and 6h figures count back from it
+    #[arg(long, requires = "steps", value_parser = parse_when)]
+    pub to: Option<DateTime<FixedOffset>>,
+}
+
+/// A `--from` or `--to` value: an RFC 3339 instant, or a `YYYY-MM-DD` day read as its local
+/// midnight.
+pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+        return Ok(t);
+    }
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
+        .map(|t| t.fixed_offset())
+        .ok_or_else(|| format!("`{s}` is neither an RFC 3339 time nor a YYYY-MM-DD day"))
+}
+
+/// Run a parsed `notes log --steps`, which `cmd_dispatch` matched on `Cmd::Log { steps: true }`.
+pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
+    let crate::Cmd::Log { json, window, .. } = cmd else {
+        unreachable!("dispatched on Cmd::Log")
+    };
+    print(p, json, window)
+}
+
+/// `notes log --steps`: one line per step, or with `--json` one object,
+/// `{since, items_since, from, to, steps}`. The window is (`from`, `to`], `to` defaulting to now
+/// and `from` to 24 hours before `to`; a `from` after `to` exits 2.
+pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Result<i32> {
+    let to = w.to.unwrap_or_else(|| chrono::Local::now().fixed_offset());
+    let from = w.from.unwrap_or(to - Duration::hours(24));
+    if from > to {
+        eprintln!(
+            "notes log --steps: --from {} is after --to {}",
+            from.to_rfc3339(),
+            to.to_rfc3339()
+        );
+        return Ok(2);
+    }
     let events = crate::ingest::all(p);
-    let rows = replay(&events, chrono::Local::now().fixed_offset());
+    let rows = replay(&events, from, to);
     if json {
         println!(
             "{}",
             serde_json::json!({
                 "since": since(&events, false),
                 "items_since": since(&events, true),
+                "from": from.to_rfc3339(),
+                "to": to.to_rfc3339(),
                 "steps": rows
             })
         );
         return Ok(0);
     }
+    // The column says 24h only when the window is the default one.
+    let (i, o) = if to - from == Duration::hours(24) {
+        ("in24h", "out24h")
+    } else {
+        ("inwin", "outwin")
+    };
     println!(
-        "{:<8} {:>5} {:>7} {:>6} {:>7} {:>6} {:>5}",
-        "step", "open", "oldest", "in24h", "out24h", "p50", "p90"
+        "{:<8} {:>5} {:>7} {:>5} {:>6} {:>6} {:>7} {:>6} {:>5}",
+        "step", "open", "oldest", "in6h", "out6h", i, o, "p50", "p90"
     );
     for r in &rows {
         println!(
-            "{:<8} {:>5} {:>7} {:>6} {:>7} {:>6} {:>5}",
+            "{:<8} {:>5} {:>7} {:>5} {:>6} {:>6} {:>7} {:>6} {:>5}",
             r.step,
             if r.step == "done" {
                 "-".into()
@@ -382,14 +491,25 @@ pub fn print(p: &crate::config::Profile, json: bool) -> anyhow::Result<i32> {
                 r.open.to_string()
             },
             cell(r.oldest_min),
+            r.in_6h,
+            r.out_6h,
             r.in_24h,
             r.out_24h,
             cell(r.dwell_p50_min),
             cell(r.dwell_p90_min)
         );
     }
+    if let Some(d) = rows.iter().find(|r| r.step == "done") {
+        println!(
+            "done in the window: {} ok, {} failed",
+            d.done_ok.unwrap_or(0),
+            d.done_failed.unwrap_or(0)
+        );
+    }
     println!(
-        "minutes; open is what the record holds, from {}",
+        "minutes; window {} to {}; open is what the record holds at the end of it, from {}",
+        from.format("%Y-%m-%d %H:%M"),
+        to.format("%Y-%m-%d %H:%M"),
         events
             .first()
             .map_or("-", |e| e.ts.get(..16).unwrap_or(&e.ts))
@@ -421,6 +541,15 @@ mod tests {
 
     fn now() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-11-05T20:00:00-08:00").unwrap()
+    }
+
+    /// The default window: the 24 hours before `now()`.
+    fn run(events: &[Event]) -> Vec<Row> {
+        replay(events, now() - Duration::hours(24), now())
+    }
+
+    fn at(ts: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(&format!("2026-11-05T{ts}:00-08:00")).unwrap()
     }
 
     fn get<'a>(rows: &'a [Row], s: &str) -> &'a Row {
@@ -464,7 +593,7 @@ mod tests {
                 None,
             ),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.in_24h, inbox.out_24h), (0, 1, 1));
         assert_eq!(inbox.dwell_p50_min, Some(20));
@@ -527,7 +656,7 @@ mod tests {
             ev("11:02", "dropped", "ar", "", "#agent close ar-1869"),
             ev("12:00", "added", "outbox", "", "still waiting #p:ar"),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.in_24h, inbox.out_24h), (1, 3, 2));
         assert_eq!(get(&rows, "backlog").open, 1);
@@ -584,7 +713,7 @@ mod tests {
                 None,
             ),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.out_24h), (0, 2));
     }
@@ -608,7 +737,7 @@ mod tests {
             ev("10:03", "added", "outbox", "", "two"),
             ev("10:04", "refused", "outbox", "", "two"),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         assert_eq!(get(&rows, "inbox").open, 2);
     }
 
@@ -621,7 +750,7 @@ mod tests {
             Some("old"),
             Some("waiting -> done (ok)"),
         )];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let w = get(&rows, "waiting");
         assert_eq!((w.out_24h, w.dwell_n, w.open), (1, 0, 0));
     }
@@ -642,7 +771,7 @@ mod tests {
                 None,
             ),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let b = get(&rows, "backlog");
         assert_eq!((b.open, b.out_24h, b.dwell_p90_min), (0, 1, Some(30)));
         // The writer's own item is not a subject of a row write.
@@ -678,7 +807,7 @@ mod tests {
             None,
         ));
         events.extend(flow("ucp-2", "filed", Some("fleet-bench")));
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let b = get(&rows, "backlog");
         assert_eq!((b.in_24h, b.out_24h, b.open), (1, 1, 0));
         assert_eq!(get(&rows, "running").in_24h, 2);
@@ -737,7 +866,7 @@ mod tests {
                 Some("checks: Checks"),
             ),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let done = get(&rows, "done");
         assert_eq!(
             (
@@ -793,20 +922,17 @@ mod tests {
             Some("ship"),
             None,
         );
-        let rows = replay(
-            &[
-                failed("10:00", "ship"),
-                failed("10:30", "other"),
-                merged.clone(),
-            ],
-            now(),
-        );
+        let rows = run(&[
+            failed("10:00", "ship"),
+            failed("10:30", "other"),
+            merged.clone(),
+        ]);
         let done = get(&rows, "done");
         assert_eq!(
             (done.problems_n, done.problems[0].subject.as_str()),
             (1, "other")
         );
-        let rows = replay(&[merged, failed("12:00", "ship")], now());
+        let rows = run(&[merged, failed("12:00", "ship")]);
         assert_eq!(get(&rows, "done").problems_n, 1);
     }
 
@@ -819,7 +945,7 @@ mod tests {
             item_ev("12:00", "item-moved", "done", "d", "running -> done (ok)"),
             item_ev("12:30", "dropped", "", "e", "dup:ar-1"),
         ];
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let running = get(&rows, "running");
         assert_eq!((running.problems_n, running.problems[0].n), (1, 2));
         assert!(rows
@@ -834,7 +960,7 @@ mod tests {
         a.ts = "2026-11-05T10:30:00-07:00".into();
         let mut b = item_ev("10:00", "reaped", "", "newer", "item was running");
         b.ts = "2026-11-05T10:00:00-08:00".into();
-        let rows = replay(&[a, b], now());
+        let rows = run(&[a, b]);
         assert_eq!(get(&rows, "running").problems[0].subject, "newer");
     }
 
@@ -852,12 +978,111 @@ mod tests {
                 "item was running",
             ));
         }
-        let rows = replay(&events, now());
+        let rows = run(&events);
         let running = get(&rows, "running");
         assert_eq!(
             (running.problems_n, running.problems.len()),
             (MAX_PROBLEMS + 5, MAX_PROBLEMS)
         );
         assert!(running.problems.iter().all(|p| p.subject != "b"));
+    }
+
+    /// A queued item moved to running at 10:00 (waited since 09:00), another queued at 12:00.
+    fn window_events() -> Vec<Event> {
+        let q = |ts, item, to, why: Option<&str>| {
+            with(
+                ev(
+                    ts,
+                    if why.is_some() {
+                        "item-moved"
+                    } else {
+                        "item-added"
+                    },
+                    "x",
+                    to,
+                    "t",
+                ),
+                None,
+                Some(item),
+                why,
+            )
+        };
+        vec![
+            q("09:00", "a", "queued", None),
+            q("10:00", "a", "running", Some("queued -> running (ok)")),
+            q("12:00", "b", "queued", None),
+            q("12:30", "b", "running", Some("queued -> running (ok)")),
+        ]
+    }
+
+    #[test]
+    fn a_window_in_the_past_counts_its_events_and_holds_the_state_at_its_end() {
+        let rows = replay(&window_events(), at("09:30"), at("11:00"));
+        let (queued, running) = (get(&rows, "queued"), get(&rows, "running"));
+        // Only the 10:00 move is in the window; b's 12:00 add and 12:30 move are later.
+        assert_eq!((queued.in_24h, queued.out_24h), (0, 1));
+        assert_eq!((running.in_24h, running.open), (1, 1));
+        assert_eq!(running.oldest_min, Some(60));
+        assert_eq!(queued.open, 0);
+        assert_eq!(running.items, vec!["a".to_string()]);
+        // The queue wait of a began before the window, but the move out is inside it.
+        assert_eq!(queued.dwell_p50_min, Some(60));
+    }
+
+    #[test]
+    fn the_hour_figures_measure_back_from_the_end_and_stop_at_the_start() {
+        let events = window_events();
+        let rows = replay(&events, at("00:00"), at("13:00"));
+        let running = get(&rows, "running");
+        assert_eq!((running.in_1h, running.in_6h, running.in_24h), (1, 2, 2));
+        let queued = get(&rows, "queued");
+        assert_eq!((queued.in_1h, queued.in_6h, queued.in_24h), (0, 2, 2));
+        // A window of two hours clamps the 6h figure to it.
+        let rows = replay(&events, at("11:00"), at("13:00"));
+        let queued = get(&rows, "queued");
+        assert_eq!((queued.in_6h, queued.in_24h), (1, 1));
+    }
+
+    #[test]
+    fn done_splits_its_arrivals_into_ok_and_failed() {
+        let done = |ts, item, why| {
+            with(
+                ev(ts, "item-moved", "x", "done", "t"),
+                None,
+                Some(item),
+                Some(why),
+            )
+        };
+        let events = vec![
+            done("09:00", "old", "running -> done (ok)"),
+            done("12:00", "a", "running -> done (ok)"),
+            done("13:00", "b", "running -> done (failed)"),
+            done("14:00", "c", "running -> done (ok)"),
+        ];
+        let rows = replay(&events, at("10:00"), at("13:30"));
+        let d = get(&rows, "done");
+        assert_eq!((d.done_ok, d.done_failed, d.in_24h), (Some(1), Some(1), 2));
+        assert_eq!(get(&rows, "queued").done_ok, None);
+        let rows = run(&[]);
+        assert_eq!(get(&rows, "done").done_ok, Some(0));
+    }
+
+    #[test]
+    fn a_step_window_needs_steps() {
+        let parse = |a: &[&str]| {
+            <crate::Cli as clap::Parser>::try_parse_from(["notes", "log"].iter().chain(a))
+        };
+        assert!(parse(&["--from", "2026-11-24"]).is_err());
+        assert!(parse(&["--to", "2026-11-24"]).is_err());
+        assert!(parse(&["--steps", "--from", "2026-11-24", "--to", "2026-11-25"]).is_ok());
+        assert!(parse(&["--steps", "--from", "later"]).is_err());
+    }
+
+    #[test]
+    fn a_window_is_an_rfc3339_time_or_a_day() {
+        assert!(parse_when("2026-11-24T10:00:00-08:00").is_ok());
+        assert!(parse_when("2026-11-24").is_ok());
+        assert!(parse_when("yesterday").is_err());
+        assert!(parse_when("2026-13-45").is_err());
     }
 }

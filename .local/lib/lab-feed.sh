@@ -57,7 +57,7 @@
 # them apart lets a consumer date the narrative and make the rot visible.
 #
 # There is deliberately NO "open version" field. The version a project is WORKING ON
-# is `notes projects` column 4 (projects.rs::open_version), which reads the sheet's
+# is `notes projects` column 4 (projects/versions.rs::open_version), which reads the sheet's
 # `Version:` line and falls back to the next patch above the highest recorded version
 # when there is none. A `grep '^Version:'` here would be a second, weaker
 # implementation of that rule — and would disagree on every project whose sheet has no
@@ -237,7 +237,7 @@ lab_feed_gist() {
 
 # lab_front_page <project-dir> -> the file the project declares ITSELF on.
 #
-# notes answers (`notes projects --front-page`, projects.rs::front_page): the working sheet,
+# notes answers (`notes projects --front-page`, projects/fields.rs::front_page): the working sheet,
 # else, for a game its parent versions, its README, else the summary. `notes projects --stage`
 # writes to that file, so a reader looking at any other would report a stage nobody set. A
 # copy of the rule kept here missed the version-parent case and read summary.md for every

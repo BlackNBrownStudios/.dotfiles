@@ -29,7 +29,7 @@ ARTIFACTS := $(HERE)artifacts
 BATS_FLAGS ?= --print-output-on-failure --timing
 
 # JUNIT=1 (CI sets it) makes each bats run also write a JUnit report.xml under
-# artifacts/junit/<run>/, which tests.yml uploads and its report job draws per test.
+# artifacts/junit/<run>/, which tests.yml uploads and its gate job draws per test.
 # Any other value, 0 included, leaves it off.
 JUNIT ?=
 junit_on  = $(filter 1,$(JUNIT))
@@ -49,7 +49,7 @@ help:
 	@echo ""
 	@echo "host-safe (no tmux server started):"
 	@echo "  make test-pr      the files the PR gate picks for this change (PR_BASE=<rev>, default the merge-base with origin/main)"
-	@echo "  make test-fast    unit + integ, every file (a push to main and the Monday schedule run it; CI shards it: shard.sh)"
+	@echo "  make test-fast    unit + integ, every file (the daily schedule and a manual run run it; CI shards it: shard.sh)"
 	@echo "  make test-files   FILES=... only these (CI's shards call it)"
 	@echo "  make test-unit    sourced-function tests"
 	@echo "  make test-integ   --verb contract tests"

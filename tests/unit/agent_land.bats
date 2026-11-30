@@ -22,6 +22,18 @@ load 'agent_land/common'
   assert_output 0
 }
 
+@test "a worktree list longer than the pipe buffer after the match: still names the PR's worktree, not a silent 141 (ar-6685)" {
+  printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
+  printf 'pr-42\n' >"$NOTES_FIXTURE/head.ref"
+  {
+    printf '%s\n' 'worktree /srv/wt/r-pr-42' 'HEAD aaaaaaaabbbbbbbb' 'branch refs/heads/pr-42' ''
+    for i in $(seq 1 4000); do printf '%s\n' "worktree /srv/wt/pad-$i" 'HEAD cccccccc' "branch refs/heads/pad-$i" ''; done
+  } >"$NOTES_FIXTURE/worktree.list"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "run from the PR's checkout: /srv/wt/r-pr-42"
+}
+
 @test "head differs in the PR's own checkout (unpushed or unpulled): says push or pull, not run from here" {
   printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
   printf '%s\n' 'worktree /srv/here' 'HEAD 0123456789abcdef' 'branch refs/heads/pr-42' >"$NOTES_FIXTURE/worktree.list"
@@ -441,7 +453,8 @@ pick_fixture() {
 #!/usr/bin/env bash
 d=$(dirname "$0")
 [ ! -f "$d/pick.fail" ] || exit 1
-if [ -n "${PICK_CHANGED+x}" ]; then
+# The base's side is the call whose PICK_CHANGED is the base's files (base.files, else diff.status).
+if [ -n "${PICK_CHANGED+x}" ] && [ "$PICK_CHANGED" = "$(cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null)" ]; then
   [ ! -f "$d/theirs.full" ] || echo "$1: all 9 files (full: the change touches the test harness)" >&2
   cat "$d/theirs.$1" 2>/dev/null
 else cat "$d/mine.$1" 2>/dev/null; fi
@@ -487,7 +500,8 @@ EOS
   pick_fixture
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
   printf '%s\n' docs/x.md >"$NOTES_FIXTURE/base.files"
-  printf '%s\n' docs/x.md >"$NOTES_FIXTURE/head.files"
+  # A second file, so the head's list is not the base's, which is how the stub picker tells the sides.
+  printf '%s\n' docs/x.md docs/y.md >"$NOTES_FIXTURE/head.files"
   run "$LAND" 42 --item ship
   assert_line 'fetch: origin/main moved on by 1 and none of it can affect a test the head'"'"'s own run picked, but it changes files the head changes (docs/x.md); merging it up and re-checking'
   refute_output --partial 'landing that green head behind it'
@@ -864,6 +878,7 @@ git fetch -q origin
 git rev-list --count HEAD..origin/main
 git rev-parse HEAD
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef
 gh pr view 42 --json state -q .state
 gh pr view 42 --json body -q .body

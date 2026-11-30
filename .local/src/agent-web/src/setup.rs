@@ -28,9 +28,11 @@ pub async fn new_key(State(s): State<Shared>, headers: HeaderMap) -> Response {
     rotate(signed_in, &auth::widget_token_path())
 }
 
-/// A signed-out visit goes to `/`, the sign-in page with the Forgejo button and the key form.
+/// A signed-out visit goes to `/`, the sign-in page with the Forgejo button and the key form,
+/// with `?next=` this page, so either sign-in comes back here.
 fn to_sign_in() -> Response {
-    (StatusCode::SEE_OTHER, [(header::LOCATION, "/")]).into_response()
+    let to = format!("/?next={}", auth::pct_encode(PATH));
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
 }
 
 fn show(signed_in: bool, base: &str, key_file: &Path) -> Response {
@@ -146,10 +148,10 @@ mod tests {
         let file = dir.join("widget.token");
         let r = show(false, BASE, &file);
         assert_eq!(r.status(), StatusCode::SEE_OTHER);
-        assert_eq!(location(&r), Some("/"));
+        assert_eq!(location(&r), Some("/?next=%2Fwidget%2Fsetup"));
         let r = rotate(false, &file);
         assert_eq!(r.status(), StatusCode::SEE_OTHER);
-        assert_eq!(location(&r), Some("/"));
+        assert_eq!(location(&r), Some("/?next=%2Fwidget%2Fsetup"));
         assert!(!file.exists());
         let _ = std::fs::remove_dir_all(dir);
     }

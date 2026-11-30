@@ -500,3 +500,26 @@ load 'fleet_dispatch/run'
   [ -n "$(qitem running fix-menu)" ] || fail "the claude item behind it did not start"
   assert_equal "$(outcome)" WORKED
 }
+
+@test "a run pass says one pass steps line naming the reap's steps and the pass's, which add up to its total (ar-6530)" {
+  game_ready
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(grep -c 'pass steps: ' <<<"$output")" 1
+  line=$(grep 'pass steps: ' <<<"$output")
+  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap sessions' 'reap replays' 'reap orphans' \
+      'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
+      exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
+    [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
+  done
+  # The line is on stderr, which fleet-bench triage greps with TRIAGE_ERR_RE: a step name that matches it
+  # files a false red (K0u6wr, "reap failed rows"). Step labels differ from their function names for this.
+  err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/bin/fleet-bench")
+  [[ -n "$err_re" ]] || fail "could not read TRIAGE_ERR_RE's default from fleet-bench"
+  ! grep -qiE -- "$err_re" <<<"$line" || fail "a step name matches fleet-bench's TRIAGE_ERR_RE: $line"
+  sum=$(grep -oE '[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
+  total=$(sed -E 's/.*; ([0-9]+)s in all$/\1/' <<<"$line")
+  # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
+  [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"
+}

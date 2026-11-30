@@ -347,23 +347,46 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_equal "$stderr" ''
 }
 
-@test "git_first_tag: the oldest tag of the line that holds the commit, by creation; none yet is empty" {
+@test "git_first_tags: each commit's oldest tag of the line, by creation, from one walk; none yet is bare" {
   # at <epoch> <tag>: an annotated tag made at that time, so creation order is not version order
   at() { GIT_COMMITTER_DATE="@$1 +0000" git -C "$REPO" tag -a -m "$2" "$2"; }
-  commit a; at 1000 app-v1.0.0
+  commit a; at 1000 app-v1.0.0; base=$(git -C "$REPO" rev-parse HEAD)
   commit b; sha=$(git -C "$REPO" rev-parse HEAD)
   at 2000 other-v9.0.0
-  commit c; at 3000 app-v1.1.0-rc1
+  # a side line tagged before the main line's next release holds only its own commit
+  git -C "$REPO" checkout -qb side "$base"; commit s; side=$(git -C "$REPO" rev-parse HEAD); at 2500 app-v1.0.1-hotfix
+  git -C "$REPO" checkout -q -; commit c; at 3000 app-v1.1.0-rc1
   at 4000 app-v1.1.0
+  # a tag naming a tree holds no commit, and must not fail the walk
+  git -C "$REPO" tag app-v0.0.0-tree "$(git -C "$REPO" rev-parse 'HEAD^{tree}')"
   commit d; late=$(git -C "$REPO" rev-parse HEAD)
-  run git_first_tag "$REPO" app 1 '' "$sha"
-  assert_output 'app-v1.1.0-rc1 3000'
-  # NEGATIVE CONTROL: a sibling product's tag that holds it first is not this line's release
-  run git_first_tag "$REPO" app 1 '' "$sha"
-  refute_output --partial other-v9.0.0
-  run git_first_tag "$REPO" app 1 '' "$late"
+  run git_first_tags "$REPO" app 1 '' "$sha" "$late" "$base" "$side" "$sha"
   assert_success
-  assert_output ''
+  assert_line --index 0 "$sha app-v1.1.0-rc1 3000"
+  assert_line --index 1 "$late"
+  assert_line --index 2 "$base app-v1.0.0 1000"
+  assert_line --index 3 "$side app-v1.0.1-hotfix 2500"
+  assert_line --index 4 "$sha app-v1.1.0-rc1 3000"
+  # NEGATIVE CONTROL: a sibling product's tag that holds it first is not this line's release
+  refute_output --partial other-v9.0.0
+  # the walk answers what a `tag --contains` per commit does, the read it replaces
+  local c want
+  for c in "$base" "$sha" "$side" "$late"; do
+    want=$(git -C "$REPO" tag --list 'app-v*' --contains "$c" --sort=creatordate --format='%(refname:short) %(creatordate:unix)' | head -1)
+    assert_equal "$(git_first_tags "$REPO" app 1 '' "$c")" "$c${want:+ $want}"
+  done
+  # a subtracted tag is not the line's, so the next one holds the commit
+  run git_first_tags "$REPO" app 1 'app-v* !app-v1.1.0-rc1' "$sha"
+  assert_output "$sha app-v1.1.0 4000"
+  # a project with no tag line yet holds nothing, under set -u as release-state runs it
+  run bash -uc 'source "$1"; git_first_tags "$2" nosuch 1 "" "$3"' _ "$GIT_RELEASE_LIB" "$REPO" "$sha"
+  assert_success
+  assert_output "$sha"
+  # a short sha or no checkout is a failed read, never "not released"
+  run git_first_tags "$REPO" app 1 '' "${sha:0:12}"
+  assert_failure
+  run git_first_tags "$BATS_TEST_TMPDIR/none" app 1 '' "$sha"
+  assert_failure
 }
 
 @test "git_tag_changes: PR-numbered subjects between two tags, under a path filter" {

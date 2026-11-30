@@ -56,7 +56,7 @@ function alertsFold(k, title, n, level, inner) {
 }
 
 const ALERT_HUE = { red: "bad", warn: "warn", ok: "ok", nodata: "" };
-const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "ALL CLEAR", nodata: NO_DATA.toUpperCase() };
+const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "NONE FIRING", nodata: NO_DATA.toUpperCase() };
 // A health chip's level as Home's strip words it.
 const HEALTH_WORD = { red: "RED", warn: "WARN", ok: "OK", nodata: NO_DATA.toUpperCase() };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.

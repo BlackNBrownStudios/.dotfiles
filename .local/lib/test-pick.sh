@@ -15,6 +15,9 @@ _test_pick_names() {
   _TEST_PICK_NAMES_FOR="$1"
   local shared
   shared="$(git -C "$_TEST_PICK_REPO" ls-files 2>/dev/null | grep -v '^tests/' | sed 's#.*/##' | grep -E '.\.' | sort | uniq -d)"
+  # The extensionless files under a bin/ directory, the commands, for _test_pick_bare: a data file
+  # with no extension (a `canary-lanes` list, a Brewfile) is read by name, so it is never text.
+  _TEST_PICK_BARE="$({ grep -E '(^|/)bin/' <<<"$1" || true; } | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } | { grep -v '\.' || true; })"
   # The words as one ERE alternation, bounded by anything but a name character: `-` counts as
   # part of the name, so agentctl is not a word of agentctl-run.
   _TEST_PICK_WORDS="$(grep -v '^$' <<<"$1" | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } |
@@ -50,16 +53,19 @@ _test_pick_aliases() {
 }
 
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed
-# .local/lib/*.sh added, to any depth (a lib that sources a lib): a test names release-state, not
-# store-auth.sh, so a change to .local/lib/store-auth.sh picked none of store_sales, release_state
-# or store_reviews (ar-2508). A source line is an uncommented `. <path>` or `source <path>` that
+# .local/lib/*.sh or tool-folder .local/src/<tool>/lib/*.sh added, to any depth (a lib that sources
+# a lib), plus each .local/bin link to a tool's entry point among them: a test names release-state,
+# not store-auth.sh, so a change to .local/lib/store-auth.sh picked none of store_sales,
+# release_state or store_reviews (ar-2508), and a change to .local/src/agent-run/lib/role.sh picked
+# no agent_run test (ar-6689). A source line is an uncommented `. <path>` or `source <path>` that
 # names the lib's basename; the result is _TEST_PICK_EXT, built once per change list. Limits: it
 # reads the working tree, and a lib sourced through a variable or a glob is not seen.
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "$1" ] && return 0
   _TEST_PICK_EXT_FOR="$1" _TEST_PICK_EXT="$1"
   local libs seen="" new f
-  new="$(grep -E '^\.local/lib/[^/]+\.sh$' <<<"$1" | sed 's#.*/##')" || true
+  local _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+/lib)/[^/]+\.sh$'
+  new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" | sed 's#.*/##')" || true
   while [ -n "$new" ]; do
     seen+="$new"$'\n'
     local -a args=()
@@ -79,16 +85,27 @@ _test_pick_expand() {
               off = k
             }
           } }' | sort -u)" || true
-    _TEST_PICK_EXT="$(printf '%s\n%s\n' "$_TEST_PICK_EXT" "$libs" | grep -v '^$' | sort -u)"
+    _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$libs" "$(_test_pick_links "$libs")" | grep -v '^$' | sort -u)"
     # The next round: dependents that are libs themselves and were not looked up yet.
-    new="$(grep -E '^\.local/lib/[^/]+\.sh$' <<<"$libs" | sed 's#.*/##' | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
+    new="$(grep -E "$_TEST_PICK_LIB_RE" <<<"$libs" | sed 's#.*/##' | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
+  done
+}
+
+# _test_pick_links <paths>: each .local/bin symlink whose target is one of the .local/src paths
+# given, since a test may name the command on PATH and not the tool folder's entry point.
+_test_pick_links() {
+  grep -q '^\.local/src/' <<<"$1" || return 0
+  local l
+  for l in "$_TEST_PICK_REPO"/.local/bin/*; do
+    [ -L "$l" ] || continue
+    grep -qxF "$(realpath -m --relative-to="$_TEST_PICK_REPO" "$l")" <<<"$1" && echo ".local/bin/${l##*/}"
   done
 }
 
 # test_picked <changed paths, one a line> <test path, repo-relative>, the test's text on stdin:
 # status 0 when that test is picked. A test is picked when it or a file it loads from beside it
-# changed, or it names a script that sources a changed .local/lib/*.sh (_test_pick_expand), or its text with what it loads names a changed file's basename (not as a stub or a
-# directory) or a directory a changed file sits under as `<dir>/` or `<dir>/*...` (a glob such as
+# changed, or it names a script that sources a changed .local/lib/*.sh (_test_pick_expand), or its text with what it loads names a changed file's basename (not as a stub, a fake written by redirect, an
+# assertion's expected text, an argument or a stem, or a directory) or a directory a changed file sits under as `<dir>/` or `<dir>/*...` (a glob such as
 # `.claude/hooks/stop-post.d/*.sh`), or a script it runs as `$REPO_ROOT/<path>` (or through a
 # helper's variable for one) names a changed path in its code, or a test-side file it runs as
 # `$BATS_TEST_DIRNAME/../<dir>/<file>` changed or names that directory, or it names a changed fixture
@@ -118,6 +135,107 @@ _test_pick_unstub() {
     }
     print head out body tail
   }'
+}
+
+# _test_pick_unfake: stdin to stdout without the two kinds of line whose script names are text, not a
+# use: an assertion's expected text (`assert_output 'DONE ... until fleet-dispatch reap closes it'`,
+# the words a report prints or a stub's call log records) when it runs no command ($( or a backtick),
+# and a fake written by redirect (`printf '...' > "$SANDBOX/bin/<name>"`, `cat > "$SANDBOX/bin/<name>" <<EOF`),
+# or the `chmod +x` of one, which shadows <name> as `stub <name>` does (_test_pick_unstub): the uses
+# of <name> before the target go, and every `$VAR/bin/<name>` path after it (the `chmod +x` after the
+# write); a use after the target (`> $SANDBOX/bin/x && x kick`) and another path stay. agent_land/common.bash writes a fleet-dispatch
+# fake for every test, so a fleet-dispatch change picked all 114 tests of agent_land_part2.bats, and
+# fleet_sessions.bats asserts one sentence that names it (item ci-pr-shard-demand).
+_test_pick_unfake() {
+  awk '{
+    if ($0 ~ /^[[:space:]]*(assert_(output|line|equal|called|not_called)|refute_(output|line))([[:space:]]|$)/ && $0 !~ /\$\(|`/) next
+    if (match($0, />>?[[:space:]]*"?[^[:space:]">]*\/bin\/[A-Za-z0-9._-]+"?/)) {
+      name = substr($0, RSTART, RLENGTH)
+      rest = substr($0, 1, RSTART - 1); tl = substr($0, RSTART + RLENGTH)
+    } else if ($0 ~ /^[[:space:]]*chmod[[:space:]]/ && match($0, /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\/bin\/[A-Za-z0-9._-]+/)) {
+      name = substr($0, RSTART, RLENGTH)
+      rest = substr($0, 1, RSTART - 1); tl = substr($0, RSTART + RLENGTH)
+    } else { print; next }
+    sub(/"$/, "", name); sub(/.*\//, "", name); out = ""
+    re = name; gsub(/\./, "\\.", re)
+    gsub("\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?/bin/" re "\"?", " ", tl)
+    while ((n = index(rest, name)) > 0) {
+      pre = substr(rest, n - 1, 1); post = substr(rest, n + length(name), 1)
+      if (n > 1 && pre ~ /[A-Za-z0-9_.\/-]/ || post ~ /[A-Za-z0-9_.\/-]/) out = out substr(rest, 1, n + length(name) - 1)
+      else out = out substr(rest, 1, n - 1)
+      rest = substr(rest, n + length(name))
+    }
+    print out rest " " tl
+  }'
+}
+
+# _test_pick_bare: stdin to stdout without each use of a changed command (_TEST_PICK_BARE) that is
+# text, not a run of it: the name as an argument (`--by fleet-dispatch`, `echo "fleet-dispatch: ..."`,
+# `run_row <date> fleet-dispatch BLOCKED`), or as the stem of another file (`fleet-dispatch.conf`).
+# A bare name runs when it starts a command: first on its line or after `|`, `;`, `&`, `(`, `{`,
+# a backtick or `!`, after `run` (and its flags), `exec`, `env`, `bash`, `source`, `timeout`, `then`
+# and the other words that put a command next (the list below), after a `VAR=value` prefix, as the
+# value of an assignment (`FD=fleet-dispatch`), or as the first word of a quoted body (`stub x
+# 'fleet-dispatch kick'`, `bash -c 'fleet-dispatch kick'`). A name after a `/` is a path and stays,
+# and so does every name on a `for` line or an array line, where the list is run later. Without
+# this, 35 tests of 24 files that print `fleet-dispatch` as a runner name, a `--by` value or a
+# report sentence ran on every fleet-dispatch change: 1,400 of the 6,445 predicted seconds of #3988
+# (item ci-pr-shard-demand). A command a helper takes by name (`as_caller <name>`, `run_guard`) is text too: both
+# are fakes named after the caller, not runs.
+_test_pick_bare() {
+  [ -n "$_TEST_PICK_BARE" ] || { cat; return 0; }
+  PICK_BARE=$_TEST_PICK_BARE awk 'BEGIN {
+      n = split(ENVIRON["PICK_BARE"], nm, "\n"); for (i = 1; i <= n; i++) if (nm[i] != "") set[nm[i]] = 1
+      split("run exec env then do else elif if while until command time timeout nohup sudo xargs bash sh source . eval watch setsid nice stdbuf flock && || !", w, " ")
+      for (i in w) wr[w[i]] = 1
+    }
+    function runs(pre,   q, k, t, last, adj, j, w1) {
+      adj = 0; q = pre
+      if (substr(q, length(q), 1) ~ /["'"'"']/) { adj = 1; q = substr(q, 1, length(q) - 1) }
+      sub(/[[:space:]]+$/, "", q)
+      if (q == "" || q ~ /[|&;({`!=)]$/) return 1
+      k = split(q, t, /[[:space:]]+/); last = t[k]; sub(/^["'"'"'(]+/, "", last)
+      if (last in wr || last ~ /^-[0-9]+$|^--separate-stderr$|^--keep-empty-lines$/) return 1
+      # A wrapper keeps its own arguments before the command: `timeout 10 X`, `nice -n 5 X`, `sudo -u u X`.
+      for (j = k; j >= 1; j--) {
+        w1 = t[j]; sub(/^["'"'"'(]+/, "", w1)
+        if (w1 in wr) return 1
+        if (w1 ~ /^-/ || w1 ~ /^[0-9][0-9a-z.]*$/ || (j > 1 && t[j - 1] ~ /^-[A-Za-z]$/)) continue
+        break
+      }
+      if (adj && (last == "-c" || q ~ /^[[:space:]]*stub[[:space:]]+[^[:space:]]+$/)) return 1
+      if (!adj && last ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return 1
+      return 0
+    }
+    {
+      line = $0
+      if (line ~ /^[[:space:]]*for[[:space:]]|=\(/) { print; next }
+      rest = line; off = 0; out = ""
+      while (match(rest, /[A-Za-z0-9_][A-Za-z0-9_-]*/)) {
+        tok = substr(rest, RSTART, RLENGTH); pre = substr(line, 1, off + RSTART - 1)
+        post = substr(rest, RSTART + RLENGTH, 2); pc = substr(pre, length(pre), 1)
+        keep = 1
+        if ((tok in set) && pc != ".") {
+          if (post ~ /^\.[A-Za-z0-9]/) keep = 0
+          else if (pc != "/" && post !~ /^[\/@]/ && !runs(pre)) keep = 0
+        }
+        out = out substr(rest, 1, RSTART - 1) (keep ? tok : "")
+        off += RSTART + RLENGTH - 1; rest = substr(rest, RSTART + RLENGTH)
+      }
+      print out rest
+    }'
+}
+
+# _test_pick_hop_readable <path>: whether the one-level script hop may read <path> through
+# uncomment, whose awk runs per character. Only a small text file: session_send.bats names the
+# git-ignored 28 MB .local/src/agent-panel/target/debug/agent-panel, and pick.sh ui spun on it for
+# hours (ar-6686). A script is far under the cap; a binary has a NUL in its first block. LC_ALL=C
+# makes grep -I mean NUL only, not invalid UTF-8 (a script with a stray Latin-1 byte stays read).
+_TEST_PICK_HOP_MAX=${_TEST_PICK_HOP_MAX:-1048576}
+_test_pick_hop_readable() {
+  [ -f "$1" ] || return 1
+  [ "$(wc -c <"$1")" -le "$_TEST_PICK_HOP_MAX" ] || return 1
+  LC_ALL=C grep -qI . "$1"
 }
 
 # _test_pick_otherdir: stdin to stdout without each changed word that ends a path in another
@@ -151,7 +269,7 @@ _test_pick_otherdir() {
 
 # _test_pick_path_named <changed> <text>: status 0 when the text names a changed shared basename as
 # `<parent>/<name>`, other than as the tail of a longer path that is a tracked file which did not
-# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects.rs, so a change to
+# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects/shape.rs, so a change to
 # hub-core's or agent-web's src/projects.rs picked every fleet_dispatch*.bats file (ar-3036).
 _test_pick_path_named() {
   local tok c f other
@@ -250,12 +368,12 @@ test_picked() {
   # names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
   # by path, so #2127's worktree.sh change was not picked and went red on main (ar-4309). Only a
   # changed path with a directory in it counts there, never a bare name, so a script that runs
-  # fifty commands by name picks no more tests than before.
+  # fifty commands by name picks no more tests than before. A top-level tests/<name>.sh counts too.
   _test_pick_names "$1"
   if [ -n "$_TEST_PICK_HOP" ]; then
     while read -r ref; do
-      case $ref in tests/* | '') continue ;; esac
-      [ -f "$_TEST_PICK_REPO/$ref" ] || continue
+      case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
+      _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
       # Not a pipe: grep -q stops at the first match, and under the callers' pipefail sed's SIGPIPE
       # on a large script would turn that match into a failure.
       grep -qE "$_TEST_PICK_HOP" <(uncomment <"$_TEST_PICK_REPO/$ref") && return 0
@@ -271,7 +389,7 @@ test_picked() {
   # picked every fleet_dispatch*.bats file on a store-sync change (ar-3036).
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$text" && return 0
   [ -n "$_TEST_PICK_WORDS" ] && grep -qE "$_TEST_PICK_WORDS" \
-    <(_test_pick_unstub <<<"$text" | uncomment | _test_pick_otherdir | sed -E 's/^@test[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"')//
+    <(_test_pick_unstub <<<"$text" | _test_pick_unfake | uncomment | _test_pick_otherdir | _test_pick_bare | sed -E 's/^@test[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"')//
       s/(^|[[:space:];&|(])stub[[:space:]]+[^[:space:]]+/\1stub/g; s#[A-Za-z0-9._-]+[/@]#/#g') && return 0
   # A fixture is data for the tests that name it, so a change under tests/fixtures/<top> picks
   # those, not the whole tier: a comms-lint fixture ran every file of both tiers (#3040, 6.3 min).

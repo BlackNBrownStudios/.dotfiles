@@ -569,7 +569,18 @@ so_forgejo_pr() {
 # PR #1521 (head 1fbd16c8) run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green
 # at 13:14:08, and agent-land refused a head whose newer run was green (2026-11-25, ar-5884). A failed
 # page fails the read, which callers retry as a lost one. After so_forgejo_auth.
+# Each entry keeps its context too, so pr-ci.sh's CI_JQ drops agent-land's REVIEW_CONTEXT verdict here
+# as it does on GitHub.
 so_forgejo_checks() {
+  local all
+  all=$(so_forgejo_statuses "$1" "$2") || return 1
+  jq -c 'map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
+    | group_by([.context, ._run]) | map(max_by(.id))
+    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, context, detailsUrl: .target_url})' <<<"$all"
+}
+# so_forgejo_statuses <repo> <sha> -> every commit status on <sha> as one JSON array, all pages; a failed
+# page fails the read. After so_forgejo_auth.
+so_forgejo_statuses() {
   local page=1 got all=''
   while :; do
     got="$(so_forgejo_get "$1" "commits/$2/statuses?limit=$SO_FORGEJO_PAGE&page=$page")" || return 1
@@ -577,9 +588,7 @@ so_forgejo_checks() {
     [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
   done
-  jq -cs 'add // [] | map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
-    | group_by([.context, ._run]) | map(max_by(.id))
-    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, detailsUrl: .target_url})' <<<"$all"
+  jq -cs 'add // []' <<<"$all"
 }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
@@ -633,43 +642,20 @@ so_repo_here() {
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
 # an <owner>/<repo>#<N> ref names, through the project map (one project spans repos: agent-runtime
 # lands in .dotfiles, .dotfiles-private and home-config), else, for a bare number, the project's own.
-# Needs project-name.sh, which each caller sources.
+# A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
+# with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
+# same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
+# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
+  local dir repo r
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
-  project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')"
-}
-
-# so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:
-# each of the checkout's remotes) whose URL is on a host so_forgejo_hosts lists; rc 1 when none is.
-so_forgejo_remote() {
-  local dir="$1" name url host hosts
-  shift
-  hosts=" $(so_forgejo_hosts) "
-  [ -n "${hosts// /}" ] || return 1
-  # shellcheck disable=SC2046 # one remote name a word
-  [ $# -gt 0 ] || set -- $(git -C "$dir" remote 2>/dev/null)
-  for name; do
-    url="$(git -C "$dir" remote get-url "$name" 2>/dev/null)" || continue
-    host="$(url_host "$url")"
-    [ -n "$host" ] && [[ "$hosts" == *" $host "* ]] || continue
-    printf '%s %s/%s\n' "$name" "$host" "$(url_repo "$url")"
-    return 0
+  repo=${BASH_REMATCH[1],,}
+  dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
+  [ -n "$dir" ] || return 0
+  for r in $(git -C "$dir" remote 2>/dev/null); do
+    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
+    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
   done
-  return 1
-}
-
-# so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
-# forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
-# marker, forge_canonical, or its origin is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
-# other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
-so_forge_remote() {
-  local top
-  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=''
-  if forge_canonical "$top"; then
-    so_forgejo_remote "$1" || return 2
-  else
-    so_forgejo_remote "$1" origin || return 1
-  fi
 }
 
 # so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO
@@ -759,14 +745,6 @@ so_forgejo_get() {
   return 1
 }
 
-# so_forgejo_hosts - the Forgejo hosts a lookup may send the token to, space-separated:
-# SO_FORGEJO_HOSTS when set (even empty), else the private nightly-measure runner conf's. A host
-# comes from transcript text, so one not listed is never called.
-so_forgejo_hosts() {
-  if [ -n "${SO_FORGEJO_HOSTS+set}" ]; then printf '%s' "$SO_FORGEJO_HOSTS"; return; fi
-  ( . "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/nightly-measure.conf" 2>/dev/null
-    printf '%s' "${SO_FORGEJO_HOSTS:-}" ) || true
-}
 
 # so_pr_index FINAL_DAYS - stdin: the PR store's rows for ONE repo (`schedules-sync prs`). stdout:
 # {"<number>": {state, merged_at, merge_oid, reverted, links}}. links are the claude.ai/code session

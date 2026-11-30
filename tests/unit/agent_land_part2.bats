@@ -636,7 +636,8 @@ EOS
   assert_line "after-merge: .agent-land/after-merge line 'lonely/' names no step, skipped"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): $step (left by o/r#42)"
+  # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): $step (left by o/r#42)"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
@@ -668,7 +669,7 @@ EOS
   assert_success
   assert_line "after-merge: added $s: apply ansible to the hosts that run roles: ci-host time-sync"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): apply ansible to the hosts that run roles: ci-host time-sync (left by o/r#42)"
   run grep -cx 'Roles: ci-host time-sync' "$SANDBOX/aq.task"
   assert_output 1
   # a queued item naming both roles carries the next merge of either
@@ -755,6 +756,48 @@ EOS
   run agent-queue show ship --json
   assert_equal "$(jq -r '[.state, .partial, .pr, .merged] | join("|")' <<<"$output")" \
     'running|yes|o/p#1794 o/r#42|abcdef0123456789abcdef0123456789abcdef01 fedcba9876543210fedcba9876543210fedcba98'
+}
+
+@test "an earlier PR on Forgejo takes its merge commit from Forgejo, not gh, so a GitHub PR's final landing closes the item" {
+  # NEGATIVE CONTROL: before ar-6805 this failed "gh pr view o/hc#1641: Could not resolve to a PullRequest",
+  # since gh asked the GitHub mirror for a Forgejo PR (ar-4011's home-config #1641 and #1422, 2026-11-30).
+  forgejo
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n --arg hc "$SANDBOX/hc" '{paths: {($hc): "hc"}}' >"$PROJECT_MAP_FILE"
+  printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
+  printf 'https://forgejo.example/o/hc.git\n' >"$NOTES_FIXTURE/forgejo.url"
+  echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
+  agent-queue set ship pr=o/hc#1641 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep -c '^gh pr view 1641' "$LOG"
+  assert_output 0
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .pr, .merged] | join("|")' <<<"$output")" \
+    'done|o/hc#1641 o/r#42|abcdef0123456789abcdef0123456789abcdef01 fedcba9876543210fedcba9876543210fedcba98'
+}
+
+@test "an earlier PR mapped to a checkout of another repo is read from the repo it names, never that checkout's forge" {
+  # The map sends o/hc to a Forgejo checkout whose remote is o/r: so_pr_dir maps a ref through its
+  # project, so a sibling repo's ref could read a same-numbered PR on the wrong forge (ar-6805 review).
+  forgejo
+  mkdir -p "$SANDBOX/hc/.forgejo/workflows"
+  : >"$SANDBOX/hc/.forgejo/workflows/mirror-to-github.yaml"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n --arg hc "$SANDBOX/hc" '{paths: {($hc): "hc"}}' >"$PROJECT_MAP_FILE"
+  printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/forgejo.url"
+  echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
+  agent-queue set ship pr=o/hc#1641 >/dev/null
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'queue item ship records o/hc#1641, which is OPEN'
+  run grep -c '^gh pr view 1641 -R o/hc ' "$LOG"
+  assert_output 1
+  run grep -c 'pulls/1641' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
 }
 
 @test "an earlier PR that is not merged refuses a final landing before the merge, leaving the PR and item untouched" {
@@ -845,7 +888,7 @@ EOS
   echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial 'queue item ship records o/p#1794, closed unmerged: drop it from'
+  assert_output --partial 'queue item ship records o/p#1794, closed unmerged or not found: drop it from'
   agent-queue set ship 'pr=o/p#1794 o/q#7' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$LAND" 42 --item ship
   assert_failure 2
@@ -1207,6 +1250,21 @@ EOS
   assert_output --partial 'item: tidy-loader done with pr:o/r#42'
   run agent-queue show tidy-loader --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
+}
+
+@test "a warning agent-queue show prints on stderr stays out of the item JSON: the landing still closes the item" {
+  item tidy-loader
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+[ "\$1" = show ] && echo "agent-queue: tidy-loader: a phase line it was filed for is gone from plan.md" >&2
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run "$LAND" 42 --item tidy-loader
+  assert_success
+  refute_output --partial 'parse error'
+  assert_output --partial 'item: tidy-loader done with pr:o/r#42'
 }
 
 @test "a lock that stays busy past every try fails the item step, naming the lock" {
@@ -1768,7 +1826,7 @@ EOF
   printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'is critical (the diff touches .local/lib/judge.sh, a Judge authority name in'
+  assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh, a Judge authority name in'
   assert_output --partial 'queued validate-crit-01234567'
   assert_equal "$(merges)" 0
   run agent-queue show validate-crit-01234567 --json
@@ -1814,10 +1872,11 @@ EOF
   assert_output 0
 }
 
-@test "validate: a pass verdict on this head from another agent's session merges" {
+@test "validate: a success review status on this head, from another agent's validate item, merges" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
-  vitem validate-crit-01234567 crit 'verdict: pass' 'verdict_head: 0123456789abcdef' 'sessions: s-validator' 'note: read the diff, tests green'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  review_json success 'validate-crit-01234567: read the diff, tests green'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_success
@@ -1826,21 +1885,84 @@ EOF
   assert_equal "$(merges)" 1
 }
 
-@test "validate: a fail verdict leaves the PR open and sends the author item back to the queue with the findings" {
+@test "validate: --verdict pass from the validate item's session posts the review status on HEAD, then lands" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
-  vitem validate-crit-01234567 crit 'verdict: fail' 'verdict_head: 0123456789abcdef' 'sessions: s-validator' 'note: judge_conf drops an empty override'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item crit
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
+  assert_success
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567'
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+  assert_equal "$(grep -c 'gh api repos/o/r/statuses/0123456789abcdef -X POST -f state=success -f context=review -f description=validate-crit-01234567: read the diff, tests green' "$LOG")" 1
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r .note <<<"$output")" 'read the diff, tests green'
+}
+
+@test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'judge_conf drops an empty override'
   assert_failure 1
   assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567; #42 stays open and crit is back in the queue'
   assert_equal "$(merges)" 0
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.context) \(.description)"' "$NOTES_FIXTURE/review.json")" 'failure review validate-crit-01234567: judge_conf drops an empty override'
   run agent-queue show crit --json
   assert_equal "$(jq -r .state <<<"$output")" queued
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
-@test "validate: a missing verdict, one from the author's own session or one no session gave fails closed" {
+@test "validate: a failure review status on this head refuses the merge" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  review_json failure 'validate-crit-01234567: judge_conf drops an empty override'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-01234567 failed #42 on 01234567 (judge_conf drops an empty override): a fix is a new head'
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: --verdict is refused from the wrong item, the author's session, no session, another head, or without --note" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial "--verdict comes from the session of crit's validate item (validate-crit-01234567), not crit"
+  CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'session s-author also worked crit: the verdict must come from another agent'
+  # no session id: validate_gate could not tell the verdict's session from the author's
+  CLAUDE_CODE_SESSION_ID='' AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial '--verdict needs CLAUDE_CODE_SESSION_ID'
+  run "$LAND" 42 --item crit --verdict pass
+  assert_failure 2
+  assert_output --partial '--verdict takes pass or fail, with --note'
+  run "$LAND" 42 --item crit --verdict maybe --note ok
+  assert_failure 2
+  run "$LAND" 42 --item crit --note ok
+  assert_failure 2
+  assert_output --partial '--note goes with --verdict'
+  fm crit 'validate: validate-crit-aaaaaaaa'
+  sed -i '0,/^validate: validate-crit-01234567$/{//d}' "$AGENT_QUEUE_DIR"/*/*-crit.md
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567'
+  run grep -c 'statuses/.* -X POST' "$LOG"
+  assert_output 0
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: a missing status, one naming another item, one from the author's session or one no session gave fails closed" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit
@@ -1848,21 +1970,56 @@ EOF
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'waits on validate-crit-01234567'
-  fm validate-crit-01234567 'verdict: pass' 'verdict_head: 0123456789abcdef' 'sessions: s-author'
+  review_json success 'validate-other-01234567: fine'
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'the review status on 01234567 names no validate-crit-01234567'
+  review_json success 'validate-crit-01234567: fine'
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-01234567 posted a success status, but no session worked it'
+  fm validate-crit-01234567 'sessions: s-author'
   run "$LAND" 42 --item crit
   assert_failure 1
   assert_output --partial 'was worked by session s-author, which also worked crit: the verdict must come from another agent'
-  sed -i '/^sessions: s-author$/d' "$AGENT_QUEUE_DIR"/running/*-validate-crit-01234567.md
+  touch "$NOTES_FIXTURE/status.fail"
   run "$LAND" 42 --item crit
   assert_failure 1
-  assert_output --partial 'records a pass verdict, but no session worked it'
+  assert_output --partial 'could not read the review status on 01234567'
   assert_equal "$(merges)" 0
+}
+
+@test "validate: a PR carrying gate-guard's label waits on a second agent, whatever its work level" {
+  printf 'README.md\n' >"$NOTES_FIXTURE/files"
+  printf '{"labels":[{"name":"docs"},{"name":"gate-change"}]}\n' >"$NOTES_FIXTURE/labels.json"
+  run "$LAND" 42 --item ship
+  assert_failure 5
+  assert_output --partial "#42 needs a second agent's review (the human applied gate-change, so it loosens a gate)"
+  assert_output --partial 'queued validate-ship-01234567'
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: one tier-3 item in REVIEW_SHARE waits on a fresh review; the rest land on their Review: line" {
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'README.md\n' >"$NOTES_FIXTURE/files"
+  # cksum("review:sampled") % 10 == 0, cksum("review:prune") % 10 == 8
+  ITEM_PROJECT=agent-runtime item sampled 'human'
+  run "$LAND" 42 --item sampled
+  assert_failure 5
+  assert_output --partial "needs a second agent's review (tier 3, one item in 10 sampled for a fresh review)"
+  assert_equal "$(merges)" 0
+  ITEM_PROJECT=agent-runtime item prune 'human'
+  run "$LAND" 42 --item prune
+  assert_success
+  assert_line 'validate: repo work, no second agent needed'
+  assert_equal "$(merges)" 1
 }
 
 @test "validate: a pass on an older head does not count; the new head gets its own validate item" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
-  vitem validate-crit-aaaaaaaa crit 'verdict: pass' 'verdict_head: aaaaaaaabbbbbbbb' 'sessions: s-validator'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json success 'validate-crit-aaaaaaaa: fine'
   touch "$NOTES_FIXTURE/head.foreign"
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
@@ -1899,7 +2056,8 @@ EOF
 @test "validate: the landing session is put on the author item first, so its own pass on the validate item never counts" {
   item crit
   fm crit 'validate: validate-crit-01234567'
-  vitem validate-crit-01234567 crit 'verdict: pass' 'verdict_head: 0123456789abcdef' 'sessions: s-hand'
+  vitem validate-crit-01234567 crit 'sessions: s-hand'
+  review_json success 'validate-crit-01234567: fine'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-hand AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit
   assert_failure 1
