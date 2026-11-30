@@ -68,3 +68,18 @@ merge_and_scan() {
   merge_and_scan
   assert_success
 }
+
+@test "a pull request that brings its own gitleaks config or ignore file is refused" {
+  printf 'tok=%s\n' "$(token)" >"$O/c.txt"
+  # A catch-all allowlist that gitleaks, left to itself, reads from the scanned tree and passes.
+  printf '[allowlist]\nregexes = [".*"]\n' >"$O/.gitleaks.toml"
+  commit pr2
+  merge_and_scan
+  assert_failure 1
+  assert_output --partial 'secret-scan: .gitleaks.toml would set'
+  rm "$C/.gitleaks.toml"
+  printf 'c.txt:github-pat:1\n' >"$C/.gitleaksignore"
+  run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'secret-scan: .gitleaksignore would set'
+}
