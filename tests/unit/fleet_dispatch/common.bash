@@ -81,9 +81,9 @@ READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}
 FD_TESTS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 
 setup() {
-  load "$FD_TESTS_DIR/vendor/bats-support/load"
-  load "$FD_TESTS_DIR/vendor/bats-assert/load"
-  load "$FD_TESTS_DIR/helpers/sandbox"
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-support/load"
+  load "${BASH_SOURCE[0]%/*}/../../vendor/bats-assert/load"
+  load "${BASH_SOURCE[0]%/*}/../../helpers/sandbox"
   sandbox_init basic
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds

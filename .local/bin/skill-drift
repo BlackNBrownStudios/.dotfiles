@@ -736,7 +736,7 @@ load_knobs() {
   KNOBS_LOADED=1
   local k v
   while read -r k v; do KNOB_DEF[$k]="$v"; done \
-    < <(find -L "$(dirname "$(readlink -f "$0")")" -maxdepth 1 -type f -exec grep -hoE '^[[:space:]]*: "\$\{[A-Z][A-Z0-9_]*:=[0-9]+\}"' {} + | knob_pairs)
+    < <(d=$(dirname "$(readlink -f "$0")"); grep -rshoE --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.git '^[[:space:]]*: "\$\{[A-Z][A-Z0-9_]*:=[0-9]+\}"' "$d" "$d"/../src/*/*.sh "$d"/../src/*/lib "$d"/../src/*/[a-z]* | knob_pairs)
   while read -r k v; do KNOB_CONF[$k]="$v"; done \
     < <(find -L "$AGENTCTL_DIR" -name '*.conf' -type f -exec grep -hoE '^[[:space:]]*(export[[:space:]]+)?[A-Z][A-Z0-9_]*=[0-9]+([[:space:]#]|$)' {} + 2>/dev/null | knob_pairs each)
 }

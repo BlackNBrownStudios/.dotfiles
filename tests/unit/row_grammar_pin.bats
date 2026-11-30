@@ -17,8 +17,9 @@ SHAPE='(\[a-z\]|\[a-z0-9\]|\[a-z-\]|\[\[:alpha:\]\]|\\w)\+[)]?[(]*\\+[(]'
 # KNOWN: "<path>|<why it is not a copy of the row grammar, or the queue item that removes it>"
 KNOWN=(
   ".local/bin/day-log|reads PR titles (conventional commits), not board rows"
+  ".local/bin/fleet-dispatch|the symlink to the entry below, so grep reads the same line"
   ".local/src/fleet-dispatch/fleet-dispatch|DISPATCH_T3_OBSERVER matches a row's area, not its grammar"
-  ".local/src/fleet-dispatch/lib/start.sh|the measure-item test reads a title's area and verb, not the row grammar"
+  ".local/src/fleet-dispatch/lib/start.sh|the measure-item test reads a task title's verb after its area, not the row grammar"
 )
 
 # row_regexes <root> -- the tracked paths on stdin (NUL-separated, relative to <root>), minus notes-cli
@@ -27,7 +28,6 @@ row_regexes() {
   local root="$1" p k known
   while IFS= read -r -d '' p; do
     case "$p" in tests/* | .local/src/notes-cli/* | .claude/rules/*) continue ;; esac
-    [ -L "$root/$p" ] && continue # a link to a script is not a second copy of it; the target is scanned under its own path
     known=0
     for k in "${KNOWN[@]}"; do [ "${k%%|*}" = "$p" ] && known=1; done
     [ "$known" = 0 ] || continue
