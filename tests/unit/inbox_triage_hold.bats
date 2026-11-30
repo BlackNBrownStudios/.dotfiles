@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage file_routed: a daily quota (the door's allowance, the board's intake_daily_cap)
+# agentctl-inbox-triage file_routed: the board's daily quota (intake_daily_cap)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
 # sweep against a real notes is tests/integ/inbox_triage.bats.
@@ -17,22 +17,10 @@ setup() {
   improve_line() { printf '%s\n' "$5" >>"$LOG/improve"; }
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 6; }
   notes() { [ "$1 $2" = "ingest cap" ] && printf '%s\n' "$CAP_JSON"; return 0; }
-  door_reason() { echo "test allowance 0 a day"; }
-  DOOR_NAME=test
   CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":0,"refused":0}'
 }
 
-@test "a line over the door's allowance is held in its inbox, never sent to improvements (ar-6777)" {
-  door_held() { return 0; }
-  file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
-  [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
-  [ ! -e "$LOG/filed" ] || fail "filed past the door: $(cat "$LOG/filed")"
-  run cat "$LOG/left"
-  assert_output --regexp '^held: door test: '
-}
-
 @test "a line the board's daily cap refuses is held in its inbox, never sent to improvements (ar-6777)" {
-  door_held() { return 1; }
   CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
   file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
@@ -41,9 +29,24 @@ setup() {
 }
 
 @test "an exit 6 while the board has room is the evidence gate's refusal and goes to improvements (negative control)" {
-  door_held() { return 1; }
   file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
   run cat "$LOG/improve"
   assert_output --partial 'intake gate: no evidenced fault'
   [ ! -e "$LOG/left" ] || fail "held with room left: $(cat "$LOG/left")"
+}
+
+@test "agent_new: the person's want and a dup file no new row the cap counts; a machine channel (outbox, ask) is no one's want and does (ar-6692)" {
+  agent_new 'fix(x): a line #agent' --want human && fail "the person's want counted"
+  agent_new 'fix(x): a line #agent' --dup sc-1 && fail "a dup counted"
+  agent_new 'fix(x): a line #agent' --want outbox || fail "an outbox want did not count"
+  agent_new 'fix(x): a line #agent' --want ask || fail "an ask want did not count"
+  agent_new 'fix(x): a line' --want outbox && fail "a human-lane line counted"
+  return 0
+}
+
+@test "a line the outbox filed is held by the cap like any machine row (ar-6692)" {
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox || true
+  run cat "$LOG/left"
+  assert_output --regexp '^held: cap scratch: no room today for 1 '
 }

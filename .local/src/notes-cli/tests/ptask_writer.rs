@@ -126,6 +126,13 @@ impl Home {
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
             .env(
+                "AGENT_ADMISSION_FILE",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../tests/fixtures/admission/admission.json"
+                ),
+            )
+            .env(
                 "NOTES_PRIORITY_REASONS",
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -2159,7 +2166,10 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
         ])
         .env("AGENTCTL_NAME", "inbox-triage")
-        .env("AGENT_CALLER_FAKE", fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]))
+        .env(
+            "AGENT_CALLER_FAKE",
+            fake_caller(&[("AGENTCTL_NAME", "inbox-triage")]),
+        )
         .output()
         .unwrap()
     };

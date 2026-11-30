@@ -29,7 +29,9 @@ admission_now() {
 # push each other out.
 make_room() {
   local now r l victim="" cands c f pr=0
-  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || dispatch_after; } || return 0
+  [ "$AQ_CAP" != 0 ] || return 0
+  { [ "$1" = urgent ] && admission_exempt aq-room-urgent; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red; } ||
+    { dispatch_after && admission_exempt aq-room-pull-after; } || return 0
   [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
@@ -108,21 +110,33 @@ dispatch_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && { caller_is dispatch |
 
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
 # gate: aq-pull-ok
-pull_ok() { [ -n "$1" ] || caller_pull || caller_hand "$2" "$3"; }
+pull_ok() {
+  { [ -n "$1" ] && admission_exempt aq-pull-running; } || { caller_is dispatch && admission_exempt aq-pull-dispatch; } ||
+    { caller_land && admission_exempt aq-pull-land; } || { caller_start && admission_exempt aq-pull-start; } ||
+    { caller_hand "$2" "$3" && admission_exempt aq-pull-human; }
+}
 
 # board_only_say -> the one line every add the board takes instead prints first.
 board_only_say() {
   echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
 }
 
-# admission [--json] -> admission_now, the items the cap held and the adds sent to the board (the
+# admission_exemptions -> the rows of admission.json, one per line: id, whether it is on, layer, what it skips, who and
+# the trigger. The table is the only list of what skips a check (QUEUE.md "Admission"); this prints it.
+admission_exemptions() {
+  local f; f="$(admission_file)"
+  [ -r "$f" ] || die "no admission table at $f (AGENT_ADMISSION_FILE, else the overlay's .config/agentctl/admission.json)"
+  jq -r '.exemptions[] | [.id, (if .active then "on" else "off" end), .layer, .skips, .who, .trigger] | join("\t")' "$f"
+}
+
+# admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
 # board-only rule) in the last AQ_HELD_DAYS, each counted once however often its filer retried, and
 # the items an urgent or red add returned to the board (make_room), so urgent inflation shows.
-# --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
+# --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
   local json='' now r l since held=0 boarded=0 returned=0 day=''
-  case "${1:-}" in --json) json=1 ;; '') ;; *) die "unknown option: $1" ;; esac
+  case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
   now="$(admission_now)" || die "the queue could not be read"
   read -r r l <<<"$now"
   since="$(admission_since)"

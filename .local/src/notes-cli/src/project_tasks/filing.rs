@@ -1,6 +1,7 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
+use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
 /// as needed) and wake the triager. Lines already in the inbox are not written twice, so a
@@ -101,7 +102,8 @@ impl Writer {
     pub fn from_env(origin: Option<&str>, checked: Vec<String>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let plan = env("AQ_ITEM_PLAN").is_some();
-        let (item, session, runner) = Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
+        let (item, session, runner) =
+            Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
         // Only an automated writer's --origin needs vouching, so only then is the parent read.
         let automated = item.is_some() || session.is_some() || runner.is_some();
         let parent = if origin.is_some() && automated {
@@ -220,16 +222,36 @@ impl Writer {
         self.automated && !self.hand && !self.direct()
     }
 
-    /// A hand session that is no direct filer: it runs [`self_check`] before it writes.
+    /// The writers the evidence gate holds: a hand session that is no direct filer, and a direct
+    /// filer once its `notes-gate-direct-filer` row is off. A person is never gated (`--want` is
+    /// the gate's own row).
+    pub(super) fn gated(&self) -> bool {
+        if self.direct() {
+            return !admission::exempt(admission::GATE_DIRECT_FILER);
+        }
+        self.hand
+    }
+
+    /// The writers that run [`self_check`] (the similar-row shortlist, the board's grammar) before
+    /// they write: a hand session, and a person or a direct filer once its `notes-similar-*` row is off.
     pub(super) fn self_checks(&self) -> bool {
-        self.hand && !self.direct()
+        if self.person {
+            return !admission::exempt(admission::SIMILAR_PERSON);
+        }
+        if self.direct() {
+            return !admission::exempt(admission::SIMILAR_DIRECT_FILER);
+        }
+        self.hand
     }
 
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every
-    /// writer but a person at a terminal (the human's own words) and agent-queue's story row, which
-    /// records an item already started (`ingest::ORIGIN_STORY`), not new work.
+    /// writer but those whose row is on, a person at a terminal (`notes-cap-person`) and agent-queue's
+    /// story row (`notes-cap-story`, `ingest::ORIGIN_STORY`).
     pub(super) fn capped(&self) -> bool {
-        !self.person && self.name.as_deref() != Some(crate::ingest::ORIGIN_STORY)
+        let story = self.name.as_deref() == Some(crate::ingest::ORIGIN_STORY);
+        let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
+            || (story && admission::exempt(admission::CAP_STORY));
+        !skipped
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -333,12 +355,12 @@ pub(super) fn intake_refusal(
     row: &str,
     writer: &Writer,
     lane: Lane,
-    want: bool,
+    want: Option<&str>,
 ) -> Result<Option<i32>> {
     if lane != Lane::Agent {
         return Ok(None);
     }
-    let gate = if writer.self_checks() {
+    let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?
     } else {
         None
@@ -372,7 +394,7 @@ pub(super) fn followup_refusal(
     for (i, row) in rows.enumerate() {
         // A plan phase's pass is admitted by the gate as the phase is (gate::split_admits), and so
         // is a verify pass's gap under its epic (gate::verify_gap); the cap holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
+        if let Some(why) = crate::gate::refusal(&canon, row, how.want)? {
             if !crate::gate::split_admits(p, &line.text, row)
                 && !crate::gate::verify_gap(p, &line.text, row)
             {
@@ -380,7 +402,7 @@ pub(super) fn followup_refusal(
             }
         }
         // The rows this filing already wrote count against the day too.
-        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i)? {
+        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want, i)? {
             return Ok(Some(why));
         }
     }

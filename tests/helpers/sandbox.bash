@@ -128,6 +128,8 @@ sandbox_tool_files() {
 # sandbox_home -> $HOME, the XDG homes and TMPDIR inside $SANDBOX
 sandbox_home() {
   export HOME="$SANDBOX/home"
+  # The exemptions table agent-queue and notes read: the fixture, never the live ~/.config/agentctl/admission.json.
+  export AGENT_ADMISSION_FILE="$REPO_ROOT/tests/fixtures/admission/admission.json"
   # `notes ptask add|tag --why` reads the reason list from $HOME; the sandbox has none, so it reads the repo's.
   export NOTES_PRIORITY_REASONS="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv"
   # HOME isolates ~/.gitconfig but not /etc/gitconfig. GitHub's runners ship one with
