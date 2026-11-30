@@ -404,7 +404,19 @@ cause_line() {
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage asks the human once."
+  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+}
+
+# final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):
+# what each earlier try (its retry: slugs) recorded on its note or cancel reason, read from the queue now, and how
+# to end when the fix is a step only the human can take. A slug the queue cannot show is named with no finding.
+final_line() {
+  local s f found=''
+  for s in $(grep -oE ' retry:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }' | tr , ' '); do
+    f=$(agent-queue show "$s" --json 2>/dev/null | jq -r '[.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]' 2>/dev/null)
+    found+="${found:+; }$s: ${f:-nothing recorded}"
+  done
+  echo "Every fix for this red did not hold, its escalation included, so this is its final item: triage queues none after it. What each earlier item found: ${found:-none named (retry: is empty)}. Before any fix, do the root-cause pass of fix-red section 3 across them, and fix it if an agent can. If the fix is a step only the human can take (the human-only table of ~/.local/src/docs/capabilities.md, a key from its Key column), post no ask yourself: close this item with agent-queue move $1 done --status cancelled --why \"capability: <key> <the step, one sentence> <what you found>\"; triage then asks the human once for every red of its family (fix-red section 6)."
 }
 
 # measure_item <slug> <tags> <item json>: a measure-only item, which closes on a report, not a PR: a `measure` tag, or
@@ -487,8 +499,9 @@ item_brief() {
   pr_line "$it"
   stack_line "$it" "$([ "$mode" = plan ] || [ -n "$nopr$pr_only" ] || echo 1)"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
-  [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item why each earlier try did not hold. If this one does not hold either, triage asks the human once, pointing at what this item found."
+  [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item (its note) why each earlier try did not hold. If this one does not hold either, triage queues one final root-cause item that starts from what this item found."
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
+  [[ "$tags" != *" final "* ]] || final_line "$slug" "$tags"
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
   row=$(item_row "$it")
   key=$(cut -d$'\x1f' -f4 <<<"$row")
