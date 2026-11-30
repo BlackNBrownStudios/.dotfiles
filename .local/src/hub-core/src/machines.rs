@@ -454,6 +454,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             mm.level = mm.levels();
             mm
         })
+        .chain(hosted_machine(infra))
         .collect();
     out.sort_by(|a, b| {
         b.carries_ci()
@@ -462,6 +463,38 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             .then_with(|| a.host.cmp(&b.host))
     });
     (out, pools)
+}
+
+/// GitHub's own runners as one machine, `ci::HOSTED`: its jobs by kind and repo
+/// (`github_hosted_jobs_running{pool}`) and no readings, since GitHub's hosts are not ours to
+/// scrape, so its state says whose they are and its disk is muted rather than amber. None while
+/// none run or the `hosted` query is unread, so the row never reads 0 on a guess.
+fn hosted_machine(infra: &Infra) -> Option<Machine> {
+    let busy = crate::ci::hosted_running(infra).filter(|n| *n > 0)?;
+    let mut jobs: BTreeMap<String, u32> = BTreeMap::new();
+    for s in infra.get("hosted") {
+        let kind = match s.label("pool") {
+            "" => "other",
+            k => k,
+        };
+        *jobs
+            .entry(format!("[{kind}] {}", s.label("repo")))
+            .or_default() += s.value.unwrap_or(0.0).max(0.0).round() as u32;
+    }
+    jobs.retain(|_, n| *n > 0);
+    let mut m = Machine {
+        host: crate::ci::HOSTED.into(),
+        place: "cloud".into(),
+        state: "github".into(),
+        busy,
+        running: crate::ci::job_lines(jobs),
+        ..Default::default()
+    };
+    m.level = Levels {
+        disk: Level::Neutral,
+        ..m.levels()
+    };
+    Some(m)
 }
 
 /// The jobs running now by kind and machine: each running job pod by the kind its runner reports
