@@ -162,7 +162,8 @@ esac
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
 # Its reply shape is the conf's SCHEMA; each call holds it to exactly the rows it sends (judge).
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
-HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/human-ask.sh
@@ -189,17 +190,17 @@ BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a 
 # The machine-mode level scales the limits that bind starts; the conf holds the mid numbers.
 # Scaled into names of their own, never back into the exported DISPATCH_* a child would scale again.
 # shellcheck source=../lib/machine-mode.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-mode.sh"
+. "$HERE/../lib/machine-mode.sh"
 # shellcheck source=../lib/end-reasons.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
+. "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/claude-end.sh"
+. "$HERE/../lib/claude-end.sh"
 # shellcheck source=../lib/wake-pace.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/wake-pace.sh"
+. "$HERE/../lib/wake-pace.sh"
 # shellcheck source=../lib/fleet-live.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
+. "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
 # The settle window is the start-load window too (pending_load): pace_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here.
 [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: WAKE_SETTLE_MIN is not a whole number of minutes (pace.conf)" >&2; exit 78; }
@@ -263,7 +264,7 @@ logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "
 # `notes projects` lists, which is summary.md where the profile's index links the summary (bnb);
 # the tags live on the front page (`lab_front_page`, notes' `front_page`), so read that.
 # shellcheck source=../lib/lab-feed.sh
-. "${LAB_FEED_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/lab-feed.sh}"
+. "${LAB_FEED_LIB:-$HERE/../lib/lab-feed.sh}"
 # Read once at load, since stage_of runs in subshells; `item-tier`, one queue item's read for
 # agent-land, needs no ladder, so it skips the notes call.
 [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = item-tier ] || LAB_STAGES="${LAB_STAGES:-$(notes projects --stages 2>/dev/null || true)}"
@@ -356,23 +357,23 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # repo_dir <project> -> the checkout its code lives in; nothing for a notes-only project.
 # The registry's own resolver (project-name.sh), reading DISPATCH_PROJECT_MAP.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
+. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
 # shellcheck source=../lib/plan-phases.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
+. "$HERE/../lib/plan-phases.sh"
 repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 # shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
+. "$HERE/../lib/session-outcomes.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
-. "${MERGE_PROOF_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh}"
+. "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/pr-ci.sh"
+. "$HERE/../lib/pr-ci.sh"
 # shellcheck source=../lib/harness-projects.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/harness-projects.sh"   # harness_project_why: route, gateway_launch
+. "$HERE/../lib/harness-projects.sh"   # harness_project_why: route, gateway_launch
 # shellcheck source=../lib/chain-event.sh
-. "${CHAIN_EVENT_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh}"
+. "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap or
 # settle on the chain log; it has no queue item or session of its own, so it names itself.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
@@ -837,7 +838,7 @@ load_pool_idle() {
   POOL_IDLE_LOADED=1
   cfg=$(jq -ce '.idle_pool | select((.pools | type) == "array" and (.pools | length) > 0 and (.busy_below | type) == "number")' "$DISPATCH_CLASSES" 2>/dev/null) || return 0
   # shellcheck source=../lib/prom.sh
-  . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom.sh"
+  . "$HERE/../lib/prom.sh"
   re=$(prom_label_re "$(jq -c .pools <<<"$cfg")"); below=$(jq -r .busy_below <<<"$cfg")
   [ -n "$re" ] || return 0
   # The comparison keeps only the idle pools; one with no slots divides to NaN or +Inf, which it drops.
@@ -1544,7 +1545,7 @@ share_door_of() {
 }
 
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
+. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
 
 # held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
 # the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
@@ -8594,7 +8595,7 @@ cmd_stopped() {
   held=$(( $(date +%s) - since ))
   [ "$held" -ge $(( DISPATCH_STARVED_MIN * 60 )) ] || return 0
   why=$(held_short "$why"); full=$why; clears=$(held_clears "$why")
-  . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom.sh"
+  . "$HERE/../lib/prom.sh"
   head="Dispatch stopped $(prom_dur "$held"): "
   max=$(( 160 - ${#head} - ${#clears} - 3 ))
   # Too long for the one line: cut at the last clause that fits. --json carries the whole reason too.
@@ -9648,7 +9649,7 @@ plan_fix_row() {
 }
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
+. "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
 # epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item (reconcile_epics):
 # what the epic promised, proof of it seen live, and the epic closed on that proof. item_brief gives
