@@ -133,20 +133,33 @@ mod readme {
     /// (in lib.rs and not the map, in the map and not lib.rs)
     fn gaps(lib: &str, readme: &str) -> (Vec<String>, Vec<String>) {
         let (m, r) = (modules(lib), mapped(readme));
-        (m.difference(&r).cloned().collect(), r.difference(&m).cloned().collect())
+        (
+            m.difference(&r).cloned().collect(),
+            r.difference(&m).cloned().collect(),
+        )
     }
 
     #[test]
     fn readme_names_every_module() {
         let (missing, extra) = gaps(include_str!("lib.rs"), include_str!("../README.md"));
-        assert!(missing.is_empty(), "modules with no README.md Module map cell: {missing:?}");
-        assert!(extra.is_empty(), "README.md Module map names no module: {extra:?}");
+        assert!(
+            missing.is_empty(),
+            "modules with no README.md Module map cell: {missing:?}"
+        );
+        assert!(
+            extra.is_empty(),
+            "README.md Module map names no module: {extra:?}"
+        );
     }
 
     #[test]
     fn readme_gaps_report_a_new_module_and_a_stale_name() {
         let lib = "pub mod queue;\npub mod fresh;\n";
-        let readme = "# x\n\n## Module map\n\n| Part | Modules |\n|---|---|\n| Queue | `queue`, `gone` |\n";
-        assert_eq!(gaps(lib, readme), (vec!["fresh".to_string()], vec!["gone".to_string()]));
+        let readme =
+            "# x\n\n## Module map\n\n| Part | Modules |\n|---|---|\n| Queue | `queue`, `gone` |\n";
+        assert_eq!(
+            gaps(lib, readme),
+            (vec!["fresh".to_string()], vec!["gone".to_string()])
+        );
     }
 }
