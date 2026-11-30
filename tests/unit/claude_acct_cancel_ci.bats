@@ -77,5 +77,5 @@ ledger() { printf '%s\n' "session=$1" "cwd=$WT" "why=$2" > "$CLAUDE_ACCT_PARKED_
 @test "park refuses --cancel-ci on a pr park" {
   run park_flow park sess --why pr --pr acme/widget#3 --cancel-ci
   assert_failure 2
-  assert_output --partial "--cancel-ci cancels the runs a pr park waits on"
+  assert_output --partial "--cancel-ci is for a park that is not a pr park"
 }
