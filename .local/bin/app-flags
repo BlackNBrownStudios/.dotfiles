@@ -47,7 +47,7 @@ app_names() {
     local page=1 out total
     while :; do
         out=$(repo_api "git/trees/$REF?recursive=true&per_page=1000&page=$page")
-        jq -r '.tree[] | .path | capture("^apps/(?<a>[^/]+)/flags[.]properties$") | .a' <<< "$out"
+        jq -r '.tree[] | .path | capture("^apps/(?<a>[a-z0-9][a-z0-9-]*)/flags[.]properties$") | .a' <<< "$out"
         total=$(jq -r '.total_count // 0' <<< "$out")
         ((page * 1000 >= total)) && break
         page=$((page + 1))
@@ -60,7 +60,7 @@ flags_of() {
     awk -F= '
         /^[[:space:]]*#/ { c = c (c == "" ? "" : " ") substr($0, index($0, "#") + 1); sub(/^ +/, "", c); next }
         /^[[:space:]]*$/ { c = ""; next }
-        /^[A-Za-z_][A-Za-z0-9_]*=/ { v = substr($0, length($1) + 2); gsub(/\t/, " ", c); printf "%s\t%s\t%s\n", $1, v, c; c = "" }
+        /^[A-Z][A-Z0-9_]*=/ { v = substr($0, length($1) + 2); gsub(/\t/, " ", c); printf "%s\t%s\t%s\n", $1, v, c; c = "" }
     ' <<< "$1"
 }
 
@@ -77,11 +77,13 @@ live_flags() {
 }
 
 cmd_list() {
-    local json=0 a f sha live apps="" rows=""
+    local json=0 a f sha live names apps="" rows=""
     case "${1:-}" in --json) json=1 ;; "") ;; *) usage ;; esac
     repo_auth
+    names=$(app_names)
     live=$(live_flags)
     while IFS= read -r a; do
+        [[ -n "$a" ]] || continue
         f=$(repo_api "contents/apps/$a/flags.properties?ref=$REF")
         sha=$(repo_api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
         rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --argjson ask "$(jq -c .confirm "$CONF")" --arg app "$a" --arg path "apps/$a/flags.properties" --argjson commit "$sha" --argjson live "$live" '
@@ -90,7 +92,7 @@ cmd_list() {
                rollout: (if $live == "unread" or ($live[$app] == null) then "unread"
                          elif all($flags[]; . as $f | $live[$app][$f.name] == $f.value) then "applied" else "pending" end)}')
         apps+="$rows"$'\n'
-    done < <(app_names)
+    done <<< "$names"
     [[ -n "$apps" ]] || die "no apps/*/flags.properties on $REPO $REF"
     if ((json)); then
         jq -sc --slurpfile c "$CONF" '{repo: $c[0].repo, ref: $c[0].ref, apps: ., links: $c[0].links}' <<< "$apps"

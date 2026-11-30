@@ -124,9 +124,10 @@ function appsApp(a) {
 
 function appsBody(d) {
   if (!d) return sapps.err ? errPanel(sapps.err, { card: true }) : "";
+  const stale = sapps.err ? errPanel(`The last read failed, these are from an earlier one: ${sapps.err}`, { card: true }) : "";
   if (d.error) return secHead("settings-apps", "Apps", 0) + errPanel(d.error, { card: true });
   const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(l.note)}</span></div>`).join("");
-  return secHead("settings-apps", "Apps", d.apps.length) +
+  return secHead("settings-apps", "Apps", d.apps.length) + stale +
     `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
     `${d.apps.map(appsApp).join("")}${links}</div>`;
 }
@@ -153,12 +154,14 @@ function settingsRender() {
   if (f) el.querySelector(`[data-sk="${f[0]}"][data-sf="${f[1]}"]`)?.focus();
 }
 
-const settingsRefresh = coalesce(async () => {
-  // The two reads are apart: Forgejo and the cluster are slower than the overrides file, and one failing does not blank the other.
-  const apps = api("/api/settings/apps").then((d) => { sapps.data = d; sapps.err = null; }, (e) => { sapps.err = e.message; });
-  try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
+// Apart from the registry read: Forgejo and the cluster are slower than the overrides file, and a slow or failing one never holds the other.
+const appsRefresh = coalesce(async () => {
+  try { sapps.data = await api("/api/settings/apps"); sapps.err = null; } catch (e) { sapps.err = e.message; }
   settingsRender();
-  await apps;
+});
+const settingsRefresh = coalesce(async () => {
+  appsRefresh();
+  try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
 
@@ -172,7 +175,7 @@ async function appsFlip(key, to) {
   try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
   catch (e) { sapps.msg[key] = e.message; }
   sapps.busy = "";
-  settingsRefresh();
+  appsRefresh();
 }
 
 async function settingsHistoryLoad(key) {

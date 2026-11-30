@@ -170,7 +170,7 @@ fn rollout(r: &str) -> (&'static str, &'static str) {
     match r {
         "applied" => ("the cluster holds these values", "ok"),
         "pending" => ("committed, not yet in the cluster", "warn"),
-        _ => ("not read: the cluster did not answer", "muted"),
+        _ => ("not read: no answer, or no flags ConfigMap", "muted"),
     }
 }
 
