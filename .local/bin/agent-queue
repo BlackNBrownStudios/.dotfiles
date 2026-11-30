@@ -5395,10 +5395,13 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 
 # backfill-outcome [--days N] [--dry-run] -- stamp outcome: (OUTCOME_JQ) on the done items of the last N days (30)
 # whose outcome is missing or no longer what their header says: the items closed before the close path
-# stamped one, or closed by a checkout that does not yet. One read of every file, one write per change.
+# stamped one, or closed by a checkout that does not yet. The read of every file takes no lock: holding
+# .lock for it held every writer off for 10 s and 12 missed (2026-11-29 18:23, ar-5532). Each change is
+# then stamped under its own short lock from the item's header as it is by then (stamp_outcome, as a
+# close does), so a set or reopen that ran in between wins and a writer waits for one file at most.
 cmd_backfill_outcome() {
   local days=30 dry="" since d f o slug n=0
-  local -a files=()
+  local -a files=() stale=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --days) days="${2:?--days needs a number}"; shift 2; [[ "$days" =~ ^[0-9]+$ ]] || die "--days is a whole number of days" ;;
@@ -5407,18 +5410,19 @@ cmd_backfill_outcome() {
     esac
   done
   since="$(date -d "$days days ago" +%F)"
-  lock
   for d in "$AQ_DIR"/done/*/; do
     [ -d "$d" ] && [[ ! "$(basename "$d")" < "$since" ]] || continue
     for f in "$d"*.md; do [ -e "$f" ] && files+=("$f"); done
   done
   while IFS=$'\x1f' read -r f o slug; do
     n=$((n + 1))
-    if [ -n "$dry" ]; then echo "$slug: ${o:-no outcome}"
-    elif [ -n "$o" ]; then fm_set "$f" outcome "$o"
-    else header_del "$f" outcome; fi
+    if [ -n "$dry" ]; then echo "$slug: ${o:-no outcome}"; else stale+=("$f"); fi
   done < <([ ${#files[@]} -eq 0 ] || outcome_writes "${files[@]}")
-  unlock
+  for f in ${stale[@]+"${stale[@]}"}; do
+    lock
+    [ ! -e "$f" ] || stamp_outcome "$f"   # a reopen in between moved it out of done/
+    unlock
+  done
   echo "$([ -n "$dry" ] && echo would stamp || echo stamped) $n of ${#files[@]} done items since $since"
 }
 
