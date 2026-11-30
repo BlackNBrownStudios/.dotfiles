@@ -293,6 +293,10 @@ PROM
   # the same ETA as one unsealed log: the 40 min phase spans two segments and the live file
   run jq -r 'select(.phases_done == 2) | [.basis, .per_phase_min] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
   assert_output "$(printf 'session-median(1)\t40')"
+  # a taken name gets _<n>, so a sealed segment is never appended to, and no row is lost
+  sample_at 4200; sample_at 4200
+  assert_equal "$(cd "$FLEET_BENCH_DIR/progress.d" && echo *)" "$T0.jsonl $((T0 + 1800)).jsonl $((T0 + 4200)).jsonl $((T0 + 4200))_1.jsonl"
+  assert_equal "$(cat "$FLEET_BENCH_DIR"/progress.d/*.jsonl "$FLEET_BENCH_DIR/progress.jsonl" | wc -l)" 5
   # negative control: under the cap nothing seals
   rm -rf "$FLEET_BENCH_DIR/progress.d" "$FLEET_BENCH_DIR/progress.jsonl"
   export BENCH_PROGRESS_SEAL_BYTES=4194304

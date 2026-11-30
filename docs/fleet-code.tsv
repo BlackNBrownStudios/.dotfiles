@@ -1275,6 +1275,9 @@ fleet-bench	sample_rows	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_estimates	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	new_scores	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	cmd_sample	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	has_progress	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_cat	.local/src/fleet-bench/lib/sample.sh
+fleet-bench	progress_append	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	state_file_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	fleet_cost_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	budget_step	.local/src/fleet-bench/lib/sample.sh

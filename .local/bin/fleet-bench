@@ -493,7 +493,7 @@ CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argj
 
 SAY_PREFIX='fleet-bench'; . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
 proof_lib() {
@@ -7408,7 +7408,6 @@ cmd_forecast() {
       ($all | map(select(.t > $now)) | .[:10][]
         | "    \(.t | hm)  (slow \(.slow | hm))  \(.target | sub("^[^/]*/"; ""))  \(.name | if length > 70 then .[:67] + "..." else . end)")' <<<"$fc"
 }
-
 
 # baseline_pick [label|latest] -> the newest frozen forecast with that label, or the newest of all
 baseline_pick() {
