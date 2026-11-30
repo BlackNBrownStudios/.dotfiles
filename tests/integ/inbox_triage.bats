@@ -25,7 +25,15 @@ setup() {
   unset NOTES_PROFILE
   echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot"}}}' >"$PROJECT_MAP_FILE"
   export INBOX_TRIAGE_CMD=model-stub INBOX_BACKLOG_CMD=model-stub
-  printf '#!/usr/bin/env bash\necho called >> "$NOTES_FIXTURE/model.log"\ncat > "$NOTES_FIXTURE/prompt.txt"\ncat "$NOTES_FIXTURE/model.out" 2>/dev/null\n' >"$SANDBOX/bin/model-stub"
+  # Call k keeps its prompt in prompt.<k>.txt as well as prompt.txt, and replies model.out.<k>
+  # when a test gave one (answer_call), else model.out.
+  cat >"$SANDBOX/bin/model-stub" <<'STUB'
+#!/usr/bin/env bash
+echo called >> "$NOTES_FIXTURE/model.log"
+k=$(wc -l < "$NOTES_FIXTURE/model.log")
+tee "$NOTES_FIXTURE/prompt.$k.txt" > "$NOTES_FIXTURE/prompt.txt"
+if [ -e "$NOTES_FIXTURE/model.out.$k" ]; then cat "$NOTES_FIXTURE/model.out.$k"; else cat "$NOTES_FIXTURE/model.out" 2>/dev/null; fi
+STUB
   chmod +x "$SANDBOX/bin/model-stub"
   # The planner's start, recorded: no unit ever starts from a test.
   printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/systemctl.log"\n' >"$SANDBOX/bin/systemctl"
@@ -61,6 +69,8 @@ STUB
 sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"; }
 # answer <json line>...: what the model replies.
 answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
+# answer_call <k> <json line>...: what the model replies to its k-th call only.
+answer_call() { local k="$1"; shift; { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out.$k"; }
 outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
 inbox() { sed -n '/^## Inbox/,/^## Tasks/p' "$SHEET"; }
 tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
@@ -2299,14 +2309,21 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #low #why/upkeep <!-- id:sc-5 -->\n- [/] the plan phase in flight #high <!-- id:sc-6 -->\n- [/] the jump is floaty #normal <!-- id:sc-7 -->\n- [/] the logo is off <!-- id:sc-8 -->\n'
   answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "low", "why": "upkeep"}' '{"n": 3, "priority": "normal", "why": "fault"}' '{"n": 4, "priority": "low", "why": "upkeep"}'
+  answer_call 2 '{"n": 1, "priority": "low", "why": "upkeep"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
   # the reasoned open row is not asked; the started rows are
-  refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.txt"
-  grep -qF '[sc-6] (keeps #high) the plan phase in flight' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  # a kept priority is named, so the model answers a reason of it (ar-6771), and an untagged started row its floor
-  grep -qF '[sc-4] (keeps #high) the save is slow' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.1.txt"
+  grep -qE '\[sc-6\] \(keeps #high: [a-z, -]*requested[a-z, -]*\) the plan phase in flight' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  # a kept priority is named with its reasons, so the model answers a reason of it (ar-6771, ar-6525), and an untagged started row its floor
+  grep -qE '\[sc-4\] \(keeps #high: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  refute grep -qE 'keeps #high: ([a-z-]+, )*(fault|upkeep|feature)[,)]' "$NOTES_FIXTURE/prompt.1.txt"
+  grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said
+  grep -qE '^1\. \[sc-6\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
+  refute grep -q 'save is slow' "$NOTES_FIXTURE/prompt.2.txt"
+  assert_output --partial 'sc-6 would go #high -> #low (#why/upkeep)'
+
   run tasks
   assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
   # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).
@@ -2315,26 +2332,64 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
   assert_output --regexp '\[/\] the logo is off <!-- id:sc-8 -->'
 }
 
-@test "--priority --reasons says an answer for another priority and writes nothing" {
+@test "--priority --reasons asks a row answered at another level once more, then says it and writes nothing" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
   assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+}
+
+@test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the menu flickers #normal <!-- id:sc-5 -->\n- [ ] the save is slow #high <!-- id:sc-4 -->\n'
+  # by line: sc-5 is row 1, sc-4 row 2. sc-5's answer says high but its reason is a normal one;
+  # sc-4's says normal, so it is asked again and answers a high reason.
+  answer '{"n": 1, "priority": "high", "why": "fault"}' '{"n": 2, "priority": "normal", "why": "feature"}'
+  answer_call 2 '{"n": 1, "priority": "high", "why": "requested"}'
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  assert_output --partial 'priority: tagged 2,'
+  grep -qE '^1\. \[sc-4\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
+  refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.2.txt"
+  run tasks
+  assert_output --regexp 'the menu flickers [^<]*#why/fault[^<]*<!-- id:sc-5'
+  assert_output --regexp 'the menu flickers [^<]*#normal[^<]*<!-- id:sc-5'
+  assert_output --regexp 'the save is slow [^<]*#why/requested[^<]*<!-- id:sc-4'
+  # NEGATIVE CONTROL: neither priority moved.
+  refute_output --regexp 'the menu flickers [^<]*#high'
+  refute_output --regexp 'the save is slow [^<]*#normal'
+}
+
+@test "--priority asks a row with no id and writes it by its line" {
+  export INBOX_PRIORITY_CMD=model-stub
+  # A hand sub-row under a reasoned row, as the person writes them (apociseum, 2026-11-03).
+  sheet '' '- [ ] the fog is thick #normal #why/feature <!-- id:sc-4 -->\n        - [ ] the dust is thin\n- [ ] the wind is loud\n'
+  answer '{"n": 1, "priority": "normal", "why": "feature"}' '{"n": 2, "priority": "low", "why": "nope"}'
+  run "$TRIAGE" --backlog --priority --project scratch
+  assert_success
+  grep -qF '[-] the dust is thin' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  run tasks
+  assert_output --regexp '        - \[ \] the dust is thin .*#why/feature'
+  # NEGATIVE CONTROL: an unlisted reason writes nothing on a row with no id either.
+  assert_output --regexp '- \[ \] the wind is loud'
+  refute_output --regexp 'the wind is loud [^<]*#why/'
 }
 
 @test "--priority --reasons --retag high says a human row it would lower and keeps a row of another priority" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the save is slow #normal <!-- id:sc-4 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "runtime-fault"}'
+  answer_call 2 '{"n": 1, "priority": "high", "why": "runtime-fault"}'
   run "$TRIAGE" --backlog --priority --reasons --retag high --project scratch
   assert_success
   # the retagged priority is judged again, so only the other row is listed as keeping its own
-  grep -qF '[sc-5] the menu flickers' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  grep -qF '[sc-4] (keeps #normal) the save is slow' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  grep -qF '[sc-5] the menu flickers' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  grep -qE '\[sc-4\] \(keeps #normal: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
   assert_output --partial 'lowering a person'"'"'s row needs the person'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
