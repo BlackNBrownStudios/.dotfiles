@@ -315,7 +315,7 @@ set -uo pipefail
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-ask .local/bin/agent-propose .local/bin/agent-queue .local/bin/agent-hold .local/bin/agent-land .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/bin/agent-ask .local/bin/agent-propose .local/bin/agent-queue .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -3465,9 +3465,11 @@ rules_changed() {
 # base with <base> (default origin/main; no base, no diff check), an added refusal in a gate tool with no
 # marker within GATE_NEAR lines above it. A gate cannot merge without a row, and a row says who asked.
 rules_gates() {
-  local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=()
+  local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
   for f in $GATE_TOOLS; do [ -f "$root/$f" ] && files+=("$f"); done
+  # A split tool's libs are gate code, and its old single file (.local/bin/<tool>) is what they were moved from.
+  for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
   [ "${#files[@]}" -gt 0 ] || { say "rules --gates: no gate code under $root"; return 1; }
   for f in "${files[@]}"; do
@@ -3489,10 +3491,16 @@ rules_gates() {
       [ -n "$dfile" ] || continue
       sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile" | grep -qE "$GATE_MARKER_ERE" ||
         out+="unmarked refusal: $dfile:$n: an added refusal names no register row; add # gate: <id> (or # gate: none for a usage error) above it: ${line:0:90}"$'\n'
-    done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" | awk -v re="$GATE_REFUSE_ERE" '
+    done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" "${legacy[@]}" | awk -v re="$GATE_REFUSE_ERE" '
+      # A refusal line the same diff removes is a moved line (fleet-split moves the functions of a tool into
+      # .local/src/<tool>/lib), already marked at the base: it is waived once per removal.
+      function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
       /^\+\+\+ b\// { file = substr($0, 7); next }
+      /^--- / { next }
       /^@@/ { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
-      /^\+/ { t = substr($0, 2); if (t !~ /^[[:space:]]*#/ && t ~ re) printf "%s\t%d\t%s\n", file, n, t; n++ }')
+      /^-/ { t = substr($0, 2); if (t !~ /^[[:space:]]*#/ && t ~ re) gone[trim(t)]++; next }
+      /^\+/ { t = substr($0, 2); if (t !~ /^[[:space:]]*#/ && t ~ re) { k++; kf[k] = file; kn[k] = n; kt[k] = t }; n++ }
+      END { for (i = 1; i <= k; i++) { if (gone[trim(kt[i])] > 0) { gone[trim(kt[i])]--; continue } printf "%s\t%d\t%s\n", kf[i], kn[i], kt[i] } }')
   fi
   [ -z "$out" ] || { printf '%s' "$out"; return 1; }
 }

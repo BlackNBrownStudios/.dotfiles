@@ -339,6 +339,28 @@ gate_row() {
   assert_output --partial 'misplaced gate: .local/bin/agent-x:13'
 }
 
+# A tool split into .local/src/<tool>/ (ar-6698): its libs are gate code, and a refusal moved there from
+# .local/bin/<tool> is the same line, not an added one.
+@test "rules --gates: a refusal moved into a split tool's lib passes, a new one there fails" {
+  gate_repo
+  export GATE_TOOLS=".local/src/agent-x/agent-x .local/src/agent-x/lib/gates.sh"
+  mkdir -p "$G/.local/src/agent-x/lib"
+  { printf '#!/bin/bash\n'; } > "$G/.local/src/agent-x/agent-x"
+  { printf '# gate: tool-refuse\ndie "no"\n'; printf '# filler\n%.0s' 1 2 3 4 5 6 7 8; } > "$G/.local/src/agent-x/lib/gates.sh"
+  rm "$G/.local/bin/agent-x"
+  ln -s ../src/agent-x/agent-x "$G/.local/bin/agent-x"
+  git -C "$G" add -A
+  git -C "$G" -c user.name=t -c user.email=t@t commit -qm split
+  run "$SUBJECT" rules --gates main
+  assert_success
+  assert_output ''
+  printf 'die "a new refusal"\n' >> "$G/.local/src/agent-x/lib/gates.sh"
+  git -C "$G" -c user.name=t -c user.email=t@t commit -qam new
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_output --partial 'unmarked refusal: .local/src/agent-x/lib/gates.sh'
+}
+
 @test "rules --gates: a hook that denies with no marker fails (negative control)" {
   gate_repo
   printf 'import json\nprint(json.dumps({"permissionDecision": "deny"}))\n' > "$G/.claude/hooks/new.py"

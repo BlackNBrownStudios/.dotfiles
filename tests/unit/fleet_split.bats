@@ -103,3 +103,23 @@ DEMO
   [ "$status" -eq 2 ]
   [[ $stderr == *"not a monolith file"* ]] || fail "stderr: $stderr"
 }
+
+@test "a split that fails its proof leaves the monolith, not a link to the broken split" {
+  # A column-0 } inside a quoted string closes the function early: the libs then fail the proof.
+  cat >> "$R/.local/bin/demo" <<'MORE'
+tricky() {
+  x='
+}
+'
+  echo "$x"
+}
+MORE
+  printf 'demo	tricky	.local/src/demo/lib/core.sh
+' >> "$R/docs/fleet-code.tsv"
+  cp "$R/.local/bin/demo" "$BATS_TEST_TMPDIR/before"
+  run --separate-stderr "$SUBJECT" demo --root "$R"
+  [ "$status" -eq 1 ] || fail "status $status, stderr: $stderr"
+  [ ! -L "$R/.local/bin/demo" ]
+  cmp "$R/.local/bin/demo" "$BATS_TEST_TMPDIR/before"
+  [ ! -e "$R/.local/src/demo" ]
+}

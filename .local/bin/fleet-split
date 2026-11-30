@@ -20,6 +20,11 @@ the whole point: a split is a move, so it must change nothing.
   3. bash -n parses the entry point and every lib.
 Any failure exits 1 with nothing trusted; a function the map does not name exits 2 before writing.
 
+The scanner is textual (column-0 `name() {` to the next column-0 `}`, heredocs tracked), so a monolith with a
+column-0 `}` inside a multi-line string or an unusual heredoc fails the proof rather than splitting wrongly; a failed
+run restores the monolith, the link and the folder. The entry collapses the blank runs a moved function leaves; the
+proof compares non-blank top-level lines.
+
 An open PR that edited the monolith reruns the split on its own copy instead of a hand rebase:
   git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
   fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh
@@ -34,6 +39,7 @@ Contract and the map: docs/architecture.md "Fleet code", "Splitting a tool".
 import argparse
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -285,7 +291,10 @@ declare -f
 
 def defs(files):
     with tempfile.NamedTemporaryFile("w+") as sk:
-        r = subprocess.run(["bash", "-c", HARNESS, "fleet-split", sk.name, *files], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        try:
+            r = subprocess.run(["bash", "-c", HARNESS, "fleet-split", sk.name, *files], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            die("sourcing " + " ".join(files) + " ran past 60s with its commands skipped: a top-level loop the proof cannot skip", 1)
         sk.seek(0)
         return r.stdout, r.returncode, r.stderr, [ln for ln in sk.read().split("\n") if ln]
 
@@ -385,11 +394,38 @@ def main():
             t.write(keep)
             source = t.name
         os.chmod(source, os.stat(os.path.join(root, ".local", "bin", tool)).st_mode & 0o777 if os.path.isfile(os.path.join(root, ".local", "bin", tool)) else 0o755)
+        binpath = os.path.join(root, ".local", "bin", tool)
+        tooldir = os.path.join(root, ".local", "src", tool)
+        saved = os.path.join(os.path.dirname(source), os.path.basename(source) + ".tree")
+        had_tree = os.path.isdir(tooldir)
+        was_link = os.readlink(binpath) if os.path.islink(binpath) else None
+        was_file = None
+        if was_link is None and os.path.isfile(binpath):
+            with open(binpath, "rb") as bf:
+                was_file = (bf.read(), os.stat(binpath).st_mode & 0o777)
+        if had_tree:
+            shutil.copytree(tooldir, saved, symlinks=True)
         try:
             libs = write_split(tool, source, mapfile, unmapped, root)
             nf, nl, nt = prove(tool, source, root)
+        except BaseException:
+            # A split that fails its proof is not left linked in: put the monolith and the folder back.
+            if os.path.lexists(binpath):
+                os.unlink(binpath)
+            if was_link is not None:
+                os.symlink(was_link, binpath)
+            elif was_file is not None:
+                with open(binpath, "wb") as bf:
+                    bf.write(was_file[0])
+                os.chmod(binpath, was_file[1])
+            shutil.rmtree(tooldir, ignore_errors=True)
+            if had_tree:
+                shutil.copytree(saved, tooldir, symlinks=True)
+            raise
         finally:
             os.unlink(source)
+            if had_tree:
+                shutil.rmtree(saved, ignore_errors=True)
         print(f"fleet-split: {tool}: {nf} functions in {nl} libs ({', '.join(libs)}), {nt} top-level lines; declare -f identical")
         return
     nf, nl, nt = prove(tool, source, root)
