@@ -36,6 +36,7 @@ seen() {
 }
 
 @test "an arrival records the session's directory" {
+  printf '/dev/pts/9\t@1\n' > "$NOTES_FIXTURE/tmux.clients.hub"
   run cmd_mark /tmp/tmux-1000/hub daily @1 /dev/pts/9
   assert_success
   run cut -f2- "$(_seen_file hub daily)"
@@ -87,4 +88,67 @@ seen() {
   assert_failure
   assert_output --partial "no session 'nosuch'"
   assert_not_called "new-session"
+}
+
+@test "a mark no client is on records nothing" {
+  run cmd_mark /tmp/tmux-1000/hub daily @1 /dev/pts/9
+  assert_success
+  [ ! -e "$(_seen_file hub daily)" ]
+}
+
+@test "a half-written temp left by a killed mark is not a row" {
+  seen hub daily 1
+  printf '%s\thub\tdaily\t%s\n' "$(date +%s)" "$HOME/proj" > "$SEEN_DIR/.tmp.4242"
+  run cmd_recent --list
+  assert_output --regexp '^1d +hub/daily +~/proj$'
+}
+
+@test "two names that differ only in punctuation keep two records" {
+  [ "$(_seen_file hub a/b)" != "$(_seen_file hub a_b)" ]
+}
+
+@test "a session still running keeps its record past 7 days" {
+  seen hub long 9
+  echo long > "$HOME/live"
+  run cmd_recent --list
+  [ -e "$(_seen_file hub long)" ]
+}
+
+@test "a session its manifest declares is left to land, not made bare here" {
+  seen hub daily 1
+  export TMUX="/tmp/fake,1,0" STUB_SOCKET="/tmp/tmux-1000/lab" STUB_SESSION=projects STUB_WINDOW_INDEX=0
+  run cmd_recent daily
+  assert_success
+  assert_not_called "new-session"
+  assert_called "land hub daily"
+}
+
+@test "a hidden world is neither listed nor started" {
+  seen hub daily 1
+  echo hub > "$TMUX_SERVERS_DIR/hidden"
+  run cmd_recent --list
+  assert_output ""
+  run cmd_recent daily
+  assert_failure
+  assert_not_called "new-session"
+}
+
+@test "one name on two servers takes the newest and says so; server/session picks one" {
+  seen lab api 1
+  seen hub api 5
+  export TMUX="/tmp/fake,1,0" STUB_SOCKET="/tmp/tmux-1000/hub" STUB_SESSION=daily STUB_WINDOW_INDEX=0
+  run --separate-stderr cmd_recent api
+  assert_success
+  assert_called "tmux -L lab new-session -d -s api"
+  [[ "$stderr" == *"2 sessions named 'api'"* ]]
+  : > "$NOTES_FIXTURE/calls.log"
+  run --separate-stderr cmd_recent hub/api
+  assert_called "tmux -L hub new-session -d -s api"
+  [ -z "$stderr" ]
+}
+
+@test "with nothing closed it says so" {
+  run cmd_recent
+  assert_success
+  assert_output --partial "no session closed in the last 7 days"
 }

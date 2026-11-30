@@ -387,14 +387,16 @@ cmd_mark() {
   [ -n "$sock" ] && [ -n "$sess" ] && [ -n "$win" ] || return 0
   srv="${sock##*/}"
   mkdir -p "$PLACES_DIR" 2>/dev/null || return 0
+  local arrived=""
   {
     flock -w "$MARK_LOCK_SECS" 9 || return 1
     while IFS=$'\t' read -r t w; do
       [ -n "$t" ] && [ "$w" = "$win" ] && { [ -z "$tty" ] || [ "$t" = "$tty" ]; } &&
-        _mark_one "$t" "$srv" "$sess" "$win"
+        { arrived=1; _mark_one "$t" "$srv" "$sess" "$win"; }
     done < <(tmux -L "$srv" list-clients -t "=$sess" -F '#{client_tty}'$'\t''#{window_id}' 2>/dev/null)
   } 9>>"$PLACES_DIR/.lock"
-  _seen "$srv" "$sess"
+  # A visit only when a client is on that window now: a hook that ran late is not one.
+  [ -z "$arrived" ] || _seen "$srv" "$sess"
   return 0
 }
 
@@ -405,7 +407,15 @@ cmd_mark() {
 SEEN_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tmx/sessions"
 RECENT_DAYS=7
 
-_seen_file() { printf '%s/%s__%s\n' "$SEEN_DIR" "$1" "${2//[^A-Za-z0-9._-]/_}"; }
+# The name is percent-encoded, so two session names never share a file ("a/b" and "a_b" differ).
+_seen_file() {
+  local name="$2" out="" c i
+  for (( i = 0; i < ${#name}; i++ )); do
+    c="${name:i:1}"
+    case "$c" in [A-Za-z0-9._-]) out+="$c" ;; *) out+="$(printf '%%%02X' "'$c")" ;; esac
+  done
+  printf '%s/%s__%s\n' "$SEEN_DIR" "$1" "$out"
+}
 
 # _seen <server> <session> -- stamp now and the session's start directory. Its own temp name
 # and a rename, so a reader never sees half a record.
@@ -415,8 +425,9 @@ _seen() {
   [ -n "$dir" ] || return 0
   mkdir -p "$SEEN_DIR" 2>/dev/null || return 0
   f="$(_seen_file "$srv" "$sess")"
-  { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$srv" "$sess" "$dir" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null ||
-    rm -f "$f.$$"
+  # A dot name, which the records' glob skips, so a mark killed before the rename leaves no row.
+  { printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$srv" "$sess" "$dir" > "$SEEN_DIR/.tmp.$$" && mv -f "$SEEN_DIR/.tmp.$$" "$f"; } 2>/dev/null ||
+    rm -f "$SEEN_DIR/.tmp.$$"
   return 0
 }
 
@@ -430,9 +441,11 @@ _recent_rows() {
     [ -f "$f" ] || continue
     IFS=$'\t' read -r t srv sess dir < "$f" || continue
     [[ "$t" =~ ^[0-9]+$ ]] && [ -n "$srv" ] && [ -n "$sess" ] || continue
+    # A running session keeps its record however old: if the server dies, it is the one to bring back.
+    tmux -L "$srv" has-session -t "=$sess" 2>/dev/null && continue
     if [ "$t" -lt "$cut" ]; then rm -f "$f"; continue; fi
     [ -d "$dir" ] || continue
-    tmux -L "$srv" has-session -t "=$sess" 2>/dev/null && continue
+    world_hidden "$srv" && continue
     printf '%s\t%s\t%s\t%s\n' "$t" "$srv" "$sess" "$dir"
   done | sort -t$'\t' -k1,1nr
 }
@@ -455,16 +468,21 @@ _recent_display() {
 }
 
 # _reopen <server> <session> <dir> -- build the session again where it was, then go to it.
+# A session its world's manifest declares is built by `land` (ensure, with its startup command
+# and windows), not here: a bare shell made first would be kept as it is.
 _reopen() {
   local srv="$1" sess="$2" dir="$3"
-  tmux -L "$srv" has-session -t "=$sess" 2>/dev/null ||
+  world_hidden "$srv" && die "'$srv' is hidden on this machine ($MANIFEST_DIR/hidden)"
+  world_of_session "$sess" >/dev/null ||
+    tmux -L "$srv" has-session -t "=$sess" 2>/dev/null ||
     tmux -L "$srv" new-session -d -s "$sess" -c "$dir" || die "could not start $srv/$sess in $dir"
   _enter "$srv" "$sess"
 }
 
 # recent [--list | <session>] -- a session closed in the last RECENT_DAYS days, back where it
-# was: the same name, on the same server, in the same directory. It is a new shell: what ran
-# in its windows is not restored. No argument picks from a list; a name takes the newest match.
+# was: the same name, on the same server, in the same directory (a world session, as its manifest
+# declares it). It is a new shell: what ran in its windows is not restored. No argument picks from
+# a list; a name, or <server>/<session>, takes the newest match.
 cmd_recent() {
   local arg="${1:-}" rows t srv sess dir
   rows="$(_recent_rows)"
@@ -479,8 +497,15 @@ cmd_recent() {
       [ -n "$choice" ] || return 0
       IFS=$'\t' read -r t srv sess dir _ <<<"$choice" ;;
     *)
-      IFS=$'\t' read -r t srv sess dir <<<"$(awk -F'\t' -v n="$arg" '$3 == n { print; exit }' <<<"$rows")"
-      [ -n "$sess" ] || die "no session '$arg' closed in the last $RECENT_DAYS days (tmx recent --list)" ;;
+      local n=0 first=""
+      while IFS=$'\t' read -r t srv sess dir; do
+        [ "$sess" = "$arg" ] || [ "$srv/$sess" = "$arg" ] || continue
+        n=$(( n + 1 ))
+        [ -n "$first" ] || first="$t"$'\t'"$srv"$'\t'"$sess"$'\t'"$dir"
+      done <<<"$rows"
+      [ -z "$first" ] || IFS=$'\t' read -r t srv sess dir <<<"$first"
+      [ "$n" -lt 2 ] || echo "tmx: $n sessions named '$arg' closed; taking the newest, $srv/$sess (name one as <server>/<session>)" >&2
+      [ -n "$first" ] || die "no session '$arg' closed in the last $RECENT_DAYS days (tmx recent --list)" ;;
   esac
   _reopen "$srv" "$sess" "$dir"
 }
