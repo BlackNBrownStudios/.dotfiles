@@ -151,6 +151,20 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_output --partial "missing 'expiry'"
 }
 
+@test "--strict checks row: is a <type>(<area>) prefix; plain validate leaves it to fleet-bench's fallback" {
+  # ar-6249: a row: names the board row a trip files; a value of another shape files the
+  # check(watch) row instead, so only the write-time check names the typo.
+  legible; echo 'row: fix(tests)' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+  sed -i 's/^row: .*/row: Fix tests/' "$M"
+  run "$SM" validate "$M"
+  assert_success
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix"
+}
+
 @test "--strict rejects an expiry that reads as null without saying null" {
   # A bare key, ~ and '' all mean standing at runtime, the same as no key; only the
   # literal null says the writer chose it, and it is what triage --coverage reads.
