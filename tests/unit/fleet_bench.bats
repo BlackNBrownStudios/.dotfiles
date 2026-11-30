@@ -2704,7 +2704,7 @@ final_item() {
   run cat "$ASKLOG"
   assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
-  assert_line --regexp '^What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root --options do=.*\|mute=.*\|drop=.* --recommend do --why .* need a step only you can take \(sudo-workstation\): do it, mute or drop\?$'
+  assert_line --regexp '^What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
   run grep -c 'fix(logs): alpha error' "$BOARD"   # the agent row stands
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
@@ -2843,6 +2843,15 @@ final_item() {
   run grep -c '^post .* --blocker fleet-bench/triage:ConvergenceDrift --context Red "ConvergenceDrift host[1-5] firing"' "$ASKLOG"
   assert_output 5
   run triage_spent_write "$spent"   # run: its first read of a missing spent file returns 2 under bats' set -e
+  # a recorded ask is kept on a pass that reads no human-only key (capabilities.md unreadable), and posts nothing
+  : > "$ASKLOG"
+  run triage_spent_ask c1 'check(alert): ConvergenceDrift host1 firing' ar-1 '[]' '' ar-9 'the play needs root'
+  assert_output Ask123
+  # NEGATIVE CONTROL: no recorded ask and no human-only key asks no one
+  run triage_spent_ask c9 'check(alert): Other host9 firing' ar-1 '[]' '' ar-9 'cannot reproduce'
+  assert_output ''
+  run grep -c '^post ' "$ASKLOG"
+  assert_output 0
   # host 5 cleared: the ask hosts 1-4 still share is not cancelled
   : > "$ASKLOG"
   run triage_spent_write "$(head -n 4 <<<"$spent")"$'\n'

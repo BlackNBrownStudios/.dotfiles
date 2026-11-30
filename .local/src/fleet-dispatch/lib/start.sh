@@ -416,7 +416,7 @@ final_line() {
     f=$(agent-queue show "$s" --json 2>/dev/null | jq -r '[.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]' 2>/dev/null)
     found+="${found:+; }$s: ${f:-nothing recorded}"
   done
-  echo "Every fix for this red did not hold, its escalation included, so this is its final item: triage queues none after it. What each earlier item found: ${found:-none named (retry: is empty)}. Before any fix, do the root-cause pass of fix-red section 3 across them, and fix it if an agent can. If the fix is a step only the human can take (the human-only table of ~/.local/src/docs/capabilities.md), post no ask yourself: close this item with agent-queue move $1 done --status cancelled --why \"capability: <key> <the step, one sentence> <what you found>\"; triage then asks the human once for every red of its family (fix-red section 6)."
+  echo "Every fix for this red did not hold, its escalation included, so this is its final item: triage queues none after it. What each earlier item found: ${found:-none named (retry: is empty)}. Before any fix, do the root-cause pass of fix-red section 3 across them, and fix it if an agent can. If the fix is a step only the human can take (the human-only table of ~/.local/src/docs/capabilities.md, a key from its Key column), post no ask yourself: close this item with agent-queue move $1 done --status cancelled --why \"capability: <key> <the step, one sentence> <what you found>\"; triage then asks the human once for every red of its family (fix-red section 6)."
 }
 
 # measure_item <slug> <tags> <item json>: a measure-only item, which closes on a report, not a PR: a `measure` tag, or

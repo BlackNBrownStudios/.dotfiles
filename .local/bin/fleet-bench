@@ -6038,8 +6038,8 @@ triage_promote() {
       if last=$(cause_final "$citems" "$cause" "$ftrip"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
         ask=''
-        hkey=$(triage_human_key "$(cut -f2 <<<"$last")") &&
-          ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
+        hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
+        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
         spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
         continue
       fi
@@ -6097,9 +6097,11 @@ triage_ask_stands() {
 }
 
 # triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> -> the id of the
-# one ask a spent cause gets once its final item named a human-only action: the one the last pass recorded in
-# TRIAGE_SPENT_FILE, else the one it had when it left the spent set (TRIAGE_HELD_FILE) while that still holds
-# it (triage_ask_held), else one posted now; nothing when the post failed, so the next pass posts it. The
+# one ask a spent cause gets: the one the last pass recorded in TRIAGE_SPENT_FILE, else the one it had when
+# it left the spent set (TRIAGE_HELD_FILE) while that still holds it (triage_ask_held), else one posted now
+# when its final item named a human-only action (<capability key> set); nothing when it named none or the
+# post failed, so the next pass posts it. A recorded ask is kept whatever the key reads now, so a pass that
+# cannot read capabilities.md never drops it. The
 # post names `--blocker fleet-bench/triage:<family>` (red_family), so the reds of one family (an alert
 # firing on 5 hosts) share one ask, each red joining it as a line of its context. An ask the human closed is
 # not posted again while the cause stays: its answer went to a board row, its owner. A cause that clears
@@ -6107,7 +6109,7 @@ triage_ask_stands() {
 # An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (a
 # physical action becomes a hold and a sheet row) keeps the id its hold names, so no pass routes it twice.
 triage_spent_ask() {
-  local id ask fam err
+  local id ask fam err q
   id=$(awk -F'\t' -v c="$1" '$1 == c && $3 != "" { print $3; exit }' "$TRIAGE_SPENT_FILE" 2>/dev/null)
   if [ -z "$id" ]; then
     id=$(awk -F'\t' -v c="$1" '$1 == c && $2 != "" { print $2; exit }' "$TRIAGE_HELD_FILE" 2>/dev/null)
@@ -6115,17 +6117,20 @@ triage_spent_ask() {
       triage_ask_held "$ask" "$4" || id=''
     fi
   fi
-  if [ -z "$id" ]; then
+  if [ -z "$id" ] && [ -n "$5" ]; then
     fam=$(red_family "$2" "$1")
+    # A red with no family of its own (red_family gave its cause hash) is named by its key, not the hash.
+    q=${2#*: }
+    if [ "$fam" = "$1" ]; then q="Red \"${q:0:56}\" needs"; else q="Reds of \"${fam:0:50}\" need"; fi
     err=$(mktemp) || return 0
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
     id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
       --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) outlasted $3, the last, $6, a root-cause pass on $TRIAGE_ESCALATE_MODEL, which found a step only you can take.
 capability: $5
 What $6 found: $7" \
-      --options "do=you take the $5 step $6 names, then the red's next fix item checks it|mute=leave it red, no ask and no fix item, until the red clears or 7 days pass|drop=close the red's agent row: it is not worth fixing" \
+      --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again once their $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
       --recommend do --why "$6 found the cause, and only you can take its step ($5)" \
-      "Reds of \"${fam:0:50}\" need a step only you can take ($5): do it, mute or drop?" 2>"$err" </dev/null | tail -n 1)
+      "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/hold human-[A-Za-z0-9]+/{s/.*hold human-([A-Za-z0-9]+).*/\1/p;q;}' "$err")
     rm -f "$err"
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
