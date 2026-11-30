@@ -165,8 +165,8 @@ function sectionFold(s, open) {
   return cfold(k, `<b>${esc(t || "Top")}</b>`, `<div class="md">${noteMd(s.markdown, at)}</div>`, fcs.open);
 }
 
-// The head: which note (a day reads as its date), its open and done counts, then the day
-// steps, Edit and Rendered/Raw. The nav is the way to today and back to it.
+// The page head: which note (a day reads as its date) and its open and done counts, with the day
+// steps, Edit and Rendered/Raw as its actions. The nav is the way to today and back to it.
 function focusHead(v) {
   const n = v.note, f = v.focus;
   const title = shownFull(n.title), day = n.date ? (title !== n.date && title ? title : n.date) : n.rel;
@@ -180,7 +180,7 @@ function focusHead(v) {
     fcs.saved && fcs.saved.path === n.path && !fcs.edit ? `<span class="muted">Saved ${esc(fcs.saved.at)}</span>` : "",
   ].join("");
   const seg = `<div class="seg"><button data-f="rendered"${fcs.raw ? "" : ` class="on"`}>Rendered</button><button data-f="raw"${fcs.raw ? ` class="on"` : ""}>Raw</button></div>`;
-  return `<div class="dhead">${secHead("", day, counts)}<div class="opts">${nav}${fcs.edit ? "" : seg}</div></div>`;
+  return pageHead("", day, counts, nav + (fcs.edit ? "" : seg));
 }
 
 function focusBody(v) {
