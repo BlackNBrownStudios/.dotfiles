@@ -2,7 +2,7 @@ use super::*;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{oneshot, Notify};
 
-/// The caches `warm` and `warm_sidebar` fill, directly or through a read they make (Home's cards
+/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
 const WARMED: [&str; 22] = [
     "actions",
@@ -148,7 +148,7 @@ async fn the_sidebar_warm_gives_up_at_its_bound() {
         stopping,
         WatchOff::default(),
     ));
-    assert!(!warm_sidebar(&state, Duration::ZERO).await);
+    assert!(!warm::sidebar(&state, Duration::ZERO).await);
 }
 
 /// The response headers `path` gets from `app` when the browser takes br.
