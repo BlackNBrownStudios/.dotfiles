@@ -9,6 +9,9 @@
 #                                   a weights table, seconds<TAB><tier>/<file>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
 #                                   bats names a suite by basename and seven exist in both tiers
+#   shard.sh --merge <table>...
+#                                   one table from several, oldest first: a later table's seconds
+#                                   replace an earlier one's for a file both list
 #   shard.sh --matrix <list> <tier>=<max>...
 #                                   the CI fast matrix for <list>, a JSON array of {tier, shard}:
 #                                   a tier gets one shard per $SHARD_SECONDS of its picked files'
@@ -28,7 +31,8 @@
 # run 42944347070, so one run's shard walls are runner noise; the budget is a p90.
 # Each file goes whole to one shard: heaviest first, onto the lightest shard so far (LPT), by
 # the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
-# newest green main run that has JUnit (.github/workflows/tests.yml, job weights; a main push the gated job skipped has none), so it never goes
+# newest full main run's JUnit (the daily schedule or a manual run) with the newer push run's times laid over it (--merge; .github/workflows/tests.yml,
+# job weights), so it never goes
 # stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as
@@ -59,6 +63,19 @@ junit() {
 [ "${1-}" = --junit ] && {
   shift
   junit "$@"
+  exit 0
+}
+
+merge() {
+  [ $# -ge 1 ] || die "--merge needs at least one table"
+  echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
+  awk -F'\t' '!/^#/ && NF == 2 { w[$2] = $1 } END { for (f in w) printf "%s\t%s\n", w[f], f }' "$@" |
+    sort -t$'\t' -k2,2
+}
+
+[ "${1-}" = --merge ] && {
+  shift
+  merge "$@"
   exit 0
 }
 
@@ -141,7 +158,7 @@ matrix() {
   exit 0
 }
 
-[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ> <i>/<n> [<list>] | --junit <tier> <dir>... | --matrix <list> <tier>=<max>..."
+[ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: shard.sh <unit|integ> <i>/<n> [<list>] | --junit <tier> <dir>... | --merge <table>... | --matrix <list> <tier>=<max>..."
 tier=$1 spec=$2 list=${3-}
 [[ $spec =~ ^([0-9]+)/([0-9]+)$ ]] || die "shard '$spec' is not <i>/<n>"
 i=$((10#${BASH_REMATCH[1]})) n=$((10#${BASH_REMATCH[2]}))
