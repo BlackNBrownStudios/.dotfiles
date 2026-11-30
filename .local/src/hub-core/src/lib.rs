@@ -22,6 +22,7 @@ pub mod cards;
 pub mod cases;
 pub mod ci;
 pub mod costs;
+pub mod count_line;
 pub mod deliverables;
 pub mod departments;
 pub mod display;
