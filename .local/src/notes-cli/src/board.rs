@@ -145,14 +145,13 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
     }
 }
 
-/// `Sprint O/C | Today N | Backlog M | Epics E | Epic backlog B`, as every surface shows it: the
+/// `Sprint O/C | Today N | Epics E | Epic backlog B`, as every surface shows it: the
 /// release windows' rows still open of the rows they hold ([`crate::window::Sprint`], left out
-/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows and its Backlog tier, and the human
+/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows, and the human
 /// sheet's feature epics aimed at a release and not ([`crate::epics::strip_counts`]).
 pub(crate) fn tiers(
     sprint: crate::window::Sprint,
     today: usize,
-    backlog: usize,
     (epics, epic_backlog): (usize, usize),
 ) -> String {
     let head = if sprint.committed > 0 {
@@ -160,7 +159,7 @@ pub(crate) fn tiers(
     } else {
         String::new()
     };
-    format!("{head}Today {today} | Backlog {backlog} | Epics {epics} | Epic backlog {epic_backlog}")
+    format!("{head}Today {today} | Epics {epics} | Epic backlog {epic_backlog}")
 }
 
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
@@ -232,13 +231,6 @@ pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
     urgent_findings(&rows, today)
 }
 
-/// The rows a lane's board lists: all of the human lane's, the agent lane's minus its Backlog
-/// tier, which the count beside them stands for.
-fn listed(open: &[String], lane: Lane) -> impl Iterator<Item = &String> {
-    open.iter()
-        .filter(move |l| lane == Lane::Human || !project_sweep::in_backlog(l))
-}
-
 /// One project's rendered block, or `None` when it has no task sheet.
 fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String> {
     let (version, open) = lane_tasks(dir, lane)?;
@@ -258,7 +250,7 @@ fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String
         }
         s.push_str("_(nothing queued)_\n");
     }
-    for l in listed(&open, lane) {
+    for l in &open {
         s.push_str(&format!("- [ ] {}\n", render(l)));
     }
     if lane == Lane::Human {
@@ -284,7 +276,7 @@ fn project_rollup_line(name: &str, dir: &std::path::Path, lane: Lane) -> Option<
         linked_name(name, &lane.dir(dir)),
         counts(&open, lane, name, dir)
     );
-    let next = listed(&open, lane).next().map(|l| render(l));
+    let next = open.first().map(|l| render(l));
     if let Some(next) = next {
         s.push_str(&format!(" - next: {}", truncate_words(&next, 60)));
     }
@@ -616,9 +608,6 @@ struct FeedRow {
     /// ([`project_sweep::section_of`]). `None` on a Focus or playtest row, which no sheet
     /// section holds.
     section: Option<&'static str>,
-    /// An agent-board row carrying the retired `tier:backlog` token ([`project_sweep::BACKLOG`]),
-    /// which the sweep strips, so it reads false once a board is swept.
-    backlog: bool,
     /// [`crate::rank`] as one number, smaller sooner: within a section, the sheet's order.
     /// Comparable across sheets, so a reader sorts by it instead of deriving its own order.
     rank: u64,
@@ -647,10 +636,8 @@ struct FeedProject {
     dir: String,
     version: Option<String>,
     open: usize,
-    /// The agent rows on the board, not counting `agent_backlog`.
+    /// The agent rows on the board.
     agent_open: usize,
-    /// The agent rows in the Backlog tier ([`FeedRow::backlog`]).
-    agent_backlog: usize,
     /// Open feature epics on the human sheet aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones not yet aimed at any ([`crate::epics::strip_counts`]).
     epic_open: usize,
@@ -687,7 +674,6 @@ impl FeedProject {
         tiers(
             self.sprint.unwrap_or_default(),
             self.agent_open,
-            self.agent_backlog,
             (self.epic_open, self.epic_backlog),
         )
     }
@@ -697,10 +683,9 @@ impl FeedProject {
 /// sheets of every profile, never a Focus or closed row. Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from, so none counts
-/// for itself. An agent row in the Backlog tier is not on the board: it is counted in `backlog`
-/// alone. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
+/// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
 /// waybar's `S`), and `epic_open` and `epic_backlog` every project's feature epics
-/// ([`tiers`]: `Sprint O/C | Today N | Backlog M | Epics E | Epic backlog B`).
+/// ([`tiers`]: `Sprint O/C | Today N | Epics E | Epic backlog B`).
 #[derive(Debug, Default, serde::Serialize, PartialEq)]
 struct Totals {
     open: usize,
@@ -708,7 +693,6 @@ struct Totals {
     human: usize,
     agent: usize,
     playtest: usize,
-    backlog: usize,
     epic_open: usize,
     epic_backlog: usize,
     sprint: crate::window::Sprint,
@@ -717,12 +701,7 @@ struct Totals {
 impl Totals {
     /// The totals in [`tiers`]'s words.
     fn tiers(&self) -> String {
-        tiers(
-            self.sprint,
-            self.agent,
-            self.backlog,
-            (self.epic_open, self.epic_backlog),
-        )
+        tiers(self.sprint, self.agent, (self.epic_open, self.epic_backlog))
     }
 
     fn of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
@@ -739,10 +718,6 @@ impl Totals {
             t.sprint += s;
         }
         for r in rows.iter().filter(|r| r.state != "done") {
-            if r.backlog {
-                t.backlog += 1;
-                continue;
-            }
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => t.agent += 1,
@@ -1060,7 +1035,6 @@ fn feed_row(
                 project_sweep::section_of(line, o.lane == "agent").name()
             }
         }),
-        backlog: o.lane == "agent" && project_sweep::in_backlog(line),
         rank: crate::rank::aimed(line, today, o.aim).key(),
         due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
         release_due: o
@@ -1110,7 +1084,6 @@ fn feed_for_dir(
     let mut version = None;
     let mut counts = [0usize; 3];
     let mut inbox = 0;
-    let mut agent_backlog = 0;
     let mut done_old = 0;
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
@@ -1126,13 +1099,7 @@ fn feed_for_dir(
             version = Some(w.version.clone());
             inbox = w.inbox;
         }
-        let backlog = w
-            .rows
-            .iter()
-            .filter(|r| lane == Lane::Agent && project_sweep::in_backlog(&r.text))
-            .count();
-        counts[i] = w.rows.len() - backlog;
-        agent_backlog += backlog;
+        counts[i] = w.rows.len();
         done_old += w.done_old;
         let o = Origin {
             profile,
@@ -1189,7 +1156,6 @@ fn feed_for_dir(
         version,
         open: counts[0],
         agent_open: counts[1],
-        agent_backlog,
         epic_open,
         epic_backlog,
         playtest_open: counts[2],

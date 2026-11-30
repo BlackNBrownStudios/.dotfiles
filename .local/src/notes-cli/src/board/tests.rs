@@ -86,7 +86,7 @@ fn each_board_reads_its_own_sheet() {
     write_agent_sheet(
         &dir,
         "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] agent subtask\n- [ ] someday maybe <!-- tier:backlog -->\n",
+             - [ ] agent subtask\n",
     );
 
     // The queue holds every open row on the human's sheet, tag or no tag. The lane no
@@ -101,13 +101,12 @@ fn each_board_reads_its_own_sheet() {
     );
 
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
-    // The agent board lists its board rows and counts its Backlog tier beside them.
+    // The agent board lists its board rows under the tiers line.
     assert!(
-        agent.contains("## demo · v0.3.0 — Today 1 | Backlog 1 | Epics 0 | Epic backlog 0\n"),
+        agent.contains("## demo · v0.3.0 — Today 1 | Epics 0 | Epic backlog 0\n"),
         "{agent}"
     );
     assert!(agent.contains("- [ ] agent subtask"), "{agent}");
-    assert!(!agent.contains("someday maybe"), "{agent}");
     assert!(!agent.contains("human task"), "{agent}");
 
     // the checked item counts for neither
@@ -526,7 +525,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
-        "Today 2 | Backlog 0 | Epics 2 | Epic backlog 1",
+        "Today 2 | Epics 2 | Epic backlog 1",
         "the agent lane reads its feed entry, not the rows passed in"
     );
     // Negative control: no human sheet, no epics.
@@ -551,8 +550,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             &dir,
             "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
              - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m \
-             <!-- id:dm-7 ask:Ab12 -->\n\
-             - [ ] chore(fleet): someday #low <!-- id:dm-8 tier:backlog -->\n",
+             <!-- id:dm-7 ask:Ab12 -->\n",
         );
     std::fs::write(
         crate::playtest::path(&dir),
@@ -563,13 +561,8 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
 
     assert_eq!(
-        (
-            proj.open,
-            proj.agent_open,
-            proj.agent_backlog,
-            proj.playtest_open
-        ),
-        (2, 1, 1, 1),
+        (proj.open, proj.agent_open, proj.playtest_open),
+        (2, 1, 1),
         "the later row and the closed row are not on the board"
     );
     assert_eq!(proj.version.as_deref(), Some("v0.3.0"));
@@ -586,16 +579,12 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             human: 2,
             agent: 1,
             playtest: 1,
-            backlog: 1,
             ..Default::default()
         },
-        "the board's count: every open row of the three sheets, never a Focus, closed or \
-             Backlog-tier row"
+        "the board's count: every open row of the three sheets, never a Focus or closed row"
     );
     let lanes: Vec<&str> = rows.iter().map(|r| r.lane).collect();
-    assert_eq!(lanes, ["human", "human", "agent", "agent", "playtest"]);
-    let backlog: Vec<bool> = rows.iter().map(|r| r.backlog).collect();
-    assert_eq!(backlog, [false, false, false, true, false]);
+    assert_eq!(lanes, ["human", "human", "agent", "playtest"]);
     let open_agent: Vec<Option<&str>> = rows
         .iter()
         .filter(|r| r.lane == "agent" && r.state == "open")
@@ -603,8 +592,8 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         .collect();
     assert_eq!(
         open_agent,
-        [Some("board"), Some("board")],
-        "every open agent row is under Board, as on the swept sheet, a retired token or not"
+        [Some("board")],
+        "every open agent row is under Board, as on the swept sheet"
     );
 
     let r = &rows[0];
@@ -645,7 +634,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
     assert!(r.sheet.ends_with("agent/README.md"), "{}", r.sheet);
 
-    let r = &rows[4];
+    let r = &rows[3];
     assert_eq!(
         (r.version.clone(), r.game.as_deref()),
         (None, Some("Arena"))
@@ -683,7 +672,6 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         "automation",
         "untriaged",
         "section",
-        "backlog",
         "rank",
         "due",
         "parent",
@@ -1153,7 +1141,6 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     write_agent_sheet(
         &dir,
         "# folded - agent board\nVersion: v0.0.1\n\n## Tasks\n\
-             - [ ] a backlog row first <!-- tier:backlog -->\n\
              - [ ] push nightly-sync dedup fix\n",
     );
     let l = project_rollup_line("folded", &dir, Lane::Human).unwrap();
@@ -1170,12 +1157,12 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     // and the same project on the agent board shows what it left in flight
     let a = project_rollup_line("folded", &dir, Lane::Agent).unwrap();
     assert!(
-        a.contains("v0.0.1 - Today 1 | Backlog 1 | Epics 0 | Epic backlog 0"),
+        a.contains("v0.0.1 - Today 1 | Epics 0 | Epic backlog 0"),
         "{a}"
     );
     assert!(
         a.contains("next: push nightly-sync dedup fix"),
-        "next is a board row, never the backlog:\n{a}"
+        "next is a board row:\n{a}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
