@@ -15,6 +15,7 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit 78
   fi
+  dispatch_switches
   # The project share table (share_state) is <project>:<percent> words, one per project; a malformed or
   # repeated one stops loud, as a missing key does, never a cap read as off.
   local t seen=' '
@@ -29,6 +30,25 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
+}
+
+# dispatch_switches -- DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE from the project pages' tags
+# (`notes projects --switches`, DISPATCH_SWITCHES_CMD for a test), unless the environment or the conf sets
+# them. A read that fails exits 78, never an empty list: the off projects would then all dispatch.
+dispatch_switches() {
+  [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ] || return 0
+  local out
+  # shellcheck disable=SC2086 # the command is a word list on purpose
+  out=$(${DISPATCH_SWITCHES_CMD:-notes projects --switches}) || {
+    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' \
+      "${DISPATCH_SWITCHES_CMD:-notes projects --switches}" >&2
+    exit 78
+  }
+  out=$(sort <<<"$out")
+  [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
+    DISPATCH_OFF_PROJECTS=$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$out")
+  [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
+    DISPATCH_PROJECT_SHARE=$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$out")
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say

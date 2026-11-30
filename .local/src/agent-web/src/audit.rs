@@ -154,13 +154,6 @@ pub const ROUTES: &[Route] = &[
         &["name"],
         &["profile", "prio", "hours"],
     ),
-    route(
-        "POST",
-        "/api/projects/intake",
-        |_| "project.intake-set".into(),
-        &["name"],
-        &["profile", "intake"],
-    ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",
@@ -196,6 +189,13 @@ pub const ROUTES: &[Route] = &[
         |_| "settings.ended".into(),
         &["key"],
         &["from"],
+    ),
+    route(
+        "POST",
+        "/api/settings/project",
+        |_| "settings.project-set".into(),
+        &["name"],
+        &["profile", "field", "value"],
     ),
     route("POST", SIGNIN_KEY, |_| "signin.started".into(), &[], &[]),
     route("POST", "/logout", |_| "signin.ended".into(), &[], &[]),

@@ -4,6 +4,7 @@
 #   agentctl-inbox-triage [--dry-run] [--project <name>] [--backlog [--priority [--retag <word>] [--reasons] | --link | --size | --report]] [--watch]
 #   agentctl-inbox-triage --answer <ask id>
 #
+# A project whose page carries #inbox/off (Settings > Projects, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it.
 # A pass starts by splitting lists (`notes outbox split`, `notes ptask <p> split`): two or more checkboxes under a line become one line per ask.
 # A `#ask` or `#investigate` outbox line is a question (a quick answer, a longer look): one read-only call answers it into today's notes inbox and the
 # line leaves the outbox (`notes outbox answer`), so it is never a row.
@@ -171,6 +172,15 @@ LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.system | s), (.of | s), (.epic | s)] | join("\u001f")'
 
+# inbox_off: the projects whose page carries #inbox/off (Settings -> Projects), one per line. A
+# project switched off keeps its lines waiting: no sweep reads, files or answers them. A failed
+# read stops the pass, never an empty list, so a broken `notes` cannot switch every inbox back on.
+inbox_off() {
+  local out
+  out="$(notes projects --switches 2>&1)" || { say "notes projects --switches failed: $out"; proof_why "notes projects --switches failed: $out"; return 1; }
+  awk -F'\t' '$2 == "inbox" && $3 == "off" { print $1 }' <<<"$out" | sort -u
+}
+
 # split_waiting: lists become one line per ask, before anything reads them: everything after this
 # treats one line as one item. Every sheet is asked, not only those the board counts, because a
 # block indented as a whole counts 0 until it is moved left. Writes, so a dry run skips it.
@@ -197,7 +207,7 @@ unattended_projects() {
 
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 mrc p lines from raw text size r details
+  local ob board all seen near rc=0 mrc p lines from raw text size r details off
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
@@ -236,6 +246,7 @@ pass() {
 
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
+  off="$(inbox_off)" || return 1
   # A `<id>: <words>` line answers its open row, with no model.
   [ -z "$ONLY" ] && while IFS=$'\x1f' read -r -d '' p raw text; do
     answer "$p" "$raw" "$text" "$board" || rc=1
@@ -250,7 +261,7 @@ pass() {
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(notes ptask "$p" inbox --json 2>/dev/null)" || { say "$p: cannot read the inbox"; proof_why "$p: cannot read the inbox"; rc=1; continue; }
     all="$(jq -c --arg p "$p" --argjson all "$all" '$all + [.[] | {from: $p, raw, text, details, typed}]' <<<"$lines")"
-  done < <(jq -r '.projects[] | select(.inbox > 0) | .project' <<<"$board" | sort -u)
+  done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re))]" <<<"$all")"
 
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file`

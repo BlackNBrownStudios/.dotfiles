@@ -113,6 +113,12 @@ pub struct Stats {
     /// `paused` while the project page carries `#intake/paused` (its board takes no new agent
     /// row), else `open` or empty.
     pub intake: String,
+    /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
+    pub inbox: String,
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    pub dispatch: String,
+    /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
+    pub share: Option<u32>,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -308,22 +314,42 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
-/// `notes projects --intake <name> --profile <profile> --set paused|open`: the one writer of a
-/// project's intake pause. A paused board takes no new agent row but the person's own words.
-pub fn set_intake(
+/// The project switches the Settings tab writes: a field, and the words it takes. `share` also
+/// takes a whole percent, 1 to 100.
+pub const SWITCHES: &[(&str, &[&str])] = &[
+    ("intake", &["paused", "open"]),
+    ("inbox", &["on", "off"]),
+    ("dispatch", &["on", "off"]),
+    ("share", &["none"]),
+];
+
+fn switch_value_ok(field: &str, value: &str) -> bool {
+    let Some((_, words)) = SWITCHES.iter().find(|(f, _)| *f == field) else {
+        return false;
+    };
+    words.contains(&value)
+        || (field == "share" && value.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n)))
+}
+
+/// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
+/// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
+/// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
+/// none of its rows; a `share` caps its part of the starts.
+pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
     name: &str,
+    field: &str,
     value: &str,
 ) -> Result<String, String> {
-    if !safe_name(profile) || !safe_name(name) || !["paused", "open"].contains(&value) {
-        return Err(format!("refusing intake {value} for {profile}/{name}"));
+    if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
+        return Err(format!("refusing {field} {value} for {profile}/{name}"));
     }
     runner.run(
         &[
             "notes",
             "projects",
-            "--intake",
+            &format!("--{field}"),
             name,
             "--profile",
             profile,

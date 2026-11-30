@@ -575,6 +575,22 @@ struct ProjectsArgs {
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
+    /// Print `on` or `off`; with --set off, inbox-triage leaves the project's `## Inbox` unswept
+    /// (its lines wait, none is dropped), --set on takes it back
+    #[arg(long, value_name = "NAME")]
+    inbox: Option<String>,
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
+    /// with the human), --set on puts it back
+    #[arg(long, value_name = "NAME")]
+    dispatch: Option<String>,
+    /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
+    /// with --set 30, cap it at that whole percent (1 to 100), --set none lifts the cap
+    #[arg(long, value_name = "NAME")]
+    share: Option<String>,
+    /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
+    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    #[arg(long)]
+    switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
     #[arg(long)]
     prios: bool,
@@ -603,7 +619,7 @@ struct ProjectsArgs {
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --intake / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --share / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,

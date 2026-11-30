@@ -7,6 +7,8 @@
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
 // refusal. A standing override older than the page's stale days is a second default: it is flagged,
 // and `settings promote KEY` makes it the default.
+// The Projects group is a table of each project's switches (intake, inbox, dispatch, share), tags on
+// its page: a pick posts /api/settings/project, which `notes projects` writes.
 
 // The overrides file pushes (main.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
@@ -100,10 +102,42 @@ function settingsItem(it) {
   return cfold("set:" + it.key, sum, `<div class="sdet">${inner}</div>`, sset.open);
 }
 
+// One project's switch: a pick of its words, or for the share a percent; a change posts at once.
+function settingsSwitch(r, field, words) {
+  const key = `${r.profile}/${r.name}`, v = r[field], busy = sset.busy === "p:" + key;
+  const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${busy ? " disabled" : ""}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+  return `<td>${pick}</td>`;
+}
+const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
+
+function settingsProjects(g) {
+  if (g.error) return secHead("settings-projects", "Projects", 0) + errPanel(g.error, { card: true });
+  const rows = g.rows.map((r) => {
+    const key = `${r.profile}/${r.name}`;
+    // A share the pick does not list (set by hand, 33) stays shown as it is.
+    const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
+    const share = { ...r, share: r.share == null ? "none" : r.share };
+    return `<tr><td class="n">${esc(key)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
+      settingsSwitch(r, "intake", [["open", "open"], ["paused", "paused"]]) +
+      settingsSwitch(r, "inbox", [["on", "on"], ["off", "off"]]) +
+      settingsSwitch(r, "dispatch", [["on", "on"], ["off", "off"]]) +
+      settingsSwitch(share, "share", shares) + `</tr>`;
+  }).join("");
+  const msg = sset.msg["p:"];
+  return secHead("settings-projects", "Projects", g.rows.length) +
+    `<div class="panel scroll">${errPanel(msg, { id: "set-msg-projects" })}<table class="tbl"><tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
+    `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
+    `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
+    `<th title="off: dispatch starts none of its rows">dispatch</th>` +
+    `<th title="the most of the starts dispatch gives it">share</th></tr>${rows}</table>` +
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>, <code>#dispatch/off</code>, <code>#dispatch/share/N</code>); <code>notes projects --switches</code> lists them.</div></div>`;
+}
+
 function settingsBody(d) {
   if (d.error) return errPanel(d.error, { card: true });
   return settingsTally(d) + d.groups.map((g) =>
-    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("");
+    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("") +
+    settingsProjects(d.projects);
 }
 
 // The field in use keeps focus through a repaint: a poll or a pushed event redraws the tab.
@@ -147,6 +181,18 @@ async function settingsAct(key, path, body, done) {
   settingsRefresh();
 }
 
+// A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
+async function settingsProjectSet(key, field, value) {
+  const [profile, name] = key.split("/");
+  sset.busy = "p:" + key; sset.msg["p:"] = "";
+  settingsRender();
+  try { await post("/api/settings/project", { profile, name, field, value }); }
+  catch (e) { sset.msg["p:"] = `${key} ${field}: ${e.message}`; }
+  sset.busy = "";
+  settingsRender();
+  settingsRefresh();
+}
+
 function settingsSend(key) {
   const it = settingsItemOf(key);
   if (!it) return;
@@ -166,6 +212,7 @@ function settingsSend(key) {
 
 const settingsOnEdit = (e) => {
   const t = e.target, key = t.dataset?.sk;
+  if (t.dataset?.pp && e.type === "change") { settingsProjectSet(t.dataset.pp, t.dataset.pf, t.value); return; }
   if (!key) return;
   const it = settingsItemOf(key);
   if (!it) return;

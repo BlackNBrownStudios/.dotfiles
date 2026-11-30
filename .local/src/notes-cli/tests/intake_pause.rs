@@ -154,3 +154,81 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"], &[]);
     assert!(!bad.status.success());
 }
+
+#[test]
+fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
+    let h = Home::new();
+    let read = |flag: &str| {
+        let o = h.run(&["projects", flag, "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("on".into(), "on".into(), String::new())
+    );
+    let switches = |h: &Home| {
+        let o = h.run(&["projects", "--switches"], &[]);
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    assert_eq!(switches(&h), "", "a project at its defaults is not listed");
+
+    ok(&h.run(&["projects", "--inbox", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--share", "demo", "--set", "30"], &[]));
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
+    let sheet = h.sheet();
+    for tag in [
+        "#inbox/off",
+        "#dispatch/off",
+        "#dispatch/share/30",
+        "#intake/paused",
+    ] {
+        assert!(sheet.contains(tag), "{tag} in {sheet}");
+    }
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("off".into(), "off".into(), "30".into())
+    );
+    assert_eq!(
+        switches(&h),
+        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\ndemo\tshare\t30\n"
+    );
+
+    // A new share replaces the old tag, never stacks beside it; none lifts the cap.
+    ok(&h.run(&["projects", "--share", "demo", "--set", "45"], &[]));
+    let sheet = h.sheet();
+    assert!(
+        sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
+        "{sheet}"
+    );
+    ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
+    for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
+        ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
+    }
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
+    assert_eq!(switches(&h), "");
+    assert!(
+        !h.sheet().contains("#dispatch") && !h.sheet().contains("#inbox"),
+        "{}",
+        h.sheet()
+    );
+}
+
+#[test]
+fn a_switch_refuses_a_word_it_does_not_know() {
+    let h = Home::new();
+    for args in [
+        ["projects", "--inbox", "demo", "--set", "paused"],
+        ["projects", "--dispatch", "demo", "--set", "open"],
+        ["projects", "--share", "demo", "--set", "0"],
+        ["projects", "--share", "demo", "--set", "101"],
+        ["projects", "--share", "demo", "--set", "a-third"],
+    ] {
+        let o = h.run(&args, &[]);
+        assert!(!o.status.success(), "{args:?} was taken");
+    }
+    assert_eq!(
+        h.sheet(),
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n"
+    );
+}

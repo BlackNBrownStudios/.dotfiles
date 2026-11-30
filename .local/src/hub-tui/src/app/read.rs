@@ -1415,7 +1415,8 @@ impl App {
         let tx = self.tx.clone();
         let runner = self.runner.clone();
         std::thread::spawn(move || {
-            let r = hub_core::projects::set_intake(runner.as_ref(), &profile, &name, value);
+            let r =
+                hub_core::projects::set_switch(runner.as_ref(), &profile, &name, "intake", value);
             audited(
                 entry("project.intake-set", &name).to(serde_json::json!({ "intake": value })),
                 &r,

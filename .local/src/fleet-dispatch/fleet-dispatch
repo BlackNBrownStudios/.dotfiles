@@ -121,8 +121,10 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 
 set -uo pipefail
 
-# The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why. The
-# runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
+# The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the two
+# lists that are a fact about a project: DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
+# project pages (`#dispatch/off`, `#dispatch/share/<percent>`), read with `notes projects --switches`
+# (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
 # the timer pass uses. A value already in the environment wins (the runner, tests). The code holds no
 # default for any of DISPATCH_CONF_KEYS: a conf that is missing, did not parse or lost a key exits 78
 # naming each missing key, where a silent default would run a different fleet (plan
@@ -134,14 +136,14 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_STATE_FRESH_MIN DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
-  DISPATCH_PROJECT_SHARE DISPATCH_PROJECT_SHARE_H
+  DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
   DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_FINDING_FRESH_MIN DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
-  DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS
+  DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
   DISPATCH_REGATE_HOURS
