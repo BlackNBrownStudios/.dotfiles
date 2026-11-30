@@ -240,25 +240,25 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 
 @test "liveness: panel, process and none come from the harness's run type, a launcher stands in for a map entry no profile names, and an unprofiled harness has none" {
   real_file
-  for h in claude claude-lazer lazer-reserve; do run_liveness "$h"; assert_equal "$RUN_LIVENESS" panel; done
-  run_liveness ''; assert_equal "$RUN_LIVENESS" panel   # no agent is the default run type
-  run_liveness codex; assert_equal "$RUN_LIVENESS" process
-  run_liveness opencode-go; assert_equal "$RUN_LIVENESS" none
-  run_liveness claude-cloud; assert_equal "$RUN_LIVENESS" none
-  run_liveness nobody-h; assert_equal "$RUN_LIVENESS" none
+  for h in claude claude-lazer lazer-reserve; do run_liveness "$h" lv; assert_equal "$lv" panel; done
+  run_liveness '' lv; assert_equal "$lv" panel   # no agent is the default run type
+  run_liveness codex lv; assert_equal "$lv" process
+  run_liveness opencode-go lv; assert_equal "$lv" none
+  run_liveness claude-cloud lv; assert_equal "$lv" none
+  run_liveness nobody-h lv; assert_equal "$lv" none
   run run_type_process_match codex; assert_output 'agent-codex (run|resume)'
   run run_type_process_match claude; assert_success; assert_output ''
   # a map entry no profile names takes its launcher's profile
   harness_ready
   HARNESSES=$DISPATCH_HARNESSES
   harness_set '.harnesses.gotrain = {launcher: "codex", source: "codex", timeout_min: 60, models: {x: "y"}}'
-  run_liveness gotrain; assert_equal "$RUN_LIVENESS" process
+  run_liveness gotrain lv; assert_equal "$lv" process
 }
 
 @test "liveness: a bad profile file leaves a run with no witness, said on stderr, never a guess" {
   profile_file '.run_types.codex.process_match = ""'
-  run_liveness codex 2>"$BATS_TEST_TMPDIR/err"
-  assert_equal "$RUN_LIVENESS" none
+  run_liveness codex lv 2>"$BATS_TEST_TMPDIR/err"
+  assert_equal "$lv" none
   grep -q "process liveness needs a process_match" "$BATS_TEST_TMPDIR/err"
 }
 

@@ -20,26 +20,30 @@ item_sessions() {
   return 0
 }
 
-# run_liveness <agent> -- sets RUN_LIVENESS to the witness a run of this agent is judged gone by: its run type's
+# run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
 # `liveness` (panel, process, none); none for an agent no profile takes or a profile file that fails its check
 # (said once on stderr, and no run is then reaped on a witness: cmd_run holds the pass). An item with no agent is the
-# default run type's. It sets a variable, not prints, so the profile file is validated once in the caller's shell, not
-# in each $(...), and the answer is kept per agent while the file is unchanged: live_runs and reap ask it for every item.
-declare -gA RUN_LIVENESS_OF=()
+# default run type's. It writes the caller's variable, not prints, so the profile file is validated once in the
+# caller's shell, not in each $(...), and the answer is kept per agent while the file is unchanged: live_runs and
+# reap ask it for every item.
+declare -gA _liveness_memo=()
 run_liveness() {
-  local h='' key
-  RUN_LIVENESS=none
-  run_types_ok || return 0
-  key="$_RUN_TYPES_OK|$1"
-  [ -z "${RUN_LIVENESS_OF[$key]+set}" ] || { RUN_LIVENESS=${RUN_LIVENESS_OF[$key]}; return 0; }
-  if [ -z "$1" ] || h=$(harness_profiled "$1"); then RUN_LIVENESS=$(run_type_liveness "$h") || RUN_LIVENESS=none; fi
-  RUN_LIVENESS_OF[$key]=$RUN_LIVENESS
+  local h='' key v=none
+  if run_types_ok; then
+    key="$_RUN_TYPES_OK|$1"
+    if [ -n "${_liveness_memo[$key]+set}" ]; then v=${_liveness_memo[$key]}
+    else
+      if [ -z "$1" ] || h=$(harness_profiled "$1"); then v=$(run_type_liveness "$h") || v=none; fi
+      _liveness_memo[$key]=$v
+    fi
+  fi
+  printf -v "$2" %s "$v"
 }
 
 # panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: its run type's liveness is
 # `panel` (Claude, and a harness claude-lazer launches). Another agent's `sessions:` ids (a codex thread) are on
 # the panel too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
-panel_lists() { run_liveness "$1"; [ "$RUN_LIVENESS" = panel ]; }
+panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 
 # claude_rows -- stdin's `agent-panel list --json` lines that are Claude conversations (an old line has no harness).
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
@@ -93,7 +97,7 @@ run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo 
 # name, and the Claude rows of the panel never hold the run (ar-1087). Like claude_gone it is one witness, and reap
 # settles on it only when the reap before also read it gone (reap_confirm).
 process_gone() {
-  run_liveness "$2"; [ "$RUN_LIVENESS" = process ] || return 1
+  local lv; run_liveness "$2" lv; [ "$lv" = process ] || return 1
   past_reap_grace "$3" || return 1
   ! process_run_live "$1" "$2"
 }
