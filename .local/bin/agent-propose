@@ -130,7 +130,8 @@ record() { # <id>: the record's path, or die
 AP_ARGV='def argv: if .verb == "queue" then ["agent-queue", "add", "--project", .project, "--priority", "high", "--", .arg]
   elif .verb == "none" then [] else null end;'
 AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " + .arg
-  elif (argv // []) == [] then "nothing runs: the decision is recorded"
+  elif argv == null then "nothing can run, the " + .verb + " verb is retired: reject it"
+  elif argv == [] then "nothing runs: the decision is recorded"
   else argv | join(" ") end;'
 
 # mem0_post <fact>: store it in mem0 as written (infer false: the extractor drops a dense fact and

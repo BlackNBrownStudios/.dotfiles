@@ -221,6 +221,16 @@ past_due() { jq -c '.expires = "2020-01-01T00:00:00Z"' "$AGENT_PROPOSE_DIR/$1.js
   assert_line --index 1 "agent-queue add --project dotfiles --priority high -- fix it"
 }
 
+@test "a stored record with the retired row verb reads as retired and its accept fails" {
+  id="$("$AP" add --stream s --project p --verb none "legacy")"
+  jq -c '.verb = "row" | .arg = "a row"' "$AGENT_PROPOSE_DIR/$id.json" > "$BATS_TEST_TMPDIR/r" && cp "$BATS_TEST_TMPDIR/r" "$AGENT_PROPOSE_DIR/$id.json"
+  assert_equal "$("$AP" list --json | jq -r '.[0].does')" "nothing can run, the row verb is retired: reject it"
+  run "$AP" accept "$id"
+  assert_failure
+  assert_output --partial "unknown verb row"
+  [ ! -e "$CALLS" ]
+}
+
 @test "accept passes the arg as one argument, spaces and newlines intact" {
   cat > "$BATS_TEST_TMPDIR/bin/agent-queue" <<'STUB'
 #!/usr/bin/env bash
