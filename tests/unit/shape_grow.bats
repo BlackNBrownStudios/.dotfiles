@@ -367,6 +367,16 @@ EOF
   assert_output --partial 'c.rs:1 copy block of 7 lines'
 }
 
+@test "copy: a comment between #[cfg(test)] and mod does not hide the test module, so its blocks add no copy" {
+  cnf 'block-lines 6'
+  t() { sed 's/^/    let _ = r#"/; s/$/"#;/'; }
+  { printf 'fn one() {\n'; blk | t; printf '}\n'; } >"$R/a.rs"; a=$(commit)
+  { printf 'fn two() {}\n#[cfg(test)]\n// the tests\n\nmod tests {\n    fn three() {\n'; blk | t; printf '    }\n}\n'; } >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"

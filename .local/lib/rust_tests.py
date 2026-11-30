@@ -10,15 +10,19 @@ _CFG_TEST = '#[cfg(test)]'
 
 
 def heads_test_module(lines, i):
-    """Whether `lines[i]` is the `#[cfg(test)]` that heads a `mod` at the top level: the module a Rust
-    file ends in. A `#[cfg(test)]` on a fn, use or const (a test helper among the code) is not it: the
-    code below that helper is still the file's code."""
+    """Whether `lines[i]` is the `#[cfg(test)]` that heads a `mod` at the top level: the module a
+    Rust file ends in (attributes, comments and blank lines may sit between the two). A
+    `#[cfg(test)]` on a fn, use or const (a test helper among the code) is not it: the code
+    below that helper is still the file's code."""
     ln = lines[i]
     if not ln.startswith(_CFG_TEST):
         return False
     rest = ln[len(_CFG_TEST):].strip()
-    for nxt in ([rest] if rest else []) + [x.strip() for x in lines[i + 1:]]:
-        if not nxt.startswith('#['):
+    if rest:
+        return bool(_MOD.match(rest))
+    for j in range(i + 1, len(lines)):
+        nxt = lines[j].strip()
+        if nxt and not nxt.startswith(('#[', '//')):
             return bool(_MOD.match(nxt))
     return False
 
