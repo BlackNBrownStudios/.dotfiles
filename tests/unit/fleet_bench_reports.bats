@@ -848,20 +848,20 @@ STUB
 
 @test "improve: the KPI furthest past its threshold, relative to it; a live claim's KPI is skipped; exit 1 at the cap or when none is past" {
   kpi_setup; kpi_fixture
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_output '{"kpi":"revert_rate","value":0.25,"threshold":0.1,"bound":"max","last":null}'
-  run "$SUBJECT" improve
+  run "$SUBJECT_TRIAGE" improve
   assert_output 'revert_rate 7d 0.25 past max 0.1'
   claim ar-139 revert_rate 0.3 max 0.1 2
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   [ "$(jq -r .kpi <<<"$output")" = interrupts_per_day ]
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT" improve --json
+  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve --json
   assert_failure 1
   assert_output ''
   printf '%s\n' revert_rate_max=1 interrupts_per_day_max=5 > "$KPI_THRESHOLDS"
   : > "$FLEET_BENCH_DIR/effect.jsonl"
-  run "$SUBJECT" improve
+  run "$SUBJECT_TRIAGE" improve
   assert_failure 1
 }
 
@@ -871,14 +871,14 @@ STUB
   agent_feed open open open
   run "$SUBJECT" kpi --check '^board_days$'
   assert_failure 1
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_failure 1
   assert_output ''
   # nor the row count, should a board_open_max come back
   printf '%s\n' revert_rate_max=1 interrupts_per_day_max=5 board_open_max=1 > "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^board_open$'
   assert_failure 1
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_failure 1
   assert_output ''
 }
@@ -894,7 +894,7 @@ STUB
   run "$SUBJECT" kpi --check '^systems_no_skill$'
   assert_failure 1
   assert_output --partial 'systems_no_skill 2 (max 1)'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_failure 1
   assert_output ''
   # outside the chain, so no chain-<key> watch reads it
@@ -904,7 +904,7 @@ STUB
 
 @test "improve file: one row tagged #kpi/<k> with its check as a detail line, its id claimed with the 7d value as the baseline" {
   kpi_setup; kpi_fixture
-  run "$SUBJECT" improve file revert_rate 'fix(ci): retry flaky steps once'
+  run "$SUBJECT_TRIAGE" improve file revert_rate 'fix(ci): retry flaky steps once'
   assert_success
   assert_output 'ar-92 claims revert_rate from 0.25'
   run grep ' add ' "$NLOG"
@@ -912,7 +912,7 @@ STUB
   run jq -c 'del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"revert_rate","subject":"ar-92","from":0.25,"bound":"max","threshold":0.1}'
   # a size the text already carries is kept
-  run "$SUBJECT" improve file interrupts_per_day 'fix(brief): shorter #size/m'
+  run "$SUBJECT_TRIAGE" improve file interrupts_per_day 'fix(brief): shorter #size/m'
   assert_success
   run grep -c '#size/m #kpi/interrupts_per_day --detail' "$NLOG"
   assert_output 1
@@ -922,37 +922,37 @@ STUB
 @test "improve file: a claimed KPI, one not past, or a failed add writes no claim; an open twin exits 3 and says to claim it" {
   kpi_setup; kpi_fixture
   claim ar-139 revert_rate 0.3 max 0.1 2
-  run "$SUBJECT" improve file revert_rate 'another try'
+  run "$SUBJECT_TRIAGE" improve file revert_rate 'another try'
   assert_failure 1
   assert_output --partial 'already claimed by ar-139'
-  run "$SUBJECT" improve file ci_red_per_pr 'fewer reds'
+  run "$SUBJECT_TRIAGE" improve file ci_red_per_pr 'fewer reds'
   assert_failure 1
   assert_output --partial 'not past its threshold (ok)'
-  ADD_RC=3 run "$SUBJECT" improve file interrupts_per_day 'shorter briefs'
+  ADD_RC=3 run "$SUBJECT_TRIAGE" improve file interrupts_per_day 'shorter briefs'
   assert_failure 3
-  assert_output --partial 'fleet-bench improve claim interrupts_per_day <its id>'
-  ADD_RC=1 run "$SUBJECT" improve file interrupts_per_day 'shorter briefs'
+  assert_output --partial 'fleet-triage improve claim interrupts_per_day <its id>'
+  ADD_RC=1 run "$SUBJECT_TRIAGE" improve file interrupts_per_day 'shorter briefs'
   assert_failure 1
   [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 1 ]
 }
 
 @test "improve claim: a row id or item:slug adopts a KPI with no board write; a bad subject exits 2, a claimed KPI is refused; list shows both" {
   kpi_setup; kpi_fixture
-  run "$SUBJECT" improve claim revert_rate ar-141
+  run "$SUBJECT_TRIAGE" improve claim revert_rate ar-141
   assert_success
   assert_output 'ar-141 claims revert_rate from 0.25'
-  run "$SUBJECT" improve claim interrupts_per_day 'ar-1; rm -rf'
+  run "$SUBJECT_TRIAGE" improve claim interrupts_per_day 'ar-1; rm -rf'
   assert_failure 2
-  run "$SUBJECT" improve claim revert_rate item:judge-stage-3
+  run "$SUBJECT_TRIAGE" improve claim revert_rate item:judge-stage-3
   assert_failure 1
   assert_output --partial 'already claimed by ar-141'
-  run "$SUBJECT" improve claim interrupts_per_day item:judge-stage-3
+  run "$SUBJECT_TRIAGE" improve claim interrupts_per_day item:judge-stage-3
   assert_success
   # the only notes call is the feed read for the claims' closes, never a board write
   [ -f "$NLOG" ]
   run grep -v '^board --json --id ' "$NLOG"
   assert_failure 1
-  run "$SUBJECT" improve list
+  run "$SUBJECT_TRIAGE" improve list
   assert_line 'live claims: 2, 2 on open work of 3'
   assert_line '  ar-141 revert_rate from 0.25 (max 0.1), 0d'
   assert_line '  item:judge-stage-3 interrupts_per_day from 0.286 (max 0.2), 0d'
@@ -961,22 +961,22 @@ STUB
 @test "improve claim: one row claims each KPI its lever moved, at the cap too, and each claim ends on its own verdict; file at the cap is refused" {
   kpi_setup; kpi_fixture
   claim ar-7 cost_per_pr 2 max 1 1
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT" improve file revert_rate 'another lever'
+  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve file revert_rate 'another lever'
   assert_failure 1
   assert_output --partial 'claims on open work are live (BENCH_IMPROVE_MAX 1)'
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT" improve claim revert_rate ar-596
+  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve claim revert_rate ar-596
   assert_success
-  BENCH_IMPROVE_MAX=1 run "$SUBJECT" improve claim interrupts_per_day ar-596
+  BENCH_IMPROVE_MAX=1 run "$SUBJECT_TRIAGE" improve claim interrupts_per_day ar-596
   assert_success
   assert_output 'ar-596 claims interrupts_per_day from 0.286'
-  run "$SUBJECT" improve claim revert_rate ar-596
+  run "$SUBJECT_TRIAGE" improve claim revert_rate ar-596
   assert_failure 1
   assert_output --partial 'already claimed by ar-596'
-  run "$SUBJECT" improve list --json
+  run "$SUBJECT_TRIAGE" improve list --json
   [ "$(jq -c '[.live[] | [.subject, .kpi]] | sort' <<<"$output")" = '[["ar-596","interrupts_per_day"],["ar-596","revert_rate"],["ar-7","cost_per_pr"]]' ]
   # a verdict on one KPI of the row leaves its other claim live
   printf '%s\n' '{"type":"verdict","at":9999999999,"kpi":"revert_rate","subject":"ar-596","verdict":"flat"}' >> "$FLEET_BENCH_DIR/effect.jsonl"
-  run "$SUBJECT" improve list --json
+  run "$SUBJECT_TRIAGE" improve list --json
   [ "$(jq -c '[.live[] | [.subject, .kpi]] | sort' <<<"$output")" = '[["ar-596","interrupts_per_day"],["ar-7","cost_per_pr"]]' ]
 }
 
@@ -1001,7 +1001,7 @@ check_fixture() {
 
 @test "retro check: a verdict per claim closed 14d ago from the 7d value against its baseline; dropped is unproven; under 14d or open stays live" {
   kpi_setup; kpi_fixture; check_fixture
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   assert_output --partial '5 checked: 2 improved, 1 flat, 1 regressed, 1 unproven'
   # the log is read back as far as the oldest live claim, and no further
@@ -1009,7 +1009,7 @@ check_fixture() {
   assert_output '--days 32'
   run jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict, .from, .after, .pr]] | sort' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '[["ar-1","improved",0.5,0.25,"981"],["ar-2","flat",0.286,0.286,"982"],["ar-3","regressed",8,2,"983"],["ar-4","unproven",3,null,null],["item:judge-stage-3","improved",4,0.286,990]]'
-  run "$SUBJECT" improve list --json
+  run "$SUBJECT_TRIAGE" improve list --json
   run jq -c '[.live[].subject] | sort' <<<"$output"
   assert_output '["ar-5","ar-6","ar-92"]'
   run outcome
@@ -1029,14 +1029,14 @@ check_fixture() {
   # ar-575 was reopened: its old close stays in a version note, but the open copy means it is open
   # two of the three live claims are on closed rows, so the cap of 2 leaves room for a pick.
   # NEGATIVE CONTROL: before ar-4768 three live claims held a cap of 2 and nothing was picked.
-  BENCH_IMPROVE_MAX=2 run "$SUBJECT" improve --json
+  BENCH_IMPROVE_MAX=2 run "$SUBJECT_TRIAGE" improve --json
   assert_success
   [ "$(jq -r .kpi <<<"$output")" = interrupts_per_day ]
-  run "$SUBJECT" improve list
+  run "$SUBJECT_TRIAGE" improve list
   assert_line 'live claims: 3, 1 on open work of 3'
   assert_line --partial 'ar-579 revert_rate from 0.5 (max 0.1), 16d, closed: waits for its verdict'
   # ar-579 closed 15d ago: its verdict comes now; ar-2777's is not due, and ar-575 is open
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   run jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict, .from, .after, .pr]]' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '[["ar-579","improved",0.5,0.25,"1765"]]'
@@ -1044,13 +1044,13 @@ check_fixture() {
 
 @test "retro check: regressed files one #high revert row and claims it from the new value; a rerun files nothing" {
   kpi_setup; kpi_fixture; check_fixture
-  "$SUBJECT" retro
+  "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
   assert_output 'ptask agent-runtime --agent add fix(kpi): revert 983, merged_prs went from 8 to 2 #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   assert_output --partial '3 improvement claims not yet due'
   refute grep -q ' add ' "$NLOG"
@@ -1062,7 +1062,7 @@ check_fixture() {
   kpi_setup
   printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- id:hm-5 -->\n' > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_success
   assert_line --partial 'started on the human sheet, left there'
@@ -1096,7 +1096,7 @@ check_fixture() {
   assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_line --partial '2 added, 0 refreshed'
   refute_output --partial held
@@ -1129,7 +1129,7 @@ check_fixture() {
   kpi_setup
   printf 'board.md\t2\tcheck(watch): spend tripped since 2026-11-24, x\t- [/] check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->\nboard.md\t3\tcheck(watch): spend tripped since 2026-11-25, y\t- [ ] check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->\n' >> "$BOARD"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_success
   refute_output --partial 'board write failed'
@@ -1174,7 +1174,7 @@ check_fixture() {
   kpi_setup
   export BENCH_UPSERT_LOCK="$SANDBOX/upsert.lock" BENCH_UPSERT_LOCK_WAIT=0
   rows=$(printf '%s\t%s\t%s\n' 'check(alert): NodeDown hp-victus firing' 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-25' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   # another filer holds the lock: this one writes nothing and says why, instead of racing it
   exec 8>"$BENCH_UPSERT_LOCK"; flock 8
   run up
@@ -1199,22 +1199,22 @@ check_fixture() {
   claim ar-2 interrupts_per_day 0.286 max 0.2 20
   claim ar-6 revert_rate 0.5 max 0.1 20
   closed '{id: "ar-2", action: "done", why: "pr:982", ts: ago(15)}'
-  run "$SUBJECT" improve --json
+  run "$SUBJECT_TRIAGE" improve --json
   assert_failure 1
-  "$SUBJECT" retro
-  run "$SUBJECT" improve --json
+  "$SUBJECT_TRIAGE" retro
+  run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_output '{"kpi":"interrupts_per_day","value":0.286,"threshold":0.2,"bound":"max","last":{"subject":"ar-2","verdict":"flat"}}'
 }
 
 @test "retro check: an edited kpi-thresholds gives the same verdicts, since it compares values, not status" {
   kpi_setup; kpi_fixture; check_fixture
-  "$SUBJECT" retro
+  "$SUBJECT_TRIAGE" retro
   strict=$(jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict]] | sort' "$FLEET_BENCH_DIR/effect.jsonl")
   : > "$FLEET_BENCH_DIR/effect.jsonl"; : > "$NOTES_LOG"
   printf '%s\n' revert_rate_max=1 interrupts_per_day_max=5 merged_prs_min=0 > "$KPI_THRESHOLDS"
   check_fixture
-  "$SUBJECT" retro
+  "$SUBJECT_TRIAGE" retro
   run jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict]] | sort' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output "$strict"
   assert_output --partial '["ar-2","flat"]'
@@ -1222,7 +1222,7 @@ check_fixture() {
 
 @test "retro files no KPI row while KPIs are past their thresholds, and a failed log read is FAILED" {
   kpi_setup; kpi_fixture
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   assert_output --partial 'no live improvement claim'
   refute grep -q ' add \| edit ' "$NLOG"
@@ -1230,7 +1230,7 @@ check_fixture() {
   run outcome
   assert_output --partial NOOP
   claim ar-6 revert_rate 0.5 max 0.1 20
-  BENCH_LOG_CMD=false run "$SUBJECT" retro
+  BENCH_LOG_CMD=false run "$SUBJECT_TRIAGE" retro
   assert_failure
   run outcome
   assert_output --partial 'FAILED'
@@ -1243,7 +1243,7 @@ check_fixture() {
   printf -- '- **2026-10-05** **Other.** why <!-- sig:2026-10-05 other-cmd -->\n' >> "$SO_LESSONS_DIR/dotfiles.md"
   out_row game '{session_id: "s1", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1, "other-cmd": 3}}'
   out_row game '{session_id: "s2", project: "game", lesson_hits: {"(^|\\s)killall\\s": 2}}'
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
@@ -1252,7 +1252,7 @@ check_fixture() {
   assert_output --partial '#low'
   out_row game '{session_id: "s3", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
   : > "$NLOG"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
@@ -1267,7 +1267,7 @@ check_fixture() {
   kpi_setup; rm "$KPI_THRESHOLDS"
   mkdir -p "$SO_LESSONS_DIR"
   printf -- '## 2026-10-02\n\n- **Name the pid.** why\n  <!-- seen:3 2026-11-05 -->\n- **Two is not enough.** why\n  <!-- seen:2 2026-11-05 -->\n' > "$SO_LESSONS_DIR/dotfiles.md"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   assert_success
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
@@ -1276,14 +1276,14 @@ check_fixture() {
   refute_output --partial 'two is not enough'
   sed -i 's/seen:3 /seen:6 /' "$SO_LESSONS_DIR/dotfiles.md"
   : > "$NLOG"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
   run grep 'guard ' "$BOARD"
   assert_output --partial 'found again in 6 dream sweeps'
   # A lesson with a sig is guarded by its sig alone: its seen marker files no second row.
   printf -- '- **Has a sig.** x <!-- sig:2026-10-01 nosuchcmd -->\n  <!-- seen:9 2026-11-05 -->\n' >> "$SO_LESSONS_DIR/dotfiles.md"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
 }
@@ -4107,7 +4107,7 @@ esac
 STUB
   chmod +x "$SANDBOX/bin/aq-stub"
   week=$(date -d "@$T0" +%Gw%V)
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   run cat "$QLOG.titles"
   assert_output "check(canary): ascii $week"$'\n'"check(canary): aaa-first $week"
@@ -4116,7 +4116,7 @@ STUB
 @test "canary queue: a known-answer task's brief names no PR and no tests, and an empty oracle script is a broken task, never a pass" {
   ascii_fixture
   week=$(date -d "@$T0" +%Gw%V)
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   [ -f "$CQ/add.log" ]
   run grep -h 'Canary eval ascii' "$CQ/add.log"
@@ -4381,7 +4381,7 @@ esac
 STUB
   chmod +x "$SANDBOX/bin/aq-stub"
   week=$(date -d "@$T0" +%Gw%V)
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
   run cat "$QLOG"
@@ -4391,11 +4391,11 @@ STUB
   assert_line --partial "fleet-dispatch canary-close canary-greet-$week"
   refute_output --partial "agent-queue move canary-greet-$week done"
   refute_output --partial '/one-shot'
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week"
   # No task set: a retro pass says nothing about canaries.
   rm "$BENCH_CANARY_DIR"/*.json
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   assert_output ''
 }
@@ -4418,7 +4418,7 @@ STUB
   by='{"state":"done","status":"cancelled","cancelled_by":"sess-1","cancel_why":"queue cap plan x: canaries trickle"}'
   # Cancelled once by a session: not held, queued again.
   item "$by" > "$QLOG.list"
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
   run cat "$QLOG"
@@ -4426,7 +4426,7 @@ STUB
   # Cancelled again after that retry (two cancels, BENCH_CANARY_RETRIES=1): held, so no loop.
   rm -f "$QLOG"
   { item "$by"; item "$by"; } > "$QLOG.list"
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week"
   [ ! -e "$QLOG" ] || fail "queued a third time: $(cat "$QLOG")"
   # Negative controls: a hand cancel (no cancelled_by), finished ok, still queued, and the queue step's own cancel stay held.
@@ -4434,7 +4434,7 @@ STUB
     '{"state":"done","status":"cancelled","cancelled_by":"sess-1","cancel_why":"canary: its model and canary id could not be set"}'; do
     rm -f "$QLOG"
     item "$st" > "$QLOG.list"
-    run "$SUBJECT" canary queue
+    run "$SUBJECT_TRIAGE" canary queue
     assert_success
     assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week"
     [ ! -e "$QLOG" ] || fail "queued again: $(cat "$QLOG")"
@@ -4465,7 +4465,7 @@ STUB
   rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
   jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
   rm -f "$QLOG"
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
   run grep -c "^add " "$QLOG"
@@ -4506,7 +4506,7 @@ STUB
     {slug: "c-now", from: "canary", title: "check(canary): greet \($w)"},
     {slug: "h-old", from: "human", title: "check(canary): greet \($o)"},
     {slug: "c-noweek", from: "canary", title: "check(canary): greet"}' > "$QLOG.list"
-  run "$SUBJECT" canary retire
+  run "$SUBJECT_TRIAGE" canary retire
   assert_success
   assert_output "fleet-bench: canary: retired 2 queued item(s) of an earlier week than $week"
   run cat "$QLOG"
@@ -4515,21 +4515,21 @@ cancel c-old-lane --why canary: superseded by the $week set"
   # Negative control: with only this week's set queued, nothing is cancelled and nothing said.
   rm "$QLOG"
   jq -nc --arg w "$week" '{slug: "c-now", from: "canary", title: "check(canary): greet \($w)"}' > "$QLOG.list"
-  run "$SUBJECT" canary retire
+  run "$SUBJECT_TRIAGE" canary retire
   assert_success; assert_output ''
   [ ! -e "$QLOG" ] || fail "cancelled: $(cat "$QLOG")"
   # Retro neither retires nor queues a canary: the top-up does both, so an earlier week's item never holds a floor slot.
   rm -f "$QLOG"
   jq -nc --arg o "$old" '{slug: "c-old", from: "canary", title: "check(canary): greet \($o)"}' > "$QLOG.list"
-  run "$SUBJECT" retro
+  run "$SUBJECT_TRIAGE" retro
   refute_output --partial 'canary:'
   [ ! -s "$QLOG.slugs" ] || fail "retro queued: $(cat "$QLOG.slugs")"
   [ ! -e "$QLOG" ] || fail "retro cancelled: $(cat "$QLOG")"
-  run env AGENT_QUEUE_PULL=dispatch "$SUBJECT" canary queue --max 1
+  run env AGENT_QUEUE_PULL=dispatch "$SUBJECT_TRIAGE" canary queue --max 1
   assert_output --partial "canary: retired 1 queued item(s) of an earlier week than $week"
   assert_equal "$(cat "$QLOG")" "cancel c-old --why canary: superseded by the $week set"
   # An unreadable queue is said, never read as nothing to retire.
-  BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT" canary retire
+  BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT_TRIAGE" canary retire
   assert_failure
   assert_output --partial 'the queue is unreadable'
 }
@@ -4537,21 +4537,21 @@ cancel c-old-lane --why canary: superseded by the $week set"
 @test "canary lanes: queue --harness makes a lane of its own beside the weekly claude one, carrying agent and model" {
   canary_fixture
   week=$(date -d "@$T0" +%Gw%V)
-  run "$SUBJECT" canary queue --harness codex --model sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week (codex/sol)"
   assert_equal "$(jq -c '[.slug, .agent, .model]' "$CQ/canary-greet-$week-codex-sol.json")" "[\"canary-greet-$week-codex-sol\",\"codex\",\"sol\"]"
-  run "$SUBJECT" canary queue --harness codex --model sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week (codex/sol)"
   # The claude lane is not held by the codex one, and keeps its slug and agent.
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week"
   assert_equal "$(jq -c '[.agent, .model]' "$CQ/canary-greet-$week.json")" '["claude",null]'
   run grep -c -- --agent "$CQ/add.log"
   assert_output 1
   grep -q 'in any other harness, end the session' "$CQ/add.log"
   # Every lane queues at low, a Claude one too: a canary is a check, never high work (ar-4349).
-  run "$SUBJECT" canary queue --harness claude --model haiku --effort max
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --model haiku --effort max
   assert_success
   assert_equal "$(jq -r .priority "$CQ/canary-greet-$week-codex-sol.json")" low
   assert_equal "$(jq -r .priority "$CQ/canary-greet-$week.json")" low
@@ -4559,19 +4559,19 @@ cancel c-old-lane --why canary: superseded by the $week set"
   # A long id still fits: agent-queue cuts slugs at 40, so the id is shortened, ends in a hash of the
   # whole id, and the lane is kept whole.
   jq '.id = "dispatch-requested-night"' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/long.json"
-  run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol
   assert_success
   assert_output "fleet-bench: canary: 2 queued, 0 already queued for $week (codex/gpt-5.6-sol)"
   long="canary-di-$(printf dispatch-requested-night | sha1sum | cut -c1-4)-$week-codex-gpt-5-6-sol"
   assert_equal "${#long}" 40
   assert_equal "$(jq -r .model "$CQ/$long.json")" gpt-5.6-sol
   grep -q "fleet-dispatch canary-close $long" "$CQ/add.log"
-  run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol
   assert_output "fleet-bench: canary: 0 queued, 2 already queued for $week (codex/gpt-5.6-sol)"
   # Two ids that shorten to one prefix keep two slugs: in 2026w47 dispatch-load-hold and
   # dispatch-requested-night both cut to "dispatch" on the go lane, which refused the whole lane each pass.
   jq '.id = "dispatch-requested-day"' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/long2.json"
-  run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 2 already queued for $week (codex/gpt-5.6-sol)"
   long2="canary-di-$(printf dispatch-requested-day | sha1sum | cut -c1-4)-$week-codex-gpt-5-6-sol"
@@ -4579,10 +4579,10 @@ cancel c-old-lane --why canary: superseded by the $week set"
   # An item is known by its title, whatever its slug was cut to: one queued under an older slug is not queued twice.
   rm "$CQ/$long2.json"
   jq -n --arg w "$week" '{slug: "canary-dispatch-old-slug", title: "check(canary): dispatch-requested-day \($w) codex/gpt-5.6-sol"}' > "$CQ/canary-dispatch-old-slug.json"
-  run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol
   assert_output "fleet-bench: canary: 0 queued, 3 already queued for $week (codex/gpt-5.6-sol)"
   # A lane that leaves the id 4 to 6 letters names it by the hash alone, rather than refusing the lane.
-  run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol --effort high
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol --effort high
   assert_success
   assert_output "fleet-bench: canary: 3 queued, 0 already queued for $week (codex/gpt-5.6-sol@high)"
   tiny="canary-$(printf greet | sha1sum | cut -c1-4)-$week-codex-gpt-5-6-sol-hi"
@@ -4590,26 +4590,26 @@ cancel c-old-lane --why canary: superseded by the $week set"
   [ -f "$CQ/$tiny.json" ] || fail "no $tiny: $(ls "$CQ")"
   rm "$CQ"/*-codex-gpt-5-6-sol-hi.json
   # Negative control: an unreadable queue queues nothing, never every task again.
-  BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT" canary queue --harness codex --model gpt-5.6-sol
+  BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT_TRIAGE" canary queue --harness codex --model gpt-5.6-sol
   assert_failure 1
   assert_output --partial 'the queue is unreadable'
   rm "$BENCH_CANARY_DIR/long2.json" "$CQ/canary-dispatch-old-slug.json"
   # An effort is a lane of its own: its slug ends in the effort's first two letters, and the item carries it.
   rm "$BENCH_CANARY_DIR/long.json"
-  run "$SUBJECT" canary queue --harness codex --model sol --effort high
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --effort high
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week (codex/sol@high)"
   assert_equal "$(jq -c '[.agent, .model, .effort]' "$CQ/canary-greet-$week-codex-sol-hi.json")" '["codex","sol","high"]'
   grep -q 'codex/sol@high' "$CQ/add.log"
-  run "$SUBJECT" canary queue --harness codex --effort high
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --effort high
   assert_failure 2
   # A claude lane with a model and no effort would score as the claude baseline itself.
-  run "$SUBJECT" canary queue --harness claude --model haiku
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --model haiku
   assert_failure 2
   assert_output --partial "a claude lane needs --effort"
-  run "$SUBJECT" canary queue --model sol
+  run "$SUBJECT_TRIAGE" canary queue --model sol
   assert_failure 2
-  run "$SUBJECT" canary queue --bogus
+  run "$SUBJECT_TRIAGE" canary queue --bogus
   assert_failure 2
 }
 
@@ -4619,20 +4619,20 @@ cancel c-old-lane --why canary: superseded by the $week set"
   export BENCH_HARNESSES="$SANDBOX/harnesses.json"
   jq '.id = "pub" | .project = "dotfiles"' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/pub.json"
   echo '{"harnesses":{"ocfree":{"source":"ocfree","projects":["dotfiles"]}}}' > "$BENCH_HARNESSES"
-  run "$SUBJECT" canary queue --harness ocfree --model beam
+  run "$SUBJECT_TRIAGE" canary queue --harness ocfree --model beam
   assert_success
   assert_output "fleet-bench: canary: 1 queued, 0 already queued, 1 outside ocfree's projects for $week (ocfree/beam)"
   [ -f "$CQ/canary-pub-$week-ocfree-beam.json" ]
   [ ! -f "$CQ/canary-greet-$week-ocfree-beam.json" ] || fail "a private-project canary was queued on ocfree"
   # The claude lane is never held by a list.
-  run "$SUBJECT" canary queue
+  run "$SUBJECT_TRIAGE" canary queue
   assert_output "fleet-bench: canary: 2 queued, 0 already queued for $week"
   # A harness the map does not have is not filtered here: fleet-dispatch refuses it at start.
-  run "$SUBJECT" canary queue --harness ghost --model x
+  run "$SUBJECT_TRIAGE" canary queue --harness ghost --model x
   assert_output "fleet-bench: canary: 2 queued, 0 already queued for $week (ghost/x)"
   # A malformed list queues nothing (fail closed), and says why.
   echo '{"harnesses":{"ocfree":{"source":"ocfree","projects":"dotfiles"}}}' > "$BENCH_HARNESSES"
-  run "$SUBJECT" canary queue --harness ocfree --model longcat
+  run "$SUBJECT_TRIAGE" canary queue --harness ocfree --model longcat
   assert_failure 1
   assert_output --partial 'queues nothing: its projects in'
   [ -z "$(ls "$CQ" | grep -e '-longcat')" ] || fail "a lane whose list cannot be read queued a canary"
@@ -4643,30 +4643,30 @@ cancel c-old-lane --why canary: superseded by the $week set"
   week=$(date -d "@$T0" +%Gw%V)
   jq '.id = "small" | .pts = 1' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/small.json"
   jq '.id = "big" | .pts = 3' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/big.json"
-  run "$SUBJECT" canary queue --harness codex --model sol --pts 2,3
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --pts 2,3
   assert_success
   assert_output "fleet-bench: canary: 2 queued, 0 already queued for $week (codex/sol)"
   [ ! -f "$CQ/canary-small-$week-codex-sol.json" ] || fail "a 1-point task was queued by --pts 2,3"
   [ -f "$CQ/canary-big-$week-codex-sol.json" ]
   # A named id is queued whatever its size alone; with --pts the two filters intersect.
-  run "$SUBJECT" canary queue --harness codex --model sol --task small
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --task small
   assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week (codex/sol)"
   [ -f "$CQ/canary-small-$week-codex-sol.json" ]
-  run "$SUBJECT" canary queue --harness codex --model sol --task greet,big --pts 3
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --task greet,big --pts 3
   assert_output "fleet-bench: canary: 0 queued, 1 already queued for $week (codex/sol)"
   # An unknown id, a bad size and a filter with no lane are refused, never read as "all".
-  run "$SUBJECT" canary queue --harness codex --model sol --task ghost
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --task ghost
   assert_failure 2
-  run "$SUBJECT" canary queue --harness codex --model sol --pts two
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --pts two
   assert_failure 2
   for bad in , ' ' ../x 'a/b'; do
-    run "$SUBJECT" canary queue --harness codex --model sol --task "$bad"
+    run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --task "$bad"
     assert_failure 2
   done
-  run "$SUBJECT" canary queue --harness codex --model sol --pts 9
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --pts 9
   assert_failure 2
   assert_output --partial 'no task matches --pts 9'
-  run "$SUBJECT" canary queue --pts 2
+  run "$SUBJECT_TRIAGE" canary queue --pts 2
   assert_failure 2
   assert_output --partial 'need --harness'
 }
@@ -4677,7 +4677,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   export BENCH_HARNESSES="$SANDBOX/harnesses.json"
   jq '.id = "pub" | .project = "dotfiles"' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/pub.json"
   echo '{"harnesses":{"ocfree":{"source":"ocfree","projects":["dotfiles"],"sandbox":"ocfree"}}}' > "$BENCH_HARNESSES"
-  run "$SUBJECT" canary queue --harness ocfree --model beam
+  run "$SUBJECT_TRIAGE" canary queue --harness ocfree --model beam
   assert_success
   f="$CQ/canary-pub-$week-ocfree-beam.json"
   assert_equal "$(jq -c '[.canary, .model]' "$f")" '["pub","beam"]'
@@ -4688,7 +4688,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   # Control: the same lane unsandboxed carries the steps itself and no canary id.
   rm "$f" "$CQ/add.log"
   echo '{"harnesses":{"ocfree":{"source":"ocfree","projects":["dotfiles"]}}}' > "$BENCH_HARNESSES"
-  run "$SUBJECT" canary queue --harness ocfree --model beam
+  run "$SUBJECT_TRIAGE" canary queue --harness ocfree --model beam
   assert_equal "$(jq -r '.canary // "none"' "$f")" none
   run cat "$CQ/add.log"
   assert_output --partial 'fleet-bench canary start pub'
@@ -4702,7 +4702,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   echo '{"harnesses":{"codex":{"source":"codex"},"opencode-go":{"source":"go"}}}' > "$BENCH_HARNESSES"
   printf '#!/usr/bin/env bash\necho "$2" >> "%s"\n[ "$2" = codex ] && { echo "codex: room"; exit 0; }\necho "$2: past its pace line"; exit 1\n' "$SANDBOX/room.log" > "$SANDBOX/bin/room-stub"
   chmod +x "$SANDBOX/bin/room-stub"
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_line "fleet-bench: canary: 1 queued for $week"
   assert_line "fleet-bench: canary: 1 queued for $week (codex/sol)"
@@ -4716,7 +4716,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   assert_equal "$(tr '\n' ' ' < "$SANDBOX/room.log")" 'codex codex go '
   # no lanes file: the top-up queues the claude lane alone
   rm "$BENCH_CANARY_LANES" "$CQ"/*.json
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   refute_output --partial 'codex/sol'
   [ -f "$CQ/canary-greet-$week.json" ]
@@ -4736,7 +4736,7 @@ echo "$*" >> "%s"
 echo "$2: room"; exit 0
 ' "$SANDBOX/room.log" > "$SANDBOX/bin/room-stub"
   chmod +x "$SANDBOX/bin/room-stub"
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_line "fleet-bench: canary: ocfree/beam not queued, ocfree: route beam-free answers 429"
   [ ! -f "$CQ/canary-greet-$week-ocfree-beam.json" ]
@@ -4752,7 +4752,7 @@ echo "$2: room"; exit 0
   echo '{"harnesses":{"agy-claude":{"source":"agy-3p"},"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
   printf '#!/usr/bin/env bash\necho x >> "%s"\necho '"'"'{"agy-3p":"a run on agy-3p ended on a provider refusal"}'"'"'\n' "$SANDBOX/holds.log" > "$SANDBOX/bin/holds-stub"
   chmod +x "$SANDBOX/bin/holds-stub"
-  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT" canary queue --max 9
+  BENCH_HOLDS_CMD=holds-stub run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_line "fleet-bench: canary: agy-claude/sonnet not queued, agy-3p: a run on agy-3p ended on a provider refusal"
   [ ! -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
@@ -4760,7 +4760,7 @@ echo "$2: room"; exit 0
   assert_equal "$(wc -l < "$SANDBOX/holds.log")" 1   # read once a top-up, not once a lane
   # negative control: no hold stands (an unreadable holds read counts as none), so the lane queues
   rm "$CQ"/*.json
-  BENCH_HOLDS_CMD=false run "$SUBJECT" canary queue --max 9
+  BENCH_HOLDS_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   [ -f "$CQ/canary-greet-$week-agy-claude-sonnet.json" ]
 }
@@ -4773,27 +4773,27 @@ echo "$2: room"; exit 0
   printf 'codex sol\n' > "$BENCH_CANARY_LANES"
   echo '{"harnesses":{"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
   printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
-  run "$SUBJECT" canary queue --max 2
+  run "$SUBJECT_TRIAGE" canary queue --max 2
   assert_success
   assert_line "fleet-bench: canary: 1 queued for $week"
   assert_line "fleet-bench: canary: 1 queued for $week (codex/sol)"
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 2
   # Negative control: the claude baseline lane alone would have taken both of the two.
   [ ! -f "$CQ/canary-greet2-$week.json" ]
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 4
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success; assert_output ''
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 4
   # A lane with --max stops at it; --max alone needs a whole number.
   rm "$CQ"/*.json
-  run "$SUBJECT" canary queue --harness codex --model sol --max 1
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --max 1
   assert_success
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
-  run "$SUBJECT" canary queue --max 0
+  run "$SUBJECT_TRIAGE" canary queue --max 0
   assert_failure 2
-  run "$SUBJECT" canary queue --max two
+  run "$SUBJECT_TRIAGE" canary queue --max two
   assert_failure 2
 }
 
@@ -4805,22 +4805,22 @@ echo "$2: room"; exit 0
   printf 'codex sol\nclaude haiku max\n' > "$BENCH_CANARY_LANES"
   echo '{"harnesses":{"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
   printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
-  run "$SUBJECT" canary queue --max 9 --off-claude game
+  run "$SUBJECT_TRIAGE" canary queue --max 9 --off-claude game
   assert_success
   assert_output "fleet-bench: canary: 1 queued for $week (codex/sol)"
   assert_equal "$(ls "$CQ"/*.json)" "$CQ/canary-greet-$week-codex-sol.json"
   # The negative control: a full share of another project leaves the claude baseline and the claude lane queued (ar-5406).
   rm "$CQ"/*.json
-  run "$SUBJECT" canary queue --max 9 --off-claude other,elsewhere
+  run "$SUBJECT_TRIAGE" canary queue --max 9 --off-claude other,elsewhere
   assert_success
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 3
   # The positive control: without it the claude baseline and the claude lane queue too.
   rm "$CQ"/*.json
-  run "$SUBJECT" canary queue --max 9
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 3
   # It names the top-up alone.
-  run "$SUBJECT" canary queue --harness codex --model sol --off-claude game
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --off-claude game
   assert_failure 2
 }
 
@@ -4833,11 +4833,11 @@ echo "$2: room"; exit 0
   # Room for any account is asked with no --source; ROOM is what the stub says this run.
   printf '#!/usr/bin/env bash\necho "room $*" >> "%s"\n[ "$ROOM" = yes ] && { echo /home/u/.claude; exit 0; }\necho "every account is past its pace line" >&2; exit 1\n' "$SANDBOX/room.log" > "$SANDBOX/bin/room-stub"
   chmod +x "$SANDBOX/bin/room-stub"
-  ROOM=no run "$SUBJECT" canary queue --max 9
+  ROOM=no run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_line "fleet-bench: canary: claude/haiku@max not queued, no Claude account has room: every account is past its pace line"
   [ ! -f "$CQ/canary-greet-$week-haiku-ma.json" ]
-  ROOM=yes run "$SUBJECT" canary queue --max 9
+  ROOM=yes run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_line "fleet-bench: canary: 1 queued for $week (claude/haiku@max)"
   # The slug names the model alone, so the id keeps letters to tell tasks apart; the item pins all three.
@@ -5633,12 +5633,12 @@ esac'
   watch gate TRIP -25200 high
   watch plain TRIP -25200 high
   printf 'system: [ci]\n' >> "$TRIAGE_WATCHES/gate.yaml"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   # the route's own skill is not repeated, a skill naming the id only past its frontmatter is not listed
   assert_line --regexp '^check\(watch\): gate tripped .*; fix with ci-cost: read the slowest run; system ci: load fix-red and ci-failures #high'
   # negative control: a watch with no system: names none
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line --regexp '^check\(watch\): plain tripped .*; fix with ci-cost: read the slowest run #high'
   refute_line --regexp '^check\(watch\): plain .*system'
 }
@@ -5658,7 +5658,7 @@ alert_setup() {
 
 @test "triage: each firing alert is a row and a red item of its own, and the aggregate watch files none" {
   alert_setup
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, alertmanager-fleet tripped since .*#high \(agent\)$'
   assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing, '
@@ -5666,10 +5666,10 @@ alert_setup() {
   assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, '
   refute_output --partial 'check(watch): alertmanager-fleet'
   # one cause, so one item, for each of the four alerts
-  run bash -c "'$SUBJECT' triage --causes | grep -c '^red alert cause:'"
+  run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
   assert_output 4
   export TRIAGE_FIX_CAP=1   # an alert red is outside the daily cap, bounded by the alerts firing
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '4 queued as red fixes'
 }
@@ -5683,7 +5683,7 @@ alert_setup() {
   printf -- '---\nname: ci-failures\nmetadata:\n  system: [ci]\n---\n' > "$BENCH_SKILLS_DIR/ci-failures/SKILL.md"
   printf -- '---\nname: sentinel\nmetadata:\n  system: [telemetry]\n---\n' > "$BENCH_SKILLS_DIR/sentinel/SKILL.md"
   printf 'system: telemetry\n' >> "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
   # a label naming two ids loads both systems' skills
@@ -5692,7 +5692,7 @@ alert_setup() {
   assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, .*; system telemetry: load fix-red and sentinel #high'
   # negative control: no systems line and no watch system names none
   sed -i '/^systems: /d' "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"; sed -i '/^system:/d' "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
   refute_line --regexp '^check\(alert\): .*system'
@@ -5704,14 +5704,14 @@ alert_setup() {
   alert_setup
   local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause before this
   printf 'TRIP exit 1 (want 0)\nConvergenceDrift deskslim-1\nsince: %s ConvergenceDrift deskslim-1\nfleet=fix firing: x\n' "$((T0 - 3600))" > "$o"
-  cause=$("$SUBJECT" triage --causes | awk -F'\t' '/ConvergenceDrift deskslim-1/ { sub(/.*cause:/, "", $1); print $1 }')
+  cause=$("$SUBJECT_TRIAGE" triage --causes | awk -F'\t' '/ConvergenceDrift deskslim-1/ { sub(/.*cause:/, "", $1); print $1 }')
   [ -n "$cause" ]
   before=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); this=$(date -u -d "@$((T0 - 1800))" +%FT%TZ)
   for s in ar-1 ar-2 ar-3; do
     jq -cn --arg t "red alert cause:$cause" --arg s "$s" --arg q "$before" \
       '{slug: $s, tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
   done
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 queued as red fixes'
   refute_output --partial 'for the human'
@@ -5721,14 +5721,14 @@ alert_setup() {
   : > "$PLOG"
   jq -cn --arg t "red alert cause:$cause" --arg q "$this" \
     '{slug: "ar-4", tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red alert cause:$cause retry:ar-4 --raw "
   # NEGATIVE CONTROL: no since line, so no firing start: no item, and no ask that the earlier firings'
   # tries would have spent it into
   : > "$PLOG"; sed -i '/^since: /d' "$o"
-  run "$SUBJECT" triage
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'has no firing start in alertmanager-fleet'
   refute_output --partial 'queued as red fixes'
@@ -5739,13 +5739,13 @@ alert_setup() {
 @test "triage: an alert row files at the trip's level, not the watch's fixed severity" {
   alert_setup
   printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#normal \(agent\)$'
   refute_output --partial '#high'
   # negative control: a level word outside the four is no level, so the manifest's high stands
   printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#high \(agent\)$'
 }
 
@@ -5756,7 +5756,7 @@ alert_setup() {
   printf 'low' > "$TRIAGE_WATCH_STATE/paged.level"
   watch quiet TRIP -1200 normal
   printf 'high' > "$TRIAGE_WATCH_STATE/quiet.level"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): paged tripped since .*#low'
   refute_output --partial 'check(watch): quiet'
@@ -5765,7 +5765,7 @@ alert_setup() {
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
   printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\nboard.md\t2\tcheck(alert): convergencedrift razer-laptop firing, x\t- [ ] check(alert): ConvergenceDrift razer-laptop firing, x #high\n' >> "$BOARD"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
   refute_output --partial 'retire: check(alert): convergencedrift razer-laptop'
@@ -5775,7 +5775,7 @@ alert_setup() {
 @test "triage: evidence that lists no alert leaves the aggregate watch's own row" {
   alert_setup
   printf 'TRIP exit 1 (want 0)\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): alertmanager-fleet tripped since '
   refute_output --partial 'check(alert)'
@@ -5786,16 +5786,16 @@ alert_setup() {
   printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\n' >> "$BOARD"
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'retire: check(alert)'
   # a paused watch reads nothing either
   echo TRIP > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"; : > "$TRIAGE_WATCHES/alertmanager-fleet.yaml.paused"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'retire: check(alert)'
   # OK says nothing fires: the row closes
   rm "$TRIAGE_WATCHES/alertmanager-fleet.yaml.paused"; echo OK > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
-  run "$SUBJECT" triage --dry-run
+  run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
 }
 
@@ -5803,10 +5803,10 @@ alert_setup() {
   coverage_setup
   printf 'name: alertmanager-fleet\n' > "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
   assert_output 'alert alertmanager-fleet'
   route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
-  run "$SUBJECT" triage --coverage
+  run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
 }

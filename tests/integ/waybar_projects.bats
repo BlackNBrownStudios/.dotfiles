@@ -183,6 +183,23 @@ Not running: done, base</tt>
   refute_output --partial "Sprint"
 }
 
+# A pinned project (the config's `<project>=<label>` argument) prints its card's `agent_tiers.board`
+# after B:, amber when hub says it grew; a name with no card reads <label>:? in amber, and with no
+# argument the bar is unchanged. Negative control: the script before this change ignores its arguments.
+@test "pinned projects: each one's board rows after B:, amber when it grew, ? when hub has no card" {
+  rows() { jq -c --argjson b "$1" --argjson g "$2" '.agent_tiers = {board: $b} | .growing = $g'; }
+  feed '[]' "$(card agent-runtime alpha - 5 1 0 | rows 44 false)" "$(card web dev - 2 0 0 | rows 7 true)"
+  run "$MODULE" agent-runtime=ar
+  assert_success
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>ar:</span>44"
+  run "$MODULE" agent-runtime=ar web=w\&x
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>ar:</span>44  <span color='$D'>w&amp;x:</span><span color='$Y'>7</span>"
+  run "$MODULE" gone=g
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>g:</span><span color='$Y'>?</span>"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51"
+}
+
 # The board figures are hub's: B: is `board_open` and each Board row a card's `agent_tiers.board`
 # with its `net7d_cell`, amber when hub says it grew; the flow is hub's `board_7d` in points.
 # Negative control for a chip that recounts: a total that differs from the rows prints as sent.

@@ -101,12 +101,12 @@ settle_board() {
 }
 
 # triage_pass: reds become rows and red items before the pass counts its room, so a fix queued here
-# starts this pass. The guards live in fleet-bench. A failure is named in the outcome, never stops the pass.
+# starts this pass. The guards live in fleet-triage. A failure is named in the outcome, never stops the pass.
 # It reports under fleet-bench's own name: under this unit's AGENTCTL_NAME its NOOP or WORKED became
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
   local out
-  out=$(AGENTCTL_NAME=fleet-bench fleet-bench triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
+  out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
