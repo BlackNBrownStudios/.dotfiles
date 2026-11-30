@@ -339,7 +339,7 @@ def main(argv):
             "gate_report", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "gate-report.py"))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.run(sys.modules[__name__], argv[1:])
+        return mod.report_main(sys.modules[__name__], argv[1:])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2
 

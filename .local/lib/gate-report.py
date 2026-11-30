@@ -41,7 +41,7 @@ def sh(args, cwd=None, check=True):
     return r.stdout
 
 
-def read_repos(path):
+def repo_list(path):
     """[(owner/name, checkout path or None)] from the list."""
     out = []
     for raw in open(path).read().splitlines():
@@ -65,7 +65,7 @@ def checkout(repo, path):
     return dest
 
 
-def merged_prs(repo, since):
+def merged_since(repo, since):
     """The repo's PRs merged at or after since (a datetime), oldest first."""
     day = since.strftime("%Y-%m-%d")
     out = sh(["gh", "pr", "list", "--repo", repo, "--state", "merged", "--search", "merged:>=" + day,
@@ -102,7 +102,7 @@ def later_messages(cwd, sha, ref):
 def read_repo(gg, repo, path, since):
     """(changes, why) for one repo: its merged gate changes, or why it could not be read."""
     cwd = checkout(repo, path)
-    prs = merged_prs(repo, since)
+    prs = merged_since(repo, since)
     bases = sorted({p["baseRefName"] for p in prs})
     for b in bases:
         sh(["git", "fetch", "--quiet", "origin", "+refs/heads/%s:refs/gate-report/%s" % (b, b)], cwd=cwd)
@@ -162,7 +162,7 @@ def cell(s, width=110):
     return re.sub(r"\s+", " ", str(s)).replace("|", "/")[:width]
 
 
-def markdown(rec):
+def report_md(rec):
     out = [line(rec), "",
            "Window: %s to %s. Each row is a merged PR whose diff gate-guard reports; the hold is off, so \"neither\" is a "
            "merge nobody reviewed. Undo one with its revert command, which opens a revert PR." % (rec["since"][:10], rec["until"][:10]), ""]
@@ -196,7 +196,7 @@ def file_report(rec, text):
         os.unlink(f.name)
 
 
-def run(gg, argv):
+def report_main(gg, argv):
     days, mode, it = 7, "text", iter(argv)
     repos_file = os.environ.get("GATE_REPORT_REPOS") or os.path.expanduser("~/.config/gate-report/repos")
     for a in it:
@@ -219,7 +219,7 @@ def run(gg, argv):
     until = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     since = until - datetime.timedelta(days=days)
     changes, unread = [], {}
-    for repo, path in read_repos(repos_file):
+    for repo, path in repo_list(repos_file):
         try:
             changes += read_repo(gg, repo, path, since)
         except (RuntimeError, OSError, ValueError) as e:
@@ -232,11 +232,11 @@ def run(gg, argv):
         print(line(rec))
     elif mode == "file":
         try:
-            file_report(rec, markdown(rec))
+            file_report(rec, report_md(rec))
         except RuntimeError as e:
             print("gate-guard report: %s" % e, file=sys.stderr)
             return 1
         print(line(rec))
     else:
-        print(markdown(rec))
+        print(report_md(rec))
     return 1 if unread else 0
