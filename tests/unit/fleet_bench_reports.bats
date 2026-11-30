@@ -2,6 +2,7 @@
 # fleet-bench reports: lead time, the pipeline, the 2026-10-29 findings replay, the live readers,
 # the scorecard, requests and the canary. The second half of fleet_bench.bats, split so CI shards
 # can spread them: one 390-test file of 345 s was a shard by itself (ar-3036). The setup and
+# shard-seconds: 220 (estimated from its 253 tests of the 390-test 345 s file it was split from; tests/shard.sh reads it until main's table lists this file)
 # fixtures both use are in fleet_bench/common.bash.
 
 load 'fleet_bench/common'
