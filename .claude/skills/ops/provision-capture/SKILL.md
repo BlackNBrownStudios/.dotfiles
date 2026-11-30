@@ -40,7 +40,7 @@ user wants on every machine.
 Write `setup_<feature>()` in the right OS installer
 (`linux/install_arch.sh`, `linux/install_debian.sh`, `mac/install_mac.sh`).
 Requirements:
-- Open with `log_section "..."`; use `log_info` / `log_warning` for steps
+- Open with `log_section "..."`; use `log_info` / `log_warn` for steps
   (helpers from `base_functions.sh`).
 - **Every mutation is guarded by an "already done" check** - this is the
   load-bearing property. Re-running `install_all()` must be a no-op:
@@ -52,7 +52,7 @@ Requirements:
     optional file/stack isn't present on this box.
 - **Never automate steps that need a human or touch runtime auth state** - 
   physical enrollment, password entry, token edits. Surface the exact command as
-  a `log_warning` instead of silently skipping it.
+  a `log_warn` instead of silently skipping it.
 - Wire the call into `install_all()` under the right section comment.
 
 ### 3. Runbook - .config/<feature>/README.md
@@ -82,7 +82,7 @@ anything auth- or boot-critical (PAM, display manager, bootloader).
  invocation - every guard must report "already ..." and add zero duplicate edits.
   For a line-insert, confirm `grep -c <marker> <file>` stays at 1 after re-run.
 - Confirm a fresh-machine `install_all()` would reproduce the feature with **no**
-  manual steps except those correctly surfaced as `log_warning` (physical /
+  manual steps except those correctly surfaced as `log_warn` (physical /
   auth-state actions).
 
 ## Boundaries
