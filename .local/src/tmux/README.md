@@ -364,7 +364,7 @@ breaking all three at once.
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
-**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `worktree.sh` lists the same words, and `tests/unit/worktree.bats` fails when this table and that list differ.
+**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `lib/worktree-state.sh` lists the same words, and `tests/unit/worktree.bats` fails when this table and that list differ.
 
 | state | what it is | gc does | left by |
 |---|---|---|---|
