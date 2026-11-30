@@ -9612,7 +9612,7 @@ plan_fix_row() {
 }
 
 # reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (fleet-bench's
-# landed_unverified, read the same way): its session gathers proof of the outcome and closes the epic
+# landed_unverified, read the same way, a standing epic left out): its session gathers proof of the outcome and closes the epic
 # on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
 # landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a slug
 # the queue ever held is never queued again: a verify that failed or found gaps waits for a human or
@@ -9625,7 +9625,7 @@ reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
   local landed prof project id done_ title slug out rc it
   landed=$(notes projects --stats --json 2>/dev/null | jq -r '.[] | select(.automation != false) | . as $p
-    | (.epics // [])[] | select(.open == 0 and .done > 0)
+    | (.epics // [])[] | select(.open == 0 and .done > 0 and .standing != true)
     | [($p.profile // ""), $p.name, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do

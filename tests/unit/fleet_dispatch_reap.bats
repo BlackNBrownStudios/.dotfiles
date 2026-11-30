@@ -409,7 +409,8 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
       {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
       {"id": "gm-6", "title": "still building", "system": "ui", "open": 1, "done": 2},
-      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0}]},
+      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0},
+      {"id": "gm-4", "title": "ui to standard", "system": "ui", "open": 0, "done": 5, "standing": true}]},
     {"name": "game", "profile": "work", "automation": false, "epics": [{"id": "gm-8", "title": "off", "open": 0, "done": 1}]}]'
   run reconcile_epics
   assert_success
