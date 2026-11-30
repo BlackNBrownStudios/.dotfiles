@@ -282,6 +282,25 @@ PROM
   assert_output "$(printf 'session-median(1)\t40\t%s' $((T0 + 4200 + 2 * 40 * 60)))"
 }
 
+@test "past BENCH_PROGRESS_SEAL_BYTES the live log seals into progress.d by first epoch, and the ETA still reads every segment" {
+  export BENCH_PROGRESS_SEAL_BYTES=1
+  row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
+  row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800
+  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 4200
+  # each sample sealed the one before it, so the live file holds only the newest
+  assert_equal "$(cd "$FLEET_BENCH_DIR/progress.d" && echo *)" "$T0.jsonl $((T0 + 1800)).jsonl"
+  assert_equal "$(jq -r .epoch "$FLEET_BENCH_DIR/progress.jsonl")" $((T0 + 4200))
+  # the same ETA as one unsealed log: the 40 min phase spans two segments and the live file
+  run jq -r 'select(.phases_done == 2) | [.basis, .per_phase_min] | @tsv' "$FLEET_BENCH_DIR/estimates.jsonl"
+  assert_output "$(printf 'session-median(1)\t40')"
+  # negative control: under the cap nothing seals
+  rm -rf "$FLEET_BENCH_DIR/progress.d" "$FLEET_BENCH_DIR/progress.jsonl"
+  export BENCH_PROGRESS_SEAL_BYTES=4194304
+  sample_at 0; sample_at 600
+  [ ! -e "$FLEET_BENCH_DIR/progress.d" ]
+  assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 2
+}
+
 @test "a session with nothing measured falls back to its project's median, then the default" {
   row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
   row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 600
