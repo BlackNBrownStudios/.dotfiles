@@ -5,6 +5,7 @@ The stored form is {platform: [entry]}, each entry's "token" Fernet-encrypted wi
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -14,21 +15,36 @@ TOKENS_FILE = CONFIG_DIR / "tokens.json"
 KEY_FILE = CONFIG_DIR / "key.key"
 
 
-def _write_private(path, data):
-    """Write data to path, readable by its owner only from the first byte."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.chmod(path, 0o600)
+def _write_private(path, data, replace=True):
+    """Write data to path whole, readable by its owner only from the first byte: a temp file in
+    CONFIG_DIR, then renamed over path, or with replace=False linked to it, which fails with
+    FileExistsError when path exists."""
+    CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(tmp, path)
+        else:
+            os.link(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def cipher(create=False):
-    """The Fernet cipher over KEY_FILE; with no key, a new one when create is set, else None."""
+    """The Fernet cipher over KEY_FILE; with no key, a new one when create is set, else None.
+    Two first runs at once end on the same key: the one that loses the link reads the winner's."""
     if not KEY_FILE.exists():
         if not create:
             return None
-        _write_private(KEY_FILE, Fernet.generate_key())
+        try:
+            _write_private(KEY_FILE, Fernet.generate_key(), replace=False)
+        except FileExistsError:
+            pass
     return Fernet(KEY_FILE.read_bytes())
 
 

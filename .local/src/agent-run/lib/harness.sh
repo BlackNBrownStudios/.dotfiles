@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # lib/harness.sh - what the harnesses that take the prompt as a string share (agy, codex): reading it
-# out of the caller's claude-dialect args and opening it with the headless rule, which claude.sh
-# passes as a system prompt instead.
+# out of the caller's claude-dialect args and opening it with the headless rule. claude.sh keeps its
+# own rule, with a plan-mode clause, as a system prompt.
 
 HARNESS_HEADLESS_RULE="You are running headless with no human present. Never ask for approval or wait on anyone: execute the task directly and report what you did."
 

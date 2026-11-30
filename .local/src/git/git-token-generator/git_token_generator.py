@@ -50,11 +50,13 @@ class TokenManager:
                 self.tokens = token_store.decrypt(self._cipher, stored)
         except Exception as e:
             logger.error(f"Error loading tokens: {e}")
-            self.tokens = {}
+            self.tokens = None  # unreadable: save_token refuses rather than overwrite them
 
     def save_token(self, platform: str, token: str, name: str, scopes: List[str],
                   expires_at: Optional[str] = None) -> None:
         """Save a token securely."""
+        if self.tokens is None:
+            raise RuntimeError(f"{token_store.TOKENS_FILE} did not load; not overwriting it")
         self.tokens.setdefault(platform, []).append({
             "name": name,
             "token": token,  # plain in memory, encrypted on disk
@@ -388,7 +390,7 @@ def main():
             sys.exit(1)
             
     elif args.command == "list":
-        display_tokens(token_manager.tokens, args.platform)
+        display_tokens(token_manager.tokens or {}, args.platform)
         
     elif args.command == "list-scopes":
         if args.platform == "github":
