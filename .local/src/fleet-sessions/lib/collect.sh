@@ -418,7 +418,7 @@ collect() {
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
   heavy="$(heavy_panes)"; so_canon_init "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null || :
-  local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qblind= qlive=
+  local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qlive="" qblind=
   local -a qline=() qvalid=()
   local -A qidx=()
   collect_sources
