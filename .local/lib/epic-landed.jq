@@ -1,0 +1,12 @@
+# epic-landed.jq -- the one reading of an epic whose every leaf has landed, ready to verify. fleet-bench
+# adds it to JQ_LIB (landed_unverified, the epic chain's "landed" step), and fleet-dispatch's
+# reconcile_epics queues one verify item for each epic it passes.
+# leaves_landed: a `notes projects --stats` rollup epic with every leaf closed. A standing epic
+# (`<system> to standard`, notes `standing`) stays open with every leaf done by design, so it never is.
+def leaves_landed: .open == 0 and .done > 0 and .standing != true;
+# kidsof: board rows -> {<parent id>: [the project of each row naming it #of/]}
+def kidsof: map({p: .project, of: (.tags // [] | .[] | select(startswith("of/")) | ltrimstr("of/"))})
+  | group_by(.of) | map({key: .[0].of, value: map(.p)}) | from_entries;
+# epic_landed($kids; $project): leaves_landed, and no open row in another project ($kids, kidsof over
+# the open board) names the epic its parent; a project's rollup counts its own leaves alone
+def epic_landed($kids; $project): leaves_landed and (($kids[.id] // []) | all(. == $project));

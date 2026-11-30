@@ -578,9 +578,6 @@ def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (
 # vs_ci($a; $b): where interval $a sits against $b: above, below, or overlap (no rank between them); null without both.
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
 def hold_key: "fix(hold): \(.name) went red";
-# an epic (notes projects rollup) whose every leaf has closed: ready to verify
-# a standing epic (`<system> to standard`, notes `standing`) stays open with every leaf done by design
-def leaves_landed: .open == 0 and .done > 0 and .standing != true;
 # agent-ask stamps date +%Y-%m-%dT%H:%M:%S%z; jq has no offset-aware parser
 def ask_epoch: (.[0:19] + "Z" | fromdateiso8601)
   - ((if .[19:20] == "-" then -1 else 1 end) * ((.[20:22] | tonumber) * 3600 + (.[22:24] | tonumber) * 60));
@@ -856,6 +853,7 @@ def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
    within_slow: ($b.last_slow != null and $end <= $b.last_slow)}
   + ($p | flow($m; $end) | {in, ticked, in_per_h: .net_in_per_h, in_per_h_frozen: $b.drain.in_per_h});
 '
+JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
 # sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
@@ -2606,8 +2604,7 @@ chain_links() {
     | ($b // [] | map(select(.lane == "agent"))) as $agent
     | ($b // [] | map("\(.project):\(.id)") | INDEX(.)) as $open
     | ($agent | map(select(.automation != false and .type != "epic"))) as $linkable
-    | ($b // [] | map({p: .project, of: (.tags // [] | .[] | select(startswith("of/")) | ltrimstr("of/"))})
-       | group_by(.of) | map({key: .[0].of, value: map(.p)}) | from_entries) as $kidsof
+    | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
@@ -2622,7 +2619,7 @@ chain_links() {
       "epic_linked_share=\(n(if $b == null or $p == null then null
         else share($linkable | map(select(.tags | any(startswith("of/")))) | length; $linkable | length) end))",
       "landed_unverified=\(n(if $p == null or $b == null then null
-        else [$p[] | .name as $n | (.epics // [])[] | select(leaves_landed and (($kidsof[.id] // []) | all(. == $n)))] | length end))",
+        else [$p[] | .name as $n | (.epics // [])[] | select(epic_landed($kidsof; $n))] | length end))",
       "uncaused_close_share=\(n(if $d == null then null
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
           | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (.from // "") != "canary")) | length; $w | length) end))",
